@@ -265,8 +265,10 @@ near a divider to insert across the full boundary between its groups; move
 farther past it to target an individual panel. Drag near a workspace edge to
 create a full row or column on that edge. Releasing outside the workspace
 restores the original layout. An interrupted resize retains its last valid
-size. Panels in the same row or column
-share space on either side of the dragged divider, within their size limits.
+size. Panels in the same row or column share space on either side of the
+dragged divider, within their size limits. Hold Alt (Option on macOS) while
+dragging a divider or using its arrow keys to resize only the adjacent panels
+or adjoining perpendicular groups; other panels in the row or column stay put.
 Panels at a size limit resume resizing as soon as their group has room to move
 away from that limit, including when the window is resized.
 When the workspace is too small, scroll to reach the rest of the layout;

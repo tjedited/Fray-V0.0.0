@@ -137,6 +137,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor('PANEL_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-snap-target-test\n');
         await Promise.race([waitFor('WORKSPACE_SNAP_TARGET_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-alt-resize-test\n');
+        await Promise.race([waitFor('WORKSPACE_ALT_RESIZE_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-stack-test\n');
         await Promise.race([waitFor('WORKSPACE_STACK_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-chain-test\n');

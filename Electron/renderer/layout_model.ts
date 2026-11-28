@@ -328,7 +328,7 @@ export function rebaseViewport(layout: Layout, previous: { width: number; height
 
 // The requested divider offset may lie outside its split when aligned ancestors also resize.
 export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
-  viewportWidth: number, viewportHeight: number, gap: number): Layout {
+  viewportWidth: number, viewportHeight: number, gap: number, adjacentOnly = false): Layout {
   if (!Number.isFinite(firstSize)) throw new Error('Requested split size must be finite.');
   const current = parseLayout(layout);
   const geometry = measureLayout(current, viewportWidth, viewportHeight, gap);
@@ -355,9 +355,15 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
   let divider = -1;
   const collect = (node: LayoutNode): void => {
     if (node.id === target.id) {
-      segments.push(target.first);
-      divider = segments.length;
-      segments.push(target.second);
+      if (adjacentOnly) {
+        collect(target.first);
+        divider = segments.length;
+        collect(target.second);
+      } else {
+        segments.push(target.first);
+        divider = segments.length;
+        segments.push(target.second);
+      }
     } else if (node.kind === 'split' && node.direction === target.direction) {
       collect(node.first);
       collect(node.second);
@@ -387,10 +393,12 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
     if (!limit) throw new Error(`Missing constraints for layout node "${id}".`);
     return limit;
   };
-  const delta = firstSize - sizeOf(segments[divider - 1].id);
+  const firstRect = rects.get(target.first.id);
+  if (!firstRect) throw new Error(`Missing geometry for split "${splitId}".`);
+  const delta = firstSize - (horizontal ? firstRect.width : firstRect.height);
   if (delta !== 0) {
-    const before = segments.slice(0, divider);
-    const after = segments.slice(divider);
+    const before = segments.slice(adjacentOnly ? divider - 1 : 0, divider);
+    const after = segments.slice(divider, adjacentOnly ? divider + 1 : undefined);
     const expanding = delta > 0 ? before : after;
     const shrinking = delta > 0 ? after : before;
     const capacity = (node: LayoutNode, grow: boolean): number => {
@@ -432,7 +440,7 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
     distribute(expanding, true);
     distribute(shrinking, false);
   }
-  // Keep the dragged split's nested children as groups while sharing space across aligned ancestors.
+  // Orthogonal splits remain groups; aligned splits are rebuilt from their resized segments.
   const directions = new Set([target.direction]);
   const rebuild = (node: LayoutNode): { node: LayoutNode; size: number } => {
     const size = sizes.get(node.id);

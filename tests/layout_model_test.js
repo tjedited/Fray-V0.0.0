@@ -267,6 +267,61 @@ test('a nested divider shares changes with aligned panels on both sides', () => 
     assert.ok(Math.abs(after[1].x + after[1].width - before[1].x - before[1].width - 50) < 1e-9);
 });
 
+test('adjacent-only resizing changes the closest segments on both sides of a divider', () => {
+    for (const direction of ['horizontal', 'vertical']) {
+        const horizontal = direction === 'horizontal';
+        const dimensions = horizontal ? [1000, 400] : [400, 1000];
+        const limit = horizontal ? { minWidth: 100, maxWidth: 270 } : { minHeight: 100, maxHeight: 270 };
+        const layout = {
+            version: 1, root: {
+                kind: 'split', id: 'target', direction, ratio: 0.5,
+                first: { kind: 'split', id: 'left', direction, ratio: 0.5,
+                    first: panel('a'), second: panel('b', limit) },
+                second: { kind: 'split', id: 'right', direction, ratio: 0.5,
+                    first: panel('c'), second: panel('d') },
+            },
+        };
+        const size = (rect) => horizontal ? rect.width : rect.height;
+        const sizes = (value) => measureLayout(value, ...dimensions, 8).panels.map(size);
+        const before = sizes(layout);
+        const target = measureLayout(layout, ...dimensions, 8).splits.find((rect) => rect.id === 'left');
+        const firstSize = size(target);
+        const changed = sizes(resizeSplit(layout, 'target', firstSize + 10, ...dimensions, 8, true));
+        assert.ok(Math.abs(changed[0] - before[0]) < 1e-9);
+        assert.ok(Math.abs(changed[1] - before[1] - 10) < 1e-9);
+        assert.ok(Math.abs(changed[2] - before[2] + 10) < 1e-9);
+        assert.ok(Math.abs(changed[3] - before[3]) < 1e-9);
+
+        const maxed = sizes(resizeSplit(layout, 'target', firstSize + 1000, ...dimensions, 8, true));
+        assert.ok(Math.abs(maxed[1] - 270) < 1e-9);
+        assert.ok(Math.abs(maxed[0] - before[0]) < 1e-9 && Math.abs(maxed[3] - before[3]) < 1e-9);
+        const mined = sizes(resizeSplit(layout, 'target', firstSize - 1000, ...dimensions, 8, true));
+        assert.ok(Math.abs(mined[1] - 100) < 1e-9);
+        assert.ok(Math.abs(mined[0] - before[0]) < 1e-9 && Math.abs(mined[3] - before[3]) < 1e-9);
+    }
+});
+
+test('adjacent-only resizing leaves aligned ancestors and perpendicular groups unchanged elsewhere', () => {
+    const layout = {
+        version: 1, root: {
+            kind: 'split', id: 'outer', direction: 'horizontal', ratio: 0.3,
+            first: panel('a'),
+            second: { kind: 'split', id: 'target', direction: 'horizontal', ratio: 0.5,
+                first: panel('b'), second: { kind: 'split', id: 'column', direction: 'vertical', ratio: 0.5,
+                    first: panel('c'), second: panel('d') } },
+        },
+    };
+    const before = measureLayout(layout, 1000, 500, 8).panels;
+    const resized = resizeSplit(layout, 'target', before[1].width + 40, 1000, 500, 8, true);
+    const after = measureLayout(resized, 1000, 500, 8).panels;
+    assert.ok(Math.abs(after[0].width - before[0].width) < 1e-9);
+    assert.ok(Math.abs(after[1].width - before[1].width - 40) < 1e-9);
+    assert.ok(Math.abs(after[2].width - before[2].width + 40) < 1e-9);
+    assert.ok(Math.abs(after[3].width - before[3].width + 40) < 1e-9);
+    assert.equal(after[2].height, before[2].height);
+    assert.equal(after[3].height, before[3].height);
+});
+
 test('a panel outside the dragged split leaves its maximum after a viewport resize', () => {
     const layout = {
         version: 1,

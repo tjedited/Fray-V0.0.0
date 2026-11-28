@@ -372,7 +372,7 @@ export default function Workspace(): React.JSX.Element {
       const firstStart = active.direction === 'horizontal' ? first.x : first.y;
       const requestedSize = active.dividerStart + coordinate - active.start - firstStart;
       commit(resizeSplit(layoutRef.current, active.splitId, requestedSize,
-        viewport.width, viewport.height, gap));
+        viewport.width, viewport.height, gap, event.altKey));
     } catch (error) {
       endInteractions(true);
       reportError(error);
@@ -401,7 +401,7 @@ export default function Workspace(): React.JSX.Element {
     if (!first) throw new Error(`Missing geometry for split "${split.id}".`);
     try {
       commit(resizeSplit(layoutRef.current, split.id, (horizontal ? first.width : first.height) + delta,
-        viewport.width, viewport.height, gap));
+        viewport.width, viewport.height, gap, event.altKey));
     } catch (error) {
       reportError(error);
     }

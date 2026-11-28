@@ -434,6 +434,75 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command === 'workspace-alt-resize-test') {
+        try {
+            const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+            const state = () => contents.executeJavaScript(`(() => {
+                const rect = (element) => {
+                    if (!element) throw new Error('Workspace interaction target is missing.');
+                    const r = element.getBoundingClientRect();
+                    return { x: r.x, y: r.y, width: r.width, height: r.height };
+                };
+                return {
+                    panels: [1, 2, 3].map((id) => rect(document.querySelector('[data-panel-id="Panel ' + id + '"]'))),
+                    handle: rect(document.querySelector('[data-panel-id="Panel 1"] .panel-handle')),
+                    divider: rect(document.querySelector('[data-split-id="preview-split-2"]')),
+                };
+            })()`);
+            const mouse = (type, x, y, modifiers = []) => contents.sendInputEvent({
+                type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1, modifiers,
+            });
+            BrowserWindow.fromWebContents(contents).focus();
+            let current = await state();
+            const handleX = current.handle.x + current.handle.width / 2;
+            const handleY = current.handle.y + current.handle.height / 2;
+            const targetX = current.panels[1].x + current.panels[1].width / 2;
+            const targetY = current.panels[1].y + current.panels[1].height * 0.15;
+            mouse('mouseMove', handleX, handleY);
+            mouse('mouseDown', handleX, handleY);
+            mouse('mouseMove', targetX, targetY, ['leftButtonDown']);
+            await wait(350);
+            mouse('mouseUp', targetX, targetY, ['leftButtonDown']);
+            await wait(100);
+            current = await state();
+            const before = current.panels.map((panel) => panel.height);
+            const x = current.divider.x + current.divider.width / 2;
+            const y = current.divider.y + current.divider.height / 2;
+            mouse('mouseMove', x, y);
+            mouse('mouseDown', x, y);
+            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Alt', modifiers: ['alt'] });
+            mouse('mouseMove', x, y + 20, ['leftButtonDown', 'alt']);
+            await wait();
+            current = await state();
+            const changed = current.panels.map((panel) => panel.height);
+            if (Math.abs(changed[0] - before[0]) >= 1 ||
+                Math.abs(changed[1] - before[1] - 20) >= 1 ||
+                Math.abs(changed[2] - before[2] + 20) >= 1)
+                throw new Error('Real Option-drag did not isolate the adjacent panels.');
+            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
+            mouse('mouseMove', x, y + 40, ['leftButtonDown']);
+            await wait();
+            current = await state();
+            if (current.panels[0].height <= before[0] + 1)
+                throw new Error('Real Option release did not resume group resizing.');
+            mouse('mouseUp', x, y + 40, ['leftButtonDown']);
+            await new Promise((resolve) => {
+                contents.once('did-finish-load', resolve);
+                contents.reload();
+            });
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const check = () => {
+                    if (document.querySelector('[data-split-id="preview-split-1"]')) resolve();
+                    else setTimeout(check, 20);
+                };
+                setTimeout(() => reject(new Error('Workspace did not reload.')), 5000);
+                check();
+            })`);
+            console.log('WORKSPACE_ALT_RESIZE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command === 'workspace-stack-test') {
         try {
             await contents.executeJavaScript(`(async () => {
@@ -444,9 +513,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                     if (!element) throw new Error('Workspace interaction target is missing.');
                     return element.getBoundingClientRect();
                 };
-                const pointer = (element, type, x, y) => element.dispatchEvent(new PointerEvent(type, {
+                const pointer = (element, type, x, y, altKey = false) => element.dispatchEvent(new PointerEvent(type, {
                     bubbles: true, isPrimary: true, pointerId: 42, button: 0,
-                    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+                    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, altKey,
                 }));
                 const handle = panel(1).querySelector('.panel-handle');
                 handle.setPointerCapture = () => {};
@@ -475,6 +544,43 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 };
                 check(rect(panel(1)).y < rect(panel(2)).y && rect(panel(2)).y < rect(panel(3)).y,
                     'Panels were not stacked in the requested order.');
+                const outer = document.querySelector('[data-split-id="preview-split-2"]');
+                outer.setPointerCapture = () => {};
+                const boundary = rect(outer);
+                const bx = boundary.x + boundary.width / 2;
+                const by = boundary.y + boundary.height / 2;
+                const heights = () => [1, 2, 3].map((id) => rect(panel(id)).height);
+                const startHeights = heights();
+                pointer(outer, 'pointerdown', bx, by);
+                pointer(outer, 'pointermove', bx, by + 20, true);
+                await wait();
+                let changed = heights();
+                check(Math.abs(changed[0] - startHeights[0]) < 1 &&
+                    Math.abs(changed[1] - startHeights[1] - 20) < 1 &&
+                    Math.abs(changed[2] - startHeights[2] + 20) < 1,
+                    'Option resizing did not isolate the adjacent panels.');
+                pointer(outer, 'pointermove', bx, by + 40);
+                await wait();
+                changed = heights();
+                check(changed[0] > startHeights[0] + 1,
+                    'Releasing Option during a drag did not resume group resizing.');
+                pointer(outer, 'pointermove', bx, by + 20);
+                await wait();
+                pointer(outer, 'pointermove', bx, by, true);
+                pointer(outer, 'pointerup', bx, by, true);
+                await wait();
+                changed = heights();
+                check(changed.every((height, index) => Math.abs(height - startHeights[index]) < 1),
+                    'Switching Option during a drag did not preserve the requested divider position.');
+                outer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+                await wait();
+                changed = heights();
+                check(Math.abs(changed[0] - startHeights[0]) < 1 &&
+                    Math.abs(changed[1] - startHeights[1] - 10) < 1 &&
+                    Math.abs(changed[2] - startHeights[2] + 10) < 1,
+                    'Option plus an arrow key did not isolate the adjacent panels.');
+                outer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }));
+                await wait();
                 await resize('preview-split-2', 1000);
                 const before = [1, 2, 3].map((id) => rect(panel(id)).height);
                 check(Math.abs(before[2] - 120) < 1, 'Panel 3 did not reach its minimum height.');
