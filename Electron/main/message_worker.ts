@@ -13,6 +13,7 @@ const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 const parent = parentPort!;
 const networkPort: MessagePort = workerData.port;
 let invalid = false;
+let engineConnected = false;
 const frames = createFrameBuilder(SELF, 2, message.buildFrame, message.processName);
 let heartbeat = 0;
 let processedCount = 0;
@@ -61,7 +62,7 @@ const monitor = new NeighborMonitor(
         } else {
             outgoing.setState(kind, state);
             if (state === 'down' || state === 'unreachable') {
-                outgoing.discardQueue(kind);
+                if (kind !== ProcessKind.PROCESS_KIND_ENGINE) outgoing.discardQueue(kind);
                 parent.postMessage({ type: 'peer-unavailable', kind });
             }
             if (state !== 'probing') log('warn', `${message.processName(kind)} is ${state.toUpperCase()}.`);
@@ -74,10 +75,14 @@ monitorTimer.unref();
 
 function networkEnded(): void {
     const engine = ProcessKind.PROCESS_KIND_ENGINE;
-    if (outgoing.state(engine) === 'unreachable') return;
-    outgoing.setState(engine, 'unreachable');
-    outgoing.discardQueue(engine);
-    parent.postMessage({ type: 'peer-unavailable', kind: engine });
+    if (outgoing.state(engine) !== 'unreachable') {
+        outgoing.setState(engine, 'unreachable');
+        parent.postMessage({ type: 'peer-unavailable', kind: engine });
+    }
+    if (engineConnected) {
+        engineConnected = false;
+        parent.postMessage({ type: 'network-disconnected' });
+    }
 }
 
 function forward(destination: Target, bytes: ArrayBuffer, broadcast: boolean): void {
@@ -196,12 +201,14 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
 
 networkPort.on('message', (event: { type: string; frame: ArrayBuffer }) => {
     if (event.type === 'connected') {
+        invalid = false;
+        engineConnected = true;
         monitor.start(ProcessKind.PROCESS_KIND_ENGINE);
+        parent.postMessage({ type: 'network-connected' });
         return;
     }
     if (event.type === 'end') {
         networkEnded();
-        networkPort.close();
         return;
     }
     if (event.type === 'frame' && !invalid) routeFrame(event.frame, 'network');

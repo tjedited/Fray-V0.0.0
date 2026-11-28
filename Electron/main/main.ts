@@ -76,7 +76,6 @@ function connectToEngine(): void {
   // A neighbor that has just become ready is answered with our own READY, so it need not ask. Only a change triggers
   // this, so the exchange ends after one reply each way. Until connected, Main is not ready and announces on connect.
   ipc.on('peer-ready', messages.onPeerReady);
-  ipc.on('disconnected', () => messages.cancelPrompts('Engine connection was lost.'));
   ipc.on('peer-unavailable', (kind) => {
     if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
       messages.cancelPrompts('Renderer is unavailable.');

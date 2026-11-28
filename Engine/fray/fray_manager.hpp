@@ -517,74 +517,126 @@ namespace fray
             }
 
         private:
+            F_err enqueueProjectTask(
+                const std::string& target,
+                bool allowLatest,
+                bool closing,
+                std::function<void(ProjectManager&, const std::shared_ptr<threads::TaskQueue>&)> task)
+            {
+                std::unique_lock<std::mutex> lock(_mutex);
+                _openOrder.erase(std::remove_if(_openOrder.begin(), _openOrder.end(),
+                    [](ProjectManager* project) { return !project->isOpen(); }), _openOrder.end());
+                std::shared_ptr<ProjectManager> project;
+                std::shared_ptr<threads::TaskQueue> queue;
+                F_err lookupError = errors::PROJECT_NOT_FOUND;
+                if (target.empty() && allowLatest)
+                {
+                    if (!_openOrder.empty())
+                        for (auto& entry : _projects)
+                            if (entry.second.project.get() == _openOrder.back())
+                            {
+                                project = entry.second.project;
+                                queue = entry.second.queue;
+                                break;
+                            }
+                }
+                else if (!target.empty())
+                {
+                    const auto found = lookup(target, lookupError);
+                    if (found != _projects.end() && found->second.project->isOpen())
+                    {
+                        project = found->second.project;
+                        queue = found->second.queue;
+                    }
+                    else if (lookupError == errors::NONE)
+                        lookupError = errors::PROJECT_NOT_FOUND;
+                }
+                if (!project || !queue)
+                {
+                    log::engineError("Cannot dispatch project task: %s",
+                                     lookupError == errors::PROJECT_AMBIGUOUS
+                                         ? "multiple projects have this name; use the full path."
+                                         : "no matching project is open.");
+                    return lookupError;
+                }
+                if (_closingProjects.count(project.get()))
+                {
+                    log::engineError("Cannot dispatch project task: project is already closing.");
+                    return errors::FAILED_CLOSE_PROJECT;
+                }
+                if (closing)
+                    _closingProjects.insert(project.get());
+                if (!queue->post([project, queue, task = std::move(task)]
+                {
+                    task(*project, queue);
+                }))
+                {
+                    if (closing)
+                        _closingProjects.erase(project.get());
+                    log::engineError("Cannot dispatch project task: its queue is stopped.");
+                    return errors::FAILED_CLOSE_PROJECT;
+                }
+                return errors::NONE;
+            }
+
+            void finishProjectClose(
+                ProjectManager& project,
+                const std::shared_ptr<threads::TaskQueue>& queue,
+                F_err result)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                _closingProjects.erase(&project);
+                if (result == errors::NONE)
+                {
+                    forgetProject(&project);
+                    queue->shutdown();
+                }
+            }
+
+            struct CloseTaskGuard
+            {
+                FrayManager& manager;
+                ProjectManager& project;
+                const std::shared_ptr<threads::TaskQueue>& queue;
+                bool active;
+
+                ~CloseTaskGuard()
+                {
+                    if (active)
+                        manager.finishProjectClose(project, queue,
+                            project.isOpen() ? errors::FAILED_CLOSE_PROJECT : errors::NONE);
+                }
+
+                void finish(
+                    F_err result)
+                {
+                    if (active)
+                    {
+                        manager.finishProjectClose(project, queue, result);
+                        active = false;
+                    }
+                }
+            };
+
             // An empty target selects the most recently opened project. Completion runs on the project thread.
             void queueProjectClose(
                 const std::string& target,
                 std::function<F_err(ProjectManager&, bool&)> operation,
                 std::function<void(const std::string&, F_err, bool)> completion)
             {
-                std::unique_lock<std::mutex> lock(_mutex);
-                _openOrder.erase(std::remove_if(_openOrder.begin(), _openOrder.end(),
-                    [](ProjectManager* project) { return !project->isOpen(); }), _openOrder.end());
-                ProjectManager* project = nullptr;
-                std::shared_ptr<threads::TaskQueue> queue;
-                F_err lookupError = errors::PROJECT_NOT_FOUND;
-                if (target.empty())
-                {
-                    if (!_openOrder.empty())
-                        project = _openOrder.back();
-                }
-                else
-                {
-                    const auto found = lookup(target, lookupError);
-                    if (found != _projects.end() && found->second.project->isOpen())
-                        project = found->second.project.get();
-                    else if (lookupError == errors::NONE)
-                        lookupError = errors::PROJECT_NOT_FOUND;
-                }
-                if (project)
-                    for (auto& entry : _projects)
-                        if (entry.second.project.get() == project)
-                            queue = entry.second.queue;
-                if (!project || !queue)
-                {
-                    log::engineError("Cannot close project: %s",
-                                     lookupError == errors::PROJECT_AMBIGUOUS
-                                         ? "multiple projects have this name; use the full path."
-                                         : "no matching project is open.");
-                    lock.unlock();
-                    completion(target, lookupError, false);
-                    return;
-                }
-                if (!_closingProjects.insert(project).second)
-                {
-                    log::engineError("Cannot close project: it is already closing.");
-                    lock.unlock();
-                    completion(target, errors::FAILED_CLOSE_PROJECT, false);
-                    return;
-                }
-                if (!queue->post([this, project, queue, operation = std::move(operation), completion]
-                {
-                    const std::string name = project->name();
-                    bool packaged = false;
-                    const F_err result = operation(*project, packaged);
+                const F_err result = enqueueProjectTask(target, true, true,
+                    [this, operation = std::move(operation), completion](ProjectManager& project,
+                        const std::shared_ptr<threads::TaskQueue>& queue)
                     {
-                        std::lock_guard<std::mutex> lock(_mutex);
-                        _closingProjects.erase(project);
-                        if (result == errors::NONE)
-                        {
-                            forgetProject(project);
-                            queue->shutdown();
-                        }
-                    }
-                    completion(name, result, packaged);
-                }))
-                {
-                    _closingProjects.erase(project);
-                    log::engineError("Cannot close project: its queue is stopped.");
-                    lock.unlock();
-                    completion(target, errors::FAILED_CLOSE_PROJECT, false);
-                }
+                        CloseTaskGuard guard{*this, project, queue, true};
+                        const std::string name = project.name();
+                        bool packaged = false;
+                        const F_err result = operation(project, packaged);
+                        guard.finish(result);
+                        completion(name, result, packaged);
+                    });
+                if (result != errors::NONE)
+                    completion(target, result, false);
             }
 
             void handleProjectMessage(

@@ -44,9 +44,10 @@ async function warmUp(server) {
     await server.waitForRequestsIdle();
 }
 
-for (const mode of ['development', 'production']) test(`real ${mode} renderer exchanges framed messages and stops its worker`, { timeout: 30000 }, async () => {
+for (const mode of ['development', 'production']) test(`real ${mode} renderer exchanges framed messages and stops its worker`, { timeout: 45000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const configFile = path.join(__dirname, '../Electron/vite.config.ts');
+    const port = Number(process.env.FRAY_TEST_VITE_PORT || 5173);
     const tcp = net.createServer();
     let server;
     let outputDirectory;
@@ -57,25 +58,26 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
     function waitFor(text) {
         if (output.includes(text)) return Promise.resolve();
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 8000);
+            const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 12000);
             waiters.push({ text, resolve: () => { clearTimeout(timer); resolve(); } });
         });
     }
     try {
         if (mode === 'development') {
-            server = await vite.createServer({ configFile, logLevel: 'silent', server: { port: 5173, strictPort: true } });
+            server = await vite.createServer({ configFile, logLevel: 'silent', server: { port, strictPort: true } });
             await server.listen();
             await warmUp(server);
         } else {
             outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'fray-renderer-ipc-'));
             await vite.build({ configFile, logLevel: 'silent', build: { outDir: outputDirectory, emptyOutDir: true } });
             server = await vite.preview({ configFile, logLevel: 'silent', build: { outDir: outputDirectory },
-                preview: { port: 5173, strictPort: true } });
+                preview: { port, strictPort: true } });
         }
         tcp.listen(0, '127.0.0.1');
         await once(tcp, 'listening');
         const connection = once(tcp, 'connection');
-        const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port) };
+        const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port),
+            FRAY_TEST_RENDERER_URL: `http://localhost:${port}` };
         delete env.ELECTRON_RUN_AS_NODE;
         child = spawn(require('../Electron/node_modules/electron'),
             [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -131,6 +133,16 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.deepEqual(window.barPixel, [26, 26, 26]);
         assert.deepEqual(window.bodyPixel, [0, 0, 0]);
         assert.deepEqual(window.bounds, window.contentBounds);
+        child.stdin.write('panel-test\n');
+        await Promise.race([waitFor('PANEL_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-snap-target-test\n');
+        await Promise.race([waitFor('WORKSPACE_SNAP_TARGET_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-stack-test\n');
+        await Promise.race([waitFor('WORKSPACE_STACK_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-chain-test\n');
+        await Promise.race([waitFor('WORKSPACE_CHAIN_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-test\n');
+        await Promise.race([waitFor('WORKSPACE_TEST:PASS'), failOnExit]);
         if (mode === 'development') {
             child.stdin.write('notifications-test\n');
             await Promise.race([waitFor('NOTIFICATIONS_TEST:PASS'), failOnExit]);

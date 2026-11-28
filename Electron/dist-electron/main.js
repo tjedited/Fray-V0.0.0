@@ -80,7 +80,6 @@ function connectToEngine() {
     messages.announceReady();
   });
   ipc.on("peer-ready", messages.onPeerReady);
-  ipc.on("disconnected", () => messages.cancelPrompts("Engine connection was lost."));
   ipc.on("peer-unavailable", (kind) => {
     if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
       messages.cancelPrompts("Renderer is unavailable.");

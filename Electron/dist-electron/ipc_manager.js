@@ -77,8 +77,9 @@ class TCPClient {
     this.client.on("close", () => {
       if (this.prefixBytes || this.frame)
         log_manager.electronError("Connection closed with an incomplete message frame.");
+      const wasConnected = this.connected;
       this.connected = false;
-      log_manager.electronInfo("Connection closed");
+      if (wasConnected || !this.retryTimer) log_manager.electronInfo("Connection closed");
       if (!this.retryTimer) this.finish();
     });
     this.client.on("error", (err) => {
@@ -177,13 +178,7 @@ class IPCManager extends node_events.EventEmitter {
       [port2]
     );
     this.network.on("message", (event) => {
-      if (event.type === "connected") {
-        this.connected = true;
-        this.emit("connected");
-      } else if (event.type === "closed") {
-        this.connected = false;
-        this.emit("disconnected");
-      } else if (event.type === "error") {
+      if (event.type === "error") {
         log_manager.electronError("Network thread: %s", event.message);
       }
     });
@@ -197,8 +192,9 @@ class IPCManager extends node_events.EventEmitter {
         });
       } else if (event.type === "forward") {
         if (event.destination === "engine") {
-          if (this.connected && !this.closing) this.network.postMessage({ type: "send", frame: Buffer.from(event.frame) });
-          else log_manager.electronError("Cannot forward frame: TCP client is not connected.");
+          if (!this.closing && this.network.threadId !== -1)
+            this.network.postMessage({ type: "send", frame: Buffer.from(event.frame) });
+          else log_manager.electronError("Cannot forward frame: network thread is not available.");
         } else {
           this.emit("renderer-frame", event.frame, event.broadcast === true);
         }
@@ -206,6 +202,12 @@ class IPCManager extends node_events.EventEmitter {
         this.emit("peer-ready", event.kind);
       } else if (event.type === "peer-unavailable") {
         this.emit("peer-unavailable", event.kind);
+      } else if (event.type === "network-connected") {
+        this.connected = true;
+        this.emit("connected");
+      } else if (event.type === "network-disconnected") {
+        this.connected = false;
+        this.emit("disconnected");
       } else if (event.type === "log") {
         if (event.level === "warn") log_manager.electronWarn("Message thread: %s", event.message);
         else log_manager.electronInfo("Message thread: %s", event.message);
@@ -277,7 +279,10 @@ class IPCManager extends node_events.EventEmitter {
       );
       await this.threads.terminate(names);
     }
-    this.connected = false;
+    if (this.connected) {
+      this.connected = false;
+      this.emit("disconnected");
+    }
   }
 }
 exports.IPCManager = IPCManager;

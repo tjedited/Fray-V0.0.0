@@ -3,8 +3,11 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <thread>
 
@@ -18,6 +21,7 @@ int main(int argc, char** argv)
 {
     assert(argc == 2);
     fs::current_path(argv[1]);
+    assert(std::freopen("dispatch.log", "w", stdout));
     fray::threads::ThreadManager threads;
     fray::FrayManager app(threads);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
@@ -56,6 +60,77 @@ int main(int argc, char** argv)
     closeIncoming.header.set_target_project("Latest");
     closeIncoming.header.set_message_type(fray::MESSAGE_TYPE_NONE);
     app.handleApplicationMessage(closeIncoming, *ipc);
+    assert(app.project("Latest").isOpen());
+
+    fs::create_directories("one");
+    fs::create_directories("two");
+    const std::string first = fs::absolute("one/Shared").string();
+    const std::string second = fs::absolute("two/Shared").string();
+    assert(app.openProject(first).get() == fray::errors::NONE);
+    assert(app.openProject(second).get() == fray::errors::NONE);
+
+    auto unknown = closeIncoming;
+    unknown.prefix.commandId = 987654;
+    unknown.header.set_target_project("Shared");
+    app.handleApplicationMessage(unknown, *ipc);
+    unknown.header.set_target_project("Missing");
+    app.handleApplicationMessage(unknown, *ipc);
+    unknown.header.set_target_project("");
+    app.handleApplicationMessage(unknown, *ipc);
+    unknown.header.clear_target_project();
+    app.handleApplicationMessage(unknown, *ipc);
+    unknown.header.set_target_project(first);
+    app.handleApplicationMessage(unknown, *ipc);
+
+    std::promise<void> firstClosed;
+    std::promise<void> secondClosed;
+    auto firstDone = firstClosed.get_future();
+    auto secondDone = secondClosed.get_future();
+    app.requestCloseProject(first, false, [&](const std::string&, F_err result, bool)
+    {
+        assert(result == fray::errors::NONE);
+        fray::log::engineInfo("First project queue marker.");
+        firstClosed.set_value();
+    });
+    assert(firstDone.wait_for(10s) == std::future_status::ready);
+    unknown.header.set_target_project(second);
+    unknown.prefix.senderKind = fray::PROCESS_KIND_ENGINE_PLUGIN;
+    app.handleApplicationMessage(unknown, *ipc);
+    auto invalidSender = closeIncoming;
+    invalidSender.prefix.senderKind = fray::PROCESS_KIND_ENGINE;
+    app.handleApplicationMessage(invalidSender, *ipc);
+    app.requestCloseProject(second, false, [&](const std::string&, F_err result, bool)
+    {
+        assert(result == fray::errors::NONE);
+        fray::log::engineInfo("Second project queue marker.");
+        secondClosed.set_value();
+    });
+    assert(secondDone.wait_for(10s) == std::future_status::ready);
+    std::ifstream log("dispatch.log");
+    const std::string output{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+    const auto threadFor = [&](size_t position)
+    {
+        const auto start = output.rfind("[T", position);
+        assert(start != std::string::npos);
+        const auto end = output.find(']', start);
+        assert(end != std::string::npos && end < position);
+        return output.substr(start, end - start + 1);
+    };
+    const std::string unsupported = "Cannot handle project message: unsupported command 987654.";
+    const auto firstUnknown = output.find(unsupported);
+    assert(firstUnknown != std::string::npos);
+    const auto secondUnknown = output.find(unsupported, firstUnknown + unsupported.size());
+    assert(secondUnknown != std::string::npos);
+    assert(output.find(unsupported, secondUnknown + unsupported.size()) == std::string::npos);
+    assert(output.find("Cannot handle project message: unsupported sender.") != std::string::npos);
+    const auto firstMarker = output.find("First project queue marker.");
+    const auto secondMarker = output.find("Second project queue marker.");
+    assert(firstMarker != std::string::npos && secondMarker != std::string::npos);
+    const auto firstThread = threadFor(firstMarker);
+    const auto secondThread = threadFor(secondMarker);
+    assert(firstThread != secondThread);
+    assert(firstUnknown < firstMarker && firstMarker < secondUnknown && secondUnknown < secondMarker);
+    assert(threadFor(firstUnknown) == firstThread && threadFor(secondUnknown) == secondThread);
     assert(app.project("Latest").isOpen());
 
     std::promise<void> blocked;

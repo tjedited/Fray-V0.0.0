@@ -102,8 +102,9 @@ export class TCPClient {
         this.client.on('close', () => {
             if (this.prefixBytes || this.frame)
                 log.electronError('Connection closed with an incomplete message frame.');
+            const wasConnected = this.connected;
             this.connected = false;
-            log.electronInfo('Connection closed');
+            if (wasConnected || !this.retryTimer) log.electronInfo('Connection closed');
             if (!this.retryTimer) this.finish();
         });
 
@@ -195,13 +196,7 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
         this.network = threads.spawn('network', path.join(__dirname, 'network_worker.js'),
             { host, port, routerPort: port2 }, [port2]);
         this.network.on('message', (event: { type: string; message?: string }) => {
-            if (event.type === 'connected') {
-                this.connected = true;
-                this.emit('connected');
-            } else if (event.type === 'closed') {
-                this.connected = false;
-                this.emit('disconnected');
-            } else if (event.type === 'error') {
+            if (event.type === 'error') {
                 log.electronError('Network thread: %s', event.message);
             }
         });
@@ -215,8 +210,9 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
                 });
             } else if (event.type === 'forward') {
                 if (event.destination === 'engine') {
-                    if (this.connected && !this.closing) this.network.postMessage({ type: 'send', frame: Buffer.from(event.frame) });
-                    else log.electronError('Cannot forward frame: TCP client is not connected.');
+                    if (!this.closing && this.network.threadId !== -1)
+                        this.network.postMessage({ type: 'send', frame: Buffer.from(event.frame) });
+                    else log.electronError('Cannot forward frame: network thread is not available.');
                 } else {
                     this.emit('renderer-frame', event.frame, event.broadcast === true);
                 }
@@ -224,6 +220,12 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
                 this.emit('peer-ready', event.kind!);
             } else if (event.type === 'peer-unavailable') {
                 this.emit('peer-unavailable', event.kind!);
+            } else if (event.type === 'network-connected') {
+                this.connected = true;
+                this.emit('connected');
+            } else if (event.type === 'network-disconnected') {
+                this.connected = false;
+                this.emit('disconnected');
             } else if (event.type === 'log') {
                 if (event.level === 'warn') log.electronWarn('Message thread: %s', event.message);
                 else log.electronInfo('Message thread: %s', event.message);
@@ -292,6 +294,9 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
                 this.threads.runningNames().filter((name) => names.includes(name)).join(', '));
             await this.threads.terminate(names);
         }
-        this.connected = false;
+        if (this.connected) {
+            this.connected = false;
+            this.emit('disconnected');
+        }
     }
 }

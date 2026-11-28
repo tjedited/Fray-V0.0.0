@@ -1,0 +1,428 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const {
+    insertPanel, removePanel, movePanel, movePanelToDivider, movePanelToEdge,
+    rebaseViewport, resizeSplit, measureLayout, parseLayout,
+} = require('../Electron/renderer/layout_model.ts');
+
+const panel = (id, constraints = {}) => ({
+    kind: 'panel', id, panelType: 'example',
+    minWidth: 100, minHeight: 50, maxWidth: null, maxHeight: null,
+    ...constraints,
+});
+const empty = () => ({ version: 1, root: null });
+const placement = (targetId, side, splitId) => ({ targetId, side, splitId });
+
+function nestedLayout() {
+    let layout = insertPanel(empty(), panel('a', { minWidth: 120, minHeight: 60 }), null);
+    layout = insertPanel(layout, panel('b', { minWidth: 80, maxWidth: 180 }), placement('a', 'right', 'horizontal'));
+    return insertPanel(layout, panel('c', { minWidth: 90, minHeight: 80, maxWidth: 180 }),
+        placement('b', 'bottom', 'vertical'));
+}
+
+test('insertion, movement, and removal preserve panel identities and collapse empty splits', () => {
+    const original = nestedLayout();
+    const before = JSON.stringify(original);
+    const moved = movePanel(original, 'b', placement('a', 'top', 'new-split'));
+    assert.equal(JSON.stringify(original), before);
+    assert.deepEqual(measureLayout(moved, 600, 300, 10).panels.map((item) => item.id), ['b', 'a', 'c']);
+    assert.equal(moved.root.id, 'horizontal');
+    assert.throws(() => movePanel(original, 'a', placement('c', 'left', 'new-split')), /constraints/);
+    assert.throws(() => movePanel(original, 'a', placement('missing', 'left', 'unused')), /not found/);
+    assert.throws(() => movePanel(original, 'a', placement('a', 'left', 'unused')), /itself/);
+    assert.throws(() => insertPanel(original, panel('a'), placement('b', 'left', 'unused')), /Duplicate/);
+    assert.throws(() => insertPanel(original, panel('d'), placement('b', 'left', 'horizontal')), /Duplicate/);
+    assert.throws(() => insertPanel(original, panel('d'), placement('b', 'center', 'unused')), /side/);
+    assert.equal(JSON.stringify(original), before);
+
+    let remaining = removePanel(original, 'b');
+    remaining = removePanel(remaining, 'c');
+    assert.equal(remaining.root.id, 'a');
+    remaining = removePanel(remaining, 'a');
+    assert.equal(remaining.root, null);
+    assert.throws(() => removePanel(remaining, 'missing'), /not found/);
+});
+
+test('divider placement inserts across both groups and preserves their split', () => {
+    const layout = {
+        version: 1, root: {
+            kind: 'split', id: 'outside', direction: 'vertical', ratio: 0.7,
+            first: { kind: 'split', id: 'divider', direction: 'horizontal', ratio: 0.5,
+                first: { kind: 'split', id: 'left-group', direction: 'vertical', ratio: 0.5,
+                    first: panel('a'), second: panel('b') },
+                second: { kind: 'split', id: 'right-group', direction: 'vertical', ratio: 0.5,
+                    first: panel('c'), second: panel('d') } },
+            second: panel('source'),
+        },
+    };
+    const before = JSON.stringify(layout);
+    const moved = movePanelToDivider(layout, 'source', 'divider', 'inserted');
+    assert.equal(JSON.stringify(layout), before);
+    assert.equal(moved.root.id, 'divider');
+    assert.equal(moved.root.first.id, 'left-group');
+    assert.equal(moved.root.second.first.id, 'source');
+    assert.equal(moved.root.second.second.id, 'right-group');
+    const rects = Object.fromEntries(measureLayout(moved, 1000, 600, 8).panels.map((rect) => [rect.id, rect]));
+    assert.equal(rects.source.height, 600);
+    assert.ok(rects.a.x < rects.source.x && rects.source.x < rects.c.x);
+    assert.throws(() => movePanelToDivider(layout, 'a', 'left-group', 'new'), /Both sides/);
+    assert.throws(() => movePanelToDivider(layout, 'source', 'missing', 'new'), /not found/);
+    assert.throws(() => movePanelToDivider(layout, 'source', 'divider', 'left-group'), /Duplicate/);
+    const incompatible = structuredClone(layout);
+    incompatible.root.second.maxHeight = 90;
+    assert.throws(() => movePanelToDivider(incompatible, 'source', 'divider', 'new'), /constraints/);
+});
+
+test('edge placement wraps the remaining layout on all four sides', () => {
+    const layout = {
+        version: 1, root: { kind: 'split', id: 'outer', direction: 'horizontal', ratio: 0.5,
+            first: panel('source'), second: { kind: 'split', id: 'group', direction: 'vertical', ratio: 0.5,
+                first: panel('a'), second: panel('b') } },
+    };
+    for (const side of ['left', 'right', 'top', 'bottom']) {
+        const moved = movePanelToEdge(layout, 'source', side, `new-${side}`);
+        const before = side === 'left' || side === 'top';
+        assert.equal(moved.root.direction, side === 'left' || side === 'right' ? 'horizontal' : 'vertical');
+        assert.equal((before ? moved.root.first : moved.root.second).id, 'source');
+        assert.equal((before ? moved.root.second : moved.root.first).id, 'group');
+        const geometry = measureLayout(moved, 800, 600, 8);
+        const source = geometry.panels.find((rect) => rect.id === 'source');
+        assert.equal(side === 'left' || side === 'right' ? source.height : source.width,
+            side === 'left' || side === 'right' ? geometry.height : geometry.width);
+    }
+    assert.throws(() => movePanelToEdge(layout, 'source', 'center', 'new'), /side/);
+    assert.throws(() => movePanelToEdge({ version: 1, root: panel('source') }, 'source', 'left', 'new'),
+        /another panel/);
+});
+
+test('nested dimensions honor minimum sizes and grow beyond a small viewport for scrolling', () => {
+    const layout = nestedLayout();
+    const geometry = measureLayout(layout, 100, 40, 10);
+    assert.equal(geometry.width, 220);
+    assert.equal(geometry.height, 140);
+    assert.deepEqual(geometry.panels, [
+        { id: 'a', x: 0, y: 0, width: 120, height: 140 },
+        { id: 'b', x: 130, y: 0, width: 90, height: 50 },
+        { id: 'c', x: 130, y: 60, width: 90, height: 80 },
+    ]);
+    assert.deepEqual(measureLayout(empty(), 100, 40, 10),
+        { width: 100, height: 40, panels: [], splits: [] });
+});
+
+test('resizing clamps to both sides of nested constraints and keeps proportions on window resize', () => {
+    const layout = nestedLayout();
+    const wide = resizeSplit(layout, 'horizontal', 599, 600, 300, 10);
+    assert.deepEqual(measureLayout(wide, 600, 300, 10).panels.map((item) => item.width), [500, 90, 90]);
+    const narrow = resizeSplit(layout, 'horizontal', 1, 600, 300, 10);
+    assert.deepEqual(measureLayout(narrow, 600, 300, 10).panels.map((item) => item.width), [410, 180, 180]);
+    const vertical = resizeSplit(layout, 'vertical', 100, 400, 300, 10);
+    assert.deepEqual(measureLayout(vertical, 400, 300, 10).panels.map((item) => item.height), [300, 100, 190]);
+    const resized = measureLayout(vertical, 400, 590, 10);
+    assert.ok(Math.abs(resized.panels[1].height - 200) < 1e-9);
+    assert.throws(() => resizeSplit(layout, 'missing', 100, 400, 300, 10), /not found/);
+    assert.throws(() => measureLayout(layout, -1, 300, 10), /Viewport width/);
+    assert.throws(() => resizeSplit(layout, 'horizontal', NaN, 400, 300, 10), /Requested split size/);
+});
+
+test('window resizing releases panels from minimum and maximum sizes on both axes', () => {
+    for (const direction of ['horizontal', 'vertical']) {
+        const horizontal = direction === 'horizontal';
+        const constraint = horizontal ? { minWidth: 100 } : { minHeight: 100 };
+        const maximum = horizontal ? { maxWidth: 180 } : { maxHeight: 180 };
+        const viewport = (length) => horizontal ? { width: length, height: 300 } : { width: 300, height: length };
+        const size = (layout, length) => {
+            const dimensions = viewport(length);
+            const rect = measureLayout(layout, dimensions.width, dimensions.height, 8).panels[0];
+            return horizontal ? rect.width : rect.height;
+        };
+        const makeLayout = (limits) => ({
+            version: 1,
+            root: {
+                kind: 'split', id: 'outer', direction, ratio: 0.5,
+                first: { kind: 'split', id: 'inner', direction, ratio: 0.5,
+                    first: panel('a', limits), second: panel('b', constraint) },
+                second: panel('c', constraint),
+            },
+        });
+        let minLayout = makeLayout(constraint);
+        const initial = viewport(600);
+        minLayout = resizeSplit(minLayout, 'inner', 0, initial.width, initial.height, 8);
+        minLayout = rebaseViewport(minLayout, initial, viewport(900), 8);
+        assert.ok(size(minLayout, 900) > 100);
+        minLayout = rebaseViewport(minLayout, viewport(900), viewport(400), 8);
+        assert.ok(Math.abs(size(minLayout, 400) - 100) < 1e-9);
+        minLayout = rebaseViewport(minLayout, viewport(400), viewport(500), 8);
+        assert.ok(size(minLayout, 500) > 100);
+
+        let maxLayout = makeLayout({ ...constraint, ...maximum });
+        assert.ok(size(maxLayout, 600) < 180);
+        maxLayout = rebaseViewport(maxLayout, initial, viewport(900), 8);
+        assert.ok(Math.abs(size(maxLayout, 900) - 180) < 1e-9);
+        const before = measureLayout(maxLayout, viewport(900).width, viewport(900).height, 8);
+        maxLayout = rebaseViewport(maxLayout, viewport(900), viewport(800), 8);
+        assert.deepEqual(measureLayout(maxLayout, viewport(900).width, viewport(900).height, 8), before);
+        assert.ok(size(maxLayout, 800) < 180);
+    }
+});
+
+test('rebasing a viewport preserves proportions on the unchanged axis', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'vertical', ratio: 0.5,
+            first: { kind: 'split', id: 'inner', direction: 'horizontal', ratio: 0.9,
+                first: panel('a'), second: panel('b') },
+            second: panel('c'),
+        },
+    };
+    const rebased = rebaseViewport(layout, { width: 500, height: 600 }, { width: 500, height: 800 }, 8);
+    assert.equal(rebased.root.first.ratio, 0.9);
+});
+
+test('resizing a divider can borrow space beyond a neighbor at its minimum', () => {
+    let layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'horizontal', ratio: 0.5,
+            first: { kind: 'split', id: 'inner', direction: 'horizontal', ratio: 0.5,
+                first: panel('a', { minWidth: 200 }), second: panel('b', { minWidth: 200 }) },
+            second: panel('c', { minWidth: 200 }),
+        },
+    };
+    layout = resizeSplit(layout, 'outer', 0, 1000, 300, 8);
+    assert.deepEqual(measureLayout(layout, 1000, 300, 8).panels.map((item) => item.width), [200, 200, 584]);
+    layout = resizeSplit(layout, 'inner', 300, 1000, 300, 8);
+    assert.deepEqual(measureLayout(layout, 1000, 300, 8).panels.map((item) => item.width), [300, 200, 484]);
+    layout = resizeSplit(layout, 'inner', 900, 1000, 300, 8);
+    assert.deepEqual(measureLayout(layout, 1000, 300, 8).panels.map((item) => item.width), [584, 200, 200]);
+});
+
+test('a panel outside the dragged split leaves its minimum as the stack expands', () => {
+    for (const direction of ['horizontal', 'vertical']) {
+        const horizontal = direction === 'horizontal';
+        const minimum = horizontal ? { minWidth: 120 } : { minHeight: 120 };
+        let layout = {
+            version: 1,
+            root: {
+                kind: 'split', id: 'outer', direction, ratio: 0.5,
+                first: panel('b', minimum), second: panel('c', minimum),
+            },
+        };
+        layout = insertPanel(layout, panel('a', minimum),
+            placement('b', horizontal ? 'left' : 'top', 'inner'));
+        const dimensions = horizontal ? [800, 300] : [300, 800];
+        const size = (item) => horizontal ? item.width : item.height;
+        layout = resizeSplit(layout, 'outer', 1000, ...dimensions, 8);
+        const before = measureLayout(layout, ...dimensions, 8).panels.map(size);
+        assert.ok(Math.abs(before[2] - 120) < 1e-9);
+        layout = resizeSplit(layout, 'inner', before[0] - 60, ...dimensions, 8);
+        const after = measureLayout(layout, ...dimensions, 8).panels.map(size);
+        assert.ok(Math.abs(after[0] - before[0] + 60) < 1e-9);
+        assert.ok(after[1] > before[1]);
+        assert.ok(after[2] > before[2]);
+        assert.ok(Math.abs(after.reduce((sum, value) => sum + value, 0) - 784) < 1e-9);
+    }
+});
+
+test('aligned panels share resizing on both sides and respect maximums', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'vertical', ratio: 0.5,
+            first: { kind: 'split', id: 'inner', direction: 'vertical', ratio: 0.5,
+                first: panel('a', { minHeight: 100 }),
+                second: panel('b', { minHeight: 100, maxHeight: 155 }) },
+            second: panel('c', { minHeight: 100, maxHeight: 350 }),
+        },
+    };
+    const before = measureLayout(layout, 300, 600, 8).panels.map((item) => item.height);
+    const enlarged = resizeSplit(layout, 'inner', before[0] - 30, 300, 600, 8);
+    const after = measureLayout(enlarged, 300, 600, 8).panels.map((item) => item.height);
+    assert.ok(after[1] > before[1] && after[2] > before[2]);
+    const saturated = resizeSplit(enlarged, 'inner', 0, 300, 600, 8);
+    const sizes = measureLayout(saturated, 300, 600, 8).panels.map((item) => item.height);
+    assert.ok(Math.abs(sizes[0] - 100) < 1e-9);
+    assert.ok(Math.abs(sizes[1] - 155) < 1e-9);
+    assert.ok(Math.abs(sizes[2] - 329) < 1e-9);
+    assert.ok(Math.abs(sizes.reduce((sum, value) => sum + value, 0) - 584) < 1e-9);
+});
+
+test('a nested divider shares changes with aligned panels on both sides', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'horizontal', ratio: 0.25,
+            first: panel('a'),
+            second: { kind: 'split', id: 'next', direction: 'horizontal', ratio: 0.66,
+                first: { kind: 'split', id: 'inner', direction: 'horizontal', ratio: 0.5,
+                    first: panel('b'), second: panel('c') },
+                second: panel('d') },
+        },
+    };
+    const before = measureLayout(layout, 1000, 300, 8).panels;
+    const resized = resizeSplit(layout, 'inner', before[1].width + 50, 1000, 300, 8);
+    const after = measureLayout(resized, 1000, 300, 8).panels;
+    assert.ok(after[0].width > before[0].width && after[1].width > before[1].width);
+    assert.ok(after[2].width < before[2].width && after[3].width < before[3].width);
+    assert.ok(Math.abs(after[1].x + after[1].width - before[1].x - before[1].width - 50) < 1e-9);
+});
+
+test('a panel outside the dragged split leaves its maximum after a viewport resize', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'vertical', ratio: 0.7,
+            first: { kind: 'split', id: 'inner', direction: 'vertical', ratio: 0.5,
+                first: panel('a', { minHeight: 100 }), second: panel('b', { minHeight: 100 }) },
+            second: panel('c', { minHeight: 100, maxHeight: 200 }),
+        },
+    };
+    const initial = measureLayout(layout, 300, 600, 8).panels.map((item) => item.height);
+    const before = measureLayout(layout, 300, 1000, 8).panels.map((item) => item.height);
+    assert.ok(initial[2] < 200);
+    assert.equal(before[2], 200);
+    const resized = resizeSplit(layout, 'inner', before[0] + 30, 300, 1000, 8);
+    const after = measureLayout(resized, 300, 1000, 8).panels.map((item) => item.height);
+    assert.ok(after[1] < before[1] && after[2] < before[2]);
+});
+
+test('overdrag can resize aligned panels beyond the start of the nested split', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'vertical', ratio: 0.5,
+            first: panel('a', { minHeight: 120 }),
+            second: { kind: 'split', id: 'inner', direction: 'vertical', ratio: 0.5,
+                first: panel('b', { minHeight: 120 }), second: panel('c', { minHeight: 120 }) },
+        },
+    };
+    const resized = resizeSplit(layout, 'inner', -1000, 300, 800, 8);
+    assert.deepEqual(measureLayout(resized, 300, 800, 8).panels.map((item) => item.height),
+        [120, 120, 544]);
+});
+
+test('a nested panel leaves its minimum immediately when its group gains space', () => {
+    for (const direction of ['horizontal', 'vertical']) {
+        const horizontal = direction === 'horizontal';
+        const layout = {
+            version: 1,
+            root: {
+                kind: 'split', id: 'outer', direction, ratio: 0.5,
+                first: panel('a', { minWidth: 100, minHeight: 100 }),
+                second: { kind: 'split', id: 'inner', direction, ratio: 0.9,
+                    first: panel('b', { minWidth: 100, minHeight: 100 }),
+                    second: panel('c', { minWidth: 100, minHeight: 100 }) },
+            },
+        };
+        const dimensions = horizontal ? [600, 300] : [300, 600];
+        const size = (item) => horizontal ? item.width : item.height;
+        const before = measureLayout(layout, ...dimensions, 8).panels.map(size);
+        assert.deepEqual(before, [296, 188, 100]);
+        const next = resizeSplit(layout, 'outer', 266, ...dimensions, 8);
+        const after = measureLayout(next, ...dimensions, 8).panels.map(size);
+        assert.equal(after[0], 266);
+        assert.ok(after[1] > before[1]);
+        assert.ok(after[2] > before[2]);
+        assert.ok(Math.abs(after.reduce((sum, value) => sum + value, 0) - 584) < 1e-9);
+    }
+});
+
+test('after a viewport resize, a nested panel leaves its maximum when its group shrinks', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'vertical', ratio: 0.5,
+            first: panel('a', { minHeight: 100 }),
+            second: { kind: 'split', id: 'inner', direction: 'vertical', ratio: 0.2,
+                first: panel('b', { minHeight: 100 }),
+                second: panel('c', { minHeight: 100, maxHeight: 200 }) },
+        },
+    };
+    const initial = measureLayout(layout, 300, 600, 8).panels.map((item) => item.height);
+    assert.ok(initial[2] < 200);
+    const before = measureLayout(layout, 300, 1000, 8).panels.map((item) => item.height);
+    assert.deepEqual(before, [496, 288, 200]);
+    const next = resizeSplit(layout, 'outer', 526, 300, 1000, 8);
+    const after = measureLayout(next, 300, 1000, 8).panels.map((item) => item.height);
+    assert.equal(after[0], 526);
+    assert.ok(after[1] < before[1]);
+    assert.ok(after[2] < before[2]);
+});
+
+test('space can be borrowed to the left or above without exceeding panel maximums', () => {
+    for (const direction of ['horizontal', 'vertical']) {
+        const horizontal = direction === 'horizontal';
+        const min = horizontal ? { minWidth: 100 } : { minHeight: 100 };
+        const max = horizontal ? { maxWidth: 150 } : { maxHeight: 150 };
+        let layout = {
+            version: 1,
+            root: {
+                kind: 'split', id: 'outer', direction, ratio: 0.5,
+                first: panel('a', min),
+                second: { kind: 'split', id: 'inner', direction, ratio: 0.5,
+                    first: panel('b', min), second: panel('c', { ...min, ...max }) },
+            },
+        };
+        const dimensions = horizontal ? [500, 300] : [300, 500];
+        const size = (item) => horizontal ? item.width : item.height;
+        layout = resizeSplit(layout, 'outer', 500, ...dimensions, 10);
+        assert.deepEqual(measureLayout(layout, ...dimensions, 10).panels.map(size), [280, 100, 100]);
+        layout = resizeSplit(layout, 'inner', 0, ...dimensions, 10);
+        assert.deepEqual(measureLayout(layout, ...dimensions, 10).panels.map(size), [230, 100, 150]);
+    }
+});
+
+test('resizing does not borrow across an orthogonal split', () => {
+    const layout = {
+        version: 1,
+        root: {
+            kind: 'split', id: 'outer', direction: 'horizontal', ratio: 0.5,
+            first: { kind: 'split', id: 'column', direction: 'vertical', ratio: 0.5,
+                first: { kind: 'split', id: 'inner', direction: 'horizontal', ratio: 0.5,
+                    first: panel('a', { minWidth: 200 }), second: panel('b', { minWidth: 200 }) },
+                second: panel('c', { minWidth: 200 }) },
+            second: panel('d', { minWidth: 200 }),
+        },
+    };
+    const constrained = resizeSplit(layout, 'outer', 0, 1000, 400, 8);
+    const resized = resizeSplit(constrained, 'inner', 300, 1000, 400, 8);
+    assert.deepEqual(measureLayout(resized, 1000, 400, 8).panels.map((item) => item.width),
+        [200, 200, 408, 584]);
+});
+
+test('layout validation rejects invalid trees without discarding unknown panel types', () => {
+    const layout = insertPanel(empty(), panel('custom', { panelType: 'unavailable-plugin' }), null);
+    assert.deepEqual(parseLayout(JSON.parse(JSON.stringify(layout))), layout);
+    assert.throws(() => parseLayout({ ...layout, version: 2 }), /version/);
+    assert.throws(() => parseLayout({ ...layout, futureField: true }), /unknown field/);
+    assert.throws(() => parseLayout({ version: 1, root: panel('x', { minWidth: NaN }) }), /minimum width/);
+    assert.throws(() => parseLayout({ version: 1, root: panel('x', { maxWidth: 1 }) }), /constraints/);
+    assert.throws(() => parseLayout({ version: 1, root: {
+        kind: 'split', id: 's', direction: 'horizontal', ratio: 0.5,
+        first: panel('x'), second: panel('x'),
+    } }), /Duplicate/);
+    assert.throws(() => parseLayout({ version: 1, root: {
+        kind: 'split', id: 's', direction: 'horizontal', ratio: 1.1,
+        first: panel('x'), second: panel('y'),
+    } }), /ratio/);
+    assert.throws(() => parseLayout({ version: 1, root: {
+        kind: 'split', id: 's', direction: 'horizontal', ratio: 0.5,
+        first: panel('x', { minHeight: 100 }), second: panel('y', { maxHeight: 75 }),
+    } }), /constraints/);
+    const cycle = { kind: 'split', id: 's', direction: 'horizontal', ratio: 0.5, second: panel('x') };
+    cycle.first = cycle;
+    assert.throws(() => parseLayout({ version: 1, root: cycle }), /cyclic/);
+});
+
+test('zero-sized panels and splits are valid, but a zero-space split cannot be resized', () => {
+    const zero = { minWidth: 0, minHeight: 0, maxWidth: 0, maxHeight: 0 };
+    let layout = insertPanel(empty(), panel('a', zero), null);
+    layout = insertPanel(layout, panel('b', zero), placement('a', 'right', 's'));
+    assert.equal(measureLayout(layout, 0, 0, 0).width, 0);
+    assert.throws(() => resizeSplit(layout, 's', 0, 0, 0, 0), /no space/);
+    const flexible = { minWidth: 0, minHeight: 0 };
+    let expandable = insertPanel(empty(), panel('a', flexible), null);
+    expandable = insertPanel(expandable, panel('b', flexible), placement('a', 'right', 's'));
+    expandable = resizeSplit(expandable, 's', 0, 100, 100, 0);
+    assert.deepEqual(measureLayout(expandable, 100, 100, 0).panels.map((item) => item.width), [0, 100]);
+});

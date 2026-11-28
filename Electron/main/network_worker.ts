@@ -4,20 +4,39 @@ import { TCPClient } from './ipc_manager';
 
 const parent = parentPort!;
 const routerPort: MessagePort = workerData.routerPort;
-const client = new TCPClient(workerData.host, workerData.port, 10000, 500, {
-    onConnect: () => {
-        parent.postMessage({ type: 'connected' });
-        routerPort.postMessage({ type: 'connected' });
-    },
-    onFrame: (frame: Buffer) => routerPort.postMessage({ type: 'frame', frame: frame.buffer }, [frame.buffer as ArrayBuffer]),
-    onError: (error: string) => parent.postMessage({ type: 'error', message: error }),
-    onClose: () => {
-        parent.postMessage({ type: 'closed' });
-        routerPort.postMessage({ type: 'end' });
-        routerPort.close();
-        parent.close();
-    },
-});
+let client: TCPClient;
+let connected = false;
+let stopping = false;
+let stopped = false;
+let retryTimer: NodeJS.Timeout | undefined;
+
+function finish(): void {
+    if (stopped) return;
+    stopped = true;
+    routerPort.close();
+    parent.close();
+}
+
+function connect(): void {
+    client = new TCPClient(workerData.host, workerData.port, 10000, 500, {
+        onConnect: () => {
+            connected = true;
+            routerPort.postMessage({ type: 'connected' });
+        },
+        onFrame: (frame: Buffer) => routerPort.postMessage({ type: 'frame', frame: frame.buffer }, [frame.buffer as ArrayBuffer]),
+        onError: (error: string) => parent.postMessage({ type: 'error', message: error }),
+        onClose: () => {
+            if (connected) {
+                connected = false;
+                routerPort.postMessage({ type: 'end' });
+            }
+            if (stopping) finish();
+            else retryTimer = setTimeout(connect, 500);
+        },
+    });
+}
+
+connect();
 
 routerPort.on('message', (event: { type: string }) => {
     if (event.type === 'invalid') client.client.destroy();
@@ -29,6 +48,11 @@ parent.on('message', (event: { type: string; frame?: ArrayBuffer }) => {
             if (client.connected) client.send(Buffer.from(event.frame));
             else parent.postMessage({ type: 'error', message: 'Cannot send: TCP client is not connected.' });
         }
-        if (event.type === 'shutdown') client.close();
+        if (event.type === 'shutdown') {
+            stopping = true;
+            clearTimeout(retryTimer);
+            client.close();
+            if (!connected) finish();
+        }
     }
 });

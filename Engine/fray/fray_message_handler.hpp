@@ -101,7 +101,9 @@ namespace fray
             found->second.completed = true;
             return;
         }
-        if (prefix.commandId == COMMAND_CLOSE_PROJECT)
+        if (prefix.commandId == COMMAND_CLOSE_PROJECT ||
+            (incoming.header.has_target_project() && prefix.commandId != COMMAND_OPEN_PROJECT &&
+             prefix.commandId != COMMAND_CREATE_PROJECT))
         {
             handleProjectMessage(incoming, ipc);
             return;

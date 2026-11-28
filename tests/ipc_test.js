@@ -39,6 +39,22 @@ async function waitUntil(condition, description, timeoutMs = 5000) {
     }
 }
 
+function collectFrames(socket) {
+    let data = Buffer.alloc(0);
+    const frames = [];
+    socket.on('data', (chunk) => {
+        data = Buffer.concat([data, chunk]);
+        while (data.length >= message.PREFIX_SIZE) {
+            const prefix = message.decodePrefix(data);
+            const size = message.PREFIX_SIZE + prefix.length;
+            if (data.length < size) break;
+            frames.push(message.parseFrame(data.subarray(0, size)));
+            data = data.subarray(size);
+        }
+    });
+    return frames;
+}
+
 const BROADCAST = message.ProcessKind.PROCESS_KIND_BROADCAST;
 
 test('frame builders set metadata and keep worker and main message IDs distinct', () => {
@@ -160,22 +176,73 @@ test('IPC retries a refused connection without stopping its workers', { timeout:
     }
 });
 
-test('Main and Renderer keep routing frames after the Engine disconnects', { timeout: 10000 }, async () => {
+test('Main keeps retrying after the initial connection timeout', { timeout: 16000 }, async () => {
     const server = net.createServer();
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
+    const port = server.address().port;
+    await new Promise((resolve) => server.close(resolve));
+    const client = new IPCManager('127.0.0.1', port);
+    const timedOut = new Promise((resolve) => client.network.on('message', (event) => {
+        if (event.type === 'error') resolve();
+    }));
+    let socket;
+    try {
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('initially offline'), 110));
+        await timedOut;
+        const connection = once(server, 'connection');
+        const connected = once(client, 'connected');
+        server.listen(port, '127.0.0.1');
+        await once(server, 'listening');
+        [socket] = await connection;
+        await connected;
+        const frames = collectFrames(socket);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            commandId: message.Command.COMMAND_READY,
+        }, { messageId: 111 }));
+        await waitUntil(() => frames.some((item) => item.header.messageId === '110'),
+            'message queued before initial connection');
+    } finally {
+        await client.close();
+        if (socket) socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+
+test('Main and Renderer keep routing and retain Engine messages across reconnect', { timeout: 10000 }, async () => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const port = server.address().port;
     const connection = once(server, 'connection');
     const threads = new ThreadManager();
-    const client = new IPCManager('127.0.0.1', server.address().port, threads);
+    const client = new IPCManager('127.0.0.1', port, threads);
     const connected = once(client, 'connected');
-    const [socket] = await connection;
+    let [socket] = await connection;
+    const logs = [];
+    client.router.on('message', (event) => {
+        if (event.type === 'log') logs.push(event.message);
+    });
     try {
         await connected;
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('before disconnect'), 101));
+        await waitUntil(() => logs.some((text) => text.includes('Engine is not ready')), 'queued Engine message');
         const disconnected = once(client, 'disconnected');
+        const stoppedListening = new Promise((resolve) => server.close(resolve));
         socket.destroy();
         await disconnected;
-        await waitUntil(() => !threads.runningNames().includes('network'), 'network worker exit');
-        assert.ok(threads.runningNames().includes('electron-messages'));
+        await stoppedListening;
+        assert.deepEqual(threads.runningNames().sort(), ['electron-messages', 'network']);
+
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('during disconnect'), 102));
+        client.send(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            commandId: message.Command.COMMAND_TEST,
+        }, { messageId: 103, ttlMs: 50, payloadType: message.PayloadType.PAYLOAD_TYPE_CUSTOM },
+        Buffer.from('expired')));
 
         const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
         const main = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
@@ -194,6 +261,77 @@ test('Main and Renderer keep routing frames after the Engine disconnects', { tim
         const receivedByMain = once(client, 'message');
         client.routeRendererFrame(rendererFrame(message.Command.COMMAND_TEST));
         assert.equal((await receivedByMain)[0].prefix.commandId, message.Command.COMMAND_TEST);
+
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const reconnected = once(client, 'connected');
+        const nextConnection = once(server, 'connection');
+        server.listen(port, '127.0.0.1');
+        await once(server, 'listening');
+        [socket] = await nextConnection;
+        await reconnected;
+        const frames = collectFrames(socket);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(frames.some((item) => item.prefix.commandId === message.Command.COMMAND_TEST), false);
+        const readyEngine = once(client, 'peer-ready');
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            commandId: message.Command.COMMAND_READY,
+        }, { messageId: 104 }));
+        assert.equal((await readyEngine)[0], message.ProcessKind.PROCESS_KIND_ENGINE);
+        await waitUntil(() => frames.filter((item) => item.prefix.commandId === message.Command.COMMAND_TEST).length === 2,
+            'queued messages after Engine readiness');
+        assert.deepEqual(frames.filter((item) => item.prefix.commandId === message.Command.COMMAND_TEST)
+            .map((item) => [item.header.messageId, item.payload.toString()]),
+        [['101', 'before disconnect'], ['102', 'during disconnect']]);
+
+        const disconnectedAgain = once(client, 'disconnected');
+        const reconnectedAgain = once(client, 'connected');
+        const thirdConnection = once(server, 'connection');
+        socket.destroy();
+        await disconnectedAgain;
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('after ready disconnect'), 105));
+        [socket] = await thirdConnection;
+        await reconnectedAgain;
+        const retriedFrames = collectFrames(socket);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            commandId: message.Command.COMMAND_READY,
+        }, { messageId: 106 }));
+        await waitUntil(() => retriedFrames.some((item) => item.header.messageId === '105'),
+            'message queued after ready Engine disconnected');
+    } finally {
+        await client.close();
+        socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+
+test('Main retains Engine messages while the connected Engine is unreachable', { timeout: 15000 }, async () => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const connection = once(server, 'connection');
+    const client = new IPCManager('127.0.0.1', server.address().port);
+    const connected = once(client, 'connected');
+    const unavailable = new Promise((resolve) => client.on('peer-unavailable', (kind) => {
+        if (kind === message.ProcessKind.PROCESS_KIND_ENGINE) resolve();
+    }));
+    const [socket] = await connection;
+    try {
+        await connected;
+        const frames = collectFrames(socket);
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('held'), 107));
+        await unavailable;
+        assert.equal(frames.some((item) => item.header.messageId === '107'), false);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            commandId: message.Command.COMMAND_READY,
+        }, { messageId: 108 }));
+        await waitUntil(() => frames.some((item) => item.header.messageId === '107'),
+            'queued message after Engine recovery');
     } finally {
         await client.close();
         socket.destroy();
@@ -390,12 +528,26 @@ test('Electron worker threads disconnect on an invalid prefix or protobuf header
             const threads = new ThreadManager();
             const client = new IPCManager('127.0.0.1', server.address().port, threads);
             const closed = once(client, 'disconnected');
+            const reconnected = once(client, 'connected');
             const [socket] = await connection;
+            await reconnected;
+            const recoveredConnection = once(server, 'connection');
+            const recovered = once(client, 'connected');
             socket.write(bad);
             await closed;
+            const [recoveredSocket] = await recoveredConnection;
+            await recovered;
+            const received = once(client, 'message');
+            recoveredSocket.write(message.buildFrame({
+                senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                commandId: message.Command.COMMAND_TEST,
+            }, { messageId: 109 }));
+            assert.equal((await received)[0].header.messageId, '109');
             await client.close();
             assert.deepEqual(threads.runningNames(), []);
             socket.destroy();
+            recoveredSocket.destroy();
         }
     } finally {
         await new Promise((resolve) => server.close(resolve));
@@ -408,6 +560,64 @@ test('frames over the maximum size are refused when built or parsed', () => {
         Buffer.alloc(message.MAX_FRAME_LENGTH)), /maximum/);
     assert.throws(() => message.decodePrefix(message.encodePrefix({ destinationKind: 1, senderKind: 3,
         length: message.MAX_FRAME_LENGTH + 1, headerLength: 1 })), /maximum/);
+});
+
+test('Main prompts survive Engine disconnect and remain available afterwards', async () => {
+    const app = new EventEmitter();
+    app.whenReady = () => Promise.resolve();
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    let ipc;
+    class ProbeIPCManager extends EventEmitter {
+        constructor() { super(); ipc = this; this.sent = []; }
+        send(bytes) { this.sent.push(message.parseFrame(bytes)); }
+    }
+    class BrowserWindow extends EventEmitter {
+        constructor() { super(); this.webContents = new EventEmitter(); }
+        setWindowButtonVisibility() {}
+        loadURL() {}
+    }
+    const originalLoad = Module._load;
+    const originalPort = process.env.FRAY_ENGINE_PORT;
+    const mainPath = require.resolve(path.join(mainDirectory, 'main'));
+    Module._load = function (request, ...args) {
+        if (request === 'electron') return {
+            app, BrowserWindow, ipcMain,
+            Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
+        };
+        if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
+            return { IPCManager: ProbeIPCManager };
+        return originalLoad.call(this, request, ...args);
+    };
+    process.env.FRAY_ENGINE_PORT = '12345';
+    try {
+        delete require.cache[mainPath];
+        const main = require(mainPath);
+        await waitUntil(() => ipc, 'Main IPC initialization');
+        const prompt = { title: 'Choose', buttons: [{ label: 'Yes', value: 'yes' }] };
+        const first = main.requestPrompt(prompt);
+        ipc.emit('disconnected');
+        assert.equal(main.takePromptResult(first), undefined);
+        const second = main.requestPrompt(prompt);
+        assert.equal(ipc.sent.filter((item) => item.prefix.commandId === message.Command.COMMAND_PROMPT_REQUEST).length, 2);
+        for (const id of [first, second]) {
+            const payload = message.PromptResponse.encode(message.PromptResponse.fromObject({
+                requestId: id, value: 'yes',
+            })).finish();
+            ipc.emit('message', message.parseFrame(message.buildFrame({
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+                commandId: message.Command.COMMAND_PROMPT_RESPONSE,
+            }, { messageId: 7, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+                messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload)));
+            assert.deepEqual(main.takePromptResult(id), { value: 'yes' });
+        }
+    } finally {
+        delete require.cache[mainPath];
+        Module._load = originalLoad;
+        if (originalPort === undefined) delete process.env.FRAY_ENGINE_PORT;
+        else process.env.FRAY_ENGINE_PORT = originalPort;
+    }
 });
 
 for (const rendererResponds of [true, false]) test(

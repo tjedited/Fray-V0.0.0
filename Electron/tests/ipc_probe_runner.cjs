@@ -1,5 +1,16 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 
+if (process.env.FRAY_TEST_REDUCED_MOTION === '1') {
+    app.commandLine.appendSwitch('force-prefers-reduced-motion');
+}
+
+if (process.env.FRAY_TEST_RENDERER_URL) {
+    const loadURL = BrowserWindow.prototype.loadURL;
+    BrowserWindow.prototype.loadURL = function (_url, ...args) {
+        return loadURL.call(this, process.env.FRAY_TEST_RENDERER_URL, ...args);
+    };
+}
+
 let contents;
 app.on('browser-window-created', (_event, win) => {
     win.once('show', () => console.log(`SHOWN:${win.getOpacity()}:SHOWN_END`));
@@ -166,6 +177,718 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 requestAnimationFrame(() => resolve({ initial, afterShortcuts: counts() }));
             })`);
             console.log(`NO_PREVIEW:${JSON.stringify(result)}:NO_PREVIEW_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'panel-test') {
+        try {
+            BrowserWindow.fromWebContents(contents).focus();
+            contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 40 });
+            await contents.executeJavaScript(`(async () => {
+                const check = (condition, message) => { if (!condition) throw new Error(message); };
+                const wait = () => new Promise((resolve) => setTimeout(resolve, 400));
+                if (${process.env.FRAY_TEST_REDUCED_MOTION === '1'})
+                    check(matchMedia('(prefers-reduced-motion: reduce)').matches, 'Reduced motion was not enabled.');
+                const blockNativeHover = document.createElement('style');
+                blockNativeHover.textContent =
+                    '.panel-preview .panel, .panel-preview .panel-control { pointer-events: none !important; }';
+                document.head.appendChild(blockNativeHover);
+                await wait();
+                const panel = document.querySelector('.panel');
+                const handle = panel?.querySelector('.panel-handle');
+                const circle = handle?.querySelector('.panel-circle');
+                const flash = circle?.querySelector('.panel-circle-flash');
+                const dots = circle?.querySelectorAll('mask circle');
+                const tune = panel?.querySelector('[aria-label="Panel settings (preview)"]');
+                const close = panel?.querySelector('[aria-label="Close panel (preview)"]');
+                check(panel && handle && circle && flash && dots?.length === 6 && tune && close,
+                    'Panel preview controls are missing.');
+                check(getComputedStyle(panel).backgroundColor === 'rgb(0, 0, 0)', 'Panel background is not black.');
+                check(getComputedStyle(panel).borderTopWidth === '1px', 'Panel outline is not thin.');
+                check(parseFloat(getComputedStyle(panel).borderTopLeftRadius) > 0 &&
+                    getComputedStyle(panel).backgroundImage.includes('gradient'), 'Panel lacks rounded glass styling.');
+                check(circle.querySelector('linearGradient'), 'Indicator has no sheen.');
+                check(getComputedStyle(handle).color === getComputedStyle(panel).borderTopColor &&
+                    getComputedStyle(tune).color === getComputedStyle(panel).borderTopColor &&
+                    getComputedStyle(close).color === getComputedStyle(panel).borderTopColor,
+                    'Panel controls do not match the outline opacity.');
+                check(getComputedStyle(circle).color === getComputedStyle(handle).color,
+                    'Circle sheen does not use the control color.');
+                check(getComputedStyle(circle).visibility === 'hidden', 'Initial panel icon is visible.');
+                const shape = () => [...dots].map(dot => [
+                    Number(dot.getAttribute('cx')), Number(dot.getAttribute('cy')), Number(dot.getAttribute('r'))
+                ]);
+                const isCircle = () => shape().every(([x, y, radius]) => x === 12 && y === 12 && radius === 6);
+                check(isCircle(), 'Indicator dots do not overlap as a circle.');
+                check(tune.getAttribute('aria-hidden') === 'true' && close.tabIndex === -1,
+                    'Hidden controls are keyboard accessible.');
+                panel.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
+                await wait();
+                check(getComputedStyle(circle).visibility === 'visible' &&
+                    Number(getComputedStyle(circle).opacity) === 1, 'Circle did not appear over the panel.');
+                panel.setPointerCapture = () => {};
+                const pointer = (type, target = panel) => target.dispatchEvent(
+                    new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, pointerId: 42 }));
+                pointer('pointerdown');
+                await wait();
+                check(Number(getComputedStyle(flash).opacity) === 1 &&
+                    getComputedStyle(flash).fill === 'rgb(255, 255, 255)', 'Press did not light the circle.');
+                await wait();
+                check(Number(getComputedStyle(flash).opacity) === 1, 'Circle did not remain lit while pressed.');
+                pointer('pointerup');
+                await wait();
+                check(Number(getComputedStyle(flash).opacity) === 0 &&
+                    getComputedStyle(flash).fill === 'rgb(0, 0, 0)', 'Circle did not fade back after release.');
+                pointer('pointerdown');
+                await wait();
+                pointer('pointercancel');
+                await wait();
+                check(Number(getComputedStyle(flash).opacity) === 0, 'Cancelled press left the circle lit.');
+                handle.setPointerCapture = () => {};
+                pointer('pointerdown', handle);
+                await wait();
+                check(Number(getComputedStyle(flash).opacity) === 0, 'A corner control press lit the circle.');
+                pointer('pointerup', handle);
+                delete handle.setPointerCapture;
+                delete panel.setPointerCapture;
+                handle.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+                const expected = [[9, 6, 2], [15, 6, 2], [9, 12, 2], [15, 12, 2], [9, 18, 2], [15, 18, 2]];
+                if (${process.env.FRAY_TEST_REDUCED_MOTION === '1'}) {
+                    await new Promise((resolve) => setTimeout(resolve, 80));
+                    check(JSON.stringify(shape()) === JSON.stringify(expected),
+                        'Reduced-motion drag indicator did not appear immediately.');
+                }
+                await wait();
+                check(getComputedStyle(circle).visibility === 'visible' &&
+                    JSON.stringify(shape()) === JSON.stringify(expected), 'Circle did not split into the drag icon.');
+                check(getComputedStyle(tune).visibility === 'visible' &&
+                    getComputedStyle(close).visibility === 'visible', 'Panel controls did not appear.');
+                check(close.getBoundingClientRect().right <= tune.getBoundingClientRect().left &&
+                    tune.getBoundingClientRect().right <= handle.getBoundingClientRect().left,
+                    'Panel controls did not slide out to the left.');
+                check(handle.getBoundingClientRect().left - tune.getBoundingClientRect().left < 36 &&
+                    tune.getBoundingClientRect().left - close.getBoundingClientRect().left < 36,
+                    'Panel icons are not closer together.');
+                handle.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: panel }));
+                if (${process.env.FRAY_TEST_REDUCED_MOTION === '1'}) {
+                    await new Promise((resolve) => setTimeout(resolve, 80));
+                    check(isCircle(), 'Reduced-motion indicator did not immediately reform.');
+                }
+                await wait();
+                check(getComputedStyle(circle).visibility === 'visible' &&
+                    getComputedStyle(tune).visibility === 'hidden' && isCircle(), 'Panel controls did not collapse.');
+                panel.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
+                await wait();
+                check(getComputedStyle(circle).visibility === 'hidden', 'Circle did not disappear outside the panel.');
+                handle.focus();
+                await wait();
+                check(handle.getAttribute('aria-expanded') === 'true' && tune.tabIndex === 0,
+                    'Keyboard focus did not reveal panel controls.');
+                handle.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
+                handle.blur();
+                await wait();
+                check(handle.getAttribute('aria-expanded') === 'false', 'Panel controls remained open after blur.');
+                blockNativeHover.remove();
+            })()`);
+            console.log('PANEL_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-snap-target-test') {
+        try {
+            const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+            const check = (condition, message) => { if (!condition) throw new Error(message); };
+            const snapshot = () => contents.executeJavaScript(`(() => {
+                const rect = (element) => {
+                    const r = element.getBoundingClientRect();
+                    return { x: r.x, y: r.y, width: r.width, height: r.height };
+                };
+                return {
+                    viewport: rect(document.querySelector('.workspace-viewport')),
+                    panels: [1, 2, 3].map((id) => rect(document.querySelector('[data-panel-id="Panel ' + id + '"]'))),
+                    handles: [1, 2, 3].map((id) => rect(document.querySelector('[data-panel-id="Panel ' + id + '"] .panel-handle'))),
+                };
+            })()`);
+            let down = false;
+            const mouse = (type, x, y) => {
+                contents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1,
+                    modifiers: down ? ['leftButtonDown'] : [] });
+                if (type === 'mouseDown') down = true;
+                if (type === 'mouseUp') down = false;
+            };
+            const start = async (id, state) => {
+                const r = state.handles[id - 1];
+                mouse('mouseMove', r.x + r.width / 2, r.y + r.height / 2);
+                mouse('mouseDown', r.x + r.width / 2, r.y + r.height / 2);
+                await wait();
+            };
+            const cancel = async () => {
+                await contents.executeJavaScript(`window.dispatchEvent(new Event('blur'))`);
+                await wait(350);
+                mouse('mouseUp', 40, 50);
+                await wait();
+            };
+            const reload = async () => {
+                await new Promise((resolve) => {
+                    contents.once('did-finish-load', resolve);
+                    contents.reload();
+                });
+                await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                    const check = () => {
+                        if (document.querySelector('[data-split-id="preview-split-1"]')) resolve();
+                        else setTimeout(check, 20);
+                    };
+                    setTimeout(() => reject(new Error('Workspace did not reload.')), 5000);
+                    check();
+                })`);
+            };
+            BrowserWindow.fromWebContents(contents).focus();
+            const initial = await snapshot();
+            const [, two, three] = initial.panels;
+            const x = two.x + two.width / 2;
+            const y = two.y + two.height + 4;
+            await start(1, initial);
+            mouse('mouseMove', x, two.y + two.height * 0.6);
+            await wait(350);
+            mouse('mouseMove', x, y);
+            await wait(350);
+            let current = await snapshot();
+            check(current.panels[0].y > current.panels[1].y && current.panels[0].y < current.panels[2].y,
+                'The panel did not snap between both sides of the divider: ' + JSON.stringify(current.panels));
+            const snapped = current.panels[0];
+            for (const delta of [-15, 15, -10, 10]) {
+                mouse('mouseMove', x, y + delta);
+                await wait(100);
+            }
+            current = await snapshot();
+            check(Math.abs(current.panels[0].x - snapped.x) < 1 &&
+                Math.abs(current.panels[0].y - snapped.y) < 1 &&
+                Math.abs(current.panels[0].width - snapped.width) < 1 &&
+                Math.abs(current.panels[0].height - snapped.height) < 1,
+                'Wiggling across the shared divider changed the snapped layout.');
+            mouse('mouseMove', three.x + three.width * 0.85, y + 55);
+            await wait(350);
+            current = await snapshot();
+            check(current.panels[0].x > current.panels[2].x + 50,
+                'Dragging beyond the divider threshold did not target the individual panel.');
+            await cancel();
+
+            let state = await snapshot();
+            await start(2, state);
+            mouse('mouseMove', state.panels[0].x + state.panels[0].width * 0.85,
+                state.panels[0].y + state.panels[0].height / 2);
+            await wait(350);
+            mouse('mouseUp', state.panels[0].x + state.panels[0].width * 0.85,
+                state.panels[0].y + state.panels[0].height / 2);
+            await wait();
+            state = await snapshot();
+            const dividerX = state.panels[0].x + state.panels[0].width + 4;
+            const dividerY = state.panels[0].y + state.panels[0].height / 2;
+            await start(3, state);
+            mouse('mouseMove', dividerX, dividerY);
+            await wait(350);
+            current = await snapshot();
+            check(current.panels[0].x < current.panels[2].x && current.panels[2].x < current.panels[1].x,
+                'The panel did not snap between the horizontal divider groups.');
+            const horizontalSnap = current.panels[2];
+            mouse('mouseMove', dividerX - 15, dividerY);
+            await wait(80);
+            mouse('mouseMove', dividerX + 15, dividerY);
+            await wait(350);
+            current = await snapshot();
+            check(Math.abs(current.panels[2].x - horizontalSnap.x) < 1 &&
+                Math.abs(current.panels[2].width - horizontalSnap.width) < 1,
+                'Wiggling across a horizontal divider changed the snapped layout.');
+            await cancel();
+            await reload();
+
+            for (const side of ['left', 'right', 'top', 'bottom']) {
+                const state = await snapshot();
+                const view = state.viewport;
+                await start(2, state);
+                const edgeX = side === 'left' ? view.x + 5 : side === 'right' ? view.x + view.width - 5
+                    : view.x + view.width / 2;
+                const edgeY = side === 'top' ? view.y + 5 : side === 'bottom' ? view.y + view.height - 5
+                    : view.y + view.height / 2;
+                mouse('mouseMove', edgeX, edgeY);
+                await wait(350);
+                const result = await snapshot();
+                const source = result.panels[1];
+                const others = [result.panels[0], result.panels[2]];
+                if (side === 'left' || side === 'right') {
+                    check(Math.abs(source.height - view.height) < 1, side + ' edge did not create a full column.');
+                    check(others.every((r) => side === 'left' ? source.x < r.x : source.x > r.x),
+                        side + ' edge placed the column on the wrong side.');
+                } else {
+                    check(Math.abs(source.width - view.width) < 1, side + ' edge did not create a full row.');
+                    check(others.every((r) => side === 'top' ? source.y < r.y : source.y > r.y),
+                        side + ' edge placed the row on the wrong side.');
+                }
+                await cancel();
+            }
+            await reload();
+            console.log('WORKSPACE_SNAP_TARGET_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-stack-test') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const wait = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+                const check = (condition, message) => { if (!condition) throw new Error(message); };
+                const panel = (id) => document.querySelector('[data-panel-id="Panel ' + id + '"]');
+                const rect = (element) => {
+                    if (!element) throw new Error('Workspace interaction target is missing.');
+                    return element.getBoundingClientRect();
+                };
+                const pointer = (element, type, x, y) => element.dispatchEvent(new PointerEvent(type, {
+                    bubbles: true, isPrimary: true, pointerId: 42, button: 0,
+                    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+                }));
+                const handle = panel(1).querySelector('.panel-handle');
+                handle.setPointerCapture = () => {};
+                const start = rect(handle);
+                const target = rect(panel(2));
+                const x = target.x + target.width / 2;
+                const y = target.y + target.height * 0.15;
+                pointer(handle, 'pointerdown', start.x + start.width / 2, start.y + start.height / 2);
+                pointer(handle, 'pointermove', x, y);
+                await wait();
+                pointer(handle, 'pointerup', x, y);
+                await wait(350);
+                const resize = async (id, delta) => {
+                    const divider = document.querySelector('[data-split-id="' + id + '"]');
+                    divider.setPointerCapture = () => {};
+                    const r = rect(divider);
+                    const x = r.x + r.width / 2;
+                    const y = r.y + r.height / 2;
+                    pointer(divider, 'pointerdown', x, y);
+                    for (let step = 1; step <= 4; step++) {
+                        pointer(divider, 'pointermove', x, y + delta * step / 4);
+                        await wait(30);
+                    }
+                    pointer(divider, 'pointerup', x, y + delta);
+                    await wait();
+                };
+                check(rect(panel(1)).y < rect(panel(2)).y && rect(panel(2)).y < rect(panel(3)).y,
+                    'Panels were not stacked in the requested order.');
+                await resize('preview-split-2', 1000);
+                const before = [1, 2, 3].map((id) => rect(panel(id)).height);
+                check(Math.abs(before[2] - 120) < 1, 'Panel 3 did not reach its minimum height.');
+                await resize('preview-split-3', -50);
+                const after = [1, 2, 3].map((id) => rect(panel(id)).height);
+                check(after[0] < before[0] - 49 && after[1] > before[1] + 1 && after[2] > before[2] + 1,
+                    'The stack did not share space with Panel 3 after it reached its minimum.');
+                await resize('preview-split-3', -1000);
+                check(Math.abs(rect(panel(1)).height - 120) < 1, 'Panel 1 did not reach its minimum height.');
+            })()`);
+            const window = BrowserWindow.fromWebContents(contents);
+            if (!window) throw new Error('Workspace window is missing.');
+            const [width, height] = window.getContentSize();
+            const waitForResize = () => new Promise((resolve) => setTimeout(resolve, 200));
+            const heights = () => contents.executeJavaScript(`Array.from(
+                document.querySelectorAll('.workspace-panel'), (panel) => panel.getBoundingClientRect().height)`);
+            const initial = await heights();
+            window.setContentSize(width, height + 300);
+            await waitForResize();
+            const expanded = await heights();
+            if (!expanded.every((size, index) => size > initial[index] + 1))
+                throw new Error('Not all panels grew when the window was expanded.');
+            window.setContentSize(width, 430);
+            await waitForResize();
+            const contracted = await heights();
+            if (Math.abs(contracted[0] - 120) >= 1)
+                throw new Error('Panel 1 did not return to its minimum when the window shrank.');
+            window.setContentSize(width, 550);
+            await waitForResize();
+            const regrown = await heights();
+            if (regrown[0] <= contracted[0] + 1)
+                throw new Error('Panel 1 stayed at its minimum when the window grew again.');
+            window.setContentSize(width, height);
+            await waitForResize();
+            await new Promise((resolve) => {
+                contents.once('did-finish-load', resolve);
+                contents.reload();
+            });
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const check = () => {
+                    if (document.querySelector('[data-split-id="preview-split-1"]')) resolve();
+                    else setTimeout(check, 20);
+                };
+                setTimeout(() => reject(new Error('Workspace did not reload.')), 5000);
+                check();
+            })`);
+            console.log('WORKSPACE_STACK_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-chain-test') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const wait = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+                const check = (condition, message) => { if (!condition) throw new Error(message); };
+                const panel = (id) => document.querySelector('[data-panel-id="Panel ' + id + '"]');
+                const rect = (element) => {
+                    if (!element) throw new Error('Workspace interaction target is missing.');
+                    return element.getBoundingClientRect();
+                };
+                const pointer = (element, type, x, y) => element.dispatchEvent(new PointerEvent(type, {
+                    bubbles: true, isPrimary: true, pointerId: 42, button: 0,
+                    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+                }));
+                const dragTwoTo = async (target, xFraction, yFraction) => {
+                    const handle = panel(2).querySelector('.panel-handle');
+                    handle.setPointerCapture = () => {};
+                    const start = rect(handle);
+                    const destination = rect(panel(target));
+                    const x = destination.x + destination.width * xFraction;
+                    const y = destination.y + destination.height * yFraction;
+                    pointer(handle, 'pointerdown', start.x + start.width / 2, start.y + start.height / 2);
+                    pointer(handle, 'pointermove', x, y);
+                    await wait();
+                    pointer(handle, 'pointerup', x, y);
+                    await wait(350);
+                };
+                const dragDivider = async (id, delta) => {
+                    const divider = document.querySelector('[data-split-id="' + id + '"]');
+                    divider.setPointerCapture = () => {};
+                    const r = rect(divider);
+                    const x = r.x + r.width / 2;
+                    const y = r.y + r.height / 2;
+                    pointer(divider, 'pointerdown', x, y);
+                    for (let step = 1; step <= 4; step++) {
+                        pointer(divider, 'pointermove', x + delta * step / 4, y);
+                        await wait(30);
+                    }
+                    pointer(divider, 'pointerup', x + delta, y);
+                    await wait();
+                };
+                await dragTwoTo(1, 0.85, 0.5);
+                check(document.querySelector('[data-split-id="preview-split-3"]'),
+                    'Panel 2 was not placed to the right of Panel 1.');
+                await dragDivider('preview-split-1', 1000);
+                check(Math.abs(rect(panel(3)).width - 200) < 1, 'Panel 3 did not reach its minimum.');
+                await dragDivider('preview-split-1', -1000);
+                const before = [1, 2, 3].map((id) => rect(panel(id)).width);
+                check(Math.abs(before[0] - 200) < 1 && Math.abs(before[1] - 200) < 1,
+                    'Panels 1 and 2 did not reach their minimums.');
+                await dragDivider('preview-split-3', 60);
+                const after = [1, 2, 3].map((id) => rect(panel(id)).width);
+                check(after[0] > before[0] + 59 && Math.abs(after[1] - 200) < 1 &&
+                    after[2] < before[2] - 59, 'Divider did not borrow from Panel 3.');
+                document.querySelector('[data-split-id="preview-split-3"]')
+                    .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+                await wait();
+                check(rect(panel(1)).width > after[0] + 9 && rect(panel(3)).width < after[2] - 9,
+                    'Keyboard resize did not borrow from Panel 3.');
+
+                await dragTwoTo(3, 0.15, 0.5);
+                await dragDivider('preview-split-1', 1000);
+                const reverseBefore = [1, 2, 3].map((id) => rect(panel(id)).width);
+                await dragDivider('preview-split-4', -60);
+                const reverseAfter = [1, 2, 3].map((id) => rect(panel(id)).width);
+                check(Math.abs(reverseBefore[0] - reverseAfter[0] - 60) < 1 &&
+                    Math.abs(reverseAfter[1] - 200) < 1 &&
+                    Math.abs(reverseAfter[2] - reverseBefore[2] - 60) < 1,
+                    'Divider did not borrow from Panel 1 while its parent moved.');
+                await dragTwoTo(3, 0.5, 0.15);
+                check(document.querySelector('[data-split-id="preview-split-5"]'),
+                    'Preview arrangement was not restored.');
+                for (const element of document.querySelectorAll('.workspace-divider, .panel-handle'))
+                    delete element.setPointerCapture;
+            })()`);
+            console.log('WORKSPACE_CHAIN_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-test') {
+        try {
+            const wait = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+            const check = (condition, message) => { if (!condition) throw new Error(message); };
+            await contents.executeJavaScript(`(() => {
+                for (const element of document.querySelectorAll('.workspace-divider, .panel-handle'))
+                    element.setPointerCapture = () => {};
+            })()`);
+            const snapshot = () => contents.executeJavaScript(`(() => {
+                const rect = (element) => {
+                    if (!element) throw new Error('Workspace element is missing.');
+                    const r = element.getBoundingClientRect();
+                    return { x: r.x, y: r.y, width: r.width, height: r.height };
+                };
+                return {
+                    one: rect(document.querySelector('[data-panel-id="Panel 1"]')),
+                    three: rect(document.querySelector('[data-panel-id="Panel 3"]')),
+                    handle: rect(document.querySelector('[data-panel-id="Panel 1"] .panel-handle')),
+                    divider: rect(document.querySelector('[data-split-id="preview-split-1"]') ||
+                        document.querySelector('.workspace-divider')),
+                    count: document.querySelectorAll('.workspace-panel').length,
+                    preview: !!document.querySelector('.workspace-drop-preview')
+                };
+            })()`);
+            const pointer = (selector, type, x, y) => contents.executeJavaScript(`(() => {
+                const element = document.querySelector(${JSON.stringify(selector)});
+                if (!element) throw new Error('Interaction target is missing.');
+                element.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
+                    bubbles: true, isPrimary: true, pointerId: 42, button: 0,
+                    buttons: ${type === 'pointerup' ? 0 : 1}, clientX: ${x}, clientY: ${y}
+                }));
+            })()`);
+            const divider = '[data-split-id="preview-split-1"]';
+            const handle = '[data-panel-id="Panel 1"] .panel-handle';
+            let before = await snapshot();
+            check(before.count === 3, 'Expected three preview panels.');
+            const dx = before.divider.x + before.divider.width / 2;
+            const dy = before.divider.y + before.divider.height / 2;
+            await pointer(divider, 'pointerdown', dx, dy);
+            await wait();
+            await pointer(divider, 'pointermove', dx + 50, dy);
+            await wait();
+            await pointer(divider, 'pointerup', dx + 50, dy);
+            await wait();
+            let after = await snapshot();
+            check(after.one.width > before.one.width + 40, 'Dragging the divider did not resize the panels.');
+
+            await contents.executeJavaScript(`document.querySelector('[data-split-id="preview-split-1"]')
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+            await wait();
+            before = await snapshot();
+            check(before.one.width > after.one.width + 9, 'Keyboard resizing did not change panel width.');
+
+            const cancelX = before.divider.x + before.divider.width / 2;
+            const cancelY = before.divider.y + before.divider.height / 2;
+            await pointer(divider, 'pointerdown', cancelX, cancelY);
+            await pointer(divider, 'pointermove', cancelX + 40, cancelY);
+            await wait();
+            await contents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+            await wait();
+            after = await snapshot();
+            check(after.one.width > before.one.width + 39, 'Escape changed the active resize.');
+            await pointer(divider, 'pointermove', cancelX, cancelY);
+            await pointer(divider, 'pointerup', cancelX, cancelY);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.width - before.one.width) < 1, 'Resize did not continue after Escape.');
+
+            await pointer(divider, 'pointerdown', cancelX, cancelY);
+            await pointer(divider, 'pointermove', cancelX - 1000, cancelY);
+            await wait();
+            await pointer(divider, 'lostpointercapture', cancelX - 1000, cancelY);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.width - 200) < 1,
+                'Losing pointer capture after overdragging did not preserve the minimum width.');
+
+            const minX = after.divider.x + after.divider.width / 2;
+            await pointer(divider, 'pointerdown', minX, cancelY);
+            await pointer(divider, 'pointermove', minX + 1000, cancelY);
+            await wait();
+            await contents.executeJavaScript(`window.dispatchEvent(new Event('blur'))`);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.three.width - 200) < 1,
+                'Losing focus after overdragging did not preserve the maximum width.');
+
+            const maxX = after.divider.x + after.divider.width / 2;
+            await pointer(divider, 'pointerdown', maxX, cancelY);
+            await pointer(divider, 'pointermove', maxX + before.one.width - after.one.width, cancelY);
+            await wait();
+            await pointer(divider, 'pointercancel', maxX + before.one.width - after.one.width, cancelY);
+            await wait();
+            const restored = await snapshot();
+            check(Math.abs(restored.one.width - before.one.width) < 1,
+                'Pointer cancellation did not retain the last resized width.');
+            before = restored;
+
+            const startX = before.handle.x + before.handle.width / 2;
+            const startY = before.handle.y + before.handle.height / 2;
+            const targetX = before.three.x + before.three.width / 2;
+            const targetY = before.three.y + before.three.height * 0.85;
+            await pointer(handle, 'pointerdown', startX, startY);
+            await wait();
+            await pointer(handle, 'pointermove', startX - 40, startY + 25);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.x - before.one.x) < 1 &&
+                Math.abs(after.one.y - before.one.y) < 1 && !after.preview,
+                'The panel moved before reaching a valid position.');
+            await pointer(handle, 'pointermove', targetX, targetY);
+            await wait(80);
+            const panelTransform = await contents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[data-panel-id="Panel 1"] .panel')).transform`);
+            check(panelTransform === 'none', 'The panel grew during its snap animation.');
+            await wait(270);
+            after = await snapshot();
+            check(after.one.y > after.three.y && Math.abs(after.one.x - after.three.x) < 1 && !after.preview,
+                'The panel did not snap into place while the pointer was held.');
+            const snapped = after.one;
+            await pointer(handle, 'pointermove', after.three.x + after.three.width / 2,
+                after.three.y + after.three.height + 4);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.x - snapped.x) < 1 && Math.abs(after.one.y - snapped.y) < 1,
+                'The panel moved when the cursor entered a divider gap.');
+            await pointer(handle, 'pointerup', 4, 40);
+            await wait(350);
+            after = await snapshot();
+            check(after.count === 3 && Math.abs(after.one.x - before.one.x) < 1 &&
+                Math.abs(after.one.y - before.one.y) < 1, 'Dropping outside changed the layout.');
+
+            await pointer(handle, 'pointerdown', startX, startY);
+            await wait();
+            await pointer(handle, 'pointermove', targetX, targetY);
+            await wait(350);
+            const secondTarget = await contents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[data-panel-id="Panel 2"]').getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height * 0.15 };
+            })()`);
+            await pointer(handle, 'pointermove', secondTarget.x, secondTarget.y);
+            await wait(350);
+            const movedAgain = await snapshot();
+            check(movedAgain.one.y < movedAgain.three.y, 'The held panel did not snap to a second position.');
+            await contents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.x - movedAgain.one.x) < 1 &&
+                Math.abs(after.one.y - movedAgain.one.y) < 1, 'Escape changed the active panel drag.');
+            await pointer(handle, 'pointercancel', targetX, targetY);
+            await wait(350);
+            after = await snapshot();
+            check(after.count === 3 && !after.preview && Math.abs(after.one.x - before.one.x) < 1,
+                'Pointer cancellation did not restore the panel drag after Escape.');
+
+            await pointer(handle, 'pointerdown', startX, startY);
+            await wait();
+            await pointer(handle, 'pointermove', targetX, targetY);
+            await wait();
+            await pointer(handle, 'pointerup', targetX, targetY);
+            await wait(400);
+            after = await snapshot();
+            check(after.count === 3 && after.one.y > after.three.y &&
+                Math.abs(after.one.x - after.three.x) < 1,
+                'Dropping a panel did not commit the requested arrangement.');
+
+            const nestedDivider = await contents.executeJavaScript(`(() => {
+                const dividers = document.querySelectorAll('.workspace-divider-vertical');
+                const divider = dividers[dividers.length - 1];
+                if (!divider) throw new Error('Nested divider is missing.');
+                return '[data-split-id="' + divider.dataset.splitId + '"]';
+            })()`);
+            await contents.executeJavaScript(`(() => {
+                document.querySelector('.workspace-viewport').style.height = '1000px';
+                document.querySelector(${JSON.stringify(nestedDivider)}).setPointerCapture = () => {};
+            })()`);
+            await wait(150);
+            const nestedRect = () => contents.executeJavaScript(`(() => {
+                const rect = document.querySelector(${JSON.stringify(nestedDivider)}).getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            let nested = await nestedRect();
+            await pointer(nestedDivider, 'pointerdown', nested.x, nested.y);
+            await pointer(nestedDivider, 'pointermove', nested.x, nested.y - 1000);
+            await pointer(nestedDivider, 'pointerup', nested.x, nested.y - 1000);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.three.height - 120) < 1, 'Overdrag past the minimum did not stay clamped on release.');
+            nested = await nestedRect();
+            await pointer(nestedDivider, 'pointerdown', nested.x, nested.y);
+            await pointer(nestedDivider, 'pointermove', nested.x, nested.y + 1000);
+            await pointer(nestedDivider, 'pointerup', nested.x, nested.y + 1000);
+            await wait();
+            after = await snapshot();
+            check(Math.abs(after.one.height - 120) < 1, 'Repeated overdrag past the maximum did not stay clamped.');
+            await contents.executeJavaScript(`document.querySelector('.workspace-viewport').style.height = ''`);
+            await wait();
+
+            const scrolling = await contents.executeJavaScript(`(async () => {
+                const viewport = document.querySelector('.workspace-viewport');
+                viewport.style.width = '150px';
+                viewport.style.height = '100px';
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                viewport.scrollLeft = 40;
+                viewport.scrollTop = 40;
+                const result = { scrollWidth: viewport.scrollWidth, scrollHeight: viewport.scrollHeight,
+                    width: viewport.clientWidth, height: viewport.clientHeight,
+                    left: viewport.scrollLeft, top: viewport.scrollTop, scrollbar: getComputedStyle(viewport).scrollbarWidth };
+                viewport.style.width = '';
+                viewport.style.height = '';
+                return result;
+            })()`);
+            check(scrolling.scrollWidth > scrolling.width && scrolling.scrollHeight > scrolling.height &&
+                scrolling.left > 0 && scrolling.top > 0 && scrolling.scrollbar === 'none',
+                'Small workspace is not scrollable with hidden scrollbars.');
+            await contents.executeJavaScript(`(async () => {
+                const wait = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+                const panel = (id) => document.querySelector('[data-panel-id="Panel ' + id + '"]');
+                const rect = (element) => element.getBoundingClientRect();
+                const pointer = (element, type, x, y) => element.dispatchEvent(new PointerEvent(type, {
+                    bubbles: true, isPrimary: true, pointerId: 42, button: 0,
+                    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+                }));
+                const placeBelow = async (id, targetId) => {
+                    panel(targetId).scrollIntoView({ block: 'center', inline: 'nearest' });
+                    await wait();
+                    const handle = panel(id).querySelector('.panel-handle');
+                    handle.setPointerCapture = () => {};
+                    const start = rect(handle);
+                    const target = rect(panel(targetId));
+                    const x = target.x + target.width / 2;
+                    const y = target.y + target.height * 0.75;
+                    pointer(handle, 'pointerdown', start.x + start.width / 2, start.y + start.height / 2);
+                    pointer(handle, 'pointermove', x, y);
+                    await wait();
+                    pointer(handle, 'pointerup', x, y);
+                    await wait(350);
+                };
+                const dividerBelow = (id) => {
+                    const bottom = rect(panel(id)).bottom;
+                    const divider = [...document.querySelectorAll('.workspace-divider-vertical')]
+                        .find((element) => Math.abs(rect(element).y + rect(element).height / 2 - bottom - 4) < 1);
+                    if (!divider) throw new Error('Stacked divider is missing for Panel ' + id + ': ' +
+                        JSON.stringify({ panels: [1, 2, 3].map((n) => rect(panel(n))),
+                            dividers: [...document.querySelectorAll('.workspace-divider')].map((item) =>
+                                ({ id: item.dataset.splitId, rect: rect(item) })) }));
+                    return divider;
+                };
+                const resize = async (divider, delta) => {
+                    divider.setPointerCapture = () => {};
+                    const r = rect(divider);
+                    const x = r.x + r.width / 2;
+                    const y = r.y + r.height / 2;
+                    pointer(divider, 'pointerdown', x, y);
+                    for (let step = 1; step <= 4; step++) {
+                        pointer(divider, 'pointermove', x, y + delta * step / 4);
+                        await wait(30);
+                    }
+                    pointer(divider, 'pointerup', x, y + delta);
+                    await wait();
+                };
+                const viewport = document.querySelector('.workspace-viewport');
+                await placeBelow(2, 1);
+                await placeBelow(3, 2);
+                viewport.style.height = '1000px';
+                await wait(150);
+                const outer = dividerBelow(1);
+                const inner = dividerBelow(2);
+                await resize(inner, 1000);
+                if (Math.abs(rect(panel(3)).height - 120) >= 1)
+                    throw new Error('Panel 3 did not reach its minimum in the stacked layout.');
+                await resize(outer, 50);
+                const before = rect(panel(3)).height;
+                await resize(outer, -30);
+                if (rect(panel(3)).height <= before + 1)
+                    throw new Error('Panel 3 stayed at its minimum when its group gained space.');
+                viewport.style.height = '';
+            })()`);
+            await contents.executeJavaScript(`(() => {
+                for (const element of document.querySelectorAll('.workspace-divider, .panel-handle'))
+                    delete element.setPointerCapture;
+            })()`);
+            console.log('WORKSPACE_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

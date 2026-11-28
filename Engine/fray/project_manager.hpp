@@ -20,7 +20,8 @@
 
 namespace fray
 {
-    class ProjectCloseRequest;
+    struct ProjectMessageResult;
+    namespace message { struct InData; }
 
     // How to settle several candidate database files when none is named after the project.
     struct DatabaseChoice
@@ -788,9 +789,8 @@ namespace fray
                 return _states.at("Fray")->get(key, value);
             }
 
-            F_err handleProjectMessage(
-                const ProjectCloseRequest& request,
-                bool& packaged);
+            ProjectMessageResult handleProjectMessage(
+                const message::InData& incoming);
 
             F_err close(
                 bool forcePackage = false,

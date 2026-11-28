@@ -10,10 +10,12 @@ Put each function parameter on its own line after the opening parenthesis.
 The Engine launches Electron. Each process uses its own built-in message router; Main does not register one. The
 Engine router delivers application messages directly to its FrayManager. Electron
 process-specific code lives in `Electron/main/` and `Electron/renderer/`.
-Engine application commands are handled in `fray_message_handler.hpp`; Close
-and Package requests are handled in `project_message_handler.hpp` and executed
-on the selected project's queue. Other project-targeted commands are not yet
-generally dispatched.
+Engine application commands are handled in `fray_message_handler.hpp`.
+Project-targeted messages are dispatched to the selected project's queue and
+handled in `project_message_handler.hpp`. Close and Package are currently the
+only supported project commands; unsupported commands are logged. Close
+without a target selects the last opened project, while other project messages
+require an explicit target.
 Main owns a thread manager and separate network and message workers. Its message
 worker reads the prefix and forwards renderer-bound frames without decoding the
 header. Renderer-originated frames can be routed to Main or forwarded to the
@@ -81,8 +83,9 @@ project in the Engine's working directory. With `compile-run-all.sh`, that is
 `Engine/`. The `project.preferences.packageOnClose` setting controls packaging
 when a project closes.
 
-Router queues can discard messages when a neighbor goes down or is unreachable;
-there is not yet a delivery acknowledgement or timeout for every request.
+Router queues can discard messages when a neighbor goes down or is unreachable,
+except for Main's Engine-bound queue, which is retained in memory for recovery.
+There is not yet a delivery acknowledgement or timeout for every request.
 Pending requests therefore cannot all be guaranteed a response after a
 disconnect or queue discard.
 
@@ -116,18 +119,23 @@ can ask with `COMMAND_REQUEST_READY`. Both are sent to the broadcast destination
   sender sets it when building the frame. Expired messages are dropped when the
   queue is flushed, the router next queues something, or its timer ticks.
 - Queues have no size limit yet. A queue is discarded with `discardQueue` when a
-  monitored neighbor is declared down or unreachable. Messages wait again when
-  a neighbor is suspect or merely stops being ready.
+  monitored neighbor is declared down or unreachable, except that Main retains
+  its Engine-bound queue. Messages wait again when a neighbor is suspect or
+  merely stops being ready.
 - Main announces itself on connection and answers Renderer readiness independently
   of the Engine link. Renderer announces itself when its own worker is ready;
   it also re-announces when Main requests readiness after a connection. Main's
-  router continues serving the renderer if the Engine connection closes.
+  router continues serving the renderer if the Engine connection closes. Main
+  retries the original Engine port until shutdown and sends retained, unexpired
+  frames in order when the Engine announces readiness. The queue is in memory;
+  frames already handed off to the network are not replayed. A restarted Engine
+  must listen on the same port; discovery of a different port is not implemented.
 - The Engine never relays. Main delivers a broadcast to itself, the renderer and
   the Engine, except to the sender.
 - Not yet implemented: a "stopping" announcement, and clearing the Engine's
   table immediately when a connection drops. The Engine detects silence through
-  its monitoring timer; Main clears the Engine entry on disconnect and the
-  renderer entry on navigation or shutdown.
+  its monitoring timer; Main marks the Engine unreachable on disconnect and
+  clears the renderer entry on navigation or shutdown.
 
 Each router monitors its currently implemented immediate neighbors: Engine
 monitors Main, Main monitors Engine and the renderer, and the renderer monitors
@@ -247,6 +255,44 @@ one at a time. A prompt has a title, optional description, and caller-supplied
 buttons. The close button is enabled by default and can be disabled by the
 caller; closing reports `null`, while a choice reports its supplied value.
 
+### Workspace preview
+
+The renderer currently shows three sample panels. Resize them by dragging the
+space between panels, or focus a divider and use the arrow keys. Hover over a
+panel and drag its top-right indicator. The panel stays in place until the
+cursor reaches a valid side of another panel, then snaps into position. Drag
+near a divider to insert across the full boundary between its groups; move
+farther past it to target an individual panel. Drag near a workspace edge to
+create a full row or column on that edge. Releasing outside the workspace
+restores the original layout. An interrupted resize retains its last valid
+size. Panels in the same row or column
+share space on either side of the dragged divider, within their size limits.
+Panels at a size limit resume resizing as soon as their group has room to move
+away from that limit, including when the window is resized.
+When the workspace is too small, scroll to reach the rest of the layout;
+scrollbars are hidden.
+
+The indicator splits into six drag dots when its controls are hovered or
+focused, and reforms when they close. The controls are dim by default and
+brighten individually on hover or keyboard focus. Pressing a panel body flashes
+its indicator white until release. Settings and close are visual placeholders.
+Changes apply only to this preview and are lost on restart; project layouts,
+panel menu, fullscreen, floating panels, and external commands are not yet
+connected.
+
+The standalone layout model defines versioned binary splits and panels with
+stable IDs and pixel minimum/maximum sizes (`null` means no maximum). Insertion,
+removal, movement, and split resizing return new layouts; invalid operations and
+incompatible constraints report errors. Sizing retains split proportions where
+constraints allow and grows the calculated workspace beyond a small viewport
+instead of shrinking panels below their minimums. The preview makes that
+overflow scrollable without showing scrollbars. Unknown panel types
+remain in validated layouts, while unknown fields or versions are rejected.
+The preview uses this model locally; project persistence and messaging are not
+connected.
+Run `node --experimental-strip-types --test tests/layout_model_test.js` with a
+Node.js version that supports TypeScript type stripping to test it.
+
 Material UI uses Emotion's inline styles. The renderer's content security
 policy permits inline styles but continues to restrict scripts to `'self'`.
 
@@ -259,7 +305,9 @@ Run `node --test tests/ipc_test.js tests/renderer_ipc_test.js` to exercise TCP,
 Electron IPC and coordinated shutdown, including an end-to-end exchange with
 the compiled Engine. The tests use `Engine/build/Darwin/engine` by default;
 set `FRAY_TEST_ENGINE` to use another build. The renderer IPC test uses port
-5173. Its Engine uses `--no-ui` to run without launching a separate UI.
+5173. For the development and production renderer exchange tests,
+`FRAY_TEST_VITE_PORT` selects another port. Its Engine uses `--no-ui` to run
+without launching a separate UI.
 Run `node --test tests/outgoing_router_test.js` for the outgoing queue logic, and
 `g++ -std=c++17 -IEngine tests/outgoing_router_test.cpp -o /tmp/fray-router-test && /tmp/fray-router-test`
 for its Engine counterpart.
