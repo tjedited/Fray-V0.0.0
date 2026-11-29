@@ -24,19 +24,6 @@ declare module 'virtual:fray-schema' {
     toObject(message: HealthMessage, options?: { defaults?: boolean; longs?: StringConstructor }): object;
   }
 
-  interface ProjectOpenRequestStatic {
-    fromObject(object: { name: string }): object;
-    encode(message: object): { finish(): Uint8Array };
-  }
-  interface ProjectOpenResultMessage {
-    name: string;
-    success: boolean;
-    error: string;
-    requestId: number | { toString(): string };
-  }
-  interface ProjectOpenResultStatic {
-    decode(bytes: Uint8Array): ProjectOpenResultMessage;
-  }
 
   interface PromptRequestMessage {
     title: string;
@@ -69,6 +56,7 @@ declare module 'virtual:fray-schema' {
     path: string;
     status: number;
     error: string;
+    workingPath: string;
   }
   interface ProjectCreateResultStatic {
     decode(bytes: Uint8Array): ProjectCreateResultMessage;
@@ -83,6 +71,7 @@ declare module 'virtual:fray-schema' {
     success: boolean;
     packaged: boolean;
     error: string;
+    path: string;
   }
   interface ProjectCloseResultStatic {
     decode(bytes: Uint8Array): ProjectCloseResultMessage;
@@ -142,8 +131,6 @@ declare module 'virtual:fray-schema' {
   export namespace fray {
     const Header: HeaderStatic;
     const HealthReport: HealthStatic;
-    const ProjectOpenRequest: ProjectOpenRequestStatic;
-    const ProjectOpenResult: ProjectOpenResultStatic;
     const PromptRequest: PromptRequestStatic;
     const PromptResponse: PromptResponseStatic;
     const ProjectCreateRequest: ProjectCreateRequestStatic;

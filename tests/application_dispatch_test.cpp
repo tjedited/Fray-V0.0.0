@@ -165,17 +165,18 @@ int main(int argc, char** argv)
     assert(app.postApplication([&] { blocked.set_value(); released.wait(); }));
     blocked.get_future().wait();
 
-    fray::ProjectOpenRequest request;
-    request.set_name("Pending");
+    fray::ProjectCreateRequest request;
+    request.set_path(fs::absolute("Pending").string());
+    request.set_choice(fray::PROJECT_CREATE_NEW);
     const std::string payload = request.SerializeAsString();
     fray::message::Prefix prefix;
     prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
     prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-    prefix.commandId = fray::COMMAND_OPEN_PROJECT;
+    prefix.commandId = fray::COMMAND_CREATE_PROJECT;
     fray::Header header;
     header.set_message_id(42);
     header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
-    header.set_message_type(fray::MESSAGE_TYPE_PROJECT_OPEN_REQUEST);
+    header.set_message_type(fray::MESSAGE_TYPE_PROJECT_CREATE_REQUEST);
     auto bytes = std::make_shared<std::vector<F_uchar>>();
     assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
                                      payload.size(), *bytes) == fray::errors::NONE);
@@ -183,7 +184,7 @@ int main(int argc, char** argv)
     assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
     incoming.prefix.commandId = fray::COMMAND_TEST;
     app.handleApplicationMessage(incoming, *ipc);
-    incoming.prefix.commandId = fray::COMMAND_OPEN_PROJECT;
+    incoming.prefix.commandId = fray::COMMAND_CREATE_PROJECT;
     dispatchFromOtherTranslationUnit(app, incoming, *ipc);
 
     auto shuttingDown = std::async(std::launch::async, [&] { ipc.reset(); });

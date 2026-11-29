@@ -15,6 +15,8 @@ export interface NotificationOptions {
   type: NotificationType;
   title: string;
   description?: string;
+  /** Turns the description into a link that runs this when clicked. */
+  onDescriptionClick?: () => void;
   icon?: React.ReactNode;
   timeoutMs?: number | null;
 }
@@ -66,6 +68,13 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   const cardRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const circleRef = useRef<SVGSVGElement>(null);
+  const closeRef = useRef<HTMLSpanElement>(null);
+  const controlsAnimation = useRef<gsap.core.Timeline | null>(null);
+  const [controlsHovered, setControlsHovered] = useState(false);
+  const [controlsFocused, setControlsFocused] = useState(false);
+  const expanded = controlsHovered || controlsFocused;
   const icon = notification.icon === undefined ? defaultIcons[notification.type] : notification.icon;
 
   const copyNotification = async (): Promise<void> => {
@@ -116,6 +125,30 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
     return () => { tweens.forEach((tween) => tween.kill()); };
   }, [hovered]);
 
+  // The static circle becomes the close icon and the copy icon unfurls from it, as on panels.
+  useLayoutEffect(() => {
+    const timeline = gsap.timeline({
+      paused: true,
+      defaults: { duration: reduceMotion() ? 0 : 0.25, ease: 'power2.out' },
+    });
+    gsap.set(copyRef.current, { autoAlpha: 0 });
+    gsap.set(closeRef.current, { autoAlpha: 0, scale: 0.4 });
+    timeline
+      .to(copyRef.current, { x: -28, autoAlpha: 1 }, 0)
+      .to(circleRef.current, { autoAlpha: 0, scale: 0.4 }, 0)
+      .to(closeRef.current, { autoAlpha: 1, scale: 1 }, 0);
+    controlsAnimation.current = timeline;
+    return () => {
+      controlsAnimation.current = null;
+      timeline.kill();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (expanded) controlsAnimation.current?.play();
+    else controlsAnimation.current?.reverse();
+  }, [expanded]);
+
   useEffect(() => {
     const timeoutMs = notification.timeoutMs;
     if (hovered || exiting || timeoutMs === null) return;
@@ -151,26 +184,54 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
         {icon != null && <span className="notification-icon" aria-hidden="true">{icon}</span>}
         <div className="notification-text">
           <div className="notification-title">{notification.title}</div>
-          {notification.description && <div className="notification-description">{notification.description}</div>}
+          {notification.description && (
+            <div className="notification-description">
+              {notification.onDescriptionClick ? (
+                <button type="button" className="notification-link" onClick={notification.onDescriptionClick}>
+                  {notification.description}
+                </button>
+              ) : notification.description}
+            </div>
+          )}
           {copyFailed && <div className="notification-copy-error" role="alert">Could not copy notification.</div>}
         </div>
       </div>
-      <div className="notification-actions">
+      <div
+        className="notification-actions"
+        onPointerEnter={() => setControlsHovered(true)}
+        onPointerLeave={() => setControlsHovered(false)}
+        onFocus={() => setControlsFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setControlsFocused(false);
+        }}
+      >
         <IconButton
+          ref={copyRef}
+          className="notification-control"
           aria-label={`Copy ${notification.title}`}
+          aria-hidden={!expanded}
+          tabIndex={expanded ? 0 : -1}
           size="small"
           disabled={exiting}
+          disableRipple
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => { void copyNotification(); }}
         >
           <ContentCopyIcon />
         </IconButton>
         <IconButton
+          className="notification-control"
           aria-label={`Dismiss ${notification.title}`}
           size="small"
           disabled={exiting}
+          disableRipple
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => setExiting(true)}
         >
-          <CloseIcon />
+          <svg ref={circleRef} className="notification-circle" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="6" fill="currentColor" />
+          </svg>
+          <span ref={closeRef} className="notification-close" aria-hidden="true"><CloseIcon /></span>
         </IconButton>
       </div>
       {notification.timeoutMs !== null && (

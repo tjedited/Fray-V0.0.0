@@ -52,6 +52,7 @@ const frayBridge = {
     electron.ipcRenderer.on("fray:history-step", listener);
     return () => electron.ipcRenderer.removeListener("fray:history-step", listener);
   },
+  revealPath: (path) => electron.ipcRenderer.send("fray:reveal-path", path),
   onCloseProject: (handler) => {
     const listener = (_event, packageProject) => handler(packageProject);
     electron.ipcRenderer.on("fray:close-project", listener);

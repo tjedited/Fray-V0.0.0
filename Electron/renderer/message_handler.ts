@@ -1,5 +1,5 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
-import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectOpenRequest, ProjectOpenResult, ProjectCreateRequest, ProjectCreateResult,
+import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus } from './message_schema';
 import { layoutHub } from './layout_hub';
@@ -13,6 +13,7 @@ type ProjectPrompt = Omit<PromptOptions, 'onResponse'>;
 
 export interface ProjectCreateReply {
   path: string;
+  workingPath?: string;
   status: number;
   error: string;
 }
@@ -22,6 +23,7 @@ export interface ProjectCloseReply {
   success: boolean;
   packaged: boolean;
   error: string;
+  path?: string;
   packageRequested?: boolean;
 }
 
@@ -30,6 +32,7 @@ export function createProjectWorkflow(
   send: (path: string, choice: number) => string,
   requestPrompt: (options: ProjectPrompt) => string,
   notify: (options: NotificationOptions) => void,
+  reveal?: (path: string) => void,
 ): { start: () => void; onResult: (id: string, result: ProjectCreateReply) => boolean;
      onPath: (result: ProjectPathResult<string>) => void;
      onPromptResult: (id: string, value: string | null, error?: string) => boolean } {
@@ -64,6 +67,7 @@ export function createProjectWorkflow(
         type: 'success',
         title: status === ProjectCreateStatus.PROJECT_CREATE_SUCCEEDED ? 'Project created' : 'Project opened',
         description: path,
+        onDescriptionClick: result.workingPath && reveal ? () => reveal(result.workingPath!) : undefined,
       });
       return true;
     }
@@ -134,6 +138,7 @@ export function createOpenProjectWorkflow(
   requestPrompt: (options: ProjectPrompt) => string,
   notify: (options: NotificationOptions) => void,
   platform: string,
+  reveal?: (path: string) => void,
 ): { start: () => void; onResult: (id: string, result: ProjectCreateReply) => boolean;
      onPath: (result: ProjectPathResult<ProjectSelection>) => void;
      onPromptResult: (id: string, value: string | null, error?: string) => boolean } {
@@ -173,6 +178,7 @@ export function createOpenProjectWorkflow(
         type: 'success',
         title: result.status === ProjectCreateStatus.PROJECT_OPEN_SUCCEEDED ? 'Project opened' : 'Project created',
         description: path,
+        onDescriptionClick: result.workingPath && reveal ? () => reveal(result.workingPath!) : undefined,
       });
     } else if (result.status === ProjectCreateStatus.PROJECT_BOTH_CONFLICT &&
                choice !== ProjectCreateChoice.PROJECT_CREATE_IN_FOLDER &&
@@ -262,7 +268,6 @@ export function createMessageHandler(
   setStatus: (status: string) => void,
   showPrompt?: (options: PromptOptions) => void,
 ): {
-  submitProject: (input: string) => void;
   createProject: (path: string, choice: number) => string;
   closeProject: (packageProject: boolean, targetProject?: string) => void;
   requestPrompt: (options: Omit<PromptOptions, 'onResponse'>) => string;
@@ -276,7 +281,6 @@ export function createMessageHandler(
   bindProjectActions: (bridge: FrayBridge, platform: string, notify: (options: NotificationOptions) => void) => () => void;
 } {
   const frames = createFrameBuilder(SELF, 1, buildFrame, processName);
-  let latestRequestId = '';
   const projectRequests = new Map<string, string>();
   const projectCloseModes = new Map<string, boolean>();
   const promptRequests = new Map<string, {
@@ -365,9 +369,11 @@ export function createMessageHandler(
     createProject,
     bindProjectActions(bridge, platform, notify) {
       if (!showPrompt) throw new Error('Prompt UI is unavailable.');
-      const creation = createProjectWorkflow((path) => bridge.chooseNewProjectPath(path), createProject, requestPrompt, notify);
+      const creation = createProjectWorkflow((path) => bridge.chooseNewProjectPath(path), createProject, requestPrompt, notify,
+        (path) => bridge.revealPath(path));
       const opening = createOpenProjectWorkflow((kind) => bridge.chooseOpenProjectPath(kind),
-        createProject, requestPrompt, notify, platform);
+        createProject, requestPrompt, notify, platform,
+        (path) => bridge.revealPath(path));
       onProjectPromptResult = (id, value, error) =>
         creation.onPromptResult(id, value, error) || opening.onPromptResult(id, value, error);
       onProjectCreateResult = (id, result) => {
@@ -381,6 +387,7 @@ export function createMessageHandler(
         });
         else notify({
           type: 'success', title: result.packaged ? 'Project packaged' : 'Project closed', description: result.name,
+          onDescriptionClick: result.path ? () => bridge.revealPath(result.path!) : undefined,
         });
       };
       const removeNewProject = bridge.onNewProject(creation.start);
@@ -407,28 +414,6 @@ export function createMessageHandler(
         onProjectCloseResult = undefined;
         onProjectPromptResult = undefined;
       };
-    },
-    submitProject(input) {
-      const name = input.trim();
-      if (!name) {
-        setStatus('Enter a project name.');
-        return;
-      }
-      let status: string;
-      try {
-        const payload = ProjectOpenRequest.encode(ProjectOpenRequest.fromObject({ name })).finish();
-        const frame = frames.build({
-          destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_OPEN_PROJECT,
-          payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
-          messageType: MessageType.MESSAGE_TYPE_PROJECT_OPEN_REQUEST,
-        });
-        latestRequestId = parseFrame(frame).header.messageId;
-        send(frame);
-        status = `Requested project: ${name}`;
-      } catch (error) {
-        status = `Could not send request: ${(error as Error).message}`;
-      }
-      setStatus(status);
     },
     sendLayout(project, revision, layout) {
       try {
@@ -464,20 +449,6 @@ export function createMessageHandler(
     onMessage({ prefix, header, payload }) {
       if (prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG)
         console.info(`Renderer received frame: command=${prefix.commandId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName}.`);
-      if (prefix.commandId === Command.COMMAND_PROJECT_OPEN_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
-        try {
-          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
-              header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_OPEN_RESULT)
-            throw new Error('Unexpected project result format.');
-          const result = ProjectOpenResult.decode(payload);
-          if (String(result.requestId) === latestRequestId)
-            setStatus(result.success ? `Project opened: ${result.name}` : result.error || 'Could not open project.');
-        } catch (error) {
-          const status = `Invalid project result: ${(error as Error).message}`;
-          console.error(status);
-          setStatus(status);
-        }
-      }
       if (prefix.commandId === Command.COMMAND_PROMPT_REQUEST) {
         const reply = (value: string | null, error = '') => {
           const response = PromptResponse.encode(PromptResponse.fromObject({
@@ -552,7 +523,8 @@ export function createMessageHandler(
           if (result.path !== pending) {
             onProjectCreateResult(id, { path: pending, status: 0, error: 'Project result path does not match the request.' });
           } else {
-            onProjectCreateResult(id, { path: result.path, status: result.status, error: result.error });
+            onProjectCreateResult(id, { path: result.path, workingPath: result.workingPath, status: result.status,
+              error: result.error });
           }
         } catch (error) {
           const status = `Invalid project creation result: ${(error as Error).message}`;
@@ -571,7 +543,7 @@ export function createMessageHandler(
           projectCloseModes.delete(id);
           if (!onProjectCloseResult) throw new Error('Project close result handler is unavailable.');
           onProjectCloseResult({ name: result.name, success: result.success, packaged: result.packaged,
-            error: result.error, packageRequested });
+            error: result.error, path: result.path, packageRequested });
         } catch (error) {
           const status = `Invalid project close result: ${(error as Error).message}`;
           console.error(status);

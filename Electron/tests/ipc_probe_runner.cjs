@@ -139,31 +139,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
-    } else if (command.startsWith('open-project ')) {
-        const name = Buffer.from(command.slice('open-project '.length), 'base64').toString('utf8');
-        try {
-            const status = await contents.executeJavaScript(`Promise.all([
-                import('/message_handler.ts'), import('/message.ts')
-            ]).then(([{ createMessageHandler }, { parseFrame, Command }]) => new Promise((resolve, reject) => {
-                const timer = setTimeout(() => { remove(); reject(new Error('Project result timed out')); }, 8000);
-                const handler = createMessageHandler((frame) => window.frayBridge.sendFrame(frame), (status) => {
-                    if (status.startsWith('Requested project:')) return;
-                    clearTimeout(timer);
-                    remove();
-                    resolve(status);
-                });
-                const remove = window.frayBridge.onFrame((frame) => {
-                    const incoming = parseFrame(frame);
-                    if (incoming.prefix.commandId === Command.COMMAND_PROJECT_OPEN_RESULT)
-                        handler.onMessage(incoming);
-                });
-                handler.submitProject(${JSON.stringify(name)});
-            }))`);
-            console.log(`OPEN_RESULT:${JSON.stringify({ name, status })}`);
-        } catch (error) {
-            console.error(`PROBE_ERROR:${error.message}`);
-            app.exit(1);
-        }
     } else if (command === 'no-preview-test') {
         try {
             const result = await contents.executeJavaScript(`new Promise((resolve) => {
@@ -791,6 +766,130 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 check();
             })`);
             console.log('WORKSPACE_STACK_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-mode-test') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const wait = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));
+                const check = (condition, message) => { if (!condition) throw new Error(message); };
+                const rects = () => [...document.querySelectorAll('[data-panel-id]')].map((element) => {
+                    const r = element.getBoundingClientRect();
+                    return [element.dataset.panelId, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+                }).sort((a, b) => a[0].localeCompare(b[0]));
+                const button = (label) => document.querySelector('[aria-label="' + label + '"]');
+                const dividers = () => document.querySelectorAll('[data-split-id]').length;
+                await wait();
+                const fixed = rects();
+                check(fixed.length === 3 && dividers() === 2, 'The fixed layout is not shown.');
+                check(button('Fixed workspace').getAttribute('aria-pressed') === 'true', 'Fixed mode is not marked.');
+                const first = document.querySelector('[data-panel-id="Panel 1"]');
+                button('Canvas workspace').click();
+                await wait(3200);
+                check(button('Canvas workspace').getAttribute('aria-pressed') === 'true', 'Canvas mode is not marked.');
+                check(dividers() === 0, 'Canvas mode still shows dividers.');
+                const dollied = rects();
+                check(dollied.every((item, index) => Math.abs(item[3] - fixed[index][3] * 0.8) <= 2), 'The fresh canvas did not dolly out to 80%.');
+                check(dollied[2][1] - dollied[0][1] > (fixed[2][1] - fixed[0][1]) * 0.8 || dollied[2][2] - dollied[0][2] > (fixed[2][2] - fixed[0][2]) * 0.8, 'The panels did not spread apart.');
+                check(document.querySelector('[data-panel-id="Panel 1"]') === first, 'A panel was remounted by the mode change.');
+                const frames = [];
+                const t0 = performance.now();
+                const sample = () => {
+                    const world = document.querySelector('.workspace-canvas') || document.querySelector('[data-panel-id]').parentElement;
+                    const seen = rects().filter((item) => item[1] < innerWidth && item[1] + item[3] > 0).length;
+                    frames.push({ seen, transform: world.style.transform, visibility: getComputedStyle(world).visibility });
+                    if (performance.now() - t0 < 3200) requestAnimationFrame(sample);
+                };
+                requestAnimationFrame(sample);
+                button('Fixed workspace').click();
+                await wait(3200);
+                const emptied = frames.findIndex((frame) => frame.seen === 0);
+                check(emptied > 0, 'The canvas panels never cleared the screen.');
+                const shown = frames.slice(emptied).find((frame) => frame.visibility === 'visible' && frame.seen > 0);
+                check(shown && parseFloat(shown.transform.match(/\\(([-\\d.]+)px/)[1]) > innerWidth / 2,
+                    'The fixed layout showed somewhere other than the right edge before sliding in.');
+                check(dividers() === 2 && JSON.stringify(rects()) === JSON.stringify(fixed), 'Fixed mode did not come back.');
+            })()`);
+            console.log('WORKSPACE_MODE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-canvas-test') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const wait = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+                const check = (condition, message) => { if (!condition) throw new Error(message); };
+                const panel = (id) => document.querySelector('[data-panel-id="Panel ' + id + '"]');
+                const box = (element) => element.getBoundingClientRect();
+                const pointer = (element, type, x, y) => {
+                    element.setPointerCapture = () => {};
+                    element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 7,
+                        button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y }));
+                };
+                const view = document.querySelector('.workspace-viewport');
+                const wheel = (init) => view.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true,
+                    clientX: 300, clientY: 300, ...init }));
+                document.querySelector('[aria-label="Canvas workspace"]').click();
+                await wait(3200);
+                check(!panel(1).querySelector('[aria-label="Show editor"]'), 'Canvas panels still offer the flip icon.');
+                const before = box(panel(1));
+                const handle = panel(1).querySelector('.panel-handle');
+                const h = box(handle);
+                pointer(handle, 'pointerdown', h.x + h.width / 2, h.y + h.height / 2);
+                pointer(handle, 'pointermove', h.x + h.width / 2 + 120, h.y + h.height / 2 + 60);
+                pointer(handle, 'pointerup', h.x + h.width / 2 + 120, h.y + h.height / 2 + 60);
+                await wait();
+                const moved = box(panel(1));
+                check(Math.abs(moved.x - before.x - 120) < 1 && Math.abs(moved.y - before.y - 60) < 1,
+                    'Dragging a canvas panel did not move it freely.');
+                const grip = panel(1).querySelector('[data-resize-handle="se"]');
+                const g = box(grip);
+                pointer(grip, 'pointerdown', g.x + 5, g.y + 5);
+                pointer(grip, 'pointermove', g.x + 55, g.y + 45);
+                pointer(grip, 'pointerup', g.x + 55, g.y + 45);
+                await wait();
+                const grown = box(panel(1));
+                check(Math.abs(grown.width - moved.width - 50) < 1 && Math.abs(grown.height - moved.height - 40) < 1 &&
+                    Math.abs(grown.x - moved.x) < 1, 'Resizing from a corner did not grow the panel.');
+                const wrapper = panel(2);
+                pointer(wrapper.querySelector('.panel'), 'pointerdown', 0, 0);
+                pointer(wrapper.querySelector('.panel'), 'pointerup', 0, 0);
+                await wait(100);
+                const z = (id) => Number(getComputedStyle(panel(id)).zIndex);
+                check(z(2) > z(1) && z(2) > z(3), 'Clicking a panel did not bring it to the front.');
+                wheel({ ctrlKey: true, deltaY: -100 });
+                await wait(100);
+                const zoomed = box(panel(1));
+                check(zoomed.width > grown.width * 2, 'Pinching did not zoom in.');
+                wheel({ deltaX: 6000, deltaY: 2 });
+                await wait(500);
+                const button = document.querySelector('.return-to-origin');
+                check(button.classList.contains('return-to-origin-visible'), 'The return button did not appear.');
+                button.click();
+                await wait(1000);
+                check(!button.classList.contains('return-to-origin-visible'), 'The return button did not go away.');
+                const home = box(panel(1));
+                check(Math.abs(home.width - panel(1).offsetWidth) < 1, 'Returning to origin did not reset the zoom.');
+                wheel({ ctrlKey: true, deltaY: 60 });
+                await wait(100);
+                const before2 = box(panel(2));
+                panel(2).querySelector('[aria-label="Enter fullscreen"]').click();
+                await wait(1000);
+                const full = box(panel(2));
+                const bounds = box(view);
+                check(Math.abs(full.width - bounds.width) < 2 && Math.abs(full.height - bounds.height) < 2, 'Canvas fullscreen did not fill the viewport.');
+                check(Math.abs(parseFloat(getComputedStyle(panel(2)).width) - bounds.width) < 2, 'Canvas fullscreen was not shown at 100% zoom.');
+                check(document.querySelector('[aria-label="Fixed workspace"]').className.includes('title-bar-mode-hidden'), 'The unavailable mode did not fade out.');
+                panel(2).querySelector('[aria-label="Exit fullscreen"]').click();
+                await wait(1000);
+                const after2 = box(panel(2));
+                check(Math.abs(after2.x - before2.x) < 1 && Math.abs(after2.width - before2.width) < 1, 'Leaving canvas fullscreen did not restore the panel.');
+                check(!document.querySelector('[aria-label="Fixed workspace"]').className.includes('title-bar-mode-hidden'), 'The mode icon did not return.');
+            })()`);
+            console.log('WORKSPACE_CANVAS_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

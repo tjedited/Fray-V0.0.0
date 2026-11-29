@@ -78,10 +78,8 @@ and packages that project regardless of the preference, without changing it.
 After a project closes, the previous successfully opened project becomes active.
 Both actions report their result through a notification.
 
-The renderer's older asynchronous project-open request still opens or creates a
-project in the Engine's working directory. With `compile-run-all.sh`, that is
-`Engine/`. The `project.preferences.packageOnClose` setting controls packaging
-when a project closes.
+The `project.preferences.packageOnClose` setting controls packaging when a
+project closes.
 
 Router queues can discard messages when a neighbor goes down or is unreachable,
 except for Main's Engine-bound queue, which is retained in memory for recovery.
@@ -288,11 +286,30 @@ brighten individually on hover or keyboard focus. Pressing a panel body flashes
 its indicator white until release. Settings and close are visual placeholders.
 Fullscreen, floating panels, and external commands are not yet connected.
 
+#### Canvas mode
+
+The title bar's two icons switch between Fixed and Canvas mode. Canvas mode is an
+infinite board: panels drag anywhere, resize from eight grab zones within their
+min/max sizes, and come to the front when clicked. Raising a panel is saved with
+the next drag or resize rather than being its own history step. Pinch, ctrl+scroll
+or a mouse wheel zooms (10%–300%); two-finger scrolling, Space-drag or middle-drag
+pans. A "Return to origin" button fades in when no panel is in view. Switching
+modes pans right: the current arrangement slides out to the left over one
+second, then the other mode's arrangement slides in from the right over another.
+The canvas's dot grid fades out and in with the slide. The first time a project
+enters canvas mode, the panels spread apart as the camera dollies out to 80%. Fullscreen works in both modes, and mode switching is disabled during it.
+`Panel` accepts `showTitle` and `showIcons` so plug-ins can hide the title and the
+menu, fullscreen and flip icons.
+
 #### Layout persistence
 
-The renderer holds the runtime layout. After each finished gesture (a drag or
-resize that changed the layout, or a panel toggle) it sends the Engine the whole
-layout as JSON with a per-project revision number (`COMMAND_LAYOUT_CHANGED`) and
+The renderer holds the runtime layout as one workspace document: the mode
+(`fixed` or `canvas`), the fixed layout, and the canvas layout (`null` until the
+canvas is first entered, when it is seeded from the fixed layout). Switching
+modes is one history step. The camera is view state and is not saved. After each
+finished gesture (a drag or resize that changed the layout, a panel toggle, or a
+mode switch) it sends the Engine the whole
+document as JSON with a per-project revision number (`COMMAND_LAYOUT_CHANGED`) and
 does not wait for a reply. The Engine records it in the project's database
 through `fray::history::HistoryManager`, a generic history tree kept per domain
 (the layout uses `layout:default`). Every node gets a never-reused revision, a
@@ -470,9 +487,7 @@ A `.lock` sidecar named after the project (such as `TestProject.lock`) prevents
 simultaneous opens by cooperating Fray processes and is removed when its lock is
 released. A crash or forced termination may leave a stale lock file;
 it can be removed when no Fray process is using the project. Do not delete a
-lock while a project is open. Stop older Fray processes before using this version:
-older versions may use a different lock name or retain a lock-file handle across
-cleanup. Old lock files are not removed automatically. Do not modify a project's
+lock while a project is open. Do not modify a project's
 files externally while it is open, other than renaming the working folder or
 database as described below. ZIP extraction rejects unsafe paths and
 symbolic links, and archiving refuses symbolic links.
@@ -527,9 +542,7 @@ project registers additional threads (such as its file watcher) with
 `FrayManager`'s own methods are meant to be driven from one controlling thread;
 `ProjectManager` and `StateManager` methods are internally synchronized.
 
-Databases from previous state-storage iterations are not migrated. Old tables
-are left untouched, but their values are not available through the current
-state manager. Plug-in loading does not yet automatically create state objects.
+Plug-in loading does not yet automatically create state objects.
 Undo/redo and grouped transactions are not implemented; only the history
 storage layer exists (see Layout persistence).
 

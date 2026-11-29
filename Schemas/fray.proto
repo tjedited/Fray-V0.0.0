@@ -30,8 +30,6 @@ enum PayloadType {
 enum MessageType {
   MESSAGE_TYPE_NONE = 0;
   MESSAGE_TYPE_HEALTH_REPORT = 1;
-  MESSAGE_TYPE_PROJECT_OPEN_REQUEST = 2;
-  MESSAGE_TYPE_PROJECT_OPEN_RESULT = 3;
   MESSAGE_TYPE_PROMPT_REQUEST = 4;
   MESSAGE_TYPE_PROMPT_RESPONSE = 5;
   MESSAGE_TYPE_PROJECT_CREATE_REQUEST = 6;
@@ -57,8 +55,6 @@ enum Command {
   COMMAND_REQUEST_READY = 4;
   COMMAND_PING = 5;
   COMMAND_PONG = 6;
-  COMMAND_OPEN_PROJECT = 7;
-  COMMAND_PROJECT_OPEN_RESULT = 8;
   COMMAND_PROMPT_REQUEST = 9;
   COMMAND_PROMPT_RESPONSE = 10;
   COMMAND_CREATE_PROJECT = 11;
@@ -116,6 +112,8 @@ message ProjectCloseResult {
   bool success = 3;
   bool packaged = 4;
   string error = 5;
+  // Where the project can be found: the .fry file when packaged, otherwise the working folder.
+  string path = 6;
 }
 
 enum ProjectCreateChoice {
@@ -149,6 +147,8 @@ message ProjectCreateResult {
   string path = 2;
   ProjectCreateStatus status = 3;
   string error = 4;
+  // The project's working folder, set when it was created or opened.
+  string working_path = 5;
 }
 
 message PromptButton {
@@ -168,17 +168,6 @@ message PromptResponse {
   bool dismissed = 2;
   string value = 3;
   string error = 4;
-}
-
-message ProjectOpenRequest {
-  string name = 1;
-}
-
-message ProjectOpenResult {
-  string name = 1;
-  bool success = 2;
-  string error = 3;
-  uint64 request_id = 4;
 }
 
 message Header {

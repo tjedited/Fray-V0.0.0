@@ -3,8 +3,6 @@ import { fray } from 'virtual:fray-schema';
 
 export const Header = fray.Header;
 export const HealthReport = fray.HealthReport;
-export const ProjectOpenRequest = fray.ProjectOpenRequest;
-export const ProjectOpenResult = fray.ProjectOpenResult;
 export const PromptRequest = fray.PromptRequest;
 export const PromptResponse = fray.PromptResponse;
 export const ProjectCreateRequest = fray.ProjectCreateRequest;

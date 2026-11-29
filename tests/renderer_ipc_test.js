@@ -145,6 +145,10 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor('WORKSPACE_ALT_RESIZE_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-stack-test\n');
         await Promise.race([waitFor('WORKSPACE_STACK_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-mode-test\n');
+        await Promise.race([waitFor('WORKSPACE_MODE_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-canvas-test\n');
+        await Promise.race([waitFor('WORKSPACE_CANVAS_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-chain-test\n');
         await Promise.race([waitFor('WORKSPACE_CHAIN_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-test\n');
@@ -339,10 +343,6 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         });
     }
     try {
-        await fs.mkdir(path.join(projectDirectory, 'Existing'));
-        await fs.writeFile(path.join(projectDirectory, 'Existing', 'marker.txt'), 'existing project');
-        await fs.mkdir(path.join(projectDirectory, 'Conflicted'));
-        await fs.writeFile(path.join(projectDirectory, 'Conflicted.fry'), 'existing archive');
         await server.listen();
         await warmUp(server);
         engine = spawn(enginePath, ['--no-ui'], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -379,23 +379,6 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         ]);
         assert.doesNotMatch(engineOutput, /command=1 sender=Electron Renderer destination=Engine /);
         assert.doesNotMatch(electronOutput, /Renderer: Renderer received frame: command=1 message_id=/);
-        async function openProject(name, status) {
-            electron.stdin.write(`open-project ${Buffer.from(name).toString('base64')}\n`);
-            await Promise.race([
-                waitFor(() => electronOutput.includes(`OPEN_RESULT:${JSON.stringify({ name, status })}`),
-                    `project result for ${name}`),
-                ...failures,
-            ]);
-        }
-        await openProject('New Project', 'Project opened: New Project');
-        const database = path.join(projectDirectory, 'New Project', 'New Project.sqlite');
-        assert.deepEqual((await fs.readFile(database)).subarray(0, 16), Buffer.from('SQLite format 3\0'));
-        await openProject('Existing', 'Project opened: Existing');
-        assert.equal(await fs.readFile(path.join(projectDirectory, 'Existing', 'marker.txt'), 'utf8'), 'existing project');
-        await openProject('Existing', 'This project is already open.');
-        await openProject('../outside', 'The project name or request is invalid.');
-        await openProject('Conflicted', 'Both the working folder and archive exist; resolve the conflict before opening.');
-        assert.equal(await fs.readFile(path.join(projectDirectory, 'Conflicted.fry'), 'utf8'), 'existing archive');
         let uiToken = 0;
         const encoded = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
         async function waitForUi(text) {
@@ -411,8 +394,8 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await fs.mkdir(path.dirname(selected));
         electron.stdin.write(`new-project ${encoded([selected])}\n`);
         await waitForUi(selected);
-        assert.deepEqual((await fs.readFile(path.join(selected, 'Selected.sqlite'))).subarray(0, 16),
-            Buffer.from('SQLite format 3\0'));
+        const database = path.join(selected, 'Selected.sqlite');
+        assert.deepEqual((await fs.readFile(database)).subarray(0, 16), Buffer.from('SQLite format 3\0'));
 
         const existingFolder = path.join(projectDirectory, 'ExistingPlain');
         const renamed = path.join(projectDirectory, 'Chosen Location', 'Renamed');

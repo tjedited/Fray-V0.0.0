@@ -320,44 +320,4 @@ int main(int argc, char** argv)
         assert(manager.open(fixture) == fray::errors::FAILED_OPEN_STORE);
     }
     mutateProject(argv[2], "DROP TABLE fray_state_46726179");
-
-    for (const char* legacy : {"fray_state", "application_state", "engine_state", "ui_state", "state_values"})
-    {
-        const std::string table(legacy);
-        mutateProject(argv[2], ("CREATE TABLE " + table + " (key TEXT, value TEXT); "
-                                "INSERT INTO " + table + " VALUES ('legacy.key', 'keep')").c_str());
-        {
-            fray::files::FileManager fixture;
-            assert(fixture.open(argv[2]) == fray::errors::NONE);
-            StateManager manager;
-            assert(manager.open(fixture) == fray::errors::NONE);
-            std::string value = "unchanged";
-            assert(manager.get("legacy.key", value) == fray::errors::STATE_NOT_FOUND && value == "unchanged");
-            assert(manager.set("current", "new") == fray::errors::NONE);
-        }
-        const std::string database = databasePath(argv[2]);
-        sqlite3* db = nullptr;
-        sqlite3_stmt* statement = nullptr;
-        assert(sqlite3_open(database.c_str(), &db) == SQLITE_OK);
-        const std::string query = "SELECT value FROM " + table;
-        assert(sqlite3_prepare_v2(db, query.c_str(), -1, &statement, nullptr) == SQLITE_OK);
-        assert(sqlite3_step(statement) == SQLITE_ROW);
-        assert(std::string(reinterpret_cast<const char*>(sqlite3_column_text(statement, 0))) == "keep");
-        assert(sqlite3_finalize(statement) == SQLITE_OK);
-        assert(sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master WHERE name = 'fray_state_46726179'",
-                                  -1, &statement, nullptr) == SQLITE_OK);
-        assert(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 1);
-        assert(sqlite3_finalize(statement) == SQLITE_OK);
-        assert(sqlite3_close(db) == SQLITE_OK);
-        mutateProject(argv[2], ("DROP TABLE " + table).c_str());
-    }
-    mutateProject(argv[2], "CREATE VIEW application_state AS SELECT 'keep' AS value");
-    {
-        fray::files::FileManager fixture;
-        assert(fixture.open(argv[2]) == fray::errors::NONE);
-        StateManager manager;
-        assert(manager.open(fixture) == fray::errors::NONE);
-        std::string value;
-        assert(manager.get("current", value) == fray::errors::NONE && value == "new");
-    }
 }

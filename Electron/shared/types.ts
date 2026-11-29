@@ -86,5 +86,7 @@ export interface FrayBridge {
   reportPanelMenu(enabled: boolean, visible: number[]): void;
   onTogglePanel(handler: (panel: number) => void): () => void;
   onHistoryStep(handler: (direction: 'undo' | 'redo') => void): () => void;
+  /** Shows the file or folder in Finder or Explorer. */
+  revealPath(path: string): void;
 }
 export type PromptResult = { value: string | null; error?: string };

@@ -1,5 +1,6 @@
 /* main.js */
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as log from './log_manager';
 import { IPCManager } from './ipc_manager';
@@ -125,6 +126,18 @@ ipcMain.on('fray:frame', (event, frame: unknown) => {
 ipcMain.on('fray:choose-new-project-path', messages.onChooseNewProjectPath);
 ipcMain.on('fray:choose-open-project-path', messages.onChooseOpenProjectPath);
 
+ipcMain.on('fray:reveal-path', (event, target: unknown) => {
+  if (!window || event.sender !== window.webContents) {
+    log.electronError('Rejected reveal request from an unknown renderer.');
+    return;
+  }
+  if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) {
+    log.electronError('Rejected reveal request: expected an existing absolute path.');
+    return;
+  }
+  shell.showItemInFolder(target);
+});
+
 const panelCount = 5;
 
 ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: number[] } | null) => {
@@ -176,8 +189,8 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
 
 const createWindow = (): void => {
   const win = new BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1280,
+    height: 720,
     frame: false,
     backgroundColor: '#000000',
     show: false,

@@ -225,6 +225,12 @@ int main(int argc, char** argv)
         assert(frame.command == fray::COMMAND_PROJECT_RENAMED && frame.destination == fray::PROCESS_KIND_ELECTRON_RENDERER &&
                frame.messageType == fray::MESSAGE_TYPE_PROJECT_RENAMED && decoded.ParseFromString(frame.payload) &&
                decoded.id() == liveId && decoded.name() == "Live2");
+        // A close result carries where the project can be found, so the user can be shown it.
+        fray::message::InData request;
+        request.header.set_message_id(7);
+        fray::ProjectCloseResult closed;
+        const auto reply = fray::projectCloseResult(request, "Live2", fray::errors::NONE, true, "/tmp/Live2.fry");
+        assert(closed.ParseFromString(reply.payload) && closed.packaged() && closed.path() == "/tmp/Live2.fry");
         std::string marker;
         int answer = 0;
         assert(project.get("marker", marker) == fray::errors::NONE && marker == "live");

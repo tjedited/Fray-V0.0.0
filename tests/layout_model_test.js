@@ -594,3 +594,75 @@ test('squeezeToward grows a panel and its row without leaving gaps', () => {
     assert.equal(after.get('D').y, after.get('B').y + after.get('B').height + 10);
     assert.equal(squeezeToward(layout, 'missing', 0.5).root.ratio, 0.5);
 });
+
+const {
+    emptyWorkspace, parseWorkspace, seedCanvas, enterCanvas, leaveCanvas, moveCanvasPanel, resizeCanvasPanel,
+    raiseCanvasPanel, addCanvasPanel, removeCanvasPanel, canvasPaintOrder, sameCanvas,
+} = require('../Electron/renderer/workspace_model.ts');
+
+function workspaceWithFixed() {
+    return { ...emptyWorkspace(), fixed: nestedLayout() };
+}
+
+test('the canvas is seeded from the fixed layout once and then keeps its own panels', () => {
+    const entered = enterCanvas(workspaceWithFixed(), 600, 300, 10);
+    const fixedRects = measureLayout(entered.fixed, 600, 300, 10).panels;
+    assert.equal(entered.mode, 'canvas');
+    assert.deepEqual(entered.canvas.panels.map(({ id, x, y, width, height }) => ({ id, x, y, width, height })),
+        fixedRects.map(({ id, x, y, width, height }) => ({ id, x, y, width, height })));
+    assert.deepEqual(entered.canvas.panels.map((item) => item.z), [0, 1, 2]);
+
+    const edited = { ...entered, canvas: removeCanvasPanel(moveCanvasPanel(entered.canvas, 'a', 900, -40), 'c') };
+    const left = leaveCanvas(edited);
+    assert.equal(left.mode, 'fixed');
+    assert.deepEqual(left.fixed, entered.fixed);
+    const again = enterCanvas({ ...left, fixed: removePanel(left.fixed, 'b') }, 600, 300, 10);
+    assert.deepEqual(again.canvas, edited.canvas);
+    assert.equal(again.canvas.panels.some((item) => item.id === 'c'), false);
+});
+
+test('canvas panels move freely, resize within their limits, and keep the opposite edge fixed', () => {
+    const canvas = seedCanvas(nestedLayout(), 600, 300, 10);
+    const before = JSON.stringify(canvas);
+    const moved = moveCanvasPanel(canvas, 'a', 5000, -5000);
+    assert.equal(JSON.stringify(canvas), before);
+    const a = moved.panels.find((item) => item.id === 'a');
+    assert.deepEqual([a.x, a.y], [5000, -5000]);
+
+    const b = canvas.panels.find((item) => item.id === 'b');
+    const grown = resizeCanvasPanel(canvas, 'b', 'se', 1000, 1000).panels.find((item) => item.id === 'b');
+    assert.equal(grown.width, 180);
+    assert.deepEqual([grown.x, grown.y, grown.height], [b.x, b.y, b.height + 1000]);
+    const shrunk = resizeCanvasPanel(canvas, 'b', 'nw', 1000, 1000).panels.find((item) => item.id === 'b');
+    assert.deepEqual([shrunk.width, shrunk.height], [80, 50]);
+    assert.deepEqual([shrunk.x + shrunk.width, shrunk.y + shrunk.height], [b.x + b.width, b.y + b.height]);
+    assert.throws(() => moveCanvasPanel(canvas, 'missing', 0, 0), /not found/);
+    assert.throws(() => moveCanvasPanel(canvas, 'a', NaN, 0), /finite/);
+});
+
+test('raising puts a panel in front without changing the arrangement', () => {
+    const canvas = seedCanvas(nestedLayout(), 600, 300, 10);
+    const raised = raiseCanvasPanel(canvas, 'a');
+    assert.deepEqual(canvasPaintOrder(raised).map((item) => item.id), ['b', 'c', 'a']);
+    assert.deepEqual(raised.panels.map((item) => item.z).sort(), [0, 1, 2]);
+    assert.equal(sameCanvas(canvas, raised), false);
+    assert.equal(sameCanvas(raised, raiseCanvasPanel(raised, 'a')), true);
+    const added = addCanvasPanel(raised, panel('d', { maxWidth: 150 }), 10, 20);
+    assert.equal(canvasPaintOrder(added).at(-1).id, 'd');
+    assert.throws(() => addCanvasPanel(added, panel('d'), 0, 0), /Duplicate/);
+});
+
+test('workspace documents round-trip and reject unknown, mismatched, or oversized data', () => {
+    const entered = enterCanvas(workspaceWithFixed(), 600, 300, 10);
+    assert.deepEqual(parseWorkspace(JSON.parse(JSON.stringify(entered))), entered);
+    assert.deepEqual(parseWorkspace(emptyWorkspace()), emptyWorkspace());
+    assert.throws(() => parseWorkspace({ version: 1, root: null }), /unknown field|Unsupported/);
+    assert.throws(() => parseWorkspace({ ...entered, canvas: null }), /requires a canvas/);
+    assert.throws(() => parseWorkspace({ ...entered, mode: 'free' }), /mode/);
+    const tooWide = JSON.parse(JSON.stringify(entered));
+    tooWide.canvas.panels.find((item) => item.id === 'b').width = 500;
+    assert.throws(() => parseWorkspace(tooWide), /size limits/);
+    const duplicated = JSON.parse(JSON.stringify(entered));
+    duplicated.canvas.panels[1].id = 'a';
+    assert.throws(() => parseWorkspace(duplicated), /Duplicate/);
+});

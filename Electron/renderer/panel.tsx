@@ -13,9 +13,14 @@ const dotPositions = [
   { x: 9, y: 18 }, { x: 15, y: 18 },
 ];
 
-export default function Panel({ title, fullscreen = false, onToggleFullscreen, plugin, editor, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
+export default function Panel({ title, showTitle = true, showIcons = true, canFlip = true, fullscreen = false, onToggleFullscreen, plugin, editor, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
   onHandlePointerCancel, onHandleLostPointerCapture }: {
   title: string;
+  // Plug-ins can turn off the title and the menu, fullscreen and flip icons; the drag handle always stays.
+  showTitle?: boolean;
+  showIcons?: boolean;
+  // Whether the panel can flip to its editor side; the flip icon is hidden when it can't.
+  canFlip?: boolean;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
   // The two sides of the panel: the user's plug-in app, and the IDE on the back.
@@ -51,17 +56,17 @@ export default function Panel({ title, fullscreen = false, onToggleFullscreen, p
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.25;
     const timeline = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
     gsap.set(circleRef.current, { autoAlpha: 0 });
-    gsap.set([codeRef.current, fullscreenRef.current, menuRef.current], { autoAlpha: 0 });
+    gsap.set([codeRef.current, fullscreenRef.current, menuRef.current].filter(Boolean), { autoAlpha: 0 });
     // The indicator only becomes the drag icon when dragging is possible, which it is not in fullscreen.
     const dots = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
     dotPositions.forEach(({ x, y }, index) => {
       dots.to(dotRefs.current[index], { attr: { cx: x, cy: y, r: 2 } }, 0);
     });
     dotsAnimation.current = dots;
-    timeline
-      .to(codeRef.current, { x: -28, autoAlpha: 1 }, 0)
-      .to(fullscreenRef.current, { x: -56, autoAlpha: 1 }, 0)
-      .to(menuRef.current, { x: -84, autoAlpha: 1 }, 0);
+    // The icons sit in order next to the handle, so hiding the flip icon closes its gap.
+    [codeRef.current, fullscreenRef.current, menuRef.current].filter(Boolean).forEach((icon, index) => {
+      timeline.to(icon, { x: -28 * (index + 1), autoAlpha: 1 }, 0);
+    });
     animation.current = timeline;
     return () => {
       animation.current = null;
@@ -69,7 +74,12 @@ export default function Panel({ title, fullscreen = false, onToggleFullscreen, p
       timeline.kill();
       dots.kill();
     };
-  }, []);
+  }, [canFlip]);
+
+  // A panel that can no longer flip shows its plug-in side.
+  useEffect(() => {
+    if (!canFlip) setSide('plugin');
+  }, [canFlip]);
 
   useEffect(() => {
     if (expanded) animation.current?.play();
@@ -206,13 +216,13 @@ export default function Panel({ title, fullscreen = false, onToggleFullscreen, p
       onPointerCancel={releasePress}
       onLostPointerCapture={releasePress}
     >
-      <div className="panel-title">{title}</div>
+      {showTitle && <div className="panel-title">{title}</div>}
       {/* Both sides stay mounted so a hidden app keeps its state. */}
       <div className="panel-side" data-side="plugin" hidden={side !== 'plugin'}>{plugin}</div>
       <div className="panel-side" data-side="editor" hidden={side !== 'editor'}>{editor}</div>
       <div
         ref={controlsRef}
-        className="panel-controls"
+        className={showIcons ? 'panel-controls' : 'panel-controls panel-controls-bare'}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         onFocus={() => setFocused(true)}
@@ -246,19 +256,21 @@ export default function Panel({ title, fullscreen = false, onToggleFullscreen, p
         >
           {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
         </IconButton>
-        <IconButton
-          ref={codeRef}
-          className="panel-control"
-          aria-label={side === 'plugin' ? 'Show editor' : 'Show plug-in'}
-          aria-hidden={!expanded}
-          tabIndex={expanded ? 0 : -1}
-          // Keep a mouse click from leaving focus on the button, which would hold the controls open.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => flipPanel({ x: event.clientX, y: event.clientY })}
-          disableRipple
-        >
-          {side === 'plugin' ? <CodeIcon /> : <WysiwygIcon />}
-        </IconButton>
+        {canFlip && (
+          <IconButton
+            ref={codeRef}
+            className="panel-control"
+            aria-label={side === 'plugin' ? 'Show editor' : 'Show plug-in'}
+            aria-hidden={!expanded}
+            tabIndex={expanded ? 0 : -1}
+            // Keep a mouse click from leaving focus on the button, which would hold the controls open.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => flipPanel({ x: event.clientX, y: event.clientY })}
+            disableRipple
+          >
+            {side === 'plugin' ? <CodeIcon /> : <WysiwygIcon />}
+          </IconButton>
+        )}
         <IconButton
           className="panel-control panel-handle"
           aria-label={`Drag ${title}`}

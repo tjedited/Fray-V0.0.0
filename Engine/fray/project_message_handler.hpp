@@ -38,13 +38,15 @@ namespace fray
         const message::InData& incoming,
         const std::string& name,
         F_err result,
-        bool packaged)
+        bool packaged,
+        const std::string& path = "")
     {
         ProjectCloseResult payload;
         payload.set_request_id(incoming.header.message_id());
         payload.set_name(name);
         payload.set_success(result == errors::NONE);
         payload.set_packaged(packaged);
+        payload.set_path(path);
         if (result == errors::PROJECT_NOT_FOUND)
             payload.set_error("No matching project is open.");
         else if (result == errors::PROJECT_AMBIGUOUS)
@@ -160,9 +162,13 @@ namespace fray
                 return {errors::INVALID_MESSAGE, projectCloseResult(incoming, name(), errors::INVALID_MESSAGE, false)};
             }
             const std::string projectName = name();
+            // Closing clears the paths, so note both before it happens.
+            const std::string workingPath = fileManager().workingDirectory().string();
+            const std::string archivePath = fileManager().archivePath().string();
             bool packaged = false;
             const F_err result = close(request.package(), &packaged);
-            return {result, projectCloseResult(incoming, projectName, result, packaged)};
+            return {result, projectCloseResult(incoming, projectName, result, packaged,
+                packaged ? archivePath : workingPath)};
         }
         if (incoming.prefix.commandId == COMMAND_LAYOUT_CHANGED)
         {

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const electron = require("electron");
+const node_fs = require("node:fs");
 const path = require("node:path");
 const log_manager = require("./log_manager.js");
 const ipc_manager = require("./ipc_manager.js");
@@ -123,6 +124,17 @@ electron.ipcMain.on("fray:frame", (event, frame) => {
 });
 electron.ipcMain.on("fray:choose-new-project-path", messages.onChooseNewProjectPath);
 electron.ipcMain.on("fray:choose-open-project-path", messages.onChooseOpenProjectPath);
+electron.ipcMain.on("fray:reveal-path", (event, target) => {
+  if (!window || event.sender !== window.webContents) {
+    log_manager.electronError("Rejected reveal request from an unknown renderer.");
+    return;
+  }
+  if (typeof target !== "string" || !path__namespace.isAbsolute(target) || !node_fs.existsSync(target)) {
+    log_manager.electronError("Rejected reveal request: expected an existing absolute path.");
+    return;
+  }
+  electron.shell.showItemInFolder(target);
+});
 const panelCount = 5;
 electron.ipcMain.on("fray:panel-menu", (event, report) => {
   if (!window || event.sender !== window.webContents) {
@@ -169,8 +181,8 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
 });
 const createWindow = () => {
   const win = new electron.BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1280,
+    height: 720,
     frame: false,
     backgroundColor: "#000000",
     show: false,

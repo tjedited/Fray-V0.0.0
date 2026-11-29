@@ -62,6 +62,8 @@ export async function testNotifications(): Promise<void> {
     check(firstCopy.querySelector('svg[data-testid="ContentCopyIcon"]'), 'Copy icon was not rendered.');
     const firstDismiss = first.querySelector<HTMLButtonElement>('[aria-label="Dismiss First arrival"]');
     check(firstDismiss?.querySelector('svg[data-testid="CloseIcon"]'), 'Close icon was not rendered.');
+    firstDismiss?.focus();
+    await delay(400);
     check(firstDismiss && firstCopy.getBoundingClientRect().right <= firstDismiss.getBoundingClientRect().left,
       'Copy button is not to the left of the close button.');
     firstCopy.click();
