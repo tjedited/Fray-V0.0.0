@@ -224,6 +224,11 @@ body,
   display: none;
 }
 
+.console-side {
+  width: 100%;
+  height: 100%;
+}
+
 .panel-controls {
   position: absolute;
   top: 4px;

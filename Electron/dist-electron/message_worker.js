@@ -169,7 +169,7 @@ function routeFrame(bytes, source) {
         frame: bytesToSend
       }, [bytesToSend]);
     } else if (queued) {
-      if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)))
+      if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && prefix.commandId !== Command.COMMAND_LOG_ENTRY)
         log("info", `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
     } else {
       forward(target, bytesToSend, broadcast);

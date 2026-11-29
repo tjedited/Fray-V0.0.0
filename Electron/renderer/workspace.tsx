@@ -2,8 +2,10 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import Panel from './panel';
+import { panelKindOf } from './panel_kinds';
+import { consolePanelType } from './panel_types';
 import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
-  rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
+  layoutPanels, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
 import { layoutHub } from './layout_hub';
@@ -20,7 +22,7 @@ const dividerSnapDistance = 18;
 const dividerReleaseDistance = 36;
 const edgeSnapDistance = 24;
 const panel = (id: string) => ({
-  kind: 'panel' as const, id, panelType: 'preview', minWidth: 200, minHeight: 120,
+  kind: 'panel' as const, id, panelType: id === 'Panel 1' ? consolePanelType : 'preview', minWidth: 200, minHeight: 120,
   maxWidth: null, maxHeight: null,
 });
 const initialLayout: Layout = {
@@ -177,6 +179,8 @@ export default function Workspace(): React.JSX.Element {
   const panelRects = useMemo((): LayoutRect[] => mode === 'canvas' && canvas
     ? canvasPaintOrder(canvas).map(({ id, x, y, width, height }) => ({ id, x, y, width, height }))
     : geometry.panels, [mode, canvas, geometry]);
+  const panelTypes = useMemo(() => new Map([...(layout.root ? layoutPanels(layout.root) : []), ...(canvas?.panels ?? [])]
+    .map((item) => [item.id, item.panelType])), [layout, canvas]);
   const slots = useMemo(() => new Map(panelRects.map((rect) => [rect.id, rect])), [panelRects]);
   const canvasStacking = useMemo(() => new Map((mode === 'canvas' && canvas ? canvas.panels : []).map((item) => [item.id, item.z])),
     [mode, canvas]);
@@ -1173,7 +1177,8 @@ export default function Workspace(): React.JSX.Element {
             <div key={rect.id} className={`workspace-panel${draggedId === rect.id ? ' workspace-panel-dragging' : ''}`} data-panel-id={rect.id}
               onPointerDownCapture={() => raisePanel(rect.id)}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
-              <Panel title={rect.id} canFlip={mode !== 'canvas'} fullscreen={fullscreenId === rect.id}
+              <Panel title={panelKindOf(panelTypes.get(rect.id)).title(rect.id)}
+                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} canFlip={mode !== 'canvas'} fullscreen={fullscreenId === rect.id}
                 onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />

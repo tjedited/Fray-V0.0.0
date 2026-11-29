@@ -68,6 +68,11 @@ namespace fray
             ipc.stop();
             return;
         }
+        if (prefix.commandId == COMMAND_LOG_ENTRY || prefix.commandId == COMMAND_LOG_PAGE_REQUEST)
+        {
+            handleLogMessage(incoming, ipc);
+            return;
+        }
         if (prefix.commandId == COMMAND_PROMPT_RESPONSE)
         {
             PromptResponse response;
@@ -208,6 +213,70 @@ namespace fray
             }
             return;
         }
+    }
+
+    inline void FrayManager::forwardLogEntry(
+        const logs::Entry& entry,
+        ipc::IPCManager& ipc)
+    {
+        LogEntry payload;
+        toProto(entry, payload);
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_ENTRY};
+        options.payload = payload.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_LOG_ENTRY;
+        options.ttlMs = 5000;
+        ipc.sendBuilt(options);
+    }
+
+    // Lines from every process are written here and shown by the renderer; the renderer pages back through them.
+    inline void FrayManager::handleLogMessage(
+        const message::InData& incoming,
+        ipc::IPCManager& ipc)
+    {
+        const auto& prefix = incoming.prefix;
+        if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF)
+            return;
+        if (prefix.commandId == COMMAND_LOG_ENTRY)
+        {
+            LogEntry entry;
+            if (prefix.senderKind == PROCESS_KIND_ENGINE ||
+                !entry.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
+                return;
+            logs::Entry stored;
+            stored.process = static_cast<int>(prefix.senderKind);
+            stored.level = entry.level();
+            stored.thread = entry.thread();
+            stored.project = entry.project();
+            stored.text = entry.text();
+            forwardLogEntry(_logs.write(std::move(stored)), ipc);
+            return;
+        }
+        LogPageRequest request;
+        if (prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER ||
+            !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
+            return;
+        logs::Query query;
+        query.beforeUs = request.before_us();
+        query.limit = std::min<std::uint32_t>(request.limit() ? request.limit() : 200, 1000);
+        for (const int process : request.processes())
+            query.processes.push_back(process);
+        for (const auto& level : request.levels())
+            query.levels.push_back(level);
+        query.filterProject = request.has_project();
+        query.project = request.project();
+        query.contains = request.contains();
+        const logs::Page page = _logs.page(query);
+        LogPage reply;
+        reply.set_request_id(request.request_id());
+        reply.set_exhausted(page.exhausted);
+        for (const auto& found : page.entries)
+            toProto(found, *reply.add_entries());
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PAGE};
+        options.payload = reply.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_LOG_PAGE;
+        ipc.sendBuilt(options);
     }
 }
 

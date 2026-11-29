@@ -37,6 +37,25 @@ F_err main(
     fray::ipc::IPCManager ipc(threads, app);
 
     // Port 0 lets the OS pick a free port, which Electron is told about when it is launched.
+    app.logStore().setApplicationFolder(std::filesystem::absolute(argv[0]).parent_path() / "logs");
+
+    // Every line the Engine prints is also stored and shown in the renderer. Declared after ipc so it goes first.
+    struct SinkGuard
+    {
+        ~SinkGuard() { fray::log::setSink(nullptr); }
+    } sinkGuard;
+    fray::log::setSink([&app, &ipc](const F_char* pid, const F_char* level, F_long thread,
+                                    const std::string& project, const F_char* message)
+    {
+        // Storing and sending can log too; those lines print but are not stored again.
+        thread_local bool busy = false;
+        if (busy)
+            return;
+        busy = true;
+        app.recordEngineLog(level, thread, project, message, ipc);
+        busy = false;
+    });
+
     const auto server = ipc.createTCPServer(0);
     ipc.start();
 

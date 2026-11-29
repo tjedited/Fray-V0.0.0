@@ -666,3 +666,10 @@ test('workspace documents round-trip and reject unknown, mismatched, or oversize
     duplicated.canvas.panels[1].id = 'a';
     assert.throws(() => parseWorkspace(duplicated), /Duplicate/);
 });
+
+test('a workspace may hold only one console panel', () => {
+    const consolePanel = (id) => panel(id, { panelType: 'console' });
+    const layout = insertPanel(insertPanel(empty(), consolePanel('a'), null), panel('b'), placement('a', 'right', 'split'));
+    assert.deepEqual(parseLayout(layout), layout);
+    assert.throws(() => insertPanel(layout, consolePanel('c'), placement('b', 'bottom', 'split-2')), /only one "console" panel/);
+});

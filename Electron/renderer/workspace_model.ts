@@ -1,4 +1,4 @@
-import { measureLayout, parseLayout, type Layout, type LayoutNode, type LayoutPanel } from './layout_model.ts';
+import { assertSingletons, measureLayout, parseLayout, type Layout, type LayoutNode, type LayoutPanel } from './layout_model.ts';
 
 export type WorkspaceMode = 'fixed' | 'canvas';
 
@@ -76,6 +76,7 @@ export function parseCanvas(value: unknown): CanvasLayout {
       throw new Error(`Canvas panel "${base.id}" violates its size limits.`);
     return { ...base, x: finite(x, 'Canvas panel x'), y: finite(y, 'Canvas panel y'), ...size, z: finite(z, 'Canvas panel z') };
   });
+  assertSingletons(panels);
   return { panels };
 }
 

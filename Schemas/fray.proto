@@ -42,6 +42,9 @@ enum MessageType {
   MESSAGE_TYPE_HISTORY_STEP = 13;
   MESSAGE_TYPE_HISTORY_RESTORED = 14;
   MESSAGE_TYPE_HISTORY_REQUESTED = 15;
+  MESSAGE_TYPE_LOG_ENTRY = 16;
+  MESSAGE_TYPE_LOG_PAGE_REQUEST = 17;
+  MESSAGE_TYPE_LOG_PAGE = 18;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -74,6 +77,12 @@ enum Command {
   // Engine to Renderer: the Engine lacks revisions it needs before it can step; please send them as
   // COMMAND_LAYOUT_CHANGED.
   COMMAND_HISTORY_REQUESTED = 20;
+  // Any process to Engine: one log line to write down. Engine to Renderer: the same line, as it arrived.
+  COMMAND_LOG_ENTRY = 21;
+  // Renderer to Engine: send me a page of older log lines.
+  COMMAND_LOG_PAGE_REQUEST = 22;
+  // Engine to Renderer: the page that was asked for.
+  COMMAND_LOG_PAGE = 23;
 }
 
 // The complete layout document, never a delta. The revision counts layout changes within one project and
@@ -228,4 +237,37 @@ message HistoryRequested {
   // Send every revision you hold above after_revision, up to and including through_revision, in order.
   uint64 after_revision = 3;
   uint64 through_revision = 4;
+}
+
+// One log line. Senders fill in level, thread, project and text; the Engine adds who sent it and when it arrived.
+// arrived_us is microseconds since the Unix epoch and never repeats, so it is the order and the paging cursor.
+message LogEntry {
+  uint64 arrived_us = 1;
+  ProcessKind process = 2;
+  string level = 3;
+  uint32 thread = 4;
+  // The id of the project the line belongs to. Empty means the application.
+  string project = 5;
+  string text = 6;
+}
+
+// A page of log lines older than before_us, across every session the Engine can reach. Every filter that is set
+// has to match: a process or level from the lists, a project, or text anywhere in the line.
+message LogPageRequest {
+  // 0 means the newest lines.
+  uint64 before_us = 1;
+  uint32 limit = 2;
+  repeated ProcessKind processes = 3;
+  repeated string levels = 4;
+  optional string project = 5;
+  string contains = 6;
+  // Echoed in the LogPage that answers this request.
+  uint64 request_id = 7;
+}
+
+// Oldest first. When exhausted is true nothing older matched.
+message LogPage {
+  uint64 request_id = 1;
+  repeated LogEntry entries = 2;
+  bool exhausted = 3;
 }

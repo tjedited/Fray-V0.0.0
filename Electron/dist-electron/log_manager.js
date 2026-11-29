@@ -15,11 +15,33 @@ function getTime() {
   const ms = String(now.getMilliseconds()).padStart(3, "0");
   return `${h}:${m}:${s}.${ms}`;
 }
+let sink;
+let inSink = false;
+function setSink(next) {
+  sink = next;
+}
+function withoutSink(run) {
+  const previous = inSink;
+  inSink = true;
+  try {
+    run();
+  } finally {
+    inSink = previous;
+  }
+}
 function printf(PID, PIDColor, level, levelColor, message) {
   const time = getTime();
   console.log(
     `[${time}] [${PIDColor}${PID}${ANSI_RESET}] [${levelColor}${level}${ANSI_RESET}] ${message}`
   );
+  if (sink && PID === "ELC" && !inSink) {
+    inSink = true;
+    try {
+      sink(level, message);
+    } finally {
+      inSink = false;
+    }
+  }
 }
 function electronInfo(fmt, ...args) {
   printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args));
@@ -57,4 +79,6 @@ exports.engineError = engineError;
 exports.engineFatal = engineFatal;
 exports.engineInfo = engineInfo;
 exports.engineWarn = engineWarn;
+exports.setSink = setSink;
+exports.withoutSink = withoutSink;
 //# sourceMappingURL=log_manager.js.map

@@ -21,6 +21,26 @@ function getTime(): string {
     return `${h}:${m}:${s}.${ms}`;
 }
 
+type Sink = (level: string, message: string) => void;
+let sink: Sink | undefined;
+let inSink = false;
+
+/** Receives every line Electron prints about itself after it prints. A line logged while the sink runs is printed only. */
+function setSink(next: Sink | undefined): void {
+    sink = next;
+}
+
+/** Runs a function whose log lines are printed only, because they already reached the Engine another way. */
+function withoutSink(run: () => void): void {
+    const previous = inSink;
+    inSink = true;
+    try {
+        run();
+    } finally {
+        inSink = previous;
+    }
+}
+
 /**
  * Print a formatted log line with PID, level, and colors.
  * @param {string} PID Process identifier (e.g., "ENG", "ELC").
@@ -38,6 +58,14 @@ function printf(PID: string, PIDColor: string, level: string, levelColor: string
         `[${levelColor}${level}${ANSI_RESET}] ` +
         `${message}`
     );
+    if (sink && PID === "ELC" && !inSink) {
+        inSink = true;
+        try {
+            sink(level, message);
+        } finally {
+            inSink = false;
+        }
+    }
 }
 
 function electronInfo(fmt: string, ...args: unknown[]): void {
@@ -78,6 +106,8 @@ function format(fmt: string, ...args: unknown[]): string {
 }
 
 export {
+    setSink,
+    withoutSink,
     electronInfo,
     electronWarn,
     electronError,

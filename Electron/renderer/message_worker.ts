@@ -122,7 +122,8 @@ function send(buffer: ArrayBuffer): void {
     return;
   }
   const { header } = parseFrame(frame);
-  if (!outgoing.send(kind, buffer, header.ttlMs)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
+  // A log line about a log line would never end.
+  if (!outgoing.send(kind, buffer, header.ttlMs) && prefix.commandId !== Command.COMMAND_LOG_ENTRY) console.info(`${processName(kind)} is not ready; the message is waiting.`);
 }
 
 worker.onmessage = ({ data }) => {

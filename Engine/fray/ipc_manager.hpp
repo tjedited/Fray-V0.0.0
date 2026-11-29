@@ -359,7 +359,8 @@ namespace fray
                     prefix.commandId == COMMAND_REQUEST_READY || prefix.commandId == COMMAND_PING ||
                     prefix.commandId == COMMAND_PONG)
                     transmit(frame);
-                else if (!_outgoing.send(prefix.destinationKind, frame, outgoing.header.ttl_ms()))
+                else if (!_outgoing.send(prefix.destinationKind, frame, outgoing.header.ttl_ms()) &&
+                         prefix.commandId != COMMAND_LOG_ENTRY) // a log line about a log line would never end
                     fray::log::engineInfo("%s is not ready; the message is waiting.", message::processName(prefix.destinationKind));
             }
 

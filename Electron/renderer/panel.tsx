@@ -13,7 +13,7 @@ const dotPositions = [
   { x: 9, y: 18 }, { x: 15, y: 18 },
 ];
 
-export default function Panel({ title, showTitle = true, showIcons = true, canFlip = true, fullscreen = false, onToggleFullscreen, plugin, editor, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
+export default function Panel({ title, showTitle = true, showIcons = true, canFlip = true, fullscreen = false, onToggleFullscreen, front, back, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
   onHandlePointerCancel, onHandleLostPointerCapture }: {
   title: string;
   // Plug-ins can turn off the title and the menu, fullscreen and flip icons; the drag handle always stays.
@@ -23,9 +23,9 @@ export default function Panel({ title, showTitle = true, showIcons = true, canFl
   canFlip?: boolean;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
-  // The two sides of the panel: the user's plug-in app, and the IDE on the back.
-  plugin?: React.ReactNode;
-  editor?: React.ReactNode;
+  // The two sides of the panel: what it opens on, and what its flip icon reveals.
+  front?: React.ReactNode;
+  back?: React.ReactNode;
   onHandlePointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onHandlePointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onHandlePointerUp: (event: React.PointerEvent<HTMLButtonElement>) => void;
@@ -218,8 +218,8 @@ export default function Panel({ title, showTitle = true, showIcons = true, canFl
     >
       {showTitle && <div className="panel-title">{title}</div>}
       {/* Both sides stay mounted so a hidden app keeps its state. */}
-      <div className="panel-side" data-side="plugin" hidden={side !== 'plugin'}>{plugin}</div>
-      <div className="panel-side" data-side="editor" hidden={side !== 'editor'}>{editor}</div>
+      <div className="panel-side" data-side="plugin" hidden={side !== 'plugin'}>{front}</div>
+      <div className="panel-side" data-side="editor" hidden={side !== 'editor'}>{back}</div>
       <div
         ref={controlsRef}
         className={showIcons ? 'panel-controls' : 'panel-controls panel-controls-bare'}

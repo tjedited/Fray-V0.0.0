@@ -60,6 +60,16 @@ const messages = createMessageHandler(frames, send, (frame) => {
   ipc.send(frame);
 }, () => window, () => shuttingDown);
 
+// Every line Main prints about itself is also sent to the Engine, which stores it and shows it in the console.
+log.setSink((level, text) => {
+  send(frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE, command: message.Command.COMMAND_LOG_ENTRY,
+    payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
+    payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
+    ttlMs: 5000,
+  }));
+});
+
 export const requestPrompt = messages.requestPrompt;
 export const takePromptResult = messages.takePromptResult;
 
@@ -209,6 +219,16 @@ const createWindow = (): void => {
   };
   win.once('ready-to-show', showWindow);
   win.webContents.on('console-message', (event) => {
+    // The renderer sends its own log lines to the Engine; Main only echoes them to its terminal.
+    const own = /^\[RND\] \[(\w+)\] /.exec(event.message);
+    if (own) {
+      const text = event.message.slice(own[0].length);
+      return log.withoutSink(() => {
+        if (own[1] === 'ERR' || own[1] === 'FTL') log.electronError('Renderer: %s', text);
+        else if (own[1] === 'WRN') log.electronWarn('Renderer: %s', text);
+        else log.electronInfo('Renderer: %s', text);
+      });
+    }
     if (event.level === 'error') log.electronError('Renderer: %s', event.message);
     else if (event.level === 'warning') log.electronWarn('Renderer: %s', event.message);
     else log.electronInfo('Renderer: %s', event.message);

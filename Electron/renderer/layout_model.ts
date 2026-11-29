@@ -1,3 +1,5 @@
+import { singletonPanelTypes } from './panel_types.ts';
+
 export type LayoutSide = 'left' | 'right' | 'top' | 'bottom';
 
 export interface LayoutPanel {
@@ -110,6 +112,24 @@ function bounds(node: LayoutNode, gap: number): Bounds {
   return combined;
 }
 
+export function layoutPanels(node: LayoutNode, into: LayoutPanel[] = []): LayoutPanel[] {
+  if (node.kind === 'panel') into.push(node);
+  else {
+    layoutPanels(node.first, into);
+    layoutPanels(node.second, into);
+  }
+  return into;
+}
+
+export function assertSingletons(panels: LayoutPanel[]): void {
+  const seen = new Set<string>();
+  for (const { panelType } of panels) {
+    if (!singletonPanelTypes.has(panelType)) continue;
+    if (seen.has(panelType)) throw new Error(`A workspace may have only one "${panelType}" panel.`);
+    seen.add(panelType);
+  }
+}
+
 // Parse rather than cast persisted or message-provided data; unknown versions and fields must not be discarded.
 export function parseLayout(value: unknown): Layout {
   const layout = record(value, 'Layout');
@@ -148,6 +168,7 @@ export function parseLayout(value: unknown): Layout {
   };
   const root = layout.root === null ? null : readNode(layout.root);
   if (root) bounds(root, 0);
+  assertSingletons(root ? layoutPanels(root) : []);
   return { version: 1, root };
 }
 

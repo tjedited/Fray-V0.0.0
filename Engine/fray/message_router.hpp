@@ -32,7 +32,9 @@ namespace fray
         {
             const auto& prefix = incomingMessage.prefix;
             const auto& header = incomingMessage.header;
-            if (prefix.commandId != COMMAND_PING && prefix.commandId != COMMAND_PONG)
+            // Log traffic is not logged, or every line would produce another.
+            if (prefix.commandId != COMMAND_PING && prefix.commandId != COMMAND_PONG &&
+                prefix.commandId != COMMAND_LOG_ENTRY && prefix.commandId != COMMAND_LOG_PAGE_REQUEST)
                 log::engineInfo("Received frame: command=%u sender=%s destination=%s protocol=%u message_id=%llu timestamp=%llu flags=%u payload_type=%d message_type=%d payload_bytes=%zu frame_bytes=%zu.",
                     prefix.commandId, header.sender_name().c_str(), header.destination_name().c_str(), header.protocol_version(),
                     static_cast<unsigned long long>(header.message_id()), static_cast<unsigned long long>(header.timestamp()),

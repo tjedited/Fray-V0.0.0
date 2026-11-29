@@ -67,6 +67,16 @@ const messages = message_handler.createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
   ipc.send(frame);
 }, () => window, () => shuttingDown);
+log_manager.setSink((level, text) => {
+  send(frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE,
+    command: message.Command.COMMAND_LOG_ENTRY,
+    payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
+    payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
+    ttlMs: 5e3
+  }));
+});
 const requestPrompt = messages.requestPrompt;
 const takePromptResult = messages.takePromptResult;
 function connectToEngine() {
@@ -201,6 +211,15 @@ const createWindow = () => {
   };
   win.once("ready-to-show", showWindow);
   win.webContents.on("console-message", (event) => {
+    const own = /^\[RND\] \[(\w+)\] /.exec(event.message);
+    if (own) {
+      const text = event.message.slice(own[0].length);
+      return log_manager.withoutSink(() => {
+        if (own[1] === "ERR" || own[1] === "FTL") log_manager.electronError("Renderer: %s", text);
+        else if (own[1] === "WRN") log_manager.electronWarn("Renderer: %s", text);
+        else log_manager.electronInfo("Renderer: %s", text);
+      });
+    }
     if (event.level === "error") log_manager.electronError("Renderer: %s", event.message);
     else if (event.level === "warning") log_manager.electronWarn("Renderer: %s", event.message);
     else log_manager.electronInfo("Renderer: %s", event.message);

@@ -191,7 +191,9 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
                 frame: bytesToSend,
             }, [bytesToSend]);
         } else if (queued) {
-            if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)))
+            // A log line about a log line would never end.
+            if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) &&
+                prefix.commandId !== Command.COMMAND_LOG_ENTRY)
                 log('info', `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
         } else {
             forward(target, bytesToSend, broadcast);

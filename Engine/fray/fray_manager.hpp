@@ -15,6 +15,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "log_store.hpp"
 #include "project_manager.hpp"
 #include "thread_manager.hpp"
 #include "fray.pb.h"
@@ -50,6 +51,8 @@ namespace fray
             Projects _projects;
             std::vector<ProjectManager*> _openOrder;
             std::unordered_set<ProjectManager*> _closingProjects;
+            logs::LogStore _logs;
+            std::unordered_map<ProjectManager*, std::string> _logIds;
             struct PendingPrompt
             {
                 PromptRequest request;
@@ -171,11 +174,20 @@ namespace fray
                 ProjectManager* project)
             {
                 _openOrder.erase(std::remove(_openOrder.begin(), _openOrder.end(), project), _openOrder.end());
+                const auto logged = _logIds.find(project);
+                if (logged != _logIds.end())
+                {
+                    _logs.closeProject(logged->second);
+                    _logIds.erase(logged);
+                }
             }
 
             void recordOpen(
                 ProjectManager* project)
             {
+                // The project's id and folder are read before taking _mutex, because the project can call back into it.
+                const std::string id = project->isOpen() ? project->id() : std::string();
+                const auto folder = project->fileManager().workingDirectory();
                 std::lock_guard<std::mutex> lock(_mutex);
                 const auto found = std::find_if(_projects.begin(), _projects.end(),
                     [project](const auto& entry) { return entry.second.project.get() == project; });
@@ -183,6 +195,11 @@ namespace fray
                     return;
                 forgetProject(project);
                 _openOrder.push_back(project);
+                if (!id.empty())
+                {
+                    _logs.openProject(id, folder);
+                    _logIds[project] = id;
+                }
             }
 
             void rekey(
@@ -240,6 +257,30 @@ namespace fray
             }
 
         public:
+            logs::LogStore& logStore() { return _logs; }
+
+            // Shows a stored line in the renderer. Lines for a renderer that is not there yet expire in the queue.
+            void forwardLogEntry(
+                const logs::Entry& entry,
+                ipc::IPCManager& ipc);
+
+            // Stores a line the Engine itself logged and shows it in the renderer.
+            void recordEngineLog(
+                const char* level,
+                F_long thread,
+                const std::string& project,
+                const char* text,
+                ipc::IPCManager& ipc)
+            {
+                logs::Entry entry;
+                entry.process = static_cast<int>(PROCESS_KIND_ENGINE);
+                entry.level = level;
+                entry.thread = static_cast<std::uint32_t>(thread);
+                entry.project = project;
+                entry.text = text;
+                forwardLogEntry(_logs.write(std::move(entry)), ipc);
+            }
+
             // Uses its own ThreadManager, which is convenient for tests.
             explicit FrayManager(
                 const std::string& applicationId = "Fray")
@@ -446,7 +487,12 @@ namespace fray
                 {
                     const F_err result = project->open(path, _applicationId, choice, _threads, queue, mode);
                     if (result == errors::NONE)
+                    {
                         recordOpen(project);
+                        log::threadProject() = project->id();
+                        // Outside recordOpen's lock: the project lock is never taken while holding _mutex.
+                        project->setClosingCallback([this, id = project->id()] { _logs.closeProject(id); });
+                    }
                     if (result == errors::DATABASE_CONFLICT && cancelOnDatabaseConflict)
                     {
                         if (project->cancelOpen() != errors::NONE)
@@ -667,6 +713,22 @@ namespace fray
                 ipc::IPCManager& ipc);
 
             void announceActiveProject(
+                ipc::IPCManager& ipc);
+
+            static void toProto(
+                const logs::Entry& entry,
+                LogEntry& out)
+            {
+                out.set_arrived_us(entry.arrivedUs);
+                out.set_process(static_cast<ProcessKind>(entry.process));
+                out.set_level(entry.level);
+                out.set_thread(entry.thread);
+                out.set_project(entry.project);
+                out.set_text(entry.text);
+            }
+
+            void handleLogMessage(
+                const message::InData& incoming,
                 ipc::IPCManager& ipc);
 
             // Tells the renderer about renames; registered with the first announcement, cleared on shutdown.

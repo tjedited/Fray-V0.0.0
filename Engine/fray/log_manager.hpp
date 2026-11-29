@@ -9,6 +9,8 @@
 #include <string>
 #include <atomic>
 #include <cstdarg>
+#include <functional>
+#include <memory>
 #include <mutex>
 
 #include "types.hpp"
@@ -163,6 +165,36 @@ namespace fray
             return id;
         }
 
+        /// Receives every line after it prints. It must not log.
+        using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message)>;
+
+        inline std::mutex &sinkMutex()
+        {
+            static std::mutex mutex;
+            return mutex;
+        }
+
+        inline std::shared_ptr<Sink> &sinkSlot()
+        {
+            static std::shared_ptr<Sink> slot;
+            return slot;
+        }
+
+        /// Replaces the sink; an empty function removes it.
+        inline F_void setSink(
+            Sink sink)
+        {
+            std::lock_guard<std::mutex> lock(sinkMutex());
+            sinkSlot() = sink ? std::make_shared<Sink>(std::move(sink)) : nullptr;
+        }
+
+        /// The id of the project the calling thread works for; lines it logs are tagged with it. Empty is the application.
+        inline std::string &threadProject()
+        {
+            thread_local std::string project;
+            return project;
+        }
+
         /**
          * @brief Print a formatted log line with PID, level and colors.
          * @param PID PID label (e.g., "ENG", "ELC").
@@ -199,9 +231,18 @@ namespace fray
             line += '\n';
 
             static std::mutex outputMutex;
-            std::lock_guard<std::mutex> lock(outputMutex);
+            std::unique_lock<std::mutex> lock(outputMutex);
             std::fwrite(line.data(), 1, line.size(), stdout);
             std::fflush(stdout);
+            lock.unlock();
+
+            std::shared_ptr<Sink> sink;
+            {
+                std::lock_guard<std::mutex> sinkLock(sinkMutex());
+                sink = sinkSlot();
+            }
+            if (sink)
+                (*sink)(PID, level, threadId(), threadProject(), message);
         }
 
         /**

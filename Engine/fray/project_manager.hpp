@@ -75,6 +75,7 @@ namespace fray
             std::vector<threads::ThreadManager::Id> _registered;
             threads::ThreadManager::Id _watcherThread = 0;
             std::function<void(const std::filesystem::path&)> _onRenamed;
+            std::function<void()> _onClosing;
 
             // Only the current "fray_state_<hex of Fray>" table (key, type, value) counts as a Fray database.
             static bool looksLikeFrayDatabase(
@@ -691,6 +692,14 @@ namespace fray
                 _onRenamed = std::move(callback);
             }
 
+            // Runs when a close starts, before anything is packaged or deleted, so open files can be released.
+            void setClosingCallback(
+                std::function<void()> callback)
+            {
+                std::lock_guard<std::recursive_mutex> lock(_mutex);
+                _onClosing = std::move(callback);
+            }
+
             watch::FileWatcher& watcher() { return _watcher; }
 
             // Polls the folder and handles what changed on the calling thread.
@@ -845,6 +854,8 @@ namespace fray
                     return errors::FAILED_CLOSE_PROJECT;
                 }
                 stopWatching();
+                if (_onClosing)
+                    _onClosing();
                 if (!_closing)
                 {
                     if (openState("Fray") != errors::NONE)

@@ -128,7 +128,39 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): HistoryRequestedMessage;
   }
 
+  interface LogEntryMessage {
+    arrivedUs: number | { toString(): string };
+    process: number;
+    level: string;
+    thread: number;
+    project: string;
+    text: string;
+  }
+  interface LogEntryStatic {
+    fromObject(object: { level: string; text: string; thread?: number; project?: string }): object;
+    encode(message: object): { finish(): Uint8Array };
+    decode(bytes: Uint8Array): LogEntryMessage;
+  }
+  interface LogPageRequestStatic {
+    fromObject(object: {
+      beforeUs?: number | string; limit?: number; processes?: number[]; levels?: string[];
+      project?: string; contains?: string; requestId: number | string;
+    }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+  interface LogPageMessage {
+    requestId: number | { toString(): string };
+    entries: LogEntryMessage[];
+    exhausted: boolean;
+  }
+  interface LogPageStatic {
+    decode(bytes: Uint8Array): LogPageMessage;
+  }
+
   export namespace fray {
+    const LogEntry: LogEntryStatic;
+    const LogPageRequest: LogPageRequestStatic;
+    const LogPage: LogPageStatic;
     const Header: HeaderStatic;
     const HealthReport: HealthStatic;
     const PromptRequest: PromptRequestStatic;

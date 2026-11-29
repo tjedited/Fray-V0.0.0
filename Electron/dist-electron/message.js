@@ -26,6 +26,7 @@ const MAX_FRAME_LENGTH = 16 * 1024 * 1024;
 const root = protobuf__namespace.loadSync(path__namespace.join(__dirname, "..", "..", "Schemas", "fray.proto"));
 const Header = root.lookupType("fray.Header");
 const HealthReport = root.lookupType("fray.HealthReport");
+const LogEntry = root.lookupType("fray.LogEntry");
 const PromptRequest = root.lookupType("fray.PromptRequest");
 const PromptResponse = root.lookupType("fray.PromptResponse");
 const ProcessKind = root.lookupEnum("fray.ProcessKind").values;
@@ -96,6 +97,7 @@ function parseFrame(frame) {
 }
 exports.Command = Command;
 exports.HealthReport = HealthReport;
+exports.LogEntry = LogEntry;
 exports.MAX_FRAME_LENGTH = MAX_FRAME_LENGTH;
 exports.MessageType = MessageType;
 exports.PREFIX_SIZE = PREFIX_SIZE;

@@ -1,8 +1,10 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, PromptRequest, PromptResponse, ProjectCreateChoice,
-  ProjectCreateStatus } from './message_schema';
+  ProjectCreateStatus, LogEntry, LogPage, LogPageRequest } from './message_schema';
 import { layoutHub } from './layout_hub';
+import { logHub, type LogPageRequest as PageRequest } from './log_hub';
+import * as log from './log_manager';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { FrayBridge, IncomingMessage, ProjectPathResult, ProjectSelection, PromptResult } from '../shared/types';
 import type { PromptOptions } from './prompts';
@@ -274,6 +276,8 @@ export function createMessageHandler(
   takePromptResult: (requestId: string) => PromptResult | undefined;
   sendLayout: (project: string, revision: number, layout: string) => void;
   sendHistoryStep: (project: string, direction: 'undo' | 'redo', fromRevision: number) => void;
+  sendLog: (level: string, text: string) => void;
+  sendLogPage: (request: PageRequest) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
   onPeerReady: (kind: number) => void;
@@ -378,7 +382,7 @@ export function createMessageHandler(
         creation.onPromptResult(id, value, error) || opening.onPromptResult(id, value, error);
       onProjectCreateResult = (id, result) => {
         if (!creation.onResult(id, result) && !opening.onResult(id, result))
-          console.error(`Unknown project workflow request: ${id}`);
+          log.electronError(`Unknown project workflow request: ${id}`);
       };
       onProjectCloseResult = (result) => {
         if (!result.success) notify({
@@ -425,7 +429,7 @@ export function createMessageHandler(
         }));
       } catch (error) {
         const status = `Could not send layout: ${(error as Error).message}`;
-        console.error(status);
+        log.electronError(status);
         setStatus(status);
       }
     },
@@ -442,13 +446,49 @@ export function createMessageHandler(
         }));
       } catch (error) {
         const status = `Could not send ${direction}: ${(error as Error).message}`;
-        console.error(status);
+        log.electronError(status);
         setStatus(status);
       }
     },
+    sendLog(level, text) {
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LOG_ENTRY,
+        payload: LogEntry.encode(LogEntry.fromObject({ level, text })).finish(),
+        payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_ENTRY, ttlMs: 5000,
+      }));
+    },
+    sendLogPage({ requestId, beforeUs, limit }) {
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LOG_PAGE_REQUEST,
+        payload: LogPageRequest.encode(LogPageRequest.fromObject({ requestId, beforeUs: beforeUs.toString(), limit })).finish(),
+        payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST,
+      }));
+    },
     onMessage({ prefix, header, payload }) {
-      if (prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG)
-        console.info(`Renderer received frame: command=${prefix.commandId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName}.`);
+      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE &&
+          (prefix.commandId === Command.COMMAND_LOG_ENTRY || prefix.commandId === Command.COMMAND_LOG_PAGE)) {
+        try {
+          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF)
+            throw new Error('Unexpected log message format.');
+          const toLine = (entry: ReturnType<typeof LogEntry.decode>) => ({
+            arrivedUs: BigInt(entry.arrivedUs.toString()), process: entry.process, level: entry.level,
+            thread: entry.thread, project: entry.project, text: entry.text,
+          });
+          if (prefix.commandId === Command.COMMAND_LOG_ENTRY) {
+            logHub.add(toLine(LogEntry.decode(payload)));
+          } else {
+            const page = LogPage.decode(payload);
+            logHub.addPage(Number(page.requestId.toString()), page.entries.map(toLine), page.exhausted);
+          }
+        } catch (error) {
+          log.electronError(`Invalid log message: ${(error as Error).message}`);
+        }
+        return;
+      }
+      // Log traffic is not logged, or every line would produce another.
+      if (prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG &&
+          prefix.commandId !== Command.COMMAND_LOG_ENTRY && prefix.commandId !== Command.COMMAND_LOG_PAGE)
+        log.electronInfo(`Renderer received frame: command=${prefix.commandId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName}.`);
       if (prefix.commandId === Command.COMMAND_PROMPT_REQUEST) {
         const reply = (value: string | null, error = '') => {
           const response = PromptResponse.encode(PromptResponse.fromObject({
@@ -481,7 +521,7 @@ export function createMessageHandler(
           });
         } catch (error) {
           const message = `Cannot show prompt: ${(error as Error).message}`;
-          console.error(message);
+          log.electronError(message);
           if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE ||
               prefix.senderKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN || prefix.senderKind === SELF) reply(null, message);
         }
@@ -506,7 +546,7 @@ export function createMessageHandler(
             promptRequests.delete(id);
           }
         } catch (error) {
-          console.error(`Cannot handle prompt response: ${(error as Error).message}`);
+          log.electronError(`Cannot handle prompt response: ${(error as Error).message}`);
         }
       }
       if (prefix.commandId === Command.COMMAND_PROJECT_CREATE_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
@@ -528,7 +568,7 @@ export function createMessageHandler(
           }
         } catch (error) {
           const status = `Invalid project creation result: ${(error as Error).message}`;
-          console.error(status);
+          log.electronError(status);
           setStatus(status);
         }
       }
@@ -546,7 +586,7 @@ export function createMessageHandler(
             error: result.error, path: result.path, packageRequested });
         } catch (error) {
           const status = `Invalid project close result: ${(error as Error).message}`;
-          console.error(status);
+          log.electronError(status);
           setStatus(status);
         }
       }
@@ -564,7 +604,7 @@ export function createMessageHandler(
           } : null);
         } catch (error) {
           const status = `Invalid active project: ${(error as Error).message}`;
-          console.error(status);
+          log.electronError(status);
           setStatus(status);
         }
       }
@@ -591,7 +631,7 @@ export function createMessageHandler(
           }
         } catch (error) {
           const status = `Invalid history message: ${(error as Error).message}`;
-          console.error(status);
+          log.electronError(status);
           setStatus(status);
         }
       }
@@ -605,7 +645,7 @@ export function createMessageHandler(
           layoutHub.announceRenamed(renamed.id, renamed.path);
         } catch (error) {
           const status = `Invalid project rename: ${(error as Error).message}`;
-          console.error(status);
+          log.electronError(status);
           setStatus(status);
         }
       }
@@ -619,7 +659,7 @@ export function createMessageHandler(
       announceReady();
     },
     onPeerReady(kind) {
-      console.info(`${processName(kind)} is ready.`);
+      log.electronInfo(`${processName(kind)} is ready.`);
       send(frames.build({ command: Command.COMMAND_READY, destination: kind }));
     },
   };
