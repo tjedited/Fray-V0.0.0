@@ -43,7 +43,7 @@ namespace fray
             threads::ThreadManager* _threads;
             threads::ThreadManager::Id _applicationThread = 0;
             std::shared_ptr<threads::TaskQueue> _applicationQueue = std::make_shared<threads::TaskQueue>();
-            bool _shutdown = false;
+            bool _shutdown = false; // guarded by _mutex
             std::mutex _mutex;
             std::function<void(const std::string& id, const std::string& path, const std::string& name)> _renameNotifier;
             using Projects = std::unordered_map<std::string, Entry>;
@@ -272,8 +272,11 @@ namespace fray
             // Stop accepting application tasks and finish project work before IPC is destroyed.
             void shutdown()
             {
-                if (_shutdown)
-                    return;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    if (_shutdown)
+                        return;
+                }
                 cancelPrompts("Application is shutting down.", true);
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -281,7 +284,10 @@ namespace fray
                 }
                 _applicationQueue->shutdown();
                 _threads->join(_applicationThread);
-                _shutdown = true;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    _shutdown = true;
+                }
                 std::vector<std::future<void>> openings;
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -366,7 +372,12 @@ namespace fray
                 bool cancelOnDatabaseConflict = false,
                 files::OpenMode mode = files::OpenMode::OpenOrCreate)
             {
-                if (_shutdown)
+                bool down;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    down = _shutdown;
+                }
+                if (down)
                 {
                     log::engineError("Cannot open project: FrayManager is shut down.");
                     if (completion) completion(errors::FAILED_OPEN_PROJECT);
@@ -663,6 +674,18 @@ namespace fray
                 ipc::IPCManager& ipc);
 
         public:
+            using RenameNotifier = std::function<void(const std::string& id, const std::string& path,
+                                                      const std::string& name)>;
+
+            // Called with a project's ID, new path key and name after it is renamed.
+            void setRenameNotifier(
+                RenameNotifier notifier)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (!_shutdown)
+                    _renameNotifier = std::move(notifier);
+            }
+
             void requestCloseProject(
                 const std::string& target,
                 bool package,

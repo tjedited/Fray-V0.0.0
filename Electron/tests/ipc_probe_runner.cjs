@@ -200,9 +200,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const circle = handle?.querySelector('.panel-circle');
                 const flash = circle?.querySelector('.panel-circle-flash');
                 const dots = circle?.querySelectorAll('mask circle');
-                const tune = panel?.querySelector('[aria-label="Panel settings (preview)"]');
-                const close = panel?.querySelector('[aria-label="Close panel (preview)"]');
-                check(panel && handle && circle && flash && dots?.length === 6 && tune && close,
+                const tune = panel?.querySelector('[aria-label="Show editor"]');
+                const settings = panel?.querySelector('[aria-label="Panel menu (preview)"]');
+                check(panel && handle && circle && flash && dots?.length === 6 && tune && settings,
                     'Panel preview controls are missing.');
                 check(getComputedStyle(panel).backgroundColor === 'rgb(0, 0, 0)', 'Panel background is not black.');
                 check(getComputedStyle(panel).borderTopWidth === '1px', 'Panel outline is not thin.');
@@ -211,7 +211,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 check(circle.querySelector('linearGradient'), 'Indicator has no sheen.');
                 check(getComputedStyle(handle).color === getComputedStyle(panel).borderTopColor &&
                     getComputedStyle(tune).color === getComputedStyle(panel).borderTopColor &&
-                    getComputedStyle(close).color === getComputedStyle(panel).borderTopColor,
+                    getComputedStyle(settings).color === getComputedStyle(panel).borderTopColor,
                     'Panel controls do not match the outline opacity.');
                 check(getComputedStyle(circle).color === getComputedStyle(handle).color,
                     'Circle sheen does not use the control color.');
@@ -221,7 +221,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 ]);
                 const isCircle = () => shape().every(([x, y, radius]) => x === 12 && y === 12 && radius === 6);
                 check(isCircle(), 'Indicator dots do not overlap as a circle.');
-                check(tune.getAttribute('aria-hidden') === 'true' && close.tabIndex === -1,
+                check(tune.getAttribute('aria-hidden') === 'true' && tune.tabIndex === -1 &&
+                    settings.tabIndex === -1,
                     'Hidden controls are keyboard accessible.');
                 panel.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
                 await wait();
@@ -270,13 +271,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 check(getComputedStyle(circle).visibility === 'visible' &&
                     JSON.stringify(shape()) === JSON.stringify(expected), 'Circle did not split into the drag icon.');
                 delete document.elementFromPoint;
-                check(getComputedStyle(tune).visibility === 'visible' &&
-                    getComputedStyle(close).visibility === 'visible', 'Panel controls did not appear.');
-                check(close.getBoundingClientRect().right <= tune.getBoundingClientRect().left &&
-                    tune.getBoundingClientRect().right <= handle.getBoundingClientRect().left,
+                check(getComputedStyle(tune).visibility === 'visible', 'Panel controls did not appear.');
+                check(tune.getBoundingClientRect().right <= handle.getBoundingClientRect().left,
                     'Panel controls did not slide out to the left.');
-                check(handle.getBoundingClientRect().left - tune.getBoundingClientRect().left < 36 &&
-                    tune.getBoundingClientRect().left - close.getBoundingClientRect().left < 36,
+                check(handle.getBoundingClientRect().left - tune.getBoundingClientRect().left < 36,
                     'Panel icons are not closer together.');
                 handle.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: panel }));
                 if (${process.env.FRAY_TEST_REDUCED_MOTION === '1'}) {
@@ -466,6 +464,49 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             await wait(500);
             if (await expanded() !== 'false') throw new Error('The controls stayed expanded after the drag ended.');
             console.log('WORKSPACE_HANDLE_RELEASE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'fullscreen-test') {
+        try {
+            const result = await contents.executeJavaScript(`(async () => {
+                const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                const plain = ({ width, height }) => ({ width, height });
+                const rect = (id) => plain(document.querySelector('[data-panel-id="' + id + '"]').getBoundingClientRect());
+                const viewport = plain(document.querySelector('.workspace-viewport').getBoundingClientRect());
+                const button = (id, label) => document.querySelector('[data-panel-id="' + id + '"] [aria-label="' + label + '"]');
+                const visible = (id) => getComputedStyle(document.querySelector('[data-panel-id="' + id + '"]')).visibility;
+                const before = rect('Panel 1');
+                const neighbour = rect('Panel 2');
+                button('Panel 1', 'Enter fullscreen').click();
+                const widths = [];
+                let neighbourHeight = 0;
+                for (let i = 0; i < 12; i++) {
+                    await wait(75);
+                    widths.push(Math.round(rect('Panel 1').width));
+                    if (i < 4) neighbourHeight = Math.max(neighbourHeight, Math.abs(rect('Panel 2').height - neighbour.height));
+                }
+                await wait(300);
+                const full = rect('Panel 1');
+                const others = ['Panel 2', 'Panel 3'].map(visible);
+                const label = !!button('Panel 1', 'Exit fullscreen');
+                button('Panel 1', 'Exit fullscreen').click();
+                await wait(1000);
+                const after = rect('Panel 1');
+                return { before, viewport, neighbourHeight, widths, full, others, label, after,
+                    restored: ['Panel 2', 'Panel 3'].map(visible) };
+            })()`);
+            const near = (a, b) => Math.abs(a - b) < 1.5;
+            if (!(near(result.full.width, result.viewport.width) && near(result.full.height, result.viewport.height)))
+                throw new Error('Panel did not fill the viewport: ' + JSON.stringify(result));
+            if (result.neighbourHeight > 1.5)
+                throw new Error('A panel beside the growing one changed height: ' + JSON.stringify(result));
+            if (result.others.some((v) => v !== 'hidden') || !result.label)
+                throw new Error('Other panels were not hidden: ' + JSON.stringify(result));
+            if (!near(result.after.width, result.before.width) || result.restored.some((v) => v !== 'visible'))
+                throw new Error('Layout was not restored: ' + JSON.stringify(result));
+            console.log('FULLSCREEN_TEST:PASS ' + JSON.stringify(result.widths));
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

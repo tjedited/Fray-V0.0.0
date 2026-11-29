@@ -1,4 +1,6 @@
 #include "fray/fray_manager.hpp"
+#include "fray/project_message_handler.hpp"
+#include <array>
 
 #include <sqlite3.h>
 
@@ -202,11 +204,27 @@ int main(int argc, char** argv)
         assert(project.openState("extra") == fray::errors::NONE);
         assert(project.state("extra").set("answer", 42) == fray::errors::NONE);
         assert(fs::exists(root / "Live.lock"));
+        std::vector<std::array<std::string, 3>> notified;
+        app.setRenameNotifier([&](const std::string& id, const std::string& path, const std::string& name)
+        {
+            notified.push_back({id, path, name});
+        });
+        const std::string liveId = project.id();
         assert(project.set("project.info.name", "Live2") == fray::errors::NONE);
         assert(!fs::exists(folder) && fs::exists(root / "Live2" / "Live2.sqlite") &&
                !fs::exists(root / "Live2" / "Live.sqlite"));
         assert(!fs::exists(root / "Live.lock") && fs::exists(root / "Live2.lock"));
         assert(project.name() == "Live2" && storedName(project) == "Live2");
+        // The renderer is told the same ID with the new path, and a failed rename tells it nothing.
+        assert(notified.size() == 1 && notified[0][0] == liveId && notified[0][2] == "Live2" &&
+               fs::equivalent(notified[0][1], root / "Live2"));
+        assert(project.set("project.info.name", "bad/name") == fray::errors::FAILED_RENAME_PROJECT);
+        assert(notified.size() == 1);
+        const auto frame = fray::projectRenamedFrame(notified[0][0], notified[0][1], notified[0][2]);
+        fray::ProjectRenamed decoded;
+        assert(frame.command == fray::COMMAND_PROJECT_RENAMED && frame.destination == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+               frame.messageType == fray::MESSAGE_TYPE_PROJECT_RENAMED && decoded.ParseFromString(frame.payload) &&
+               decoded.id() == liveId && decoded.name() == "Live2");
         std::string marker;
         int answer = 0;
         assert(project.get("marker", marker) == fray::errors::NONE && marker == "live");

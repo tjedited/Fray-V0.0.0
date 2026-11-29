@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
     insertPanel, removePanel, movePanel, movePanelToDivider, movePanelToEdge,
-    rebaseViewport, resizeSplit, entryStartRects, sameArrangement, measureLayout, parseLayout, insertPanelAtEdge, layoutPanelIds,
+    rebaseViewport, resizeSplit, entryStartRects, movedPanel, squeezeToward, sameArrangement, measureLayout, parseLayout, insertPanelAtEdge, layoutPanelIds,
 } = require('../Electron/renderer/layout_model.ts');
 const {
     newProjectState, recordRevision, applyRestored, revisionsToSend,
@@ -559,4 +559,38 @@ test('moving a panel to where it already is gives the same arrangement', () => {
     assert.equal(sameArrangement(again, layout), true);
     const flipped = movePanel(layout, 'B', { targetId: 'A', side: 'left', splitId: 'preview-split-10' });
     assert.equal(sameArrangement(flipped, layout), false);
+});
+
+test('movedPanel finds the panel a drag moved and ignores resizes', () => {
+    const row = (id, first, second, ratio = 0.5) => ({ kind: 'split', id, direction: 'horizontal', ratio, first, second });
+    const before = { version: 1, root: row('s2', row('s1', panel('A'), panel('B')), panel('C')) };
+    const after = movePanel(before, 'C', { targetId: 'A', side: 'left', splitId: 's9' });
+    assert.equal(movedPanel(before, after), 'C');
+    const resized = { version: 1, root: row('s2', row('s1', panel('A'), panel('B'), 0.3), panel('C'), 0.7) };
+    assert.equal(movedPanel(before, resized), null);
+});
+
+test('regrouping a row of three is the same arrangement', () => {
+    const row = (id, first, second) => ({ kind: 'split', id, direction: 'horizontal', ratio: 0.5, first, second });
+    const left = { version: 1, root: row('s2', row('s1', panel('A'), panel('B')), panel('C')) };
+    const right = { version: 1, root: row('s4', panel('A'), row('s3', panel('B'), panel('C'))) };
+    assert.equal(sameArrangement(left, right), true);
+    assert.equal(sameArrangement(left, { version: 1, root: row('s5', panel('B'), row('s6', panel('A'), panel('C'))) }), false);
+});
+
+test('squeezeToward grows a panel and its row without leaving gaps', () => {
+    const col = (id, first, second) => ({ kind: 'split', id, direction: 'vertical', ratio: 0.5, first, second });
+    const row = (id, first, second) => ({ kind: 'split', id, direction: 'horizontal', ratio: 0.5, first, second });
+    const layout = { version: 1, root: col('s0', row('s2', row('s1', panel('A'), panel('B')), panel('C')), panel('D')) };
+    const squeezed = squeezeToward(layout, 'B', 0.5);
+    const rects = (l) => new Map(measureLayout(l, 1000, 600, 10).panels.map((r) => [r.id, r]));
+    const before = rects(layout);
+    const after = rects(squeezed);
+    assert.ok(after.get('B').width > before.get('B').width && after.get('B').height > before.get('B').height);
+    assert.ok(after.get('A').width < before.get('A').width && after.get('C').width < before.get('C').width);
+    // The top row still spans the same height as the middle panel, and the bottom panel sits directly below it.
+    assert.equal(after.get('A').height, after.get('B').height);
+    assert.equal(after.get('C').height, after.get('B').height);
+    assert.equal(after.get('D').y, after.get('B').y + after.get('B').height + 10);
+    assert.equal(squeezeToward(layout, 'missing', 0.5).root.ratio, 0.5);
 });

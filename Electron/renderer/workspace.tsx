@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import Panel from './panel';
-import { entryStartRects, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
+import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
   parseLayout, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
@@ -36,6 +36,10 @@ const previewProject = 'preview';
 const historyTimeoutMs = 2000;
 // A panel entering the layout starts at this fraction of its slot and grows to fill it.
 const entryStartFraction = 0.9;
+// Going fullscreen grows the panel part of the way, cuts to at least this fraction of the viewport, and grows to fill it.
+const fullscreenGrowFraction = 0.35;
+const fullscreenCutFraction = 0.9;
+const fullscreenHalfSeconds = 0.375;
 // Probes load the workspace with a sample layout instead of waiting for a project.
 const previewMode = new URLSearchParams(window.location.search).get('workspace') === 'preview';
 
@@ -107,6 +111,10 @@ export default function Workspace(): React.JSX.Element {
   const mounted = useRef(new Set<string>());
   const animateNext = useRef(false);
   const entering = useRef<string | null>(null);
+  const fading = useRef<string | null>(null);
+  const fullscreenRef = useRef<string | null>(null);
+  const [fullscreenId, setFullscreenId] = useState<string | null>(null);
+  const fullscreenAnimation = useRef<gsap.core.Timeline | null>(null);
   const nextId = useRef(3);
   const drag = useRef<Drag | null>(null);
   const resize = useRef<Resize | null>(null);
@@ -149,6 +157,8 @@ export default function Workspace(): React.JSX.Element {
     // A panel that just entered starts at a fraction of its slot and grows into it; its sibling responds.
     const enteringId = entering.current;
     entering.current = null;
+    const fadingId = fading.current;
+    fading.current = null;
     const starts = animate && enteringId ? entryStartRects(layout, geometry, enteringId, entryStartFraction)
       : new Map<string, LayoutRect>();
     const position = (key: string, element: HTMLElement | undefined, rect: LayoutRect, start?: LayoutRect) => {
@@ -156,8 +166,10 @@ export default function Workspace(): React.JSX.Element {
       live.add(key);
       if (start) {
         gsap.killTweensOf(element);
-        gsap.set(element, { x: start.x, y: start.y, width: start.width, height: start.height });
-        gsap.to(element, { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+        // A panel moved by undo or redo fades in so the panels sliding past its new slot don't visibly overlap it.
+        const fade = key === `panel:${fadingId}`;
+        gsap.set(element, { x: start.x, y: start.y, width: start.width, height: start.height, opacity: fade ? 0 : 1 });
+        gsap.to(element, { x: rect.x, y: rect.y, width: rect.width, height: rect.height, opacity: 1,
           duration: 0.25, ease: 'power2.out', overwrite: true });
         return;
       }
@@ -170,8 +182,10 @@ export default function Workspace(): React.JSX.Element {
           overwrite: true });
       else gsap.set(element, properties);
     };
+    const canvasRect = { x: 0, y: 0, width: geometry.width, height: geometry.height };
     for (const rect of geometry.panels)
-      position(`panel:${rect.id}`, panelRefs.current.get(rect.id), rect, starts.get(rect.id));
+      position(`panel:${rect.id}`, panelRefs.current.get(rect.id),
+        fullscreenRef.current === rect.id ? { ...rect, ...canvasRect } : rect, starts.get(rect.id));
     for (const split of splitNodes) {
       const outer = rects.get(split.id);
       const first = rects.get(split.first.id);
@@ -193,10 +207,102 @@ export default function Workspace(): React.JSX.Element {
     animateNext.current = false;
   }, [geometry, rects, splitNodes]);
 
-  const commit = (next: Layout, animate = false, enteringPanel: string | null = null): void => {
+  // Puts every panel and divider back as the layout places them, without animating.
+  const leaveFullscreen = (): void => {
+    fullscreenAnimation.current?.kill();
+    fullscreenAnimation.current = null;
+    fullscreenRef.current = null;
+    setFullscreenId(null);
+    for (const [id, element] of panelRefs.current) {
+      const rect = rects.get(id);
+      gsap.set(element, rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: 1,
+        clearProps: 'zIndex' } : { autoAlpha: 1, clearProps: 'zIndex' });
+    }
+    gsap.set([...dividerRefs.current.values()], { autoAlpha: 1 });
+  };
+
+  // Fullscreen is not part of the saved layout. The panel grows toward the viewport while the others shrink away,
+  // then cuts to a slightly smaller centered rect with the others gone and finishes growing. Leaving plays it back.
+  const toggleFullscreen = (panelId: string): void => {
+    const element = panelRefs.current.get(panelId);
+    const slot = rects.get(panelId);
+    if (!element || !slot || drag.current || resize.current) return;
+    const opening = fullscreenRef.current !== panelId;
+    const full = { x: 0, y: 0, width: geometry.width, height: geometry.height };
+    // The panel and its neighbours move as if the splits above it were dragged toward it, which is what a resize
+    // does, so the neighbours stretch to fill whatever the others give up.
+    let squeezedRects = new Map<string, LayoutRect>();
+    try {
+      squeezedRects = new Map(measureLayout(squeezeToward(layoutRef.current, panelId, fullscreenGrowFraction),
+        viewport.width, viewport.height, gap).panels.map((rect) => [rect.id, rect]));
+    } catch {
+      // Without a squeezed layout the panels simply keep their slots until the cut.
+    }
+    const box = (rect: LayoutRect): { x: number; y: number; width: number; height: number } =>
+      ({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+    const squeezed = (id: string, rect: LayoutRect) => box(squeezedRects.get(id) ?? rect);
+    const grown = squeezed(panelId, slot);
+    // The cut jumps further along the same path the panel is already growing on, so each edge keeps moving toward
+    // the viewport edge it was heading for instead of re-centering. An axis the panel already fills does not move.
+    const along = (from: number, to: number, size: number, fullSize: number): { at: number; size: number } => {
+      const length = Math.max(fullSize * fullscreenCutFraction, size);
+      const t = fullSize > size ? (length - size) / (fullSize - size) : 0;
+      return { at: from + (to - from) * t, size: length };
+    };
+    const cutX = along(slot.x, full.x, slot.width, full.width);
+    const cutY = along(slot.y, full.y, slot.height, full.height);
+    const cut = { x: cutX.at, y: cutY.at, width: cutX.size, height: cutY.size };
+    const others = [...panelRefs.current].filter(([id]) => id !== panelId)
+      .flatMap(([id, other]) => { const rect = rects.get(id); return rect ? [{ id, element: other, rect }] : []; });
+    const dividers = [...dividerRefs.current.values()];
+    fullscreenAnimation.current?.kill();
+    fullscreenRef.current = opening ? panelId : null;
+    setFullscreenId(opening ? panelId : null);
+    const half = fullscreenHalfSeconds;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      gsap.set(element, opening ? { ...full, zIndex: 2 } : { x: slot.x, y: slot.y, width: slot.width,
+        height: slot.height, clearProps: 'zIndex' });
+      for (const { element: other, rect } of others)
+        gsap.set(other, { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: opening ? 0 : 1 });
+      gsap.set(dividers, { autoAlpha: opening ? 0 : 1 });
+      return;
+    }
+    const timeline = gsap.timeline({ onComplete: () => { fullscreenAnimation.current = null; } });
+    timeline.set(element, { zIndex: 2 });
+    if (opening) {
+      timeline.to(element, { ...grown, duration: half, ease: 'power2.in' }, 0);
+      for (const { id, element: other, rect } of others)
+        timeline.to(other, { ...squeezed(id, rect), autoAlpha: 0, duration: half, ease: 'power2.in' }, 0);
+      timeline
+        .to(dividers, { autoAlpha: 0, duration: half, ease: 'power2.in' }, 0)
+        .set(element, cut)
+        .to(element, { ...full, duration: half, ease: 'power2.out' });
+    } else {
+      timeline
+        .to(element, { ...cut, duration: half, ease: 'power2.in' }, 0)
+        .set(element, grown);
+      for (const { id, element: other, rect } of others)
+        timeline.set(other, { ...squeezed(id, rect), autoAlpha: 0 }, half);
+      timeline
+        .set(dividers, { autoAlpha: 0 }, half)
+        .to(element, { x: slot.x, y: slot.y, width: slot.width, height: slot.height, duration: half,
+          ease: 'power2.out' }, half);
+      for (const { element: other, rect } of others)
+        timeline.to(other, { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: 1,
+          duration: half, ease: 'power2.out' }, half);
+      timeline
+        .to(dividers, { autoAlpha: 1, duration: half, ease: 'power2.out' }, half)
+        .set(element, { clearProps: 'zIndex' });
+    }
+    fullscreenAnimation.current = timeline;
+  };
+
+  const commit = (next: Layout, animate = false, enteringPanel: string | null = null, fade = false): void => {
+    if (fullscreenRef.current) leaveFullscreen();
     measureLayout(next, viewport.width, viewport.height, gap);
     animateNext.current = animate;
     entering.current = animate ? enteringPanel : null;
+    fading.current = animate && fade ? enteringPanel : null;
     layoutRef.current = next;
     setLayout(next);
   };
@@ -285,10 +391,11 @@ export default function Workspace(): React.JSX.Element {
       const loaded = applyRestored(state, restored, (json) => parseLayout(JSON.parse(json)));
       if (!loaded || project.current !== state) return;
       nextId.current = nextSplitNumber(loaded);
-      // A panel that comes back through undo or redo spawns like any other.
+      // A panel that comes back through undo or redo spawns like any other, and one a drag moved lands like a drag.
       const before = layoutPanelIds(layoutRef.current);
-      const added = layoutPanelIds(loaded).find((id) => !before.includes(id)) ?? null;
-      commitRef.current(loaded, true, added);
+      const added = layoutPanelIds(loaded).find((id) => !before.includes(id));
+      const moved = added ? null : movedPanel(layoutRef.current, loaded);
+      commitRef.current(loaded, true, added ?? moved, !!moved);
     } catch (error) {
       reportError(error);
     }
@@ -359,9 +466,9 @@ export default function Workspace(): React.JSX.Element {
   const inside = (x: number, y: number, rect: { x: number; y: number; width: number; height: number }): boolean =>
     x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
 
-  // Overdragging past the window edge counts as dragging to the nearest workspace edge.
+  // Overdragging past the window edge, or onto the title bar above the workspace, counts as dragging to the nearest workspace edge.
   const dragPoint = (event: React.PointerEvent, rect: DOMRect): { x: number; y: number } => {
-    if (!atWindowEdge(event)) return { x: event.clientX, y: event.clientY };
+    if (!atWindowEdge(event) && event.clientY >= rect.top) return { x: event.clientX, y: event.clientY };
     return {
       x: Math.min(Math.max(event.clientX, rect.left), rect.right - 1),
       y: Math.min(Math.max(event.clientY, rect.top), rect.bottom - 1),
@@ -393,7 +500,7 @@ export default function Workspace(): React.JSX.Element {
   };
 
   const startDrag = (id: string, event: React.PointerEvent<HTMLButtonElement>): void => {
-    if (event.button !== 0 || !event.isPrimary || drag.current || resize.current) return;
+    if (event.button !== 0 || !event.isPrimary || drag.current || resize.current || fullscreenRef.current) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
       original: layoutRef.current, moved: false, overdragged: false, invalidTarget: null, dividerLock: null,
@@ -414,7 +521,7 @@ export default function Workspace(): React.JSX.Element {
     const canvasRect = canvas.getBoundingClientRect();
     const viewRect = view.getBoundingClientRect();
     const point = dragPoint(event, viewRect);
-    active.overdragged = atWindowEdge(event);
+    active.overdragged = atWindowEdge(event) || event.clientY < viewRect.top;
     const x = point.x - canvasRect.x;
     const y = point.y - canvasRect.y;
     const current = measureLayout(layoutRef.current, viewport.width, viewport.height, gap);
@@ -546,7 +653,7 @@ export default function Workspace(): React.JSX.Element {
   };
 
   const startResize = (split: LayoutSplit, event: React.PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0 || !event.isPrimary || drag.current || resize.current) return;
+    if (event.button !== 0 || !event.isPrimary || drag.current || resize.current || fullscreenRef.current) return;
     const first = rects.get(split.first.id);
     if (!first) throw new Error(`Missing geometry for split "${split.id}".`);
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -613,7 +720,8 @@ export default function Workspace(): React.JSX.Element {
           {[...geometry.panels].sort((a, b) => a.id.localeCompare(b.id)).map((rect) => (
             <div key={rect.id} className={`workspace-panel${draggedId === rect.id ? ' workspace-panel-dragging' : ''}`} data-panel-id={rect.id}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
-              <Panel title={rect.id} onHandlePointerDown={(event) => startDrag(rect.id, event)}
+              <Panel title={rect.id} fullscreen={fullscreenId === rect.id}
+                onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />
             </div>

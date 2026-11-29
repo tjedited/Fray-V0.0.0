@@ -18,6 +18,22 @@ namespace fray
         std::optional<message::FrameOptions> response;
     };
 
+    inline message::FrameOptions projectRenamedFrame(
+        const std::string& id,
+        const std::string& path,
+        const std::string& name)
+    {
+        ProjectRenamed payload;
+        payload.set_id(id);
+        payload.set_path(path);
+        payload.set_name(name);
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_RENAMED};
+        options.payload = payload.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_PROJECT_RENAMED;
+        return options;
+    }
+
     inline message::FrameOptions projectCloseResult(
         const message::InData& incoming,
         const std::string& name,
@@ -212,21 +228,10 @@ namespace fray
     inline void FrayManager::watchRenames(
         ipc::IPCManager& ipc)
     {
-        std::lock_guard<std::mutex> lock(_mutex);
-        if (_shutdown)
-            return;
-        _renameNotifier = [&ipc](const std::string& id, const std::string& path, const std::string& name)
+        setRenameNotifier([&ipc](const std::string& id, const std::string& path, const std::string& name)
         {
-            ProjectRenamed payload;
-            payload.set_id(id);
-            payload.set_path(path);
-            payload.set_name(name);
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_RENAMED};
-            options.payload = payload.SerializeAsString();
-            options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-            options.messageType = MESSAGE_TYPE_PROJECT_RENAMED;
-            ipc.sendBuilt(options);
-        };
+            ipc.sendBuilt(projectRenamedFrame(id, path, name));
+        });
     }
 
     // Tells the renderer which project is active now, which is the most recently opened one still open, along with

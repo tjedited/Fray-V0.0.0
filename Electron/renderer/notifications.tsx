@@ -64,6 +64,8 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   const [exiting, setExiting] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const icon = notification.icon === undefined ? defaultIcons[notification.type] : notification.icon;
 
   const copyNotification = async (): Promise<void> => {
@@ -92,6 +94,27 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
     });
     return () => { tween.kill(); };
   }, [exiting, notification.id, onDismiss]);
+
+  // Hovering holds the notification, so the bar refills while it fades out to show the timeout will start over.
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    const bar = barRef.current;
+    if (!track || !bar) return;
+    if (!hovered) {
+      gsap.set(track, { opacity: 1 });
+      return;
+    }
+    const transform = getComputedStyle(bar).transform;
+    const filled = transform === 'none' ? 1 : new DOMMatrixReadOnly(transform).a;
+    bar.style.animation = 'none';
+    const duration = reduceMotion() ? 0 : animationDuration;
+    gsap.set(bar, { scaleX: filled });
+    const tweens = [
+      gsap.to(bar, { scaleX: 1, duration, ease: 'power2.out' }),
+      gsap.to(track, { opacity: 0, duration, ease: 'power2.out' }),
+    ];
+    return () => { tweens.forEach((tween) => tween.kill()); };
+  }, [hovered]);
 
   useEffect(() => {
     const timeoutMs = notification.timeoutMs;
@@ -151,8 +174,9 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
         </IconButton>
       </div>
       {notification.timeoutMs !== null && (
-        <div className="notification-progress-track" aria-hidden="true" style={{ visibility: hovered ? 'hidden' : 'visible' }}>
+        <div ref={trackRef} className="notification-progress-track" aria-hidden="true">
           <div
+            ref={barRef}
             key={timerCycle}
             className="notification-progress"
             style={{

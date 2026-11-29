@@ -137,12 +137,16 @@ export async function testNotifications(): Promise<void> {
     check(closeDisplay === 'flex' || closeDisplay === 'inline-flex', `MUI button styles were not applied: ${closeDisplay}.`);
     await delay(700);
     hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
-    await delay(60);
-    check(getComputedStyle(progress).visibility === 'hidden', 'Progress bar remained visible while hovered.');
+    const track = progress.parentElement!;
+    const filled = () => new DOMMatrixReadOnly(getComputedStyle(progress).transform).a;
+    const before = filled();
     check(getComputedStyle(otherProgress).visibility === 'visible', 'Hover hid another notification progress bar.');
-    const pausedAt = getComputedStyle(progress).transform;
-    await delay(300);
-    check(getComputedStyle(progress).transform === pausedAt, 'Progress continued while hovered.');
+    await delay(100);
+    check(Number(getComputedStyle(track).opacity) < 1 && filled() > before,
+      'Progress bar did not fade out while refilling on hover.');
+    await delay(260);
+    check(Number(getComputedStyle(track).opacity) === 0 && Math.abs(filled() - 1) < 0.01,
+      'Progress bar did not finish fading out full.');
     await waitFor(() => {
       const other = card('Other');
       const opacity = other && Number(getComputedStyle(other).opacity);

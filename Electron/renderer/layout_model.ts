@@ -279,12 +279,54 @@ export function layoutPanelIds(layout: Layout): string[] {
 // Whether two layouts place the same panels in the same arrangement. Split ids and ratios are ignored, since a
 // move that lands where the panel already is creates a fresh split.
 export function sameArrangement(a: Layout, b: Layout): boolean {
-  const same = (x: LayoutNode | null, y: LayoutNode | null): boolean => {
-    if (!x || !y) return x === y;
-    if (x.kind === 'panel' || y.kind === 'panel') return x.kind === y.kind && x.id === y.id;
-    return x.direction === y.direction && same(x.first, y.first) && same(x.second, y.second);
+  // Nested splits in the same direction are one row (or column) however they are grouped, so A|(B|C) equals (A|B)|C.
+  type Flat = { id: string } | { direction: string; items: Flat[] };
+  const flatten = (node: LayoutNode): Flat => {
+    if (node.kind === 'panel') return { id: node.id };
+    const items: Flat[] = [];
+    const add = (child: LayoutNode): void => {
+      if (child.kind === 'split' && child.direction === node.direction) {
+        add(child.first);
+        add(child.second);
+      } else items.push(flatten(child));
+    };
+    add(node.first);
+    add(node.second);
+    return { direction: node.direction, items };
   };
-  return same(a.root, b.root);
+  return JSON.stringify(a.root && flatten(a.root)) === JSON.stringify(b.root && flatten(b.root));
+}
+
+// A copy of the layout with every split above `panelId` moved `fraction` of the way toward giving that panel's side
+// all of the space. Measuring it yields what a resize toward the panel would: the panel grows, its neighbours give way
+// along the same axes, and nothing is left empty.
+export function squeezeToward(layout: Layout, panelId: string, fraction: number): Layout {
+  const visit = (node: LayoutNode): LayoutNode | null => {
+    if (node.kind === 'panel') return node.id === panelId ? node : null;
+    const first = visit(node.first);
+    const second = first ? null : visit(node.second);
+    if (!first && !second) return null;
+    const target = first ? 1 : 0;
+    return { ...node, first: first ?? node.first, second: second ?? node.second,
+      ratio: node.ratio + (target - node.ratio) * fraction };
+  };
+  return { ...layout, root: layout.root && (visit(layout.root) ?? layout.root) };
+}
+
+// The panel a drag moved between two layouts: the one whose removal leaves both with the same arrangement.
+// Resizes and unrelated edits return null.
+export function movedPanel(before: Layout, after: Layout): string | null {
+  if (sameArrangement(before, after)) return null;
+  const ids = layoutPanelIds(after);
+  if (ids.length !== layoutPanelIds(before).length) return null;
+  return ids.find((id) => {
+    try {
+      return layoutPanelIds(before).includes(id) &&
+        sameArrangement(removePanel(before, id), removePanel(after, id));
+    } catch {
+      return false;
+    }
+  }) ?? null;
 }
 
 // Where a panel that has just entered the layout starts its grow animation: it already sits in its slot but only

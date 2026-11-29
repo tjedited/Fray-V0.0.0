@@ -149,6 +149,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor('WORKSPACE_CHAIN_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-test\n');
         await Promise.race([waitFor('WORKSPACE_TEST:PASS'), failOnExit]);
+        child.stdin.write('fullscreen-test\n');
+        await Promise.race([waitFor('FULLSCREEN_TEST:PASS'), failOnExit]);
         child.stdin.write('panel-menu-test\n');
         await Promise.race([waitFor('PANEL_MENU_TEST:PASS'), failOnExit]);
         if (mode === 'development') {

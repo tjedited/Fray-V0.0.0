@@ -1,7 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import IconButton from '@mui/material/IconButton';
-import TuneIcon from '@mui/icons-material/Tune';
-import CloseIcon from '@mui/icons-material/Close';
+import MenuIcon from '@mui/icons-material/Menu';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
+import CodeIcon from '@mui/icons-material/Code';
+import WysiwygIcon from '@mui/icons-material/Wysiwyg';
 import { gsap } from 'gsap';
 
 const dotPositions = [
@@ -10,9 +13,14 @@ const dotPositions = [
   { x: 9, y: 18 }, { x: 15, y: 18 },
 ];
 
-export default function Panel({ title, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
+export default function Panel({ title, fullscreen = false, onToggleFullscreen, plugin, editor, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
   onHandlePointerCancel, onHandleLostPointerCapture }: {
   title: string;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  // The two sides of the panel: the user's plug-in app, and the IDE on the back.
+  plugin?: React.ReactNode;
+  editor?: React.ReactNode;
   onHandlePointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onHandlePointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onHandlePointerUp: (event: React.PointerEvent<HTMLButtonElement>) => void;
@@ -23,13 +31,17 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [pressed, setPressed] = useState(false);
+  const [side, setSide] = useState<'plugin' | 'editor'>('plugin');
   const pressedPointer = useRef<number | null>(null);
   const circleRef = useRef<SVGSVGElement>(null);
   const flashRef = useRef<SVGRectElement>(null);
   const dotRefs = useRef<Array<SVGCircleElement | null>>([]);
-  const tuneRef = useRef<HTMLButtonElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const codeRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const fullscreenRef = useRef<HTMLButtonElement>(null);
+  const flip = useRef<gsap.core.Timeline | null>(null);
   const animation = useRef<gsap.core.Timeline | null>(null);
+  const dotsAnimation = useRef<gsap.core.Timeline | null>(null);
   const expanded = hovered || focused;
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const maskId = `panel-dots-${id}`;
@@ -39,17 +51,23 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.25;
     const timeline = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
     gsap.set(circleRef.current, { autoAlpha: 0 });
-    gsap.set([tuneRef.current, closeRef.current], { autoAlpha: 0 });
+    gsap.set([codeRef.current, fullscreenRef.current, menuRef.current], { autoAlpha: 0 });
+    // The indicator only becomes the drag icon when dragging is possible, which it is not in fullscreen.
+    const dots = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
     dotPositions.forEach(({ x, y }, index) => {
-      timeline.to(dotRefs.current[index], { attr: { cx: x, cy: y, r: 2 } }, 0);
+      dots.to(dotRefs.current[index], { attr: { cx: x, cy: y, r: 2 } }, 0);
     });
+    dotsAnimation.current = dots;
     timeline
-      .to(tuneRef.current, { x: -28, autoAlpha: 1 }, 0)
-      .to(closeRef.current, { x: -56, autoAlpha: 1 }, 0);
+      .to(codeRef.current, { x: -28, autoAlpha: 1 }, 0)
+      .to(fullscreenRef.current, { x: -56, autoAlpha: 1 }, 0)
+      .to(menuRef.current, { x: -84, autoAlpha: 1 }, 0);
     animation.current = timeline;
     return () => {
       animation.current = null;
+      dotsAnimation.current = null;
       timeline.kill();
+      dots.kill();
     };
   }, []);
 
@@ -57,6 +75,11 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     if (expanded) animation.current?.play();
     else animation.current?.reverse();
   }, [expanded]);
+
+  useEffect(() => {
+    if (expanded && !fullscreen) dotsAnimation.current?.play();
+    else dotsAnimation.current?.reverse();
+  }, [expanded, fullscreen]);
 
   useEffect(() => {
     const tween = gsap.to(circleRef.current, {
@@ -80,6 +103,36 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
   }, [pressed]);
 
   const sectionRef = useRef<HTMLElement>(null);
+
+  // The flip is cut in the middle: it eases from 0 to 60 degrees, then snaps to 300 and eases on to 360. It shrinks to 70% by the cut and scales back up.
+  const flipPanel = (point: { x: number; y: number }): void => {
+    const section = sectionRef.current;
+    if (!section) return;
+    const toggle = (): void => setSide((current) => current === 'plugin' ? 'editor' : 'plugin');
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      toggle();
+      return;
+    }
+    if (flip.current?.isActive()) return;
+    gsap.set(section, { rotationY: 0, scale: 1, transformPerspective: 1200 });
+    // Fullscreen uses a gentler flip: 0 to 45 degrees, then 315 to 360, shrinking to 65%.
+    const turn = fullscreen ? 30 : 60;
+    const shrink = fullscreen ? 0.55 : 0.7;
+    // The sides swap at the cut, where the panel is not visible mid-turn.
+    flip.current = gsap.timeline({ onComplete: () => {
+      gsap.set(section, { rotationY: 0, scale: 1 });
+      // The panel moved under a still pointer, so no leave event arrived; check where the pointer is now.
+      const element = document.elementFromPoint(point.x, point.y);
+      setPanelHovered(!!element && !!section.contains(element));
+      setHovered(!!element && !!controlsRef.current?.contains(element));
+    } })
+      .to(section, { rotationY: turn, scale: shrink, duration: 0.4, ease: 'power2.in' })
+      .call(toggle)
+      .set(section, { rotationY: 360 - turn })
+      .to(section, { rotationY: 360, scale: 1, duration: 0.4, ease: 'power2.out' });
+  };
+
+  useEffect(() => () => { flip.current?.kill(); }, []);
   const controlsRef = useRef<HTMLDivElement>(null);
 
   // Pointer capture can swallow the leave events, so hover is also verified on movement.
@@ -120,6 +173,15 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     window.setTimeout(check, 350);
   };
 
+  // The panel moves under a still pointer, so no leave event arrives; look again once it has settled.
+  const recheckHover = (x: number, y: number): void => {
+    window.setTimeout(() => {
+      const element = document.elementFromPoint(x, y);
+      setPanelHovered(!!element && !!sectionRef.current?.contains(element));
+      setHovered(!!element && !!controlsRef.current?.contains(element));
+    }, 450);
+  };
+
   const releasePress = (event: React.PointerEvent): void => {
     if (event.pointerId !== pressedPointer.current) return;
     pressedPointer.current = null;
@@ -145,6 +207,9 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
       onLostPointerCapture={releasePress}
     >
       <div className="panel-title">{title}</div>
+      {/* Both sides stay mounted so a hidden app keeps its state. */}
+      <div className="panel-side" data-side="plugin" hidden={side !== 'plugin'}>{plugin}</div>
+      <div className="panel-side" data-side="editor" hidden={side !== 'editor'}>{editor}</div>
       <div
         ref={controlsRef}
         className="panel-controls"
@@ -156,26 +221,43 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
         }}
       >
         <IconButton
-          ref={closeRef}
+          ref={menuRef}
           className="panel-control"
-          aria-label="Close panel (preview)"
+          aria-label="Panel menu (preview)"
           aria-disabled="true"
           aria-hidden={!expanded}
           tabIndex={expanded ? 0 : -1}
           disableRipple
         >
-          <CloseIcon />
+          <MenuIcon />
         </IconButton>
         <IconButton
-          ref={tuneRef}
+          ref={fullscreenRef}
           className="panel-control"
-          aria-label="Panel settings (preview)"
-          aria-disabled="true"
+          aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           aria-hidden={!expanded}
           tabIndex={expanded ? 0 : -1}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            onToggleFullscreen?.();
+            recheckHover(event.clientX, event.clientY);
+          }}
           disableRipple
         >
-          <TuneIcon />
+          {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
+        </IconButton>
+        <IconButton
+          ref={codeRef}
+          className="panel-control"
+          aria-label={side === 'plugin' ? 'Show editor' : 'Show plug-in'}
+          aria-hidden={!expanded}
+          tabIndex={expanded ? 0 : -1}
+          // Keep a mouse click from leaving focus on the button, which would hold the controls open.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => flipPanel({ x: event.clientX, y: event.clientY })}
+          disableRipple
+        >
+          {side === 'plugin' ? <CodeIcon /> : <WysiwygIcon />}
         </IconButton>
         <IconButton
           className="panel-control panel-handle"
