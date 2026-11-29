@@ -87,7 +87,16 @@ int main()
             if (item.path().extension() == ".sqlite")
                 ++files;
         assert(files == 2);
+        store.openProject("p2", root / "Closed");
+        store.write(entry(1, "INF", "p2", "closing"));
+        store.closeProject("p2");
+        for (const auto& item : std::filesystem::directory_iterator(root / "Closed" / "logs"))
+            assert(item.path().extension() == ".sqlite");
     }
+
+    // With the store gone, the application folder has no -wal or -shm files left either.
+    for (const auto& item : std::filesystem::directory_iterator(root / "logs"))
+        assert(item.path().extension() == ".sqlite");
 
     // The log sink sees every printed line with the thread's project tag.
     {

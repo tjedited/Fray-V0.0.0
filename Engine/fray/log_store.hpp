@@ -4,6 +4,7 @@
 #define _FRAY_LOG_STORE_HPP_
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -61,7 +62,11 @@ namespace fray
                 struct Database
                 {
                     sqlite3* db = nullptr;
-                    ~Database() { if (db) sqlite3_close(db); }
+                    ~Database()
+                    {
+                        if (db)
+                            sqlite3_close(db);
+                    }
                 };
                 struct Folder
                 {
@@ -94,7 +99,10 @@ namespace fray
                     const auto file = folder / ("session-" + std::to_string(stamp) + ".sqlite");
                     if (sqlite3_open(file.string().c_str(), &database->db) != SQLITE_OK)
                         return nullptr;
-                    sqlite3_exec(database->db, "PRAGMA journal_mode=DELETE;PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+                    // Some SQLite builds (Apple's) keep the -wal and -shm files after the last connection closes.
+                    int persist = 0;
+                    sqlite3_file_control(database->db, "main", SQLITE_FCNTL_PERSIST_WAL, &persist);
+                    sqlite3_exec(database->db, "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
                     const char* schema =
                         "CREATE TABLE IF NOT EXISTS log("
                         "arrived_us INTEGER PRIMARY KEY, process INTEGER NOT NULL, level TEXT NOT NULL,"
@@ -222,8 +230,23 @@ namespace fray
                             select(live->db, query, count, out);
                             continue;
                         }
+                        // A closed session is never written again, so open it immutable: no -wal or -shm is needed or created.
+                        std::string uri = "file:";
+                        for (const unsigned char c : path.string())
+                        {
+                            static const char* hex = "0123456789ABCDEF";
+                            if (std::isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.')
+                                uri.push_back(static_cast<char>(c));
+                            else
+                            {
+                                uri.push_back('%');
+                                uri.push_back(hex[c >> 4]);
+                                uri.push_back(hex[c & 15]);
+                            }
+                        }
+                        uri += "?immutable=1";
                         Database closed;
-                        if (sqlite3_open_v2(path.string().c_str(), &closed.db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK)
+                        if (sqlite3_open_v2(uri.c_str(), &closed.db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK)
                             select(closed.db, query, count, out);
                     }
                 }
