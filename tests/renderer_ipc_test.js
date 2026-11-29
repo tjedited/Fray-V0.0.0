@@ -166,7 +166,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor(':MENU_END'), failOnExit]);
         const menu = JSON.parse(output.match(/MENU:(.+):MENU_END/)[1]);
         assert.deepEqual(menu.map((item) => item.label),
-            process.platform === 'darwin' ? [menu[0].label, 'File', 'Edit'] : ['File', 'Edit']);
+            process.platform === 'darwin' ? [menu[0].label, 'File', 'Edit', 'Panel'] : ['File', 'Edit', 'Panel']);
         const fileMenu = menu.find((item) => item.label === 'File').submenu;
         assert.deepEqual(fileMenu.map((item) => item.label),
             ['New Project', 'Open Project', 'Project Preferences', 'Close Project', 'Package Project']);

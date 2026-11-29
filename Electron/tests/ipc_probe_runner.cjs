@@ -483,8 +483,23 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             for (const n of [1, 2, 3, 4, 5])
                 if (!item(n).enabled || item(n).checked !== (n <= 3))
                     throw new Error(`Panel ${n} menu item has the wrong state.`);
+            const sampling = contents.executeJavaScript(`new Promise((resolve) => {
+                const widths = [];
+                const start = performance.now();
+                const tick = () => {
+                    const element = document.querySelector('[data-panel-id="Panel 4"]');
+                    if (element) widths.push(element.getBoundingClientRect().width);
+                    if (performance.now() - start < 900) requestAnimationFrame(tick); else resolve(widths);
+                };
+                tick();
+            })`);
             item(4).click();
-            await wait(600);
+            const widths = await sampling;
+            const settled = widths[widths.length - 1];
+            // The panel appears at 90% of its slot and then grows, never starting smaller.
+            if (!(widths[0] > settled * 0.85 && widths[0] < settled * 0.97 && widths.every((w, i) => !i || w >= widths[i - 1] - 0.5)))
+                throw new Error(`Panel 4 did not grow from 90%: ${widths.slice(0, 6).join(',')} -> ${settled}`);
+            await wait(100);
             const xs = await Promise.all([1, 2, 3, 4].map(left));
             if (xs[3] === null || xs.slice(0, 3).some((x) => x <= xs[3]))
                 throw new Error('Panel 4 was not added at the left edge.');

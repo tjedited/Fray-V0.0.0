@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import Panel from './panel';
-import { insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
+import { entryStartRects, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
   parseLayout, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
@@ -34,6 +34,8 @@ const emptyLayout: Layout = { version: 1, root: null };
 const previewProject = 'preview';
 // A step the Engine never answers must not block the next one forever.
 const historyTimeoutMs = 2000;
+// A panel entering the layout starts at this fraction of its slot and grows to fill it.
+const entryStartFraction = 0.9;
 // Probes load the workspace with a sample layout instead of waiting for a project.
 const previewMode = new URLSearchParams(window.location.search).get('workspace') === 'preview';
 
@@ -104,6 +106,7 @@ export default function Workspace(): React.JSX.Element {
   const dividerRefs = useRef(new Map<string, HTMLDivElement>());
   const mounted = useRef(new Set<string>());
   const animateNext = useRef(false);
+  const entering = useRef<string | null>(null);
   const nextId = useRef(3);
   const drag = useRef<Drag | null>(null);
   const resize = useRef<Resize | null>(null);
@@ -143,9 +146,21 @@ export default function Workspace(): React.JSX.Element {
   useLayoutEffect(() => {
     const animate = animateNext.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const live = new Set<string>();
-    const position = (key: string, element: HTMLElement | undefined, rect: LayoutRect) => {
+    // A panel that just entered starts at a fraction of its slot and grows into it; its sibling responds.
+    const enteringId = entering.current;
+    entering.current = null;
+    const starts = animate && enteringId ? entryStartRects(layout, geometry, enteringId, entryStartFraction)
+      : new Map<string, LayoutRect>();
+    const position = (key: string, element: HTMLElement | undefined, rect: LayoutRect, start?: LayoutRect) => {
       if (!element) return;
       live.add(key);
+      if (start) {
+        gsap.killTweensOf(element);
+        gsap.set(element, { x: start.x, y: start.y, width: start.width, height: start.height });
+        gsap.to(element, { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+          duration: 0.25, ease: 'power2.out', overwrite: true });
+        return;
+      }
       // Retargeting mid-flight with an ease-in would restart from zero velocity and look like a hesitation.
       const retarget = gsap.isTweening(element);
       gsap.killTweensOf(element);
@@ -155,27 +170,33 @@ export default function Workspace(): React.JSX.Element {
           overwrite: true });
       else gsap.set(element, properties);
     };
-    for (const rect of geometry.panels) position(`panel:${rect.id}`, panelRefs.current.get(rect.id), rect);
+    for (const rect of geometry.panels)
+      position(`panel:${rect.id}`, panelRefs.current.get(rect.id), rect, starts.get(rect.id));
     for (const split of splitNodes) {
       const outer = rects.get(split.id);
       const first = rects.get(split.first.id);
       if (!outer || !first) throw new Error(`Missing geometry for split "${split.id}".`);
       const horizontal = split.direction === 'horizontal';
-      position(`split:${split.id}`, dividerRefs.current.get(split.id), {
+      const dividerFor = (outerRect: LayoutRect, firstRect: LayoutRect): LayoutRect => ({
         id: split.id,
-        x: horizontal ? first.x + first.width + (gap - dividerHitSize) / 2 : outer.x,
-        y: horizontal ? outer.y : first.y + first.height + (gap - dividerHitSize) / 2,
-        width: horizontal ? dividerHitSize : outer.width,
-        height: horizontal ? outer.height : dividerHitSize,
+        x: horizontal ? firstRect.x + firstRect.width + (gap - dividerHitSize) / 2 : outerRect.x,
+        y: horizontal ? outerRect.y : firstRect.y + firstRect.height + (gap - dividerHitSize) / 2,
+        width: horizontal ? dividerHitSize : outerRect.width,
+        height: horizontal ? outerRect.height : dividerHitSize,
       });
+      const startOuter = starts.get(split.id);
+      const startFirst = starts.get(split.first.id);
+      const dividerStart = startOuter || startFirst ? dividerFor(startOuter ?? outer, startFirst ?? first) : undefined;
+      position(`split:${split.id}`, dividerRefs.current.get(split.id), dividerFor(outer, first), dividerStart);
     }
     mounted.current = live;
     animateNext.current = false;
   }, [geometry, rects, splitNodes]);
 
-  const commit = (next: Layout, animate = false): void => {
+  const commit = (next: Layout, animate = false, enteringPanel: string | null = null): void => {
     measureLayout(next, viewport.width, viewport.height, gap);
     animateNext.current = animate;
+    entering.current = animate ? enteringPanel : null;
     layoutRef.current = next;
     setLayout(next);
   };
@@ -201,10 +222,11 @@ export default function Workspace(): React.JSX.Element {
     if (!project.current || drag.current || resize.current) return;
     const id = `Panel ${number}`;
     try {
-      const next = layoutPanelIds(layoutRef.current).includes(id)
+      const present = layoutPanelIds(layoutRef.current).includes(id);
+      const next = present
         ? removePanel(layoutRef.current, id)
         : insertPanelAtEdge(layoutRef.current, panel(id), 'left', `preview-split-${nextId.current++}`);
-      commit(next, true);
+      commit(next, true, present ? null : id);
       publish();
     } catch (error) {
       reportError(error);
@@ -263,7 +285,10 @@ export default function Workspace(): React.JSX.Element {
       const loaded = applyRestored(state, restored, (json) => parseLayout(JSON.parse(json)));
       if (!loaded || project.current !== state) return;
       nextId.current = nextSplitNumber(loaded);
-      commitRef.current(loaded, true);
+      // A panel that comes back through undo or redo spawns like any other.
+      const before = layoutPanelIds(layoutRef.current);
+      const added = layoutPanelIds(loaded).find((id) => !before.includes(id)) ?? null;
+      commitRef.current(loaded, true, added);
     } catch (error) {
       reportError(error);
     }
@@ -318,6 +343,8 @@ export default function Workspace(): React.JSX.Element {
       resize.current = null;
       releaseCapture(active.capture, active.pointerId);
       if (restoreResize) commit(active.original);
+      // A resize that ends without a pointerup (lost capture, blur) keeps its size, so it is still one gesture.
+      else publish(active.original);
     }
   };
 
@@ -457,7 +484,8 @@ export default function Workspace(): React.JSX.Element {
         try {
           const next = movePanelToDivider(targetLayout, active.id, divider.split.id,
             `preview-split-${nextId.current++}`);
-          commit(next, true);
+          // Landing where the panel already is must not restart the animation.
+          if (!sameArrangement(next, layoutRef.current)) commit(next, true, active.id);
           active.dividerLock = { direction: divider.split.direction, coordinate: divider.coordinate,
             start: divider.start, end: divider.end, panels: targetGeometry.panels };
           active.beforePanelSnap = null;
@@ -483,9 +511,10 @@ export default function Workspace(): React.JSX.Element {
       const next = movePanel(layoutRef.current, active.id, {
         targetId: panelTarget.id, side: panelTarget.side, splitId: `preview-split-${nextId.current++}`,
       });
-      active.beforePanelSnap = { layout: layoutRef.current, geometry: current };
       active.invalidTarget = null;
-      commit(next, true);
+      if (sameArrangement(next, layoutRef.current)) return;
+      active.beforePanelSnap = { layout: layoutRef.current, geometry: current };
+      commit(next, true, active.id);
     } catch (error) {
       const key = `${panelTarget.id}:${panelTarget.side}`;
       if (active.invalidTarget !== key) reportError(error);

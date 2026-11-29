@@ -276,6 +276,71 @@ export function layoutPanelIds(layout: Layout): string[] {
   return ids;
 }
 
+// Whether two layouts place the same panels in the same arrangement. Split ids and ratios are ignored, since a
+// move that lands where the panel already is creates a fresh split.
+export function sameArrangement(a: Layout, b: Layout): boolean {
+  const same = (x: LayoutNode | null, y: LayoutNode | null): boolean => {
+    if (!x || !y) return x === y;
+    if (x.kind === 'panel' || y.kind === 'panel') return x.kind === y.kind && x.id === y.id;
+    return x.direction === y.direction && same(x.first, y.first) && same(x.second, y.second);
+  };
+  return same(a.root, b.root);
+}
+
+// Where a panel that has just entered the layout starts its grow animation: it already sits in its slot but only
+// `fraction` of the way along the parent split's direction, anchored to its outer edge. The sibling stretches to
+// take up the difference. Returns start rects for the panel, the sibling's subtree, and nothing else.
+export function entryStartRects(
+  layout: Layout,
+  geometry: LayoutGeometry,
+  panelId: string,
+  fraction: number,
+): Map<string, LayoutRect> {
+  const starts = new Map<string, LayoutRect>();
+  const rects = new Map([...geometry.panels, ...geometry.splits].map((rect) => [rect.id, rect]));
+  const find = (node: LayoutNode | null): LayoutSplit | null => {
+    if (!node || node.kind === 'panel') return null;
+    if (node.first.id === panelId || node.second.id === panelId) return node;
+    return find(node.first) ?? find(node.second);
+  };
+  const parent = find(layout.root);
+  const entering = rects.get(panelId);
+  if (!parent || !entering) return starts;
+  const enteringFirst = parent.first.id === panelId;
+  const sibling = enteringFirst ? parent.second : parent.first;
+  const siblingRect = rects.get(sibling.id);
+  if (!siblingRect) return starts;
+  const horizontal = parent.direction === 'horizontal';
+  const position = (rect: LayoutRect): number => horizontal ? rect.x : rect.y;
+  const size = (rect: LayoutRect): number => horizontal ? rect.width : rect.height;
+  const place = (rect: LayoutRect, start: number, length: number): LayoutRect =>
+    horizontal ? { ...rect, x: start, width: length } : { ...rect, y: start, height: length };
+
+  const enteringSize = size(entering) * fraction;
+  const enteringStart = enteringFirst ? position(entering) : position(entering) + size(entering) - enteringSize;
+  starts.set(panelId, place(entering, enteringStart, enteringSize));
+  const siblingStart = enteringFirst ? enteringStart + enteringSize + geometryGap(entering, siblingRect, horizontal)
+    : position(siblingRect);
+  const siblingEnd = enteringFirst ? position(siblingRect) + size(siblingRect)
+    : enteringStart - geometryGap(entering, siblingRect, horizontal);
+  const scale = size(siblingRect) > 0 ? (siblingEnd - siblingStart) / size(siblingRect) : 1;
+  const stretch = (node: LayoutNode): void => {
+    const rect = rects.get(node.id);
+    if (rect) starts.set(node.id, place(rect, siblingStart + (position(rect) - position(siblingRect)) * scale,
+      size(rect) * scale));
+    if (node.kind === 'split') { stretch(node.first); stretch(node.second); }
+  };
+  stretch(sibling);
+  return starts;
+}
+
+// The space between two neighbours along the split's direction.
+function geometryGap(first: LayoutRect, second: LayoutRect, horizontal: boolean): number {
+  const [before, after] = (horizontal ? first.x : first.y) < (horizontal ? second.x : second.y)
+    ? [first, second] : [second, first];
+  return horizontal ? after.x - (before.x + before.width) : after.y - (before.y + before.height);
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

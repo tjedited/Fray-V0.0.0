@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
     insertPanel, removePanel, movePanel, movePanelToDivider, movePanelToEdge,
-    rebaseViewport, resizeSplit, measureLayout, parseLayout, insertPanelAtEdge, layoutPanelIds,
+    rebaseViewport, resizeSplit, entryStartRects, sameArrangement, measureLayout, parseLayout, insertPanelAtEdge, layoutPanelIds,
 } = require('../Electron/renderer/layout_model.ts');
 const {
     newProjectState, recordRevision, applyRestored, revisionsToSend,
@@ -530,4 +530,33 @@ test('only the revisions the Engine asked for are resent, oldest first', () => {
     const request = { domain: 'layout:default', afterRevision: 2, throughRevision: 5 };
     assert.deepEqual(revisionsToSend(state, request).map(([revision]) => revision), [3, 4, 5]);
     assert.deepEqual(revisionsToSend(state, { ...request, domain: 'plugin:a' }), []);
+});
+
+test('an entering panel starts at 90% of its slot along the split and its sibling stretches', () => {
+    const layout = { version: 1, root: { kind: 'split', id: 's', direction: 'horizontal', ratio: 0.5,
+        first: panel('A'), second: panel('B') } };
+    const geometry = measureLayout(layout, 1000, 400, 10);
+    const [a, b] = ['A', 'B'].map((id) => geometry.panels.find((rect) => rect.id === id));
+    let starts = entryStartRects(layout, geometry, 'A', 0.9);
+    assert.equal(starts.get('A').x, a.x);
+    assert.ok(Math.abs(starts.get('A').width - a.width * 0.9) < 1e-9);
+    assert.equal(starts.get('A').height, a.height);
+    assert.ok(Math.abs(starts.get('B').x - (starts.get('A').x + starts.get('A').width + 10)) < 1e-9);
+    assert.ok(Math.abs(starts.get('B').x + starts.get('B').width - (b.x + b.width)) < 1e-9);
+
+    starts = entryStartRects(layout, geometry, 'B', 0.9);
+    assert.ok(Math.abs(starts.get('B').x + starts.get('B').width - (b.x + b.width)) < 1e-9);
+    assert.ok(Math.abs(starts.get('A').x + starts.get('A').width + 10 - starts.get('B').x) < 1e-9);
+    assert.equal(starts.get('A').x, a.x);
+
+    assert.equal(entryStartRects(layout, geometry, 'missing', 0.9).size, 0);
+});
+
+test('moving a panel to where it already is gives the same arrangement', () => {
+    const layout = { version: 1, root: { kind: 'split', id: 's', direction: 'horizontal', ratio: 0.5,
+        first: panel('A'), second: panel('B') } };
+    const again = movePanel(layout, 'B', { targetId: 'A', side: 'right', splitId: 'preview-split-9' });
+    assert.equal(sameArrangement(again, layout), true);
+    const flipped = movePanel(layout, 'B', { targetId: 'A', side: 'left', splitId: 'preview-split-10' });
+    assert.equal(sameArrangement(flipped, layout), false);
 });
