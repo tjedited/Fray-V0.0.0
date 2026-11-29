@@ -123,6 +123,24 @@ electron.ipcMain.on("fray:frame", (event, frame) => {
 });
 electron.ipcMain.on("fray:choose-new-project-path", messages.onChooseNewProjectPath);
 electron.ipcMain.on("fray:choose-open-project-path", messages.onChooseOpenProjectPath);
+const panelCount = 5;
+electron.ipcMain.on("fray:panel-menu", (event, report) => {
+  if (!window || event.sender !== window.webContents) {
+    log_manager.electronError("Rejected panel menu state from an unknown renderer.");
+    return;
+  }
+  if (!report || typeof report.enabled !== "boolean" || !Array.isArray(report.visible) || !report.visible.every((n) => Number.isInteger(n) && n >= 1 && n <= panelCount)) {
+    log_manager.electronError("Rejected invalid panel menu state.");
+    return;
+  }
+  const menu = electron.Menu.getApplicationMenu();
+  for (let n = 1; n <= panelCount; n++) {
+    const item = menu?.getMenuItemById(`panel-${n}`);
+    if (!item) continue;
+    item.enabled = report.enabled;
+    item.checked = report.enabled && report.visible.includes(n);
+  }
+});
 electron.ipcMain.on("fray:renderer-state", (event, report) => {
   if (!window || event.sender !== window.webContents) {
     log_manager.electronError("Rejected state from an unknown renderer.");
@@ -254,6 +272,13 @@ electron.app.on("before-quit", (event) => {
     finishShutdown();
   });
 });
+const sendHistoryStep = (direction) => {
+  if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
+    log_manager.electronWarn(`Cannot ${direction}: renderer is not ready.`);
+    return;
+  }
+  window.webContents.send("fray:history-step", direction);
+};
 electron.app.whenReady().then(() => {
   const menu = [
     {
@@ -293,9 +318,27 @@ electron.app.whenReady().then(() => {
     {
       label: "Edit",
       submenu: [
-        { role: "undo" },
-        { role: "redo" }
+        // Custom items rather than roles so the renderer decides between text editing and project history.
+        { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => sendHistoryStep("undo") },
+        { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => sendHistoryStep("redo") }
       ]
+    },
+    {
+      label: "Panel",
+      submenu: Array.from({ length: panelCount }, (_, index) => ({
+        id: `panel-${index + 1}`,
+        label: `Panel ${index + 1}`,
+        type: "checkbox",
+        enabled: false,
+        checked: false,
+        click: () => {
+          if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
+            log_manager.electronWarn("Cannot toggle panel: renderer is not ready.");
+            return;
+          }
+          window.webContents.send("fray:toggle-panel", index + 1);
+        }
+      }))
     }
   ];
   if (process.platform === "darwin") {

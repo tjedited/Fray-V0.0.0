@@ -564,6 +564,21 @@ namespace fray
                     return _db != nullptr;
                 }
 
+                // Runs the function with the open database while holding the store's lock, so it cannot be closed or
+                // swapped by a rename meanwhile. For supporting tables that live beside the state table.
+                template<typename Function>
+                F_err withDatabase(
+                    Function&& function)
+                {
+                    std::lock_guard<std::recursive_mutex> lock(_mutex);
+                    if (_db == nullptr)
+                    {
+                        fray::log::engineError("Cannot use the database: store is not open.");
+                        return fray::errors::FAILED_HISTORY;
+                    }
+                    return function(_db);
+                }
+
                 // Held by the owner while it closes and reopens the database around a file rename.
                 std::recursive_mutex& mutex() { return _mutex; }
 

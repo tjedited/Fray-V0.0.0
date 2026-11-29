@@ -38,6 +38,12 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_CREATE_RESULT = 7;
   MESSAGE_TYPE_PROJECT_CLOSE_REQUEST = 8;
   MESSAGE_TYPE_PROJECT_CLOSE_RESULT = 9;
+  MESSAGE_TYPE_LAYOUT_CHANGED = 10;
+  MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED = 11;
+  MESSAGE_TYPE_PROJECT_RENAMED = 12;
+  MESSAGE_TYPE_HISTORY_STEP = 13;
+  MESSAGE_TYPE_HISTORY_RESTORED = 14;
+  MESSAGE_TYPE_HISTORY_REQUESTED = 15;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -59,6 +65,45 @@ enum Command {
   COMMAND_PROJECT_CREATE_RESULT = 12;
   COMMAND_CLOSE_PROJECT = 13;
   COMMAND_PROJECT_CLOSE_RESULT = 14;
+  // Renderer to Engine, addressed to a project with Header.target_project: the layout changed.
+  COMMAND_LAYOUT_CHANGED = 15;
+  // Engine to Renderer: which project is active now, with its saved layout.
+  COMMAND_ACTIVE_PROJECT_CHANGED = 16;
+  // Engine to Renderer: a project's path changed because it was renamed.
+  COMMAND_PROJECT_RENAMED = 17;
+  // Renderer to Engine: undo or redo one step.
+  COMMAND_HISTORY_STEP = 18;
+  // Engine to Renderer: the step's result, or that there was nothing to step.
+  COMMAND_HISTORY_RESTORED = 19;
+  // Engine to Renderer: the Engine lacks revisions it needs before it can step; please send them as
+  // COMMAND_LAYOUT_CHANGED.
+  COMMAND_HISTORY_REQUESTED = 20;
+}
+
+// The complete layout document, never a delta. The revision counts layout changes within one project and
+// is never reused, so the Engine can tell when it has missed one.
+message LayoutChanged {
+  uint64 revision = 1;
+  string layout = 2;
+}
+
+// An empty path means no project is open.
+message ActiveProjectChanged {
+  string path = 1;
+  string name = 2;
+  bool has_layout = 3;
+  string layout = 4;
+  uint64 layout_revision = 5;
+  // The highest layout revision ever recorded, so the next one can be numbered after it.
+  uint64 latest_layout_revision = 6;
+  // Stable across renames, unlike the path.
+  string id = 7;
+}
+
+message ProjectRenamed {
+  string id = 1;
+  string path = 2;
+  string name = 3;
 }
 
 message ProjectCloseRequest {
@@ -162,4 +207,36 @@ message HealthReport {
   uint64 progress_age_ms = 2;
   uint64 heartbeat = 3;
   repeated QueueHealth queues = 4;
+}
+
+enum HistoryDirection {
+  HISTORY_DIRECTION_UNSPECIFIED = 0;
+  HISTORY_DIRECTION_UNDO = 1;
+  HISTORY_DIRECTION_REDO = 2;
+}
+
+// An empty domain means global: the Engine picks the domain whose action is the most recent still in effect
+// (undo) or the earliest one undone (redo). from_revision is the layout revision the renderer is showing.
+message HistoryStep {
+  HistoryDirection direction = 1;
+  string domain = 2;
+  uint64 from_revision = 3;
+}
+
+message HistoryRestored {
+  string id = 1;
+  string domain = 2;
+  uint64 from_revision = 3;
+  // False when there was nothing to undo or redo; the renderer keeps what it shows.
+  bool changed = 4;
+  uint64 revision = 5;
+  string payload = 6;
+}
+
+message HistoryRequested {
+  string id = 1;
+  string domain = 2;
+  // Send every revision you hold above after_revision, up to and including through_revision, in order.
+  uint64 after_revision = 3;
+  uint64 through_revision = 4;
 }

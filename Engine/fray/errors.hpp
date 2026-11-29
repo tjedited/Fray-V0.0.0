@@ -40,6 +40,7 @@ namespace fray
     X(STATE_VALUE_OUT_OF_RANGE, "The state value is outside the supported range.") \
     X(FAILED_REMOVE_STATE, "Failed to remove state.") \
     X(FAILED_CLOSE_STORE, "Failed to close the store.") \
+    X(FAILED_HISTORY, "Failed to read or write the project history.") \
     X(FAILED_RENAME_STATE_TABLE, "Failed to rename the state table.") \
     X(FAILED_OPEN_PROJECT, "Failed to open the project.") \
     X(FAILED_SAVE_PROJECT, "Failed to save the project.") \

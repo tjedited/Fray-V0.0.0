@@ -45,6 +45,7 @@ namespace fray
             std::shared_ptr<threads::TaskQueue> _applicationQueue = std::make_shared<threads::TaskQueue>();
             bool _shutdown = false;
             std::mutex _mutex;
+            std::function<void(const std::string& id, const std::string& path, const std::string& name)> _renameNotifier;
             using Projects = std::unordered_map<std::string, Entry>;
             Projects _projects;
             std::vector<ProjectManager*> _openOrder;
@@ -219,6 +220,13 @@ namespace fray
                 }
                 if (stale.queue)
                     retire(stale);
+                std::function<void(const std::string&, const std::string&, const std::string&)> notify;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    notify = _renameNotifier;
+                }
+                if (notify)
+                    notify(project->id(), key, project->name());
             }
 
             void init()
@@ -267,6 +275,10 @@ namespace fray
                 if (_shutdown)
                     return;
                 cancelPrompts("Application is shutting down.", true);
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    _renameNotifier = nullptr;
+                }
                 _applicationQueue->shutdown();
                 _threads->join(_applicationThread);
                 _shutdown = true;
@@ -641,6 +653,13 @@ namespace fray
 
             void handleProjectMessage(
                 const message::InData& incoming,
+                ipc::IPCManager& ipc);
+
+            void announceActiveProject(
+                ipc::IPCManager& ipc);
+
+            // Tells the renderer about renames; registered with the first announcement, cleared on shutdown.
+            void watchRenames(
                 ipc::IPCManager& ipc);
 
         public:

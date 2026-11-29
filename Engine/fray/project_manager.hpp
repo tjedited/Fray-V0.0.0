@@ -5,8 +5,11 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <iomanip>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -15,6 +18,7 @@
 
 #include "file_manager.hpp"
 #include "file_watcher.hpp"
+#include "history_manager.hpp"
 #include "state_manager.hpp"
 #include "thread_manager.hpp"
 
@@ -53,6 +57,7 @@ namespace fray
             files::FileManager _files;
             std::unordered_map<std::string, std::unique_ptr<state::StateManager>> _states;
             std::string _applicationId;
+            std::string _projectId;
             std::atomic<bool> _open{false};
             std::atomic<bool> _opening{false};
             bool _closing = false;
@@ -179,6 +184,16 @@ namespace fray
                 return state.set(key, value);
             }
 
+            static std::string newProjectId()
+            {
+                std::random_device device;
+                std::ostringstream out;
+                out << std::hex << std::setfill('0');
+                for (int part = 0; part < 4; ++part)
+                    out << std::setw(8) << device();
+                return out.str();
+            }
+
             F_err applyDefaults(
                 state::StateManager& state)
             {
@@ -225,6 +240,11 @@ namespace fray
                         result = state->set("project.info.name", _files.projectName());
                     if (result == errors::NONE)
                         result = applyDefaults(*state);
+                    // Identifies the project across renames; generated once and stored with it.
+                    if (result == errors::NONE)
+                        result = setDefault(*state, "project.info.id", newProjectId());
+                    if (result == errors::NONE)
+                        result = state->get("project.info.id", _projectId);
                 }
                 if (result != errors::NONE)
                 {
@@ -716,6 +736,22 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 return _files.projectName();
             }
+            std::string id() const
+            {
+                std::lock_guard<std::recursive_mutex> lock(_mutex);
+                return _projectId;
+            }
+
+            // An undo or redo waiting for revisions the renderer was asked to send. Only the project's own queue
+            // touches it, so nothing waits on the renderer.
+            struct PendingStep
+            {
+                bool redo = false;
+                std::string domain;
+                std::uint64_t fromRevision = 0;
+            };
+            std::optional<PendingStep> pendingStep;
+
             std::string applicationId() const
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
@@ -751,6 +787,12 @@ namespace fray
                 if (!_open || found == _states.end() || !found->second->isOpen())
                     throw std::out_of_range("Project state manager is not open: " + name);
                 return *found->second;
+            }
+
+            // The undo/redo history in the project's database.
+            history::HistoryManager history()
+            {
+                return history::HistoryManager(state("Fray"));
             }
 
             template<typename T>

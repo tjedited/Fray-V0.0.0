@@ -79,6 +79,22 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     return () => { tween.kill(); };
   }, [pressed]);
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+
+  // Pointer capture can swallow the leave events, so hover is also verified on movement.
+  useEffect(() => {
+    if (!panelHovered && !hovered) return;
+    const verify = (event: PointerEvent): void => {
+      if (event.buttons !== 0) return;
+      const element = document.elementFromPoint(event.clientX, event.clientY);
+      setPanelHovered(!!element && !!sectionRef.current?.contains(element));
+      setHovered(!!element && !!controlsRef.current?.contains(element));
+    };
+    window.addEventListener('pointermove', verify);
+    return () => window.removeEventListener('pointermove', verify);
+  }, [panelHovered, hovered]);
+
   useEffect(() => {
     const clearPress = () => {
       pressedPointer.current = null;
@@ -88,6 +104,22 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     return () => window.removeEventListener('blur', clearPress);
   }, []);
 
+  // Captured drags can end without the browser reporting that the pointer left the panel.
+  // The panel may still be snapping into place, so the panel hover is re-checked after it settles.
+  const syncHover = (event: React.PointerEvent<HTMLButtonElement>): void => {
+    const { clientX, clientY } = event;
+    const section = event.currentTarget.closest('.panel');
+    const controls = event.currentTarget.closest('.panel-controls');
+    const check = (): void => {
+      const element = document.elementFromPoint(clientX, clientY);
+      setPanelHovered(!!element && !!section?.contains(element));
+      setHovered(!!element && !!controls?.contains(element));
+    };
+    const element = document.elementFromPoint(clientX, clientY);
+    if (!element || !controls?.contains(element)) setHovered(false);
+    window.setTimeout(check, 350);
+  };
+
   const releasePress = (event: React.PointerEvent): void => {
     if (event.pointerId !== pressedPointer.current) return;
     pressedPointer.current = null;
@@ -96,6 +128,7 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
 
   return (
     <section
+      ref={sectionRef}
       className="panel"
       aria-label={title}
       onPointerEnter={() => setPanelHovered(true)}
@@ -113,6 +146,7 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
     >
       <div className="panel-title">{title}</div>
       <div
+        ref={controlsRef}
         className="panel-controls"
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
@@ -149,9 +183,10 @@ export default function Panel({ title, onHandlePointerDown, onHandlePointerMove,
           aria-expanded={expanded}
           onPointerDown={onHandlePointerDown}
           onPointerMove={onHandlePointerMove}
-          onPointerUp={onHandlePointerUp}
-          onPointerCancel={onHandlePointerCancel}
-          onLostPointerCapture={onHandleLostPointerCapture}
+          onMouseDown={(event) => event.preventDefault()}
+          onPointerUp={(event) => { onHandlePointerUp(event); syncHover(event); }}
+          onPointerCancel={(event) => { onHandlePointerCancel(event); syncHover(event); }}
+          onLostPointerCapture={(event) => { onHandleLostPointerCapture(event); syncHover(event); }}
           disableRipple
         >
           <svg ref={circleRef} className="panel-handle-icon panel-circle" viewBox="0 0 24 24" aria-hidden="true">

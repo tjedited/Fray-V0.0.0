@@ -82,5 +82,9 @@ export interface FrayBridge {
   chooseOpenProjectPath(kind: 'archive' | 'folder' | 'both'): void;
   onOpenProjectPath(handler: (result: ProjectPathResult<ProjectSelection>) => void): () => void;
   onCloseProject(handler: (packageProject: boolean) => void): () => void;
+  /** Tells the native Panel menu whether a project is open and which panels are shown. */
+  reportPanelMenu(enabled: boolean, visible: number[]): void;
+  onTogglePanel(handler: (panel: number) => void): () => void;
+  onHistoryStep(handler: (direction: 'undo' | 'redo') => void): () => void;
 }
 export type PromptResult = { value: string | null; error?: string };

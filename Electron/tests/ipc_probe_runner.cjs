@@ -228,8 +228,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 check(getComputedStyle(circle).visibility === 'visible' &&
                     Number(getComputedStyle(circle).opacity) === 1, 'Circle did not appear over the panel.');
                 panel.setPointerCapture = () => {};
-                const pointer = (type, target = panel) => target.dispatchEvent(
-                    new PointerEvent(type, { bubbles: true, isPrimary: true, button: 0, pointerId: 42 }));
+                const pointer = (type, target = panel) => {
+                    const box = target.getBoundingClientRect();
+                    return target.dispatchEvent(new PointerEvent(type, {
+                        bubbles: true, isPrimary: true, button: 0, pointerId: 42,
+                        clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+                    }));
+                };
                 pointer('pointerdown');
                 await wait();
                 check(Number(getComputedStyle(flash).opacity) === 1 &&
@@ -246,6 +251,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 await wait();
                 check(Number(getComputedStyle(flash).opacity) === 0, 'Cancelled press left the circle lit.');
                 handle.setPointerCapture = () => {};
+                // Synthetic events don't move the real cursor, so report the handle as hovered.
+                document.elementFromPoint = () => handle;
                 pointer('pointerdown', handle);
                 await wait();
                 check(Number(getComputedStyle(flash).opacity) === 0, 'A corner control press lit the circle.');
@@ -262,6 +269,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 await wait();
                 check(getComputedStyle(circle).visibility === 'visible' &&
                     JSON.stringify(shape()) === JSON.stringify(expected), 'Circle did not split into the drag icon.');
+                delete document.elementFromPoint;
                 check(getComputedStyle(tune).visibility === 'visible' &&
                     getComputedStyle(close).visibility === 'visible', 'Panel controls did not appear.');
                 check(close.getBoundingClientRect().right <= tune.getBoundingClientRect().left &&
@@ -430,6 +438,105 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             }
             await reload();
             console.log('WORKSPACE_SNAP_TARGET_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-handle-release-test') {
+        try {
+            const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+            const mouse = (type, x, y, modifiers = []) => contents.sendInputEvent({
+                type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1, modifiers,
+            });
+            BrowserWindow.fromWebContents(contents).focus();
+            const handle = await contents.executeJavaScript(`(() => {
+                const r = document.querySelector('[data-panel-id="Panel 1"] .panel-handle').getBoundingClientRect();
+                return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            })()`);
+            const expanded = () => contents.executeJavaScript(`document.querySelector(
+                '[data-panel-id="Panel 1"] .panel-handle').getAttribute('aria-expanded')`);
+            mouse('mouseMove', handle.x, handle.y);
+            await wait();
+            if (await expanded() !== 'true') throw new Error('Hovering the handle did not expand the controls.');
+            mouse('mouseDown', handle.x, handle.y);
+            mouse('mouseMove', handle.x - 5, handle.y + 30, ['leftButtonDown']);
+            await wait();
+            mouse('mouseUp', 600, 20);
+            mouse('mouseMove', 610, 24);
+            await wait(500);
+            if (await expanded() !== 'false') throw new Error('The controls stayed expanded after the drag ended.');
+            console.log('WORKSPACE_HANDLE_RELEASE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'panel-menu-test') {
+        try {
+            const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+            const item = (n) => Menu.getApplicationMenu().items.find((entry) => entry.label === 'Panel')
+                .submenu.items.find((entry) => entry.label === `Panel ${n}`);
+            const left = (n) => contents.executeJavaScript(`(() => {
+                const element = document.querySelector('[data-panel-id="Panel ${n}"]');
+                return element ? element.getBoundingClientRect().x : null;
+            })()`);
+            await wait(300);
+            for (const n of [1, 2, 3, 4, 5])
+                if (!item(n).enabled || item(n).checked !== (n <= 3))
+                    throw new Error(`Panel ${n} menu item has the wrong state.`);
+            item(4).click();
+            await wait(600);
+            const xs = await Promise.all([1, 2, 3, 4].map(left));
+            if (xs[3] === null || xs.slice(0, 3).some((x) => x <= xs[3]))
+                throw new Error('Panel 4 was not added at the left edge.');
+            if (!item(4).checked) throw new Error('The menu did not show Panel 4 as visible.');
+            item(1).click();
+            await wait(600);
+            if (await left(1) !== null) throw new Error('Panel 1 was not removed.');
+            console.log('PANEL_MENU_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-overdrag-test') {
+        try {
+            const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+            await contents.executeJavaScript(`(() => {
+                for (const element of document.querySelectorAll('.panel-handle'))
+                    element.setPointerCapture = () => {};
+            })()`);
+            const geometry = () => contents.executeJavaScript(`(() => {
+                const r = (id) => document.querySelector('[data-panel-id="Panel ' + id + '"]').getBoundingClientRect();
+                const h = r(1);
+                const handle = document.querySelector('[data-panel-id="Panel 1"] .panel-handle').getBoundingClientRect();
+                return { one: { x: h.x, y: h.y, height: h.height }, two: { x: r(2).x }, three: { x: r(3).x },
+                    handle: { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 },
+                    innerWidth: window.innerWidth };
+            })()`);
+            const fire = (type, x, y) => contents.executeJavaScript(`document.querySelector(
+                '[data-panel-id="Panel 1"] .panel-handle').dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
+                bubbles: true, isPrimary: true, pointerId: 7, button: 0, buttons: ${type === 'pointerdown' || type === 'pointermove' ? 1 : 0},
+                clientX: ${x}, clientY: ${y} }))`);
+            for (const ending of ['pointerup', 'lostpointercapture']) {
+                const before = await geometry();
+                await fire('pointerdown', before.handle.x, before.handle.y);
+                await fire('pointermove', before.innerWidth - 4, before.handle.y + 60);
+                await wait(80);
+                await fire('pointermove', before.innerWidth + 40, before.handle.y + 60);
+                await wait();
+                await fire(ending, before.innerWidth + 40, before.handle.y + 60);
+                await wait(400);
+                const after = await geometry();
+                if (!(after.one.x > after.two.x && after.one.x > after.three.x))
+                    throw new Error(`Overdragging past the window edge did not keep the edge snap (${ending}).`);
+                // Return to the starting layout for the next case.
+                await fire('pointerdown', after.handle.x, after.handle.y);
+                await fire('pointermove', after.handle.x - 400, after.handle.y);
+                await fire('pointermove', 4, after.handle.y);
+                await wait(300);
+                await fire('pointerup', 4, after.handle.y);
+                await wait(400);
+            }
+            console.log('WORKSPACE_OVERDRAG_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -728,6 +835,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 };
                 return {
                     one: rect(document.querySelector('[data-panel-id="Panel 1"]')),
+                    two: rect(document.querySelector('[data-panel-id="Panel 2"]')),
                     three: rect(document.querySelector('[data-panel-id="Panel 3"]')),
                     handle: rect(document.querySelector('[data-panel-id="Panel 1"] .panel-handle')),
                     divider: rect(document.querySelector('[data-split-id="preview-split-1"]') ||

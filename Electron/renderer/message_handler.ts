@@ -1,7 +1,8 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
-import { ProjectOpenRequest, ProjectOpenResult, ProjectCreateRequest, ProjectCreateResult,
+import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectOpenRequest, ProjectOpenResult, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus } from './message_schema';
+import { layoutHub } from './layout_hub';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { FrayBridge, IncomingMessage, ProjectPathResult, ProjectSelection, PromptResult } from '../shared/types';
 import type { PromptOptions } from './prompts';
@@ -266,6 +267,8 @@ export function createMessageHandler(
   closeProject: (packageProject: boolean, targetProject?: string) => void;
   requestPrompt: (options: Omit<PromptOptions, 'onResponse'>) => string;
   takePromptResult: (requestId: string) => PromptResult | undefined;
+  sendLayout: (project: string, revision: number, layout: string) => void;
+  sendHistoryStep: (project: string, direction: 'undo' | 'redo', fromRevision: number) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
   onPeerReady: (kind: number) => void;
@@ -427,6 +430,37 @@ export function createMessageHandler(
       }
       setStatus(status);
     },
+    sendLayout(project, revision, layout) {
+      try {
+        const payload = LayoutChanged.encode(LayoutChanged.fromObject({ revision, layout })).finish();
+        send(frames.build({
+          destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LAYOUT_CHANGED,
+          targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+          messageType: MessageType.MESSAGE_TYPE_LAYOUT_CHANGED,
+        }));
+      } catch (error) {
+        const status = `Could not send layout: ${(error as Error).message}`;
+        console.error(status);
+        setStatus(status);
+      }
+    },
+    sendHistoryStep(project, direction, fromRevision) {
+      try {
+        const payload = HistoryStep.encode(HistoryStep.fromObject({
+          direction: direction === 'undo' ? HistoryDirection.HISTORY_DIRECTION_UNDO : HistoryDirection.HISTORY_DIRECTION_REDO,
+          fromRevision,
+        })).finish();
+        send(frames.build({
+          destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_HISTORY_STEP,
+          targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+          messageType: MessageType.MESSAGE_TYPE_HISTORY_STEP,
+        }));
+      } catch (error) {
+        const status = `Could not send ${direction}: ${(error as Error).message}`;
+        console.error(status);
+        setStatus(status);
+      }
+    },
     onMessage({ prefix, header, payload }) {
       if (prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG)
         console.info(`Renderer received frame: command=${prefix.commandId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName}.`);
@@ -540,6 +574,65 @@ export function createMessageHandler(
             error: result.error, packageRequested });
         } catch (error) {
           const status = `Invalid project close result: ${(error as Error).message}`;
+          console.error(status);
+          setStatus(status);
+        }
+      }
+      if (prefix.commandId === Command.COMMAND_ACTIVE_PROJECT_CHANGED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED)
+            throw new Error('Unexpected active project format.');
+          const changed = ActiveProjectChanged.decode(payload);
+          layoutHub.announceActive(changed.path ? {
+            id: changed.id, path: changed.path, name: changed.name,
+            layout: changed.hasLayout ? changed.layout : null,
+            headRevision: Number(changed.layoutRevision.toString()),
+            latestRevision: Number(changed.latestLayoutRevision.toString()),
+          } : null);
+        } catch (error) {
+          const status = `Invalid active project: ${(error as Error).message}`;
+          console.error(status);
+          setStatus(status);
+        }
+      }
+      if ((prefix.commandId === Command.COMMAND_HISTORY_RESTORED || prefix.commandId === Command.COMMAND_HISTORY_REQUESTED) &&
+          prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          const restoring = prefix.commandId === Command.COMMAND_HISTORY_RESTORED;
+          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF || header.messageType !== (restoring
+            ? MessageType.MESSAGE_TYPE_HISTORY_RESTORED : MessageType.MESSAGE_TYPE_HISTORY_REQUESTED))
+            throw new Error('Unexpected history message format.');
+          if (restoring) {
+            const restored = HistoryRestored.decode(payload);
+            layoutHub.announceRestored({
+              id: restored.id, domain: restored.domain, changed: restored.changed, payload: restored.payload,
+              fromRevision: Number(restored.fromRevision.toString()), revision: Number(restored.revision.toString()),
+            });
+          } else {
+            const requested = HistoryRequested.decode(payload);
+            layoutHub.announceRequested({
+              id: requested.id, domain: requested.domain,
+              afterRevision: Number(requested.afterRevision.toString()),
+              throughRevision: Number(requested.throughRevision.toString()),
+            });
+          }
+        } catch (error) {
+          const status = `Invalid history message: ${(error as Error).message}`;
+          console.error(status);
+          setStatus(status);
+        }
+      }
+      if (prefix.commandId === Command.COMMAND_PROJECT_RENAMED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_RENAMED)
+            throw new Error('Unexpected project rename format.');
+          const renamed = ProjectRenamed.decode(payload);
+          if (!renamed.id || !renamed.path) throw new Error('Missing project identity.');
+          layoutHub.announceRenamed(renamed.id, renamed.path);
+        } catch (error) {
+          const status = `Invalid project rename: ${(error as Error).message}`;
           console.error(status);
           setStatus(status);
         }

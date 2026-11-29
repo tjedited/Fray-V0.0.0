@@ -1,10 +1,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import Panel from './panel';
-import { measureLayout, movePanel, movePanelToDivider, movePanelToEdge, rebaseViewport, resizeSplit,
-  type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
+import { insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
+  parseLayout, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
+import { layoutHub } from './layout_hub';
+import { applyRestored, newProjectState, recordRevision, revisionsToSend } from './project_state';
+import type { ProjectState } from './project_state';
 
 const gap = 8;
 const dividerHitSize = 14;
@@ -27,6 +30,19 @@ const initialLayout: Layout = {
   },
 };
 
+const emptyLayout: Layout = { version: 1, root: null };
+const previewProject = 'preview';
+// A step the Engine never answers must not block the next one forever.
+const historyTimeoutMs = 2000;
+// Probes load the workspace with a sample layout instead of waiting for a project.
+const previewMode = new URLSearchParams(window.location.search).get('workspace') === 'preview';
+
+function nextSplitNumber(layout: Layout): number {
+  const numbers = splits(layout.root).map((split) => /^preview-split-(\d+)$/.exec(split.id))
+    .map((match) => match ? Number(match[1]) : 0);
+  return Math.max(2, ...numbers) + 1;
+}
+
 interface Drag {
   id: string;
   pointerId: number;
@@ -34,6 +50,7 @@ interface Drag {
   startY: number;
   original: Layout;
   moved: boolean;
+  overdragged: boolean;
   invalidTarget: string | null;
   dividerLock: { direction: LayoutSplit['direction']; coordinate: number; start: number; end: number;
     panels: LayoutRect[] } | null;
@@ -62,13 +79,23 @@ function containsOtherPanel(node: LayoutNode, sourceId: string): boolean {
     : containsOtherPanel(node.first, sourceId) || containsOtherPanel(node.second, sourceId);
 }
 
+// In fullscreen the cursor stops on the last pixel of the screen instead of leaving the window.
+function atWindowEdge(event: { clientX: number; clientY: number }): boolean {
+  return event.clientX <= 0 || event.clientY <= 0 ||
+    event.clientX >= window.innerWidth - 1 || event.clientY >= window.innerHeight - 1;
+}
+
 function releaseCapture(element: Element, pointerId: number): void {
   if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
 }
 
 export default function Workspace(): React.JSX.Element {
-  const [layout, setLayout] = useState(initialLayout);
+  const [layout, setLayout] = useState(previewMode ? initialLayout : emptyLayout);
   const layoutRef = useRef(layout);
+  const [hasProject, setHasProject] = useState(previewMode);
+  const project = useRef<ProjectState | null>(previewMode ? newProjectState(previewProject, previewProject) : null);
+  const projects = useRef(new Map<string, ProjectState>(project.current ? [[previewProject, project.current]] : []));
+  const toggleRef = useRef<(panel: number) => void>(() => undefined);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const previousViewport = useRef<{ width: number; height: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -119,10 +146,13 @@ export default function Workspace(): React.JSX.Element {
     const position = (key: string, element: HTMLElement | undefined, rect: LayoutRect) => {
       if (!element) return;
       live.add(key);
+      // Retargeting mid-flight with an ease-in would restart from zero velocity and look like a hesitation.
+      const retarget = gsap.isTweening(element);
       gsap.killTweensOf(element);
       const properties = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
       if (animate && mounted.current.has(key))
-        gsap.to(element, { ...properties, duration: 0.25, ease: 'power2.inOut', overwrite: true });
+        gsap.to(element, { ...properties, duration: 0.25, ease: retarget ? 'power2.out' : 'power2.inOut',
+          overwrite: true });
       else gsap.set(element, properties);
     };
     for (const rect of geometry.panels) position(`panel:${rect.id}`, panelRefs.current.get(rect.id), rect);
@@ -150,18 +180,138 @@ export default function Workspace(): React.JSX.Element {
     setLayout(next);
   };
 
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
   const reportError = (error: unknown): void => {
     notify({ type: 'error', title: 'Unable to update layout',
       description: error instanceof Error ? error.message : String(error) });
   };
 
-  const endInteractions = (restoreResize: boolean): void => {
+  // Called once per finished gesture; sends the whole layout and does not wait for the Engine.
+  const publish = (original?: Layout): void => {
+    const active = project.current;
+    if (!active || (original && JSON.stringify(original) === JSON.stringify(layoutRef.current))) return;
+    const json = JSON.stringify(layoutRef.current);
+    const revision = recordRevision(active, layoutRef.current, json);
+    if (active.id !== previewProject) layoutHub.sendLayout(active.path, revision, json);
+  };
+
+  const togglePanel = (number: number): void => {
+    if (!project.current || drag.current || resize.current) return;
+    const id = `Panel ${number}`;
+    try {
+      const next = layoutPanelIds(layoutRef.current).includes(id)
+        ? removePanel(layoutRef.current, id)
+        : insertPanelAtEdge(layoutRef.current, panel(id), 'left', `preview-split-${nextId.current++}`);
+      commit(next, true);
+      publish();
+    } catch (error) {
+      reportError(error);
+    }
+  };
+  toggleRef.current = togglePanel;
+
+  useEffect(() => layoutHub.subscribe((next) => {
+    const previous = project.current;
+    if (previous) previous.layout = layoutRef.current;
+    let loaded = emptyLayout;
+    if (next) {
+      let state = projects.current.get(next.id);
+      if (state) {
+        state.path = next.path;
+        loaded = state.layout;
+        // The Engine is behind this renderer (for example after a missed message), so bring it up to date.
+        if (state.revision > next.latestRevision) {
+          const json = state.saved.get(state.revision);
+          if (json) layoutHub.sendLayout(next.path, state.revision, json);
+        }
+      } else {
+        state = newProjectState(next.id, next.path);
+        projects.current.set(next.id, state);
+        if (next.layout) {
+          try {
+            loaded = parseLayout(JSON.parse(next.layout));
+            state.revision = Number.isSafeInteger(next.headRevision) ? next.headRevision : 0;
+            state.saved.set(state.revision, next.layout);
+          } catch (error) {
+            reportError(error);
+          }
+        }
+      }
+      state.layout = loaded;
+      state.latest = Math.max(state.latest, next.latestRevision);
+      project.current = state;
+    } else project.current = null;
+    nextId.current = nextSplitNumber(loaded);
+    animateNext.current = false;
+    layoutRef.current = loaded;
+    setLayout(loaded);
+    setHasProject(next !== null);
+  }), []);
+
+  useEffect(() => layoutHub.subscribeRenamed((id, path) => {
+    const state = projects.current.get(id);
+    if (state) state.path = path;
+  }), []);
+
+  // Applies the Engine's answer to an undo or redo, unless the user has moved on since asking.
+  useEffect(() => layoutHub.subscribeRestored((restored) => {
+    const state = projects.current.get(restored.id);
+    if (!state) return;
+    try {
+      const loaded = applyRestored(state, restored, (json) => parseLayout(JSON.parse(json)));
+      if (!loaded || project.current !== state) return;
+      nextId.current = nextSplitNumber(loaded);
+      commitRef.current(loaded, true);
+    } catch (error) {
+      reportError(error);
+    }
+  }), []);
+
+  // The Engine lacks revisions it needs; send what this session recorded, oldest first.
+  useEffect(() => layoutHub.subscribeRequested((requested) => {
+    const state = projects.current.get(requested.id);
+    if (!state) return;
+    for (const [revision, json] of revisionsToSend(state, requested)) layoutHub.sendLayout(state.path, revision, json);
+  }), []);
+
+  const stepHistory = (direction: 'undo' | 'redo'): void => {
+    const active = project.current;
+    if (!active || active.id === previewProject || active.pending || drag.current || resize.current) return;
+    active.pending = true;
+    window.setTimeout(() => { active.pending = false; }, historyTimeoutMs);
+    layoutHub.sendStep(active.path, direction, active.revision);
+  };
+  const stepRef = useRef(stepHistory);
+  stepRef.current = stepHistory;
+
+  useEffect(() => window.frayBridge?.onHistoryStep((direction) => {
+    // Text fields keep their own undo; project history applies everywhere else.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA)$/.test(focused.tagName)))
+      document.execCommand(direction);
+    else stepRef.current(direction);
+  }), []);
+
+  useEffect(() => window.frayBridge?.onTogglePanel((number) => toggleRef.current(number)), []);
+
+  useEffect(() => {
+    const visible = layoutPanelIds(layout).map((id) => /^Panel (\d+)$/.exec(id))
+      .flatMap((match) => match ? [Number(match[1])] : []);
+    window.frayBridge?.reportPanelMenu(hasProject, visible);
+  }, [layout, hasProject]);
+
+  // Releasing outside the window may arrive as a lost capture or blur rather than pointerup;
+  // the drop then keeps the edge snap the overdrag produced.
+  const endInteractions = (restoreResize: boolean, cancelled = false): void => {
     if (drag.current) {
       const active = drag.current;
       drag.current = null;
       releaseCapture(active.capture, active.pointerId);
       setDraggedId(null);
-      restoreDrag(active);
+      if (active.moved && active.overdragged && !cancelled) publish(active.original);
+      else restoreDrag(active);
     }
     if (resize.current) {
       const active = resize.current;
@@ -181,6 +331,15 @@ export default function Workspace(): React.JSX.Element {
 
   const inside = (x: number, y: number, rect: { x: number; y: number; width: number; height: number }): boolean =>
     x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+
+  // Overdragging past the window edge counts as dragging to the nearest workspace edge.
+  const dragPoint = (event: React.PointerEvent, rect: DOMRect): { x: number; y: number } => {
+    if (!atWindowEdge(event)) return { x: event.clientX, y: event.clientY };
+    return {
+      x: Math.min(Math.max(event.clientX, rect.left), rect.right - 1),
+      y: Math.min(Math.max(event.clientY, rect.top), rect.bottom - 1),
+    };
+  };
 
   const restoreDrag = (active: Drag): void => {
     const original = measureLayout(active.original, viewport.width, viewport.height, gap);
@@ -210,7 +369,7 @@ export default function Workspace(): React.JSX.Element {
     if (event.button !== 0 || !event.isPrimary || drag.current || resize.current) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
-      original: layoutRef.current, moved: false, invalidTarget: null, dividerLock: null,
+      original: layoutRef.current, moved: false, overdragged: false, invalidTarget: null, dividerLock: null,
       beforePanelSnap: null, capture: event.currentTarget };
   };
 
@@ -226,19 +385,21 @@ export default function Workspace(): React.JSX.Element {
     const view = viewportRef.current;
     if (!canvas || !view) throw new Error(`Missing workspace element for panel "${active.id}".`);
     const canvasRect = canvas.getBoundingClientRect();
-    const x = event.clientX - canvasRect.x;
-    const y = event.clientY - canvasRect.y;
+    const viewRect = view.getBoundingClientRect();
+    const point = dragPoint(event, viewRect);
+    active.overdragged = atWindowEdge(event);
+    const x = point.x - canvasRect.x;
+    const y = point.y - canvasRect.y;
     const current = measureLayout(layoutRef.current, viewport.width, viewport.height, gap);
     const source = current.panels.find((rect) => rect.id === active.id);
     if (!source) throw new Error(`Missing geometry for panel "${active.id}".`);
-    const viewRect = view.getBoundingClientRect();
-    if (!inside(event.clientX, event.clientY, viewRect)) {
+    if (!inside(point.x, point.y, viewRect)) {
       active.invalidTarget = null;
       return;
     }
     const edges: [LayoutSide, number][] = [
-      ['left', event.clientX - viewRect.left], ['right', viewRect.right - event.clientX],
-      ['top', event.clientY - viewRect.top], ['bottom', viewRect.bottom - event.clientY],
+      ['left', point.x - viewRect.left], ['right', viewRect.right - point.x],
+      ['top', point.y - viewRect.top], ['bottom', viewRect.bottom - point.y],
     ];
     const edge = edges.reduce((nearest, candidate) => candidate[1] < nearest[1] ? candidate : nearest);
     if (edge[1] <= edgeSnapDistance) {
@@ -339,13 +500,20 @@ export default function Workspace(): React.JSX.Element {
     releaseCapture(active.capture, active.pointerId);
     setDraggedId(null);
     const view = viewportRef.current;
-    if (active.moved && (!view || !inside(event.clientX, event.clientY, view.getBoundingClientRect())))
-      restoreDrag(active);
+    if (active.moved) {
+      const rect = view?.getBoundingClientRect();
+      if (!rect) restoreDrag(active);
+      else {
+        const point = dragPoint(event, rect);
+        if (!inside(point.x, point.y, rect)) restoreDrag(active);
+      }
+      publish(active.original);
+    }
   };
 
   const cancelDrag = (event: React.PointerEvent<HTMLButtonElement>): void => {
     if (drag.current?.pointerId === event.pointerId && drag.current.capture === event.currentTarget)
-      endInteractions(false);
+      endInteractions(false, event.type === 'pointercancel');
   };
 
   const startResize = (split: LayoutSplit, event: React.PointerEvent<HTMLDivElement>): void => {
@@ -384,6 +552,7 @@ export default function Workspace(): React.JSX.Element {
     if (!active || active.pointerId !== event.pointerId) return;
     resize.current = null;
     releaseCapture(active.capture, active.pointerId);
+    publish(active.original);
   };
 
   const cancelResize = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -402,6 +571,7 @@ export default function Workspace(): React.JSX.Element {
     try {
       commit(resizeSplit(layoutRef.current, split.id, (horizontal ? first.width : first.height) + delta,
         viewport.width, viewport.height, gap, event.altKey));
+      publish();
     } catch (error) {
       reportError(error);
     }

@@ -77,7 +77,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await once(tcp, 'listening');
         const connection = once(tcp, 'connection');
         const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port),
-            FRAY_TEST_RENDERER_URL: `http://localhost:${port}` };
+            FRAY_TEST_RENDERER_URL: `http://localhost:${port}/?workspace=preview` };
         delete env.ELECTRON_RUN_AS_NODE;
         child = spawn(require('../Electron/node_modules/electron'),
             [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -137,6 +137,10 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor('PANEL_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-snap-target-test\n');
         await Promise.race([waitFor('WORKSPACE_SNAP_TARGET_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-handle-release-test\n');
+        await Promise.race([waitFor('WORKSPACE_HANDLE_RELEASE_TEST:PASS'), failOnExit]);
+        child.stdin.write('workspace-overdrag-test\n');
+        await Promise.race([waitFor('WORKSPACE_OVERDRAG_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-alt-resize-test\n');
         await Promise.race([waitFor('WORKSPACE_ALT_RESIZE_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-stack-test\n');
@@ -145,6 +149,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         await Promise.race([waitFor('WORKSPACE_CHAIN_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-test\n');
         await Promise.race([waitFor('WORKSPACE_TEST:PASS'), failOnExit]);
+        child.stdin.write('panel-menu-test\n');
+        await Promise.race([waitFor('PANEL_MENU_TEST:PASS'), failOnExit]);
         if (mode === 'development') {
             child.stdin.write('notifications-test\n');
             await Promise.race([waitFor('NOTIFICATIONS_TEST:PASS'), failOnExit]);
@@ -170,7 +176,6 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.ok(fileMenu.slice(3).every((item) => item.enabled));
         const editMenu = menu.find((item) => item.label === 'Edit').submenu;
         assert.deepEqual(editMenu.map((item) => item.label), ['Undo', 'Redo']);
-        assert.deepEqual(editMenu.map((item) => item.role), ['undo', 'redo']);
         if (process.platform === 'darwin') {
             assert.equal(menu[0].submenu.length, 1);
             assert.match(menu[0].submenu[0].label, /^Quit/);

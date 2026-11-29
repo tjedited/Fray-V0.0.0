@@ -187,10 +187,14 @@ namespace fray
                               request.choice() == PROJECT_CREATE_NEW ? files::OpenMode::CreateNew :
                               request.choice() == PROJECT_SELECT_ARCHIVE || request.choice() == PROJECT_SELECT_FOLDER
                                   ? files::OpenMode::OpenSelected : files::OpenMode::OpenExisting;
-            if (!postApplication([this, path, choice, mode, creating, sendResult]
+            if (!postApplication([this, &ipc, path, choice, mode, creating, sendResult]
             {
-                (void)openProject(path, choice, [path, creating, sendResult](F_err result)
-                                  { sendResult(path, result, creating); }, true, mode);
+                (void)openProject(path, choice, [this, &ipc, path, creating, sendResult](F_err result)
+                                  {
+                                      sendResult(path, result, creating);
+                                      if (result == errors::NONE)
+                                          announceActiveProject(ipc);
+                                  }, true, mode);
             }))
             {
                 log::engineError("Cannot create project: application thread is shutting down.");
@@ -249,10 +253,15 @@ namespace fray
             sendResult(name, errors::INVALID_MESSAGE);
             return;
         }
-        if (!postApplication([this, name, sendResult]
+        if (!postApplication([this, &ipc, name, sendResult]
         {
             (void)openProject(name + ".fry", files::ConflictChoice::Ask,
-                              [name, sendResult](F_err result) { sendResult(name, result); }, true);
+                              [this, &ipc, name, sendResult](F_err result)
+                              {
+                                  sendResult(name, result);
+                                  if (result == errors::NONE)
+                                      announceActiveProject(ipc);
+                              }, true);
         }))
         {
             log::engineError("Cannot open project: application thread is shutting down.");

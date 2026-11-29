@@ -62,6 +62,32 @@ int main(int argc, char** argv)
     app.handleApplicationMessage(closeIncoming, *ipc);
     assert(app.project("Latest").isOpen());
 
+    // A layout change from the renderer is recorded in the target project's history.
+    fray::LayoutChanged layoutChanged;
+    layoutChanged.set_revision(7);
+    layoutChanged.set_layout("{\"version\":1}");
+    auto layoutPrefix = closePrefix;
+    layoutPrefix.commandId = fray::COMMAND_LAYOUT_CHANGED;
+    auto layoutHeader = closeHeader;
+    layoutHeader.set_target_project("Latest");
+    layoutHeader.set_message_type(fray::MESSAGE_TYPE_LAYOUT_CHANGED);
+    const std::string layoutPayload = layoutChanged.SerializeAsString();
+    auto layoutBytes = std::make_shared<std::vector<F_uchar>>();
+    assert(fray::message::buildFrame(layoutPrefix, layoutHeader,
+                                    reinterpret_cast<const F_uchar*>(layoutPayload.data()),
+                                    layoutPayload.size(), *layoutBytes) == fray::errors::NONE);
+    fray::message::InData layoutIncoming;
+    assert(fray::message::parseFrame(layoutBytes, layoutIncoming) == fray::errors::NONE);
+    app.handleApplicationMessage(layoutIncoming, *ipc);
+    std::optional<fray::history::Node> layoutNode;
+    const auto layoutDeadline = std::chrono::steady_clock::now() + 10s;
+    while (!layoutNode && std::chrono::steady_clock::now() < layoutDeadline)
+    {
+        assert(app.project("Latest").history().head(fray::layoutDomain, layoutNode) == fray::errors::NONE);
+        std::this_thread::sleep_for(10ms);
+    }
+    assert(layoutNode && layoutNode->revision == 7 && layoutNode->payload == "{\"version\":1}");
+
     fs::create_directories("one");
     fs::create_directories("two");
     const std::string first = fs::absolute("one/Shared").string();

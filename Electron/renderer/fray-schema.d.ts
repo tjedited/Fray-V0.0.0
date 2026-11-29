@@ -88,6 +88,57 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): ProjectCloseResultMessage;
   }
 
+  interface LayoutChangedStatic {
+    fromObject(object: { revision: number; layout: string }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+  interface ActiveProjectChangedMessage {
+    path: string;
+    name: string;
+    hasLayout: boolean;
+    layout: string;
+    layoutRevision: number | { toString(): string };
+    latestLayoutRevision: number | { toString(): string };
+    id: string;
+  }
+  interface ActiveProjectChangedStatic {
+    decode(bytes: Uint8Array): ActiveProjectChangedMessage;
+  }
+
+  interface ProjectRenamedMessage {
+    id: string;
+    path: string;
+    name: string;
+  }
+  interface ProjectRenamedStatic {
+    decode(bytes: Uint8Array): ProjectRenamedMessage;
+  }
+
+  interface HistoryStepStatic {
+    fromObject(object: { direction: number; domain?: string; fromRevision: number }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+  interface HistoryRestoredMessage {
+    id: string;
+    domain: string;
+    fromRevision: number | { toString(): string };
+    changed: boolean;
+    revision: number | { toString(): string };
+    payload: string;
+  }
+  interface HistoryRestoredStatic {
+    decode(bytes: Uint8Array): HistoryRestoredMessage;
+  }
+  interface HistoryRequestedMessage {
+    id: string;
+    domain: string;
+    afterRevision: number | { toString(): string };
+    throughRevision: number | { toString(): string };
+  }
+  interface HistoryRequestedStatic {
+    decode(bytes: Uint8Array): HistoryRequestedMessage;
+  }
+
   export namespace fray {
     const Header: HeaderStatic;
     const HealthReport: HealthStatic;
@@ -99,6 +150,13 @@ declare module 'virtual:fray-schema' {
     const ProjectCreateResult: ProjectCreateResultStatic;
     const ProjectCloseRequest: ProjectCloseRequestStatic;
     const ProjectCloseResult: ProjectCloseResultStatic;
+    const LayoutChanged: LayoutChangedStatic;
+    const ActiveProjectChanged: ActiveProjectChangedStatic;
+    const ProjectRenamed: ProjectRenamedStatic;
+    const HistoryStep: HistoryStepStatic;
+    const HistoryRestored: HistoryRestoredStatic;
+    const HistoryRequested: HistoryRequestedStatic;
+    const HistoryDirection: EnumValues;
     const ProjectCreateChoice: EnumValues;
     const ProjectCreateStatus: EnumValues;
     const ProcessKind: EnumValues;

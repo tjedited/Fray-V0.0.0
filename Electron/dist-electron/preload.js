@@ -41,6 +41,17 @@ const frayBridge = {
     electron.ipcRenderer.on("fray:open-project-path", listener);
     return () => electron.ipcRenderer.removeListener("fray:open-project-path", listener);
   },
+  reportPanelMenu: (enabled, visible) => electron.ipcRenderer.send("fray:panel-menu", { enabled, visible }),
+  onTogglePanel: (handler) => {
+    const listener = (_event, panel) => handler(panel);
+    electron.ipcRenderer.on("fray:toggle-panel", listener);
+    return () => electron.ipcRenderer.removeListener("fray:toggle-panel", listener);
+  },
+  onHistoryStep: (handler) => {
+    const listener = (_event, direction) => handler(direction);
+    electron.ipcRenderer.on("fray:history-step", listener);
+    return () => electron.ipcRenderer.removeListener("fray:history-step", listener);
+  },
   onCloseProject: (handler) => {
     const listener = (_event, packageProject) => handler(packageProject);
     electron.ipcRenderer.on("fray:close-project", listener);

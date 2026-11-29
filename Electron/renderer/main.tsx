@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { IPCManager } from './ipc_manager';
+import { layoutHub } from './layout_hub';
 import { createMessageHandler } from './message_handler';
 import { NotificationProvider, useNotifications } from './notifications';
 import { PromptProvider, usePrompts } from './prompts';
@@ -35,12 +36,16 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     }, showPrompt);
     ipc = new IPCManager(bridge, messages.onMessage, messages.onReady, messages.onPeerReady);
     requester.current = messages;
+    layoutHub.setSender(messages.sendLayout);
+    layoutHub.setStepSender(messages.sendHistoryStep);
     const removeProjectActions = messages.bindProjectActions(bridge, window.platform, notify);
     const removeShutdown = bridge.onShutdown(() => messages.cancelPending('Application is shutting down.'));
     return () => {
       removeProjectActions();
       removeShutdown();
       requester.current = null;
+      layoutHub.setSender(null);
+      layoutHub.setStepSender(null);
       messages.cancelPending('Renderer messaging stopped.');
       ipc.close().catch((error) => console.error(`Failed to stop renderer IPC: ${(error as Error).message}`));
     };

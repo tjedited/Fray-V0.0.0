@@ -257,7 +257,15 @@ caller; closing reports `null`, while a choice reports its supplied value.
 
 ### Workspace preview
 
-The renderer currently shows three sample panels. Resize them by dragging the
+The workspace is empty until a project is open. With a project open, the
+**Panel** menu (next to File and Edit) toggles Panels 1-5, a temporary stand-in
+for real panels; a newly shown panel is added at the left edge. The items are
+disabled while no project is open. Each project keeps its own layout. Opening or
+creating a project starts from that project's saved layout, or from an empty
+workspace if it has none, and closing a project shows the layout of the project
+that becomes active (the most recently opened remaining one). Loading the
+renderer with `?workspace=preview` skips the project requirement and shows
+three sample panels; the probes use it. Resize them by dragging the
 space between panels, or focus a divider and use the arrow keys. Hover over a
 panel and drag its top-right indicator. The panel stays in place until the
 cursor reaches a valid side of another panel, then snaps into position. Drag
@@ -278,9 +286,38 @@ The indicator splits into six drag dots when its controls are hovered or
 focused, and reforms when they close. The controls are dim by default and
 brighten individually on hover or keyboard focus. Pressing a panel body flashes
 its indicator white until release. Settings and close are visual placeholders.
-Changes apply only to this preview and are lost on restart; project layouts,
-panel menu, fullscreen, floating panels, and external commands are not yet
-connected.
+Fullscreen, floating panels, and external commands are not yet connected.
+
+#### Layout persistence
+
+The renderer holds the runtime layout. After each finished gesture (a drag or
+resize that changed the layout, or a panel toggle) it sends the Engine the whole
+layout as JSON with a per-project revision number (`COMMAND_LAYOUT_CHANGED`) and
+does not wait for a reply. The Engine records it in the project's database
+through `fray::history::HistoryManager`, a generic history tree kept per domain
+(the layout uses `layout:default`). Every node gets a never-reused revision, a
+parent and a global sequence number, and each domain has a head. Recording after
+moving the head back starts a branch and keeps the abandoned one. Whenever the
+active project changes, the Engine sends `COMMAND_ACTIVE_PROJECT_CHANGED` with
+that project's head layout and latest revision, and the renderer continues
+numbering from there. Edit > Undo (Ctrl/Cmd+Z) and Redo (Shift+Ctrl/Cmd+Z) send
+`COMMAND_HISTORY_STEP` with the revision the renderer is showing, and focused
+text fields keep their own undo. The Engine moves the layout head to that
+revision, then steps the domain whose action is the most recent still in effect
+(undo) or the earliest one undone (redo); an empty domain is a global step, and
+naming a domain scopes it, which a later Ctrl+Alt+Z can use. It answers with
+`COMMAND_HISTORY_RESTORED`, which the renderer applies only if it is still on
+the revision it asked from. If the Engine never recorded that revision, it
+remembers the step, sends `COMMAND_HISTORY_REQUESTED`, and finishes the step when
+the renderer's resent revisions arrive; the renderer keeps this session's
+layouts for that. Nobody waits: an unanswered step simply times out in the
+renderer. Reconciliation after an Engine restart is not implemented yet. Each project
+has a stable `project.info.id` stored in its database, and the renderer keys its
+layout cache by that ID; the path is only the address used for messages. When a
+project is renamed the Engine sends `COMMAND_PROJECT_RENAMED` so the renderer
+updates the path. If the renderer sends a layout for a project the Engine does
+not know, the Engine replies with `COMMAND_ACTIVE_PROJECT_CHANGED`; the renderer
+then resends its full layout if it is ahead of the Engine.
 
 The standalone layout model defines versioned binary splits and panels with
 stable IDs and pixel minimum/maximum sizes (`null` means no maximum). Insertion,
@@ -493,7 +530,8 @@ project registers additional threads (such as its file watcher) with
 Databases from previous state-storage iterations are not migrated. Old tables
 are left untouched, but their values are not available through the current
 state manager. Plug-in loading does not yet automatically create state objects.
-Undo/redo and grouped transactions are not implemented.
+Undo/redo and grouped transactions are not implemented; only the history
+storage layer exists (see Layout persistence).
 
 ## Tests
 
@@ -511,6 +549,8 @@ g++ -std=c++17 -IEngine -I/opt/homebrew/include tests/rename_test.cpp -L/opt/hom
 mkdir "$test_dir/rename" && "$test_dir/rename-test" "$test_dir/rename"
 g++ -std=c++17 -IEngine -IEngine/build/generated -I/opt/homebrew/include $(pkg-config --cflags protobuf) tests/application_dispatch_test.cpp tests/application_dispatch_link_test.cpp Engine/build/generated/fray.pb.cc -L/opt/homebrew/lib $(pkg-config --libs protobuf) -lsqlite3 -lzip -pthread -o "$test_dir/application-dispatch-test"
 mkdir "$test_dir/dispatch" && "$test_dir/application-dispatch-test" "$test_dir/dispatch"
+g++ -std=c++17 -IEngine -IEngine/build/generated -I/opt/homebrew/include $(pkg-config --cflags protobuf) tests/history_test.cpp Engine/build/generated/fray.pb.cc -L/opt/homebrew/lib $(pkg-config --libs protobuf) -lsqlite3 -lzip -pthread -o "$test_dir/history-test"
+mkdir "$test_dir/history" && "$test_dir/history-test" "$test_dir/history"
 ```
 
-The application-dispatch test uses the protobuf files generated by the Engine build.
+The application-dispatch and history tests use the protobuf files generated by the Engine build.

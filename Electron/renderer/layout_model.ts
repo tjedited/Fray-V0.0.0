@@ -252,6 +252,30 @@ export function movePanelToEdge(layout: Layout, panelId: string, side: LayoutSid
   return parseLayout({ version: 1, root });
 }
 
+export function insertPanelAtEdge(layout: Layout, panel: LayoutPanel, side: LayoutSide, splitId: string): Layout {
+  const current = parseLayout(layout);
+  if (!current.root) return insertPanel(current, panel, null);
+  if (side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom')
+    throw new Error('Invalid panel placement side.');
+  const checkedPanel = parseLayout({ version: 1, root: panel }).root;
+  const before = side === 'left' || side === 'top';
+  const root: LayoutSplit = { kind: 'split', id: identifier(splitId, 'Split ID'),
+    direction: side === 'left' || side === 'right' ? 'horizontal' : 'vertical', ratio: 0.5,
+    first: before ? checkedPanel! : current.root, second: before ? current.root : checkedPanel! };
+  return parseLayout({ version: 1, root });
+}
+
+export function layoutPanelIds(layout: Layout): string[] {
+  const ids: string[] = [];
+  const visit = (node: LayoutNode | null): void => {
+    if (!node) return;
+    if (node.kind === 'panel') ids.push(node.id);
+    else { visit(node.first); visit(node.second); }
+  };
+  visit(layout.root);
+  return ids;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

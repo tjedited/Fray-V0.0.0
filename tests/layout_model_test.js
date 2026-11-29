@@ -2,8 +2,11 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const {
     insertPanel, removePanel, movePanel, movePanelToDivider, movePanelToEdge,
-    rebaseViewport, resizeSplit, measureLayout, parseLayout,
+    rebaseViewport, resizeSplit, measureLayout, parseLayout, insertPanelAtEdge, layoutPanelIds,
 } = require('../Electron/renderer/layout_model.ts');
+const {
+    newProjectState, recordRevision, applyRestored, revisionsToSend,
+} = require('../Electron/renderer/project_state.ts');
 
 const panel = (id, constraints = {}) => ({
     kind: 'panel', id, panelType: 'example',
@@ -480,4 +483,51 @@ test('zero-sized panels and splits are valid, but a zero-space split cannot be r
     expandable = insertPanel(expandable, panel('b', flexible), placement('a', 'right', 's'));
     expandable = resizeSplit(expandable, 's', 0, 100, 100, 0);
     assert.deepEqual(measureLayout(expandable, 100, 100, 0).panels.map((item) => item.width), [0, 100]);
+});
+
+test('a new panel is added at the left edge and the layout survives JSON serialization', () => {
+    let layout = insertPanelAtEdge(empty(), panel('a'), 'left', 'unused');
+    assert.deepEqual(layoutPanelIds(layout), ['a']);
+    layout = insertPanelAtEdge(layout, panel('b'), 'left', 's1');
+    layout = insertPanelAtEdge(layout, panel('c'), 'left', 's2');
+    assert.deepEqual(layoutPanelIds(layout), ['c', 'b', 'a']);
+    assert.equal(layout.root.direction, 'horizontal');
+    assert.deepEqual(parseLayout(JSON.parse(JSON.stringify(layout))), layout);
+    assert.deepEqual(layoutPanelIds(removePanel(layout, 'b')), ['c', 'a']);
+    assert.throws(() => insertPanelAtEdge(layout, panel('c'), 'left', 's3'), /Duplicate/);
+});
+
+test('project state numbers revisions after the latest, even after an undo', () => {
+    const parse = (json) => JSON.parse(json);
+    const state = newProjectState('id', 'path');
+    for (const n of [1, 2, 3]) recordRevision(state, { version: 1, root: null, n }, JSON.stringify({ version: 1, root: null, n }));
+    assert.equal(state.revision, 3);
+
+    const restored = { domain: 'layout:default', fromRevision: 3, changed: true, revision: 2, payload: '{"n":2}' };
+    assert.deepEqual(applyRestored(state, restored, parse), { n: 2 });
+    assert.equal(state.revision, 2);
+    assert.equal(state.latest, 3);
+    assert.equal(recordRevision(state, { version: 1, root: null }, '{}'), 4);
+    assert.equal(state.revision, 4);
+});
+
+test('a stale or empty history answer leaves the project alone', () => {
+    const parse = (json) => JSON.parse(json);
+    const state = newProjectState('id', 'path');
+    recordRevision(state, { version: 1, root: null }, '{}');
+    state.pending = true;
+    const answer = { domain: 'layout:default', fromRevision: 1, changed: true, revision: 1, payload: '{"x":1}' };
+    assert.equal(applyRestored(state, { ...answer, fromRevision: 9 }, parse), null);
+    assert.equal(state.pending, false);
+    assert.equal(applyRestored(state, { ...answer, changed: false }, parse), null);
+    assert.equal(applyRestored(state, { ...answer, domain: 'plugin:a' }, parse), null);
+    assert.equal(state.saved.get(1), '{}');
+});
+
+test('only the revisions the Engine asked for are resent, oldest first', () => {
+    const state = newProjectState('id', 'path');
+    for (let n = 1; n <= 6; n += 1) recordRevision(state, { version: 1, root: null }, `{"n":${n}}`);
+    const request = { domain: 'layout:default', afterRevision: 2, throughRevision: 5 };
+    assert.deepEqual(revisionsToSend(state, request).map(([revision]) => revision), [3, 4, 5]);
+    assert.deepEqual(revisionsToSend(state, { ...request, domain: 'plugin:a' }), []);
 });
