@@ -3,14 +3,13 @@ import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import Panel from './panel';
 import { panelKindOf } from './panel_kinds';
-import { consolePanelType } from './panel_types';
 import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
   layoutPanels, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
 import { layoutHub } from './layout_hub';
 import { workspaceHub } from './workspace_hub';
-import { addCanvasPanel, canvasPaintOrder, emptyWorkspace, enterCanvas, leaveCanvas, moveCanvasPanel, parseWorkspace,
+import { addCanvasPanel, canvasPaintOrder, defaultPanel as panel, defaultWorkspace, enterCanvas, leaveCanvas, moveCanvasPanel, parseWorkspace,
   raiseCanvasPanel, removeCanvasPanel, resizeCanvasPanel, sameCanvas,
   type CanvasLayout, type ResizeHandle, type WorkspaceDocument, type WorkspaceMode } from './workspace_model';
 import { applyRestored, newProjectState, recordRevision, revisionsToSend } from './project_state';
@@ -21,10 +20,6 @@ const dividerHitSize = 14;
 const dividerSnapDistance = 18;
 const dividerReleaseDistance = 36;
 const edgeSnapDistance = 24;
-const panel = (id: string) => ({
-  kind: 'panel' as const, id, panelType: id === 'Panel 1' ? consolePanelType : 'preview', minWidth: 200, minHeight: 120,
-  maxWidth: null, maxHeight: null,
-});
 const initialLayout: Layout = {
   version: 1,
   root: {
@@ -53,80 +48,144 @@ const fullscreenHalfSeconds = 0.375;
 // Probes load the workspace with a sample layout instead of waiting for a project.
 const previewMode = new URLSearchParams(window.location.search).get('workspace') === 'preview';
 
+/**
+ * Finds the next unused preview split number.
+ * @param layout Fixed layout to inspect.
+ * @returns One greater than the largest preview split number, at least 3.
+ */
 function nextSplitNumber(layout: Layout): number {
   const numbers = splits(layout.root).map((split) => /^preview-split-(\d+)$/.exec(split.id))
     .map((match) => match ? Number(match[1]) : 0);
   return Math.max(2, ...numbers) + 1;
 }
 
+/** State for a captured fixed-layout panel drag. */
 interface Drag {
+  /** Dragged panel identifier. */
   id: string;
+  /** Captured pointer identifier. */
   pointerId: number;
+  /** Starting pointer client x coordinate in pixels. */
   startX: number;
+  /** Starting pointer client y coordinate in pixels. */
   startY: number;
+  /** Fixed layout before the gesture. */
   original: Layout;
+  /** Whether the drag threshold was crossed. */
   moved: boolean;
+  /** Whether the latest pointer position is at the window edge or above the workspace. */
   overdragged: boolean;
+  /** Last invalid snap target, used to avoid repeated errors. */
   invalidTarget: string | null;
+  /** Current divider snap and reference panel geometry, in workspace pixels. */
   dividerLock: { direction: LayoutSplit['direction']; coordinate: number; start: number; end: number;
     panels: LayoutRect[] } | null;
+  /** Layout and geometry before the latest panel snap. */
   beforePanelSnap: { layout: Layout; geometry: LayoutGeometry } | null;
+  /** Handle holding pointer capture. */
   capture: HTMLButtonElement;
 }
 
+/** State for a captured canvas panel drag or resize. */
 interface CanvasGesture {
+  /** Captured pointer identifier. */
   pointerId: number;
+  /** Starting pointer client x coordinate in pixels. */
   startX: number;
+  /** Starting pointer client y coordinate in pixels. */
   startY: number;
+  /** Canvas layout before the gesture. */
   original: CanvasLayout;
+  /** Element holding pointer capture. */
   capture: HTMLElement;
-  /** Set for a panel drag, which only starts once the pointer has moved a few pixels. */
+  /** Panel being dragged or resized. */
   panelId: string;
+  /** Resize edge or corner, or null for a drag. */
   handle: ResizeHandle | null;
+  /** Whether the gesture crossed its movement threshold. */
   moved: boolean;
 }
 
+/** State for a captured canvas camera pan. */
 interface Pan {
+  /** Captured pointer identifier. */
   pointerId: number;
+  /** Starting pointer client x coordinate in pixels. */
   startX: number;
+  /** Starting pointer client y coordinate in pixels. */
   startY: number;
+  /** Camera world x coordinate at pan start. */
   cameraX: number;
+  /** Camera world y coordinate at pan start. */
   cameraY: number;
 }
 
+/** State for a captured fixed-layout divider resize. */
 interface Resize {
+  /** Captured pointer identifier. */
   pointerId: number;
+  /** Split being resized. */
   splitId: string;
+  /** First child of the split. */
   firstId: string;
+  /** Split axis used to choose the pointer coordinate. */
   direction: LayoutSplit['direction'];
+  /** Starting pointer client coordinate in pixels along the split axis. */
   start: number;
+  /** Starting divider coordinate in workspace pixels. */
   dividerStart: number;
+  /** Fixed layout before resizing. */
   original: Layout;
+  /** Divider element holding pointer capture. */
   capture: HTMLDivElement;
 }
 
+/**
+ * Collects all splits in a layout subtree.
+ * @param node Subtree root, or null for an empty layout.
+ * @returns Splits in preorder.
+ */
 function splits(node: LayoutNode | null): LayoutSplit[] {
   if (!node || node.kind === 'panel') return [];
   return [node, ...splits(node.first), ...splits(node.second)];
 }
 
+/**
+ * Checks whether a subtree contains a panel other than the source.
+ * @param node Subtree to search.
+ * @param sourceId Dragged panel identifier to exclude.
+ * @returns Whether another panel exists.
+ */
 function containsOtherPanel(node: LayoutNode, sourceId: string): boolean {
   return node.kind === 'panel' ? node.id !== sourceId
     : containsOtherPanel(node.first, sourceId) || containsOtherPanel(node.second, sourceId);
 }
 
-// In fullscreen the cursor stops on the last pixel of the screen instead of leaving the window.
+/**
+ * Detects the last pixel of the window, including fullscreen where the pointer cannot leave.
+ * @param event Pointer position in client pixels.
+ * @returns Whether the pointer is at a window edge.
+ */
 function atWindowEdge(event: { clientX: number; clientY: number }): boolean {
   return event.clientX <= 0 || event.clientY <= 0 ||
     event.clientX >= window.innerWidth - 1 || event.clientY >= window.innerHeight - 1;
 }
 
+/**
+ * Releases pointer capture only if the element holds it.
+ * @param element Element that may own capture.
+ * @param pointerId Pointer to release.
+ */
 function releaseCapture(element: Element, pointerId: number): void {
   if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
 }
 
+/**
+ * Renders fixed and canvas workspaces, owning interaction, camera and fullscreen state. Subscribes to layout and workspace hubs, manages animations and publishes layout revisions without waiting for the Engine.
+ * @returns The interactive workspace.
+ */
 export default function Workspace(): React.JSX.Element {
-  const [layout, setLayout] = useState(previewMode ? initialLayout : emptyWorkspace().fixed);
+  const [layout, setLayout] = useState(previewMode ? initialLayout : defaultWorkspace().fixed);
   const layoutRef = useRef(layout);
   const [mode, setMode] = useState<WorkspaceMode>('fixed');
   const modeRef = useRef(mode);
@@ -135,6 +194,7 @@ export default function Workspace(): React.JSX.Element {
   const [hasProject, setHasProject] = useState(previewMode);
   const project = useRef<ProjectState | null>(previewMode ? newProjectState(previewProject, previewProject) : null);
   const projects = useRef(new Map<string, ProjectState>(project.current ? [[previewProject, project.current]] : []));
+  const applicationWorkspace = useRef<WorkspaceDocument>(defaultWorkspace());
   const toggleRef = useRef<(panel: number) => void>(() => undefined);
   const slideSeconds = 2;
   const fitSeconds = 0.8;
@@ -189,6 +249,9 @@ export default function Workspace(): React.JSX.Element {
   useLayoutEffect(() => {
     const element = viewportRef.current;
     if (!element) return;
+    /**
+     * Measures the viewport and rebases the fixed layout when its size changes; reports failures.
+     */
     const update = () => {
       const next = { width: element.clientWidth, height: element.clientHeight };
       const previous = previousViewport.current;
@@ -222,6 +285,13 @@ export default function Workspace(): React.JSX.Element {
     fading.current = null;
     const starts = animate && enteringId ? entryStartRects(layout, geometry, enteringId, entryStartFraction)
       : new Map<string, LayoutRect>();
+    /**
+     * Positions or animates a panel or divider and tracks it as mounted.
+     * @param key Mount tracking key.
+     * @param element DOM element to position, if mounted.
+     * @param rect Target rectangle in workspace pixels.
+     * @param start Optional animation start rectangle.
+     */
     const position = (key: string, element: HTMLElement | undefined, rect: LayoutRect, start?: LayoutRect) => {
       if (!element) return;
       live.add(key);
@@ -252,6 +322,12 @@ export default function Workspace(): React.JSX.Element {
       const first = rects.get(split.first.id);
       if (!outer || !first) throw new Error(`Missing geometry for split "${split.id}".`);
       const horizontal = split.direction === 'horizontal';
+      /**
+       * Computes a split divider hit rectangle.
+       * @param outerRect Split bounds in workspace pixels.
+       * @param firstRect First child bounds in workspace pixels.
+       * @returns The divider rectangle.
+       */
       const dividerFor = (outerRect: LayoutRect, firstRect: LayoutRect): LayoutRect => ({
         id: split.id,
         x: horizontal ? firstRect.x + firstRect.width + (gap - dividerHitSize) / 2 : outerRect.x,
@@ -275,20 +351,30 @@ export default function Workspace(): React.JSX.Element {
   }, [geometry, rects, dividerNodes, panelRects, canvasStacking]);
 
   const frontZ = 1000000;
-  // A panel's resting stacking: canvas panels keep their z, fixed panels have none.
+  /**
+   * Finds a panel’s resting stacking properties in the current mode.
+   * @param id Panel identifier.
+   * @returns GSAP z-index properties, or a request to clear z-index.
+   */
   const stackingOf = (id: string): gsap.TweenVars => {
     const z = canvasStacking.get(id);
     return z === undefined ? { clearProps: 'zIndex' } : { zIndex: z + 1 };
   };
 
-  // What fullscreen fills: the viewport, which on the canvas is the part of the world the camera sees.
+  /**
+   * Computes the viewport rectangle in the current mode’s coordinates.
+   * @param view Canvas camera in world coordinates; defaults to the current camera.
+   * @returns The area fullscreen fills.
+   */
   const viewRect = (view: { x: number; y: number; zoom: number } = camera.current): { x: number; y: number; width: number; height: number } => {
     if (modeRef.current !== 'canvas') return { x: 0, y: 0, width: geometry.width, height: geometry.height };
     const { x, y, zoom } = view;
     return { x, y, width: viewport.width / zoom, height: viewport.height / zoom };
   };
 
-  // Puts every panel and divider back as the layout places them, without animating.
+  /**
+   * Cancels fullscreen animation and restores panel, divider and camera positions without animation.
+   */
   const leaveFullscreen = (): void => {
     fullscreenAnimation.current?.kill();
     fullscreenAnimation.current = null;
@@ -304,11 +390,14 @@ export default function Workspace(): React.JSX.Element {
       gsap.set(element, rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: 1,
         ...stackingOf(id) } : { autoAlpha: 1, ...stackingOf(id) });
     }
-    gsap.set([...dividerRefs.current.values()], { autoAlpha: 1 });
+    const dividers = [...dividerRefs.current.values()];
+    if (dividers.length) gsap.set(dividers, { autoAlpha: 1 });
   };
 
-  // Fullscreen is not part of the saved layout. The panel grows toward the viewport while the others shrink away,
-  // then cuts to a slightly smaller centered rect with the others gone and finishes growing. Leaving plays it back.
+  /**
+   * Animates a panel into or out of transient fullscreen, including the canvas camera and other panels; respects reduced motion. Fullscreen is not saved: the panel grows, cuts forward along its path, then fills the viewport, with the reverse on exit.
+   * @param panelId Panel to toggle.
+   */
   const toggleFullscreen = (panelId: string): void => {
     const element = panelRefs.current.get(panelId);
     const slot = slots.get(panelId);
@@ -338,23 +427,53 @@ export default function Workspace(): React.JSX.Element {
     } catch {
       // Without a squeezed layout the panels simply keep their slots until the cut.
     }
+    /**
+     * Copies rectangle geometry without its identifier.
+     * @param rect Source rectangle.
+     * @returns Position and dimensions.
+     */
     const box = (rect: LayoutRect): { x: number; y: number; width: number; height: number } =>
       ({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     // On the canvas nothing stretches to fill gaps: the panel grows and the others are pushed away from it.
     const push = 80;
+    /**
+     * Offsets a canvas panel away from the fullscreen panel.
+     * @param rect Panel rectangle in canvas coordinates.
+     * @returns Offset position and unchanged dimensions.
+     */
     const pushed = (rect: LayoutRect) => {
       const dx = rect.x + rect.width / 2 - (slot.x + slot.width / 2);
       const dy = rect.y + rect.height / 2 - (slot.y + slot.height / 2);
       const distance = Math.hypot(dx, dy) || 1;
       return { x: rect.x + dx / distance * push, y: rect.y + dy / distance * push, width: rect.width, height: rect.height };
     };
+    /**
+     * Chooses the intermediate fullscreen rectangle for a neighboring panel.
+     * @param id Panel identifier.
+     * @param rect Original panel rectangle.
+     * @returns Pushed canvas or squeezed fixed geometry.
+     */
     const squeezed = (id: string, rect: LayoutRect) => canvasMode ? pushed(rect) : box(squeezedRects.get(id) ?? rect);
+    /**
+     * Interpolates partway toward a fullscreen coordinate.
+     * @param from Starting value.
+     * @param to Target value.
+     * @returns The intermediate value.
+     */
     const toward = (from: number, to: number): number => from + (to - from) * fullscreenGrowFraction;
     const grown = canvasMode
       ? { x: toward(slot.x, full.x), y: toward(slot.y, full.y), width: toward(slot.width, full.width), height: toward(slot.height, full.height) }
       : squeezed(panelId, slot);
     // The cut jumps further along the same path the panel is already growing on, so each edge keeps moving toward
     // the viewport edge it was heading for instead of re-centering. An axis the panel already fills does not move.
+    /**
+     * Computes one axis of the fullscreen cut along its existing growth path.
+     * @param from Starting coordinate.
+     * @param to Viewport coordinate.
+     * @param size Starting size.
+     * @param fullSize Viewport size.
+     * @returns Cut coordinate and size.
+     */
     const along = (from: number, to: number, size: number, fullSize: number): { at: number; size: number } => {
       const length = Math.max(fullSize * fullscreenCutFraction, size);
       const t = fullSize > size ? (length - size) / (fullSize - size) : 0;
@@ -375,7 +494,7 @@ export default function Workspace(): React.JSX.Element {
         height: slot.height, ...stackingOf(panelId) });
       for (const { element: other, rect } of others)
         gsap.set(other, { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: opening ? 0 : 1 });
-      gsap.set(dividers, { autoAlpha: opening ? 0 : 1 });
+      if (dividers.length) gsap.set(dividers, { autoAlpha: opening ? 0 : 1 });
       return;
     }
     const timeline = gsap.timeline({ onComplete: () => { fullscreenAnimation.current = null; } });
@@ -384,9 +503,8 @@ export default function Workspace(): React.JSX.Element {
       timeline.to(element, { ...grown, duration: half, ease: 'power2.in' }, 0);
       for (const { id, element: other, rect } of others)
         timeline.to(other, { ...squeezed(id, rect), autoAlpha: 0, duration: half, ease: 'power2.in' }, 0);
-      timeline
-        .to(dividers, { autoAlpha: 0, duration: half, ease: 'power2.in' }, 0)
-        .set(element, cut)
+      if (dividers.length) timeline.to(dividers, { autoAlpha: 0, duration: half, ease: 'power2.in' }, 0);
+      timeline.set(element, cut)
         .to(element, { ...full, duration: half, ease: 'power2.out' });
     } else {
       timeline
@@ -394,20 +512,25 @@ export default function Workspace(): React.JSX.Element {
         .set(element, grown);
       for (const { id, element: other, rect } of others)
         timeline.set(other, { ...squeezed(id, rect), autoAlpha: 0 }, half);
-      timeline
-        .set(dividers, { autoAlpha: 0 }, half)
-        .to(element, { x: slot.x, y: slot.y, width: slot.width, height: slot.height, duration: half,
+      if (dividers.length) timeline.set(dividers, { autoAlpha: 0 }, half);
+      timeline.to(element, { x: slot.x, y: slot.y, width: slot.width, height: slot.height, duration: half,
           ease: 'power2.out' }, half);
       for (const { element: other, rect } of others)
         timeline.to(other, { x: rect.x, y: rect.y, width: rect.width, height: rect.height, autoAlpha: 1,
           duration: half, ease: 'power2.out' }, half);
-      timeline
-        .to(dividers, { autoAlpha: 1, duration: half, ease: 'power2.out' }, half)
-        .set(element, stackingOf(panelId));
+      if (dividers.length) timeline.to(dividers, { autoAlpha: 1, duration: half, ease: 'power2.out' }, half);
+      timeline.set(element, stackingOf(panelId));
     }
     fullscreenAnimation.current = timeline;
   };
 
+  /**
+   * Validates and applies a fixed layout, leaving fullscreen and optionally scheduling a layout animation.
+   * @param next Layout to apply.
+   * @param animate Whether to animate the change.
+   * @param enteringPanel Panel to animate into its slot, if any.
+   * @param fade Whether the entering panel fades in.
+   */
   const commit = (next: Layout, animate = false, enteringPanel: string | null = null, fade = false): void => {
     if (fullscreenRef.current) leaveFullscreen();
     measureLayout(next, viewport.width, viewport.height, gap);
@@ -421,12 +544,18 @@ export default function Workspace(): React.JSX.Element {
   const commitRef = useRef(commit);
   commitRef.current = commit;
 
+  /**
+   * Shows a layout update error notification.
+   * @param error Error or other failure value to describe.
+   */
   const reportError = (error: unknown): void => {
     notify({ type: 'error', title: 'Unable to update layout',
       description: error instanceof Error ? error.message : String(error) });
   };
 
-  // The camera is view state: it positions the world, is never saved, and is not part of undo.
+  /**
+   * Applies the transient canvas camera transform and grid and updates whether all panels are offscreen. The camera is view state, not saved or included in undo.
+   */
   const applyCamera = (): void => {
     const world = canvasRef.current;
     const view = viewportRef.current;
@@ -456,12 +585,22 @@ export default function Workspace(): React.JSX.Element {
     applyCamera();
   }, [mode, canvas, viewport]);
 
-  // Moves the camera by tweening the point at the center of the view and the zoom, not the corner. Tweening the corner
-  // directly makes a zoom drift sideways, because the corner depends on the inverse of the zoom.
+  /**
+   * Animates the camera around the viewport center, avoiding sideways zoom drift; respects reduced motion.
+   * @param goal Target camera origin in world coordinates and zoom.
+   * @param seconds Animation duration in seconds.
+   * @param ease GSAP easing name.
+   * @param onComplete Optional completion callback.
+   */
   const tweenCamera = (goal: { x: number; y: number; zoom: number }, seconds: number, ease: string,
     onComplete?: () => void): void => {
     cameraTween.current?.kill();
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    /**
+     * Finds a camera’s viewport center.
+     * @param view Camera origin and zoom.
+     * @returns Center in canvas world coordinates.
+     */
     const centerOf = (view: { x: number; y: number; zoom: number }) =>
       ({ x: view.x + viewport.width / (2 * view.zoom), y: view.y + viewport.height / (2 * view.zoom) });
     const start = camera.current;
@@ -476,12 +615,18 @@ export default function Workspace(): React.JSX.Element {
   };
 
   const showReturn = mode === 'canvas' && offscreen && !transitioning;
+  /**
+   * Animates the canvas camera back to its origin at unit zoom.
+   */
   const returnToOrigin = (): void => tweenCamera({ x: 0, y: 0, zoom: 1 }, 0.6, 'power2.inOut');
 
   useEffect(() => {
     const view = viewportRef.current;
     if (!view) return;
-    // Pinching, or turning a mouse wheel, zooms about the cursor; two-finger scrolling pans.
+    /**
+     * Zooms around the pointer for pinch or mouse-wheel input and pans for two-finger scrolling; prevents browser scrolling.
+     * @param event Wheel or pinch event.
+     */
     const onWheel = (event: WheelEvent): void => {
       if (modeRef.current !== 'canvas') return;
       event.preventDefault();
@@ -506,19 +651,35 @@ export default function Workspace(): React.JSX.Element {
       }
       applyCameraRef.current();
     };
+    /**
+     * Checks whether a keyboard target accepts text input.
+     * @param target Event target to inspect.
+     * @returns Whether the target is editable.
+     */
     const editable = (target: EventTarget | null): boolean => target instanceof HTMLElement &&
       (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+    /**
+     * Starts Space-assisted canvas panning outside editable controls.
+     * @param event Keyboard event.
+     */
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.code !== 'Space' || editable(event.target)) return;
       spaceDown.current = true;
       if (modeRef.current === 'canvas') view.classList.add('workspace-viewport-pan');
     };
+    /**
+     * Ends Space-assisted canvas panning.
+     * @param event Keyboard event.
+     */
     const onKeyUp = (event: KeyboardEvent): void => {
       if (event.code !== 'Space') return;
       spaceDown.current = false;
       view.classList.remove('workspace-viewport-pan');
     };
-    // Holding Space, or the middle button, turns any drag over the board into a pan.
+    /**
+     * Starts a canvas pan for Space-drag or middle-button drag and captures the pointer.
+     * @param event Pointer-down event.
+     */
     const onPointerDown = (event: PointerEvent): void => {
       if (modeRef.current !== 'canvas' || fullscreenRef.current || !(spaceDown.current || event.button === 1) || pan.current) return;
       event.preventDefault();
@@ -527,6 +688,10 @@ export default function Workspace(): React.JSX.Element {
       pan.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
         cameraX: camera.current.x, cameraY: camera.current.y };
     };
+    /**
+     * Updates the canvas camera during a captured pan.
+     * @param event Pointer-move event.
+     */
     const onPointerMove = (event: PointerEvent): void => {
       const active = pan.current;
       if (!active || active.pointerId !== event.pointerId) return;
@@ -535,6 +700,10 @@ export default function Workspace(): React.JSX.Element {
       camera.current.y = active.cameraY - (event.clientY - active.startY) / camera.current.zoom;
       applyCameraRef.current();
     };
+    /**
+     * Ends a matching canvas pan and releases capture.
+     * @param event Pointer-up or cancellation event.
+     */
     const onPointerEnd = (event: PointerEvent): void => {
       if (pan.current?.pointerId !== event.pointerId) return;
       pan.current = null;
@@ -558,10 +727,18 @@ export default function Workspace(): React.JSX.Element {
     };
   }, []);
 
+  /**
+   * Snapshots the current workspace state for persistence.
+   * @returns The current versioned fixed and canvas document.
+   */
   const documentOf = (): WorkspaceDocument =>
     ({ version: 2, mode: modeRef.current, fixed: layoutRef.current, canvas: boardRef.current });
 
-  // Shows a whole document, including its mode, without recording anything.
+  /**
+   * Applies a complete document and its mode without recording a revision.
+   * @param document Workspace document to show.
+   * @param animate Whether to animate the fixed layout.
+   */
   const showDocument = (document: WorkspaceDocument, animate: boolean): void => {
     modeRef.current = document.mode;
     boardRef.current = document.canvas;
@@ -570,14 +747,19 @@ export default function Workspace(): React.JSX.Element {
     commit(document.fixed, animate);
   };
 
-  // The camera pans right: the old arrangement slides out to the left, then the view cuts to the other mode's
-  // arrangement, which slides in from the right. The board's background fades out and in with it. A canvas seen
-  // for the first time also dollies out as its panels spread apart.
+  /**
+   * Slides the old workspace out to the left and the new mode in from the right, fading the canvas grid; a fresh canvas also spreads its panels and zooms out. Publishes the new document.
+   * @param next Document to display.
+   * @param fresh Whether the canvas is being created for the first time.
+   */
   const slideToMode = (next: WorkspaceDocument, fresh: boolean): void => {
     const world = canvasRef.current;
     const view = viewportRef.current;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const half = slideSeconds / 2;
+    /**
+     * Applies and animates the incoming mode after the outgoing workspace has cleared.
+     */
     const arrive = (): void => {
       settling.current = false;
       gsap.delayedCall(reduced ? 0 : half, () => setTransitioning(false));
@@ -632,6 +814,9 @@ export default function Workspace(): React.JSX.Element {
     settling.current = true;
     setTransitioning(true);
     cameraTween.current?.kill();
+    /**
+     * Animates the current workspace offscreen before arriving at the new mode.
+     */
     const slideOut = (): void => {
       // Every panel has to clear the left edge before the cut, so the shift covers the rightmost panel, which on a
       // canvas can sit well beyond the viewport.
@@ -662,9 +847,12 @@ export default function Workspace(): React.JSX.Element {
       fitSeconds, 'power2.inOut', slideOut);
   };
 
-  // Switching modes is one undoable step.
+  /**
+   * Starts a workspace mode change when no conflicting interaction is active; project changes are undoable.
+   * @param target Requested fixed or canvas mode.
+   */
   const switchMode = (target: WorkspaceMode): void => {
-    if (!project.current || settling.current || target === modeRef.current || drag.current || resize.current || fullscreenRef.current) return;
+    if (settling.current || target === modeRef.current || drag.current || resize.current || fullscreenRef.current) return;
     try {
       const current = documentOf();
       slideToMode(target === 'canvas' ? enterCanvas(current, viewport.width, viewport.height, gap, freshSpread) : leaveCanvas(current),
@@ -675,7 +863,10 @@ export default function Workspace(): React.JSX.Element {
   };
   modeSwitchRef.current = switchMode;
 
-  // Called once per finished gesture; sends the whole layout and does not wait for the Engine.
+  /**
+   * Records a workspace revision and sends it to the Engine without waiting; skips an unchanged fixed gesture.
+   * @param original Optional fixed layout from before the gesture.
+   */
   const publish = (original?: Layout): void => {
     const active = project.current;
     if (!active || (original && JSON.stringify(original) === JSON.stringify(layoutRef.current))) return;
@@ -685,8 +876,12 @@ export default function Workspace(): React.JSX.Element {
     if (active.id !== previewProject) layoutHub.sendLayout(active.path, revision, json);
   };
 
+  /**
+   * Adds or removes a numbered panel in the active mode and publishes project changes. Only the console is available without a project.
+   * @param number Panel number from the application menu.
+   */
   const togglePanel = (number: number): void => {
-    if (!project.current || drag.current || resize.current) return;
+    if ((!project.current && number !== 1) || drag.current || resize.current) return;
     const id = `Panel ${number}`;
     try {
       const board = boardRef.current;
@@ -712,9 +907,11 @@ export default function Workspace(): React.JSX.Element {
   toggleRef.current = togglePanel;
 
   useEffect(() => layoutHub.subscribe((next) => {
+    if (fullscreenRef.current) leaveFullscreen();
     const previous = project.current;
     if (previous) previous.document = documentOf();
-    let loaded = emptyWorkspace();
+    else applicationWorkspace.current = documentOf();
+    let loaded = next ? defaultWorkspace() : applicationWorkspace.current;
     if (next) {
       let state = projects.current.get(next.id);
       if (state) {
@@ -790,6 +987,10 @@ export default function Workspace(): React.JSX.Element {
     for (const [revision, json] of revisionsToSend(state, requested)) layoutHub.sendLayout(state.path, revision, json);
   }), []);
 
+  /**
+   * Requests an Engine undo or redo and clears the pending guard after a timeout.
+   * @param direction History direction to request.
+   */
   const stepHistory = (direction: 'undo' | 'redo'): void => {
     const active = project.current;
     if (!active || active.id === previewProject || active.pending || drag.current || resize.current) return;
@@ -816,11 +1017,14 @@ export default function Workspace(): React.JSX.Element {
     window.frayBridge?.reportPanelMenu(hasProject, visible);
   }, [layout, mode, canvas, hasProject]);
 
-  useEffect(() => workspaceHub.announceStatus({ mode, enabled: hasProject, fullscreen: fullscreenId !== null }), [mode, hasProject, fullscreenId]);
+  useEffect(() => workspaceHub.announceStatus({ mode, enabled: true, fullscreen: fullscreenId !== null }), [mode, fullscreenId]);
   useEffect(() => workspaceHub.subscribeModeRequests((requested) => modeSwitchRef.current(requested)), []);
 
-  // Releasing outside the window may arrive as a lost capture or blur rather than pointerup;
-  // the drop then keeps the edge snap the overdrag produced.
+  /**
+   * Finishes active gestures after blur or lost capture, restoring or publishing as appropriate. A non-cancelled overdrag keeps its edge snap.
+   * @param restoreResize Restore the original fixed layout instead of keeping a resize.
+   * @param cancelled Whether a cancelled drag should be restored instead of edge-snapped.
+   */
   const endInteractions = (restoreResize: boolean, cancelled = false): void => {
     endCanvasGesture();
     if (drag.current) {
@@ -842,6 +1046,9 @@ export default function Workspace(): React.JSX.Element {
   };
 
   useEffect(() => {
+    /**
+     * Finishes active workspace gestures when the window loses focus.
+     */
     const onBlur = () => endInteractions(false);
     window.addEventListener('blur', onBlur);
     return () => {
@@ -849,6 +1056,10 @@ export default function Workspace(): React.JSX.Element {
     };
   });
 
+  /**
+   * Raises a canvas panel in the local stacking order; the next published gesture saves it.
+   * @param id Panel identifier.
+   */
   const raisePanel = (id: string): void => {
     const board = boardRef.current;
     if (modeRef.current !== 'canvas' || !board || spaceDown.current || canvasPaintOrder(board).at(-1)?.id === id) return;
@@ -857,6 +1068,12 @@ export default function Workspace(): React.JSX.Element {
     setCanvas(next);
   };
 
+  /**
+   * Captures a pointer to begin a canvas panel drag or resize.
+   * @param panelId Panel to manipulate.
+   * @param handle Resize edge or corner, or null for a drag.
+   * @param event Pointer-down event.
+   */
   const startCanvasGesture = (panelId: string, handle: ResizeHandle | null,
     event: React.PointerEvent<HTMLElement>): void => {
     const board = boardRef.current;
@@ -868,6 +1085,10 @@ export default function Workspace(): React.JSX.Element {
     if (handle) event.preventDefault();
   };
 
+  /**
+   * Moves or resizes a canvas panel after the drag threshold, using camera zoom to convert pointer deltas.
+   * @param event Pointer-move event.
+   */
   const moveCanvasGesture = (event: React.PointerEvent<HTMLElement>): void => {
     const active = canvasGesture.current;
     if (!active || active.pointerId !== event.pointerId) return;
@@ -888,7 +1109,9 @@ export default function Workspace(): React.JSX.Element {
     }
   };
 
-  // One finished drag or resize is one undo step; raising alone is not, and is saved with the next one.
+  /**
+   * Releases capture and publishes a changed canvas drag or resize as one undo step; raising alone is not a step.
+   */
   const endCanvasGesture = (): void => {
     const active = canvasGesture.current;
     if (!active) return;
@@ -897,15 +1120,31 @@ export default function Workspace(): React.JSX.Element {
     if (boardRef.current && !sameCanvas(active.original, boardRef.current)) publish();
   };
 
+  /**
+   * Ends the matching captured canvas gesture on cancellation or lost capture.
+   * @param event Pointer event identifying the capture.
+   */
   const cancelCanvasGesture = (event: React.PointerEvent<HTMLElement>): void => {
     if (canvasGesture.current?.pointerId === event.pointerId && canvasGesture.current.capture === event.currentTarget)
       endCanvasGesture();
   };
 
+  /**
+   * Tests whether a point lies inside a rectangle, excluding its right and bottom edges.
+   * @param x Point x coordinate.
+   * @param y Point y coordinate.
+   * @param rect Rectangle in the same coordinate space.
+   * @returns Whether the point is inside.
+   */
   const inside = (x: number, y: number, rect: { x: number; y: number; width: number; height: number }): boolean =>
     x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
 
-  // Overdragging past the window edge, or onto the title bar above the workspace, counts as dragging to the nearest workspace edge.
+  /**
+   * Clamps overdrags at the window edge or title bar to the nearest workspace edge.
+   * @param event Pointer position in client pixels.
+   * @param rect Workspace viewport bounds in client pixels.
+   * @returns The effective client-coordinate drag point.
+   */
   const dragPoint = (event: React.PointerEvent, rect: DOMRect): { x: number; y: number } => {
     if (!atWindowEdge(event) && event.clientY >= rect.top) return { x: event.clientX, y: event.clientY };
     return {
@@ -914,6 +1153,10 @@ export default function Workspace(): React.JSX.Element {
     };
   };
 
+  /**
+   * Animates a dragged panel back and restores its original fixed layout.
+   * @param active Gesture containing the original layout and panel identifier.
+   */
   const restoreDrag = (active: Drag): void => {
     const original = measureLayout(active.original, viewport.width, viewport.height, gap);
     const rect = original.panels.find((item) => item.id === active.id);
@@ -925,6 +1168,14 @@ export default function Workspace(): React.JSX.Element {
     commit(active.original, true);
   };
 
+  /**
+   * Finds the panel under a point and its nearest edge.
+   * @param x Workspace x coordinate in pixels.
+   * @param y Workspace y coordinate in pixels.
+   * @param sourceId Dragged panel identifier to exclude.
+   * @param panels Candidate panel rectangles in workspace pixels.
+   * @returns Target panel and side, or null when none is hit.
+   */
   const targetAt = (x: number, y: number, sourceId: string, panels: LayoutRect[]):
     { id: string; side: LayoutSide } | null => {
     const hit = panels.find((rect) => rect.id !== sourceId && inside(x, y, rect));
@@ -938,6 +1189,11 @@ export default function Workspace(): React.JSX.Element {
     return { id: hit.id, side };
   };
 
+  /**
+   * Starts a fixed panel drag or delegates to a canvas gesture, capturing the pointer.
+   * @param id Panel to drag.
+   * @param event Handle pointer-down event.
+   */
   const startDrag = (id: string, event: React.PointerEvent<HTMLButtonElement>): void => {
     if (modeRef.current === 'canvas') {
       startCanvasGesture(id, null, event);
@@ -950,6 +1206,10 @@ export default function Workspace(): React.JSX.Element {
       beforePanelSnap: null, capture: event.currentTarget };
   };
 
+  /**
+   * Updates a panel drag, snapping to fixed layout edges, dividers or panels, or moves it on canvas.
+   * @param event Handle pointer-move event.
+   */
   const moveDrag = (event: React.PointerEvent<HTMLButtonElement>): void => {
     if (modeRef.current === 'canvas') {
       moveCanvasGesture(event);
@@ -1076,6 +1336,10 @@ export default function Workspace(): React.JSX.Element {
     }
   };
 
+  /**
+   * Completes a panel drag, restoring invalid drops and publishing changed layouts.
+   * @param event Handle pointer-up event.
+   */
   const endDrag = (event: React.PointerEvent<HTMLButtonElement>): void => {
     if (canvasGesture.current?.pointerId === event.pointerId) {
       endCanvasGesture();
@@ -1098,6 +1362,10 @@ export default function Workspace(): React.JSX.Element {
     }
   };
 
+  /**
+   * Handles cancellation or lost capture for a panel drag.
+   * @param event Handle pointer event.
+   */
   const cancelDrag = (event: React.PointerEvent<HTMLButtonElement>): void => {
     if (canvasGesture.current) {
       cancelCanvasGesture(event);
@@ -1107,6 +1375,11 @@ export default function Workspace(): React.JSX.Element {
       endInteractions(false, event.type === 'pointercancel');
   };
 
+  /**
+   * Starts a fixed divider resize and captures the pointer.
+   * @param split Split being resized.
+   * @param event Divider pointer-down event.
+   */
   const startResize = (split: LayoutSplit, event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0 || !event.isPrimary || drag.current || resize.current || fullscreenRef.current) return;
     const first = rects.get(split.first.id);
@@ -1120,6 +1393,10 @@ export default function Workspace(): React.JSX.Element {
     event.preventDefault();
   };
 
+  /**
+   * Resizes the active fixed split; Alt changes resize behavior and errors restore the original layout.
+   * @param event Divider pointer-move event.
+   */
   const moveResize = (event: React.PointerEvent<HTMLDivElement>): void => {
     const active = resize.current;
     if (!active || active.pointerId !== event.pointerId) return;
@@ -1138,6 +1415,10 @@ export default function Workspace(): React.JSX.Element {
     }
   };
 
+  /**
+   * Releases the divider pointer and publishes the completed resize.
+   * @param event Divider pointer-up event.
+   */
   const endResize = (event: React.PointerEvent<HTMLDivElement>): void => {
     const active = resize.current;
     if (!active || active.pointerId !== event.pointerId) return;
@@ -1146,11 +1427,20 @@ export default function Workspace(): React.JSX.Element {
     publish(active.original);
   };
 
+  /**
+   * Finishes a divider resize after cancellation or lost capture.
+   * @param event Divider pointer event.
+   */
   const cancelResize = (event: React.PointerEvent<HTMLDivElement>): void => {
     if (resize.current?.pointerId === event.pointerId && resize.current.capture === event.currentTarget)
       endInteractions(false);
   };
 
+  /**
+   * Resizes a fixed split by 10 pixels with arrow keys and publishes the result.
+   * @param split Split to resize.
+   * @param event Divider keyboard event; Alt changes resize behavior.
+   */
   const resizeWithKey = (split: LayoutSplit, event: React.KeyboardEvent<HTMLDivElement>): void => {
     const horizontal = split.direction === 'horizontal';
     const delta = event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp') ? -10
@@ -1178,7 +1468,7 @@ export default function Workspace(): React.JSX.Element {
               onPointerDownCapture={() => raisePanel(rect.id)}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
               <Panel title={panelKindOf(panelTypes.get(rect.id)).title(rect.id)}
-                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} canFlip={mode !== 'canvas'} fullscreen={fullscreenId === rect.id}
+                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas'} fullscreen={fullscreenId === rect.id}
                 onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />

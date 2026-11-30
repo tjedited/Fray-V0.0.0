@@ -10,6 +10,12 @@
 using namespace std::chrono_literals;
 using boost::asio::ip::tcp;
 
+/**
+ * @brief Sends a test command or readiness notification to the Engine.
+ * @param socket Connected socket.
+ * @param command Operation identifier.
+ * @param payload Optional serialized prompt response.
+ */
 static void sendFrame(
     tcp::socket& socket,
     F_ulong command,
@@ -18,7 +24,9 @@ static void sendFrame(
     fray::message::Prefix prefix;
     prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
     prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-    prefix.commandId = command;
+    prefix.operationId = command;
+    if (command == fray::MSG_READY)
+        prefix.category = fray::MESSAGE_CATEGORY_MESSAGE;
     fray::Header header;
     header.set_message_id(7);
     if (!payload.empty())
@@ -53,7 +61,7 @@ static fray::message::InData readPrompt(
             if (bytes.size() < length) break;
             auto frame = std::make_shared<const std::vector<F_uchar>>(bytes.begin(), bytes.begin() + length);
             bytes.erase(bytes.begin(), bytes.begin() + length);
-            if (prefix.commandId == fray::COMMAND_PROMPT_REQUEST)
+            if (prefix.operationId == fray::COMMAND_PROMPT_REQUEST)
             {
                 fray::message::InData result;
                 assert(fray::message::parseFrame(frame, result) == fray::errors::NONE);
@@ -76,7 +84,7 @@ int main()
     boost::asio::io_context io;
     tcp::socket socket(io);
     socket.connect({boost::asio::ip::make_address("127.0.0.1"), server->port()});
-    sendFrame(socket, fray::COMMAND_READY);
+    sendFrame(socket, fray::MSG_READY);
 
     fray::PromptRequest request;
     request.set_title("Engine choice");

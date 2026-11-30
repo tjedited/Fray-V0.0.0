@@ -13,12 +13,17 @@
 #include "project_manager.hpp"
 #include "fray_manager.hpp"
 #include "ipc_manager.hpp"
+#include "engine_log_sink.hpp"
 #include "process_manager.hpp"
 #include "message.hpp"
 
+/** @brief Name the Engine uses to identify itself (for example as message sender name). */
 #define PROCESS_ID "Fray Engine"
+/** @brief Engine major version number. */
 #define VERSION_MAJOR 0
+/** @brief Engine minor version number. */
 #define VERSION_MINOR 0
+/** @brief Engine bug-fix (patch) version number. */
 #define VERSION_BUG 0
 
 #endif

@@ -6,15 +6,27 @@ import * as message from './message';
 import type { FrameOptions } from '../shared/frame_builder';
 import type { IncomingMessage, ProjectSelection, PromptResult } from '../shared/types';
 
+/** Process identity attached to Electron Main's outgoing frames. */
 const SELF = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 
+/** Renderer prompt definition validated and encoded by Main before dispatch. */
 export interface PromptRequest {
+  /** Short title shown above the prompt choices. */
   title: string;
+  /** Optional explanatory text displayed with the title. */
   description?: string;
+  /** Allowed user choices; each value is checked against the response. */
+  /** Button labels shown to the user and values accepted from the Renderer. */
   buttons: { label: string; value: string }[];
+  /** Whether the renderer may return a dismissed result instead of a choice. */
   dismissible?: boolean;
 }
 
+/** Create Main-process tracking for prompt requests and validated Renderer responses.
+ * @param frames Builder that assigns routing/header metadata to outgoing frames.
+ * @param send Callback that submits a prompt frame to the Renderer; it may throw if IPC is unavailable.
+ * @returns Request, response, and cancellation operations backed by Main-local pending state.
+ */
 export function createPromptClient(
   frames: { build(options: FrameOptions): Buffer },
   send: (frame: Buffer) => void,
@@ -24,15 +36,21 @@ export function createPromptClient(
   onMessage: (incoming: IncomingMessage<Buffer>) => boolean;
   cancel: (reason?: string) => void;
 } {
+  /** Main-local prompt state keyed by the message ID used as the request ID. */
   const pending = new Map<string, { prompt: PromptRequest; result?: PromptResult }>();
   return {
+    /** Validate and send a prompt to Renderer, retaining pending state until its result is taken.
+     * @param prompt Title, allowed button choices, and optional dismissal behavior.
+     * @returns The generated request ID used to retrieve its eventual result.
+     * @throws If the prompt is invalid or the send callback fails.
+     */
     request(prompt) {
       if (!prompt.title.trim() || !prompt.buttons.length || prompt.buttons.some((button) => !button.label.trim()))
         throw new Error('Prompt requires a title and labeled buttons.');
       const payload = message.PromptRequest.encode(message.PromptRequest.fromObject(prompt)).finish();
       const frame = frames.build({
         destination: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
-        command: message.Command.COMMAND_PROMPT_REQUEST,
+        operation: message.Command.COMMAND_PROMPT_REQUEST,
         payload, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
         messageType: message.MessageType.MESSAGE_TYPE_PROMPT_REQUEST,
       });
@@ -46,14 +64,25 @@ export function createPromptClient(
       }
       return id;
     },
+    /** Remove and return a completed result for a request.
+     * @param requestId Message ID returned by request.
+     * @returns The result once available, or undefined while pending/unknown.
+     */
     takeResult(requestId) {
       const request = pending.get(requestId);
       if (!request?.result) return undefined;
       pending.delete(requestId);
       return request.result;
     },
+    /** Validate and record a Renderer prompt response if the command matches.
+     * @param prefix Routing fields identifying the response command and sender.
+     * @param header Decoded metadata checked for the expected protobuf type.
+     * @param payload Encoded PromptResponse bytes.
+     * @returns True when handled; false for unrelated command IDs.
+     * @throws If sender, payload format, request ID, or selected value is invalid.
+     */
     onMessage({ prefix, header, payload }) {
-      if (prefix.commandId !== message.Command.COMMAND_PROMPT_RESPONSE) return false;
+      if (!message.isCommand(prefix, message.Command.COMMAND_PROMPT_RESPONSE)) return false;
       if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ||
           prefix.senderId !== 0 || header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
           header.messageType !== message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE)
@@ -70,6 +99,10 @@ export function createPromptClient(
         { value: response.dismissed ? null : response.value };
       return true;
     },
+    /** Mark every unfinished request as failed so callers can observe cancellation.
+     * @param reason Error text stored in each pending result.
+     * @returns Nothing; completed results are left unchanged.
+     */
     cancel(reason = 'Application is shutting down.') {
       for (const request of pending.values())
         if (!request.result) request.result = { value: null, error: reason };
@@ -77,12 +110,22 @@ export function createPromptClient(
   };
 }
 
+/** Bind Main's protocol, prompt, and project-picker handlers to its IPC dependencies.
+ * @param frames Builder for Main-originated protocol frames.
+ * @param send Callback that routes ordinary frames through Main's IPC manager.
+ * @param sendPrompt Callback for prompt frames, defaulting to the ordinary sender.
+ * @param getWindow Returns the current BrowserWindow, if one is active.
+ * @param isShuttingDown Reports whether coordinated shutdown has started.
+ * @param onEngineQuit Starts Main's local teardown after an Engine command.
+ * @returns Handlers for readiness, incoming messages, prompts, and project path selection.
+ */
 export function createMessageHandler(
   frames: { build(options: FrameOptions): Buffer },
   send: (frame: Buffer) => void,
   sendPrompt: (frame: Buffer) => void = send,
   getWindow: () => BrowserWindow | null = () => null,
   isShuttingDown: () => boolean = () => false,
+  onEngineQuit: () => void = () => { log.electronError('Cannot shut down: no Engine quit handler is installed.'); },
 ): {
   announceReady: () => void;
   onPeerReady: (kind: number) => void;
@@ -93,17 +136,33 @@ export function createMessageHandler(
   onChooseNewProjectPath: (event: IpcMainEvent, previousPath: unknown) => void;
   onChooseOpenProjectPath: (event: IpcMainEvent, kind: unknown) => void;
 } {
+  /** Prompt request/response tracker shared by the returned message handlers. */
   const prompts = createPromptClient(frames, sendPrompt);
   return {
+    /** Start a Renderer prompt and return its request ID without waiting for a response.
+     * @param prompt Prompt title, choices, and optional dismissal policy.
+     * @returns Request ID for later result lookup.
+     */
     requestPrompt(prompt) {
       return prompts.request(prompt);
     },
+    /** Retrieve and clear a completed prompt result by request ID. */
     takePromptResult: prompts.takeResult,
+    /** Cancel unfinished prompt requests, optionally storing a supplied error reason. */
     cancelPrompts: prompts.cancel,
+    /** Validate a Renderer request and open Main's asynchronous save dialog.
+     * @param event IPC sender identity used to reject requests from other windows.
+     * @param previousPath Optional current project path used to choose the dialog directory.
+     * @returns Nothing; sends the selection or error to Renderer after the dialog resolves.
+     */
     onChooseNewProjectPath(event, previousPath) {
       const win = getWindow();
       if (!win || win.isDestroyed() || event.sender !== win.webContents || isShuttingDown())
         return log.electronError('Cannot choose a project path from this renderer.');
+      /** Show the save dialog and normalize a selected .fry archive path.
+       * @returns Selected project path without a trailing .fry extension, or null on cancel.
+       * @throws If the supplied previous path is invalid or the dialog rejects.
+       */
       const choose = async (): Promise<string | null> => {
         if (previousPath !== undefined &&
             (typeof previousPath !== 'string' || !path.isAbsolute(previousPath) || previousPath.includes('\0')))
@@ -116,6 +175,7 @@ export function createMessageHandler(
         if (result.canceled || !result.filePath) return null;
         return result.filePath.endsWith('.fry') ? result.filePath.slice(0, -4) : result.filePath;
       };
+      /** Deliver the selected path only while the originating window is still usable. */
       void choose().then((selection) => {
         if (!win.isDestroyed() && !isShuttingDown()) win.webContents.send('fray:new-project-path', { selection });
       }).catch((error: Error) => {
@@ -123,10 +183,19 @@ export function createMessageHandler(
         if (!win.isDestroyed() && !isShuttingDown()) win.webContents.send('fray:new-project-path', { selection: null, error: error.message });
       });
     },
+    /** Validate a Renderer request and open Main's asynchronous project picker.
+     * @param event IPC sender identity used to reject requests from other windows.
+     * @param kind Requested archive, folder, or supported combined picker.
+     * @returns Nothing; sends the selection or error to Renderer after filesystem checks.
+     */
     onChooseOpenProjectPath(event, kind) {
       const win = getWindow();
       if (!win || win.isDestroyed() || event.sender !== win.webContents || isShuttingDown())
         return log.electronError('Cannot choose a project from this renderer.');
+      /** Open the requested picker and verify the selected path's filesystem type.
+       * @returns A validated project descriptor, or null when the user cancels.
+       * @throws If the picker type or selected path is invalid.
+       */
       const choose = async (): Promise<ProjectSelection | null> => {
         if (kind !== 'archive' && kind !== 'folder' && !(kind === 'both' && process.platform === 'darwin'))
           throw new Error('Cannot choose a project: invalid picker type.');
@@ -148,6 +217,7 @@ export function createMessageHandler(
           return { path: selected.slice(0, -4), kind: 'archive' };
         throw new Error('Select a working folder or a .fry project archive.');
       };
+      /** Deliver the selected project only while the originating window is still usable. */
       void choose().then((selection) => {
         if (!win.isDestroyed() && !isShuttingDown()) win.webContents.send('fray:open-project-path', { selection });
       }).catch((error: Error) => {
@@ -155,30 +225,63 @@ export function createMessageHandler(
         if (!win.isDestroyed() && !isShuttingDown()) win.webContents.send('fray:open-project-path', { selection: null, error: error.message });
       });
     },
+    /** Broadcast Main's readiness and request readiness reports from peers.
+     * @returns Nothing; both frames are submitted without waiting for replies.
+     */
     announceReady() {
-      send(frames.build({ command: message.Command.COMMAND_READY, destination: message.ProcessKind.PROCESS_KIND_BROADCAST }));
-      send(frames.build({ command: message.Command.COMMAND_REQUEST_READY, destination: message.ProcessKind.PROCESS_KIND_BROADCAST }));
+      send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        destination: message.ProcessKind.PROCESS_KIND_BROADCAST }));
+      send(frames.build({ operation: message.Command.COMMAND_REQUEST_READY, destination: message.ProcessKind.PROCESS_KIND_BROADCAST }));
     },
+    /** Reply READY to a newly-ready peer to complete the readiness exchange.
+     * @param kind ProcessKind reported by the router worker.
+     */
     onPeerReady(kind) {
       log.electronInfo('%s is ready.', message.processName(kind));
-      send(frames.build({ command: message.Command.COMMAND_READY, destination: kind }));
+      send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
     },
+    /** Handle prompt replies, emit frame diagnostics, and answer readiness requests.
+     * @param prefix Routing fields for the incoming frame.
+     * @param header Decoded protobuf header.
+     * @param payload Opaque frame payload bytes.
+     * @returns Nothing; protocol replies are submitted asynchronously through send.
+     */
     onMessage({ prefix, header, payload }) {
-      try {
-        if (prompts.onMessage({ prefix, header, payload })) return;
-      } catch (error) {
-        log.electronError('Cannot handle prompt response: %s', (error as Error).message);
+      if (message.isCommand(prefix, message.Command.COMMAND_QUIT)) {
+        if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ENGINE || prefix.senderId !== 0 ||
+            prefix.destinationKind !== SELF || prefix.destinationId !== 0 ||
+            header.payloadType !== message.PayloadType.PAYLOAD_TYPE_NONE ||
+            header.messageType !== message.MessageType.MESSAGE_TYPE_NONE ||
+            header.targetProject !== undefined || payload.length !== 0) {
+          log.electronError('Cannot shut down: invalid Engine quit command.');
+          return;
+        }
+        onEngineQuit();
         return;
       }
-      if (prefix.commandId !== message.Command.COMMAND_PING && prefix.commandId !== message.Command.COMMAND_PONG)
-        log.electronInfo('Received frame: command=%d sender=%s destination=%s protocol=%d message_id=%s timestamp=%s flags=%d payload_type=%d message_type=%d payload_bytes=%d frame_bytes=%d.',
-          prefix.commandId, header.senderName, header.destinationName, header.protocolVersion, header.messageId,
+      if (prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND) {
+        try {
+          if (prompts.onMessage({ prefix, header, payload })) return;
+        } catch (error) {
+          log.electronError('Cannot handle prompt response: %s', (error as Error).message);
+          return;
+        }
+      }
+      if (!message.isCommand(prefix, message.Command.COMMAND_PING) && !message.isCommand(prefix, message.Command.COMMAND_PONG))
+        log.electronInfo('Received frame: operation=%d sender=%s destination=%s protocol=%d message_id=%s timestamp=%s flags=%d payload_type=%d message_type=%d payload_bytes=%d frame_bytes=%d category=%d.',
+          prefix.operationId, header.senderName, header.destinationName, header.protocolVersion, header.messageId,
           header.timestamp, header.flags, header.payloadType, header.messageType, payload.length,
-          message.PREFIX_SIZE + prefix.length);
+          message.PREFIX_SIZE + prefix.length, prefix.category);
+      if (prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE) {
+        if (!message.isNotice(prefix, message.MessageNotice.MSG_READY))
+          log.electronWarn('Cannot handle protocol message: unknown id=%d.', prefix.operationId);
+        return;
+      }
       const sender = prefix.senderKind;
-      if (prefix.commandId === message.Command.COMMAND_REQUEST_READY && sender !== SELF &&
+      if (prefix.operationId === message.Command.COMMAND_REQUEST_READY && sender !== SELF &&
           sender !== message.ProcessKind.PROCESS_KIND_BROADCAST)
-        send(frames.build({ command: message.Command.COMMAND_READY, destination: sender, destinationId: prefix.senderId }));
+        send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+          destination: sender, destinationId: prefix.senderId }));
     },
   };
 }

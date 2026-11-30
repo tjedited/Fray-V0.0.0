@@ -1,26 +1,49 @@
 import React from 'react';
+import DeveloperBoardIcon from '@mui/icons-material/DeveloperBoard';
+import TerminalIcon from '@mui/icons-material/Terminal';
 import { consolePanelType } from './panel_types';
+import ConsoleTerminal from './console_terminal';
 
-// What a panel type shows. The front is the side a panel opens on; the back is the side its flip icon reveals.
+/** Presentation of a panel type; the front opens first and the back is revealed by flipping. */
 export interface PanelKind {
+  /** Produces the displayed title from the panel identifier. */
   title: (id: string) => string;
+  /** Initially visible panel content. */
   front?: React.ReactNode;
+  /** Content revealed by flipping the panel. */
   back?: React.ReactNode;
+  /** Accessible labels for switching to the front and back sides. */
+  flipLabels?: { front: string; back: string };
+  /** Icons for switching to the front and back sides. */
+  flipIcons?: { front: React.ReactNode; back: React.ReactNode };
+  /** Whether to show the panel menu control. */
+  showMenu?: boolean;
 }
 
+/**
+ * Renders the console activity side placeholder.
+ * @returns The activity-side container.
+ */
 function ConsoleActivity(): React.JSX.Element {
   return <div className="console-side" data-console-side="activity" />;
 }
 
-function ConsoleTerminal(): React.JSX.Element {
-  return <div className="console-side" data-console-side="terminal" />;
-}
-
 const kinds: Record<string, PanelKind> = {
-  [consolePanelType]: { title: () => 'Console', front: <ConsoleActivity />, back: <ConsoleTerminal /> },
+  [consolePanelType]: {
+    title: () => 'Console',
+    front: <ConsoleTerminal />,
+    back: <ConsoleActivity />,
+    flipLabels: { front: 'Show terminal', back: 'Show activity monitor' },
+    flipIcons: { front: <TerminalIcon />, back: <DeveloperBoardIcon /> },
+    showMenu: false,
+  },
 };
 
-// Panels of a type nobody has registered yet, such as the placeholders, show only their id.
+/**
+ * Looks up a registered panel kind; unregistered types use their panel id as title.
+ * @param panelType Registered type identifier, or undefined.
+ * @returns The matching kind or a placeholder kind.
+ */
 export function panelKindOf(panelType: string | undefined): PanelKind {
   return (panelType && kinds[panelType]) || { title: (id) => id };
 }

@@ -30,17 +30,43 @@ namespace fray
 {
     namespace watch
     {
-        // Identity of a file that survives renames (device + inode, or volume + file index).
+        /**
+         * @brief Filesystem identity surviving renames: device and inode, or volume and file index.
+         */
         struct FileId
         {
+            /**
+             * @brief Device number or volume serial number.
+             */
             std::uint64_t device = 0;
+            /**
+             * @brief Inode number or file index.
+             */
             std::uint64_t index = 0;
 
+            /**
+             * @brief Returns whether either identity component is nonzero.
+             */
             bool valid() const { return device != 0 || index != 0; }
+            /**
+             * @brief Tests two identities for equality.
+             * @param other Identity to compare.
+             * @return True if both components match.
+             */
             bool operator==(
                 const FileId& other) const { return device == other.device && index == other.index; }
+            /**
+             * @brief Tests two identities for inequality.
+             * @param other Identity to compare.
+             * @return True if either component differs.
+             */
             bool operator!=(
                 const FileId& other) const { return !(*this == other); }
+            /**
+             * @brief Orders identities by device and then index.
+             * @param other Identity to compare.
+             * @return True if this identity sorts before other.
+             */
             bool operator<(
                 const FileId& other) const
             {
@@ -48,7 +74,12 @@ namespace fray
             }
         };
 
-        // Reads the identity of the entry itself; symbolic links are not followed.
+        /**
+         * @brief Reads the entry identity without following a symbolic link.
+         * @param path Filesystem entry to inspect.
+         * @param id Receives the identity when the platform query succeeds.
+         * @return True for a valid identity; false on inspection failure or a zero identity.
+         */
         inline bool fileId(
             const std::filesystem::path& path,
             FileId& id)
@@ -76,58 +107,167 @@ namespace fray
             return id.valid();
         }
 
+        /**
+         * @brief Identifies an added, removed, renamed or modified entry.
+         */
         enum class ChangeKind { Added, Removed, Renamed, Modified };
 
+        /**
+         * @brief Describes a detected change to the watched root or one of its entries.
+         */
         struct Change
         {
+            /**
+             * @brief Kind of change detected.
+             */
             ChangeKind kind = ChangeKind::Modified;
-            std::filesystem::path path;           // Absolute path when the change was detected.
-            std::filesystem::path previousPath;   // Renamed: where it used to be.
-            std::string relative;                 // Path inside the watched folder ("" for the folder itself).
-            std::string previousRelative;         // Renamed: its old relative path.
+            /**
+             * @brief Path of the changed entry when detected, based on the watched root.
+             */
+            std::filesystem::path path;
+            /**
+             * @brief Previous path for a rename; root removals also record the old root here.
+             */
+            std::filesystem::path previousPath;
+            /**
+             * @brief Entry path relative to the watched root, empty for root changes.
+             */
+            std::string relative;
+            /**
+             * @brief Previous root-relative entry path for a rename.
+             */
+            std::string previousRelative;
+            /**
+             * @brief Whether the changed entry is a directory.
+             */
             bool directory = false;
-            bool root = false;                    // The change is to the watched folder itself.
-            FileId id;                            // Identity of the entry (not set for Removed).
+            /**
+             * @brief Whether the change describes the watched root itself.
+             */
+            bool root = false;
+            /**
+             * @brief Entry identity when available; ordinary entry removals leave it unset.
+             */
+            FileId id;
         };
 
-        // Watches one folder tree by comparing snapshots. poll() finds changes and queues them;
-        // dispatch() hands queued changes to matching subscribers on the calling thread, so handlers
-        // run wherever the owner chooses. run() polls repeatedly and is meant for a ThreadManager thread.
+        /**
+         * @brief Detects folder-tree changes by comparing snapshots and queues them for subscribers.
+         * poll() scans on its calling thread; dispatch() invokes handlers on its calling thread.
+         * run() is intended for a ThreadManager thread. Scan state and queue state have separate mutexes.
+         */
         class FileWatcher
         {
             public:
+                /**
+                 * @brief Predicate receiving a change and returning true to deliver it; an empty filter accepts all changes.
+                 * Invoked by dispatch() on its caller’s thread without the queue mutex held.
+                 */
                 using Filter = std::function<bool(const Change&)>;
+                /**
+                 * @brief Callback receiving a delivered change on the dispatch() caller’s thread.
+                 * It runs without the queue mutex held; the change reference is valid only during the call.
+                 */
                 using Handler = std::function<void(const Change&)>;
+                /**
+                 * @brief Identifier used to unregister a subscriber.
+                 */
                 using Subscription = std::uint64_t;
 
             private:
+                /**
+                 * @brief Snapshot metadata for one filesystem entry.
+                 */
                 struct Entry
                 {
+                    /**
+                     * @brief Filesystem identity of the entry.
+                     */
                     FileId id;
+                    /**
+                     * @brief File size used for modification detection; zero for directories.
+                     */
                     std::uintmax_t size = 0;
+                    /**
+                     * @brief Last-write time used for non-directory modification detection.
+                     */
                     std::filesystem::file_time_type time;
+                    /**
+                     * @brief Whether the entry is a directory.
+                     */
                     bool directory = false;
                 };
+                /**
+                 * @brief Map of root-relative generic paths to scanned entry metadata.
+                 */
                 using Snapshot = std::map<std::string, Entry>;
+                /**
+                 * @brief Subscription identifier and callbacks copied for dispatch.
+                 */
                 struct Subscriber
                 {
+                    /**
+                     * @brief Identifier assigned at subscription.
+                     */
                     Subscription id;
+                    /**
+                     * @brief Optional predicate controlling delivery.
+                     */
                     Filter filter;
+                    /**
+                     * @brief Handler invoked for matching changes.
+                     */
                     Handler handler;
                 };
 
+                /**
+                 * @brief Protects watch state and snapshots; hold() exposes a scoped lock for owner operations.
+                 */
                 mutable std::recursive_mutex _scan;
+                /**
+                 * @brief Current watched root path, updated when the root is renamed.
+                 */
                 std::filesystem::path _root;
+                /**
+                 * @brief Identity used to detect root removal or sibling rename.
+                 */
                 FileId _rootId;
+                /**
+                 * @brief Whether polling has an active baseline.
+                 */
                 bool _watching = false;
+                /**
+                 * @brief Most recent tree snapshot, protected by _scan.
+                 */
                 Snapshot _snapshot;
 
+                /**
+                 * @brief Protects the change queue, subscribers, subscription counter and notify callback.
+                 */
                 std::mutex _queueMutex;
+                /**
+                 * @brief Pending changes awaiting dispatch, protected by _queueMutex.
+                 */
                 std::deque<Change> _queue;
+                /**
+                 * @brief Registered subscribers, protected by _queueMutex.
+                 */
                 std::vector<Subscriber> _subscribers;
+                /**
+                 * @brief Next subscription identifier, protected by _queueMutex.
+                 */
                 Subscription _nextSubscription = 1;
+                /**
+                 * @brief Optional run-loop notification callback, protected by _queueMutex.
+                 */
                 std::function<void()> _notify;
 
+                /**
+                 * @brief Scans a folder tree, skipping entries whose status or identity cannot be read.
+                 * Iteration stops on an iterator error; permission-denied directories are skipped.
+                 * @param root Root folder to scan.
+                 * @return Snapshot keyed by paths relative to root; it may be partial on errors.
+                 */
                 static Snapshot scanFolder(
                     const std::filesystem::path& root)
                 {
@@ -155,6 +295,12 @@ namespace fray
                     return snapshot;
                 }
 
+                /**
+                 * @brief Tests whether a generic relative path is a strict descendant of a folder path.
+                 * @param path Candidate path.
+                 * @param folder Folder prefix.
+                 * @return True if path is longer than folder and has folder followed by a slash.
+                 */
                 static bool inside(
                     const std::string& path,
                     const std::string& folder)
@@ -163,6 +309,10 @@ namespace fray
                            path[folder.size()] == '/';
                 }
 
+                /**
+                 * @brief Moves changes into the pending queue while holding _queueMutex.
+                 * @param changes Changes to enqueue; elements are moved from when nonempty.
+                 */
                 void enqueue(
                     std::vector<Change>& changes)
                 {
@@ -173,6 +323,13 @@ namespace fray
                         _queue.push_back(std::move(change));
                 }
 
+                /**
+                 * @brief Appends changes between snapshots, suppressing child renames carried by a folder rename.
+                 * Uses _root to construct paths; callers must hold _scan.
+                 * @param before Previous snapshot.
+                 * @param after New snapshot.
+                 * @param changes Output vector to append to.
+                 */
                 void diff(
                     const Snapshot& before,
                     const Snapshot& after,
@@ -259,14 +416,27 @@ namespace fray
                 }
 
             public:
+                /**
+                 * @brief Constructs an inactive watcher.
+                 */
                 FileWatcher() = default;
+                /**
+                 * @brief Copy construction is disabled for this synchronized watcher.
+                 */
                 FileWatcher(
                     const FileWatcher&) = delete;
+                /**
+                 * @brief Copy assignment is disabled for this synchronized watcher.
+                 */
                 FileWatcher& operator=(
                     const FileWatcher&) = delete;
 
-                // Starts (or restarts) watching `root`, taking a silent baseline. Also used to
-                // acknowledge a change the owner made itself.
+                /**
+                 * @brief Starts or restarts watching with a silent baseline, also acknowledging owner-made changes.
+                 * Holds _scan while reading the root identity and scanning; does not clear queued changes.
+                 * @param root Folder path to watch.
+                 * @return True if the root identity was read; false if it could not be read.
+                 */
                 bool watch(
                     const std::filesystem::path& root)
                 {
@@ -281,6 +451,9 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Stops scanning and clears the snapshot under _scan; queued changes remain available.
+                 */
                 void unwatch()
                 {
                     std::lock_guard<std::recursive_mutex> lock(_scan);
@@ -288,9 +461,18 @@ namespace fray
                     _snapshot.clear();
                 }
 
-                // Blocks polling while held, so the owner can change files without being reported.
+                /**
+                 * @brief Returns an owning _scan lock that blocks polling until released.
+                 * Use around filesystem changes and a baseline refresh to avoid reporting those changes.
+                 */
                 std::unique_lock<std::recursive_mutex> hold() { return std::unique_lock<std::recursive_mutex>(_scan); }
 
+                /**
+                 * @brief Registers callbacks under _queueMutex for future dispatch snapshots.
+                 * @param filter Optional predicate; an empty filter matches every change.
+                 * @param handler Callback invoked for matching changes; must be callable.
+                 * @return Identifier to pass to unsubscribe().
+                 */
                 Subscription subscribe(
                     Filter filter,
                     Handler handler)
@@ -301,6 +483,11 @@ namespace fray
                     return id;
                 }
 
+                /**
+                 * @brief Removes a subscription under _queueMutex, if present.
+                 * A dispatch already holding a copied subscriber list may still invoke it.
+                 * @param id Subscription identifier to remove.
+                 */
                 void unsubscribe(
                     Subscription id)
                 {
@@ -313,7 +500,11 @@ namespace fray
                         }
                 }
 
-                // Called from the polling thread whenever poll() queued something.
+                /**
+                 * @brief Replaces the run-loop notification callback under _queueMutex.
+                 * run() copies and invokes it on the polling thread after a poll reports changes, without the mutex held.
+                 * @param notify Callback to invoke, or empty to disable notification.
+                 */
                 void setNotify(
                     std::function<void()> notify)
                 {
@@ -321,7 +512,12 @@ namespace fray
                     _notify = std::move(notify);
                 }
 
-                // Compares the folder with the last snapshot and queues what changed. Returns the count.
+                /**
+                 * @brief Compares the watched tree with its baseline and enqueues detected changes.
+                 * Holds _scan during scanning and acquires _queueMutex to enqueue; does not invoke notification.
+                 * Detects root renames among siblings and stops watching if the root disappears.
+                 * @return Number of changes queued, or zero when inactive or unchanged.
+                 */
                 std::size_t poll()
                 {
                     std::vector<Change> changes;
@@ -372,7 +568,11 @@ namespace fray
                     return changes.size();
                 }
 
-                // Delivers queued changes to subscribers on the calling thread.
+                /**
+                 * @brief Drains queued changes and delivers them to a snapshot of subscribers on the calling thread.
+                 * Copies subscribers and swaps the queue under _queueMutex, then calls filters and handlers unlocked.
+                 * @return Number of changes drained, regardless of subscriber matches.
+                 */
                 std::size_t dispatch()
                 {
                     std::deque<Change> changes;
@@ -389,8 +589,14 @@ namespace fray
                     return changes.size();
                 }
 
-                // Polls until stopped; intended as the body of a ThreadManager thread.
-                // `tick`, if given, runs once per interval after polling.
+                /**
+                 * @brief Polls repeatedly on the calling thread until the stop token signals.
+                 * Intended for a ThreadManager thread; tick runs after each poll and notify runs when changes were queued.
+                 * Callbacks are invoked without _queueMutex held.
+                 * @param token Stop token used to interrupt the interval wait.
+                 * @param tick Optional callback run after each poll.
+                 * @param interval Delay between polls.
+                 */
                 void run(
                     const threads::StopToken& token,
                     std::function<void()> tick = nullptr,

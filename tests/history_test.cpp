@@ -1,3 +1,5 @@
+#include "project_open_test_helper.hpp"
+#include "project_rename_test_helper.hpp"
 #include "fray/fray_manager.hpp"
 
 #include <cassert>
@@ -12,7 +14,7 @@ int main(int argc, char** argv)
     const fs::path root = argv[1];
     {
         fray::FrayManager app;
-        assert(app.openProject((root / "History").string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
         std::optional<fray::history::Node> node;
         bool created = false;
@@ -51,7 +53,7 @@ int main(int argc, char** argv)
     {
         // History survives closing and reopening the project.
         fray::FrayManager app;
-        assert(app.openProject((root / "History").string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
         std::optional<fray::history::Node> node;
         assert(history.head("layout:default", node) == fray::errors::NONE && node && node->payload == "three");
@@ -60,14 +62,16 @@ int main(int argc, char** argv)
         // The project ID is generated once and survives a rename, unlike the path.
         const std::string id = app.project("History").id();
         assert(id.size() == 32);
-        assert(app.project("History").set("project.info.name", "Renamed") == fray::errors::NONE);
+        auto& renamed = app.project("History");
+        assert(renamed.set("project.info.name", "Renamed") == fray::errors::NONE);
+        assert(projectRenameResultForTest(renamed) == fray::errors::NONE);
         assert(app.project("Renamed").id() == id);
         assert(app.project("Renamed").history().head("layout:default", node) == fray::errors::NONE &&
                node->payload == "three");
     }
     {
         fray::FrayManager app;
-        assert(app.openProject((root / "Renamed").string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, (root / "Renamed").string()) == fray::errors::NONE);
         assert(app.project("Renamed").id().size() == 32);
     }
     return 0;

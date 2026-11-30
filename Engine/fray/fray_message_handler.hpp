@@ -10,6 +10,68 @@
 
 namespace fray
 {
+    /**
+     * @brief Sends the result of a project-open or create request.
+     * @param ipc IPC manager used for the result.
+     * @param origin Request sender and message identity.
+     * @param path Requested project path.
+     * @param result Project-open result.
+     */
+    inline void sendProjectOpenResult(
+        ipc::IPCManager& ipc,
+        const FrayManager::OpeningOrigin& origin,
+        const std::string& path,
+        F_err result)
+    {
+        ProjectCreateResult payload;
+        payload.set_request_id(origin.requestId);
+        payload.set_path(path);
+        if (result == errors::NONE)
+        {
+            std::filesystem::path working(path);
+            if (working.extension() == ".fry")
+                working.replace_extension();
+            payload.set_working_path(working.string());
+            payload.set_status(origin.creating ? PROJECT_CREATE_SUCCEEDED : PROJECT_OPEN_SUCCEEDED);
+        }
+        else if (result == errors::PROJECT_FOLDER_EXISTS)
+            payload.set_status(PROJECT_FOLDER_CONFLICT);
+        else if (result == errors::PROJECT_ARCHIVE_EXISTS)
+            payload.set_status(PROJECT_ARCHIVE_CONFLICT);
+        else if (result == errors::PROJECT_BOTH_EXIST || result == errors::PROJECT_CONFLICT)
+            payload.set_status(PROJECT_BOTH_CONFLICT);
+        else if (result == errors::PROJECT_ALREADY_OPEN)
+            payload.set_error("This project is already open.");
+        else if (result == errors::PROJECT_NOT_FOUND)
+            payload.set_error("The selected project no longer exists.");
+        else if (result == errors::INVALID_PROJECT_DATABASE)
+        {
+            payload.set_status(PROJECT_INVALID_DATABASE);
+            payload.set_error("The selected project has no valid Fray database.");
+        }
+        else if (result == errors::DATABASE_CONFLICT)
+            payload.set_error("The project has multiple possible databases.");
+        else if (result == errors::PROJECT_DATABASE_OCCUPIED)
+            payload.set_error("A file already occupies the project database path; it was not overwritten.");
+        else if (result == errors::INVALID_MESSAGE)
+            payload.set_error("The project path or request is invalid.");
+        else
+            payload.set_error("Could not open the project. See the Engine log for details.");
+        message::FrameOptions options{origin.sender, COMMAND_PROJECT_CREATE_RESULT, origin.senderId};
+        options.payload = payload.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_PROJECT_CREATE_RESULT;
+        ipc.sendBuilt(options);
+    }
+
+    /**
+     * @brief Validates and sends a prompt to the renderer, tracking its eventual response.
+     * Takes _promptMutex while registering and sending; does not wait for a response.
+     * @param ipc IPC manager used for the send.
+     * @param request Prompt with a nonblank title and nonblank labeled buttons.
+     * @param requestId Receives the generated message ID only on success.
+     * @return True if sent, false for invalid input, shutdown, frame construction failure, or send failure.
+     */
     inline bool FrayManager::requestPrompt(
         ipc::IPCManager& ipc,
         const PromptRequest& request,
@@ -55,25 +117,95 @@ namespace fray
         return true;
     }
 
+    /**
+     * @brief Routes an Engine application message, dispatching project work asynchronously.
+     * Runs on the Engine message thread; quit starts local shutdown, prompts update under _promptMutex, and create work is posted to the application queue.
+     * @param incoming Parsed message to route.
+     * @param ipc IPC manager for sends; must outlive queued work.
+     */
     inline void FrayManager::handleApplicationMessage(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
     {
         const auto& prefix = incoming.prefix;
-        if (prefix.commandId == COMMAND_QUIT &&
-            prefix.destinationKind == PROCESS_KIND_ENGINE &&
-            prefix.senderKind == PROCESS_KIND_ELECTRON_MAIN)
+        if (prefix.category != MESSAGE_CATEGORY_COMMAND)
         {
-            log::engineInfo("Quit requested by the UI.");
-            ipc.stop();
+            log::engineWarn("Cannot handle application operation: expected a command.");
             return;
         }
-        if (prefix.commandId == COMMAND_LOG_ENTRY || prefix.commandId == COMMAND_LOG_PAGE_REQUEST)
+        if (prefix.operationId == COMMAND_QUIT)
+        {
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN || prefix.senderId != 0 ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_NONE ||
+                incoming.header.message_type() != MESSAGE_TYPE_NONE ||
+                incoming.header.has_target_project() || incoming.payloadSize() != 0)
+            {
+                log::engineError("Cannot request shutdown: invalid quit command.");
+                return;
+            }
+            log::engineInfo("Quit requested by the UI.");
+            requestShutdown();
+            ipc.pollShutdown();
+            return;
+        }
+        if (prefix.operationId == COMMAND_LOG_ENTRY)
         {
             handleLogMessage(incoming, ipc);
             return;
         }
-        if (prefix.commandId == COMMAND_PROMPT_RESPONSE)
+        if (prefix.operationId == COMMAND_PROJECT_CLOSING_REQUEST)
+        {
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != 0 ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.payloadSize() != 0)
+            {
+                log::engineError("Cannot request project closing statuses: invalid request.");
+                return;
+            }
+            setClosingNotifier([this, &ipc](const ProjectClosingStatuses& statuses)
+            {
+                if (!_consoleQueue->post([&ipc, statuses]
+                {
+                    message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSING_STATUSES};
+                    options.payload = statuses.SerializeAsString();
+                    options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                    options.messageType = MESSAGE_TYPE_PROJECT_CLOSING_STATUSES;
+                    options.ttlMs = 5000;
+                    ipc.sendBuilt(options);
+                }))
+                    std::fprintf(stderr, "Cannot queue project closing statuses: Console worker is shutting down.\n");
+            });
+            return;
+        }
+        if (prefix.operationId == COMMAND_LOG_PAGE_REQUEST)
+        {
+            auto remaining = std::make_shared<std::atomic<std::size_t>>(1);
+            const auto completed = [this, incoming, &ipc, remaining]
+            {
+                if (remaining->fetch_sub(1) == 1 &&
+                    !_logQueue->post([this, incoming, &ipc] { handleLogMessage(incoming, ipc); }))
+                    std::fprintf(stderr, "Cannot queue log page request: application log worker is shutting down.\n");
+            };
+            {
+                std::lock_guard<std::mutex> lock(_projectLogsMutex);
+                std::unordered_set<ProjectLogWorker*> seen;
+                for (const auto& route : _projectLogRoutes)
+                {
+                    if (!seen.insert(route.second.get()).second)
+                        continue;
+                    ++*remaining;
+                    if (!route.second->queue->post(completed))
+                    {
+                        std::fprintf(stderr, "Cannot queue project log history barrier: worker is shutting down.\n");
+                        completed();
+                    }
+                }
+            }
+            completed();
+            return;
+        }
+        if (prefix.operationId == COMMAND_PROMPT_RESPONSE)
         {
             PromptResponse response;
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
@@ -106,13 +238,13 @@ namespace fray
             found->second.completed = true;
             return;
         }
-        if (prefix.commandId == COMMAND_CLOSE_PROJECT ||
-            (incoming.header.has_target_project() && prefix.commandId != COMMAND_CREATE_PROJECT))
+        if (prefix.operationId == COMMAND_CLOSE_PROJECT ||
+            (incoming.header.has_target_project() && prefix.operationId != COMMAND_CREATE_PROJECT))
         {
             handleProjectMessage(incoming, ipc);
             return;
         }
-        if (prefix.commandId == COMMAND_CREATE_PROJECT)
+        if (prefix.operationId == COMMAND_CREATE_PROJECT)
         {
             if (prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN &&
                 prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER)
@@ -120,51 +252,7 @@ namespace fray
                 log::engineError("Cannot create project: unsupported sender.");
                 return;
             }
-            const auto sendResult = [&ipc, sender = prefix.senderKind, senderId = prefix.senderId,
-                                     requestId = incoming.header.message_id()](const std::string& path, F_err result,
-                                                                              bool creating)
-            {
-                ProjectCreateResult payload;
-                payload.set_request_id(requestId);
-                payload.set_path(path);
-                if (result == errors::NONE)
-                {
-                    // The working folder shares the archive's name and location.
-                    std::filesystem::path working(path);
-                    if (working.extension() == ".fry")
-                        working.replace_extension();
-                    payload.set_working_path(working.string());
-                    payload.set_status(creating ? PROJECT_CREATE_SUCCEEDED : PROJECT_OPEN_SUCCEEDED);
-                }
-                else if (result == errors::PROJECT_FOLDER_EXISTS)
-                    payload.set_status(PROJECT_FOLDER_CONFLICT);
-                else if (result == errors::PROJECT_ARCHIVE_EXISTS)
-                    payload.set_status(PROJECT_ARCHIVE_CONFLICT);
-                else if (result == errors::PROJECT_BOTH_EXIST || result == errors::PROJECT_CONFLICT)
-                    payload.set_status(PROJECT_BOTH_CONFLICT);
-                else if (result == errors::PROJECT_ALREADY_OPEN)
-                    payload.set_error("This project is already open.");
-                else if (result == errors::PROJECT_NOT_FOUND)
-                    payload.set_error("The selected project no longer exists.");
-                else if (result == errors::INVALID_PROJECT_DATABASE)
-                {
-                    payload.set_status(PROJECT_INVALID_DATABASE);
-                    payload.set_error("The selected project has no valid Fray database.");
-                }
-                else if (result == errors::DATABASE_CONFLICT)
-                    payload.set_error("The project has multiple possible databases.");
-                else if (result == errors::PROJECT_DATABASE_OCCUPIED)
-                    payload.set_error("A file already occupies the project database path; it was not overwritten.");
-                else if (result == errors::INVALID_MESSAGE)
-                    payload.set_error("The project path or request is invalid.");
-                else
-                    payload.set_error("Could not open the project. See the Engine log for details.");
-                message::FrameOptions options{sender, COMMAND_PROJECT_CREATE_RESULT, senderId};
-                options.payload = payload.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_PROJECT_CREATE_RESULT;
-                ipc.sendBuilt(options);
-            };
+            const OpeningOrigin requestOrigin{prefix.senderKind, prefix.senderId, incoming.header.message_id(), true};
             ProjectCreateRequest request;
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
                 incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
@@ -173,7 +261,7 @@ namespace fray
                 !ProjectCreateChoice_IsValid(request.choice()))
             {
                 log::engineError("Cannot create project: invalid request.");
-                sendResult("", errors::INVALID_MESSAGE, true);
+                sendProjectOpenResult(ipc, requestOrigin, "", errors::INVALID_MESSAGE);
                 return;
             }
             const std::string path = request.path();
@@ -182,7 +270,7 @@ namespace fray
                 !ProjectManager::validProjectName(target.filename().string()))
             {
                 log::engineError("Cannot create project: invalid absolute path.");
-                sendResult(path, errors::INVALID_MESSAGE, true);
+                sendProjectOpenResult(ipc, requestOrigin, path, errors::INVALID_MESSAGE);
                 return;
             }
             const bool creating = request.choice() == PROJECT_CREATE_NEW || request.choice() == PROJECT_CREATE_IN_FOLDER ||
@@ -198,23 +286,34 @@ namespace fray
                               request.choice() == PROJECT_CREATE_NEW ? files::OpenMode::CreateNew :
                               request.choice() == PROJECT_SELECT_ARCHIVE || request.choice() == PROJECT_SELECT_FOLDER
                                   ? files::OpenMode::OpenSelected : files::OpenMode::OpenExisting;
-            if (!postApplication([this, &ipc, path, choice, mode, creating, sendResult]
+            const OpeningOrigin origin{prefix.senderKind, prefix.senderId, incoming.header.message_id(), creating};
+            setOpeningNotifier([this, &ipc](const OpeningStatus& status)
             {
-                (void)openProject(path, choice, [this, &ipc, path, creating, sendResult](F_err result)
-                                  {
-                                      sendResult(path, result, creating);
-                                      if (result == errors::NONE)
-                                          announceActiveProject(ipc);
-                                  }, true, mode);
+                if (!status.origin || !status.result)
+                    return;
+                sendProjectOpenResult(ipc, *status.origin, status.path, *status.result);
+                if (*status.result == errors::NONE)
+                    announceActiveProject(ipc);
+            });
+            if (!postApplication([this, &ipc, path, choice, mode, origin]
+            {
+                const F_err result = openProject(path, choice, true, mode, origin);
+                if (result != errors::NONE)
+                    sendProjectOpenResult(ipc, origin, path, result);
             }))
             {
                 log::engineError("Cannot create project: application thread is shutting down.");
-                sendResult(path, errors::FAILED_OPEN_PROJECT, creating);
+                sendProjectOpenResult(ipc, origin, path, errors::FAILED_OPEN_PROJECT);
             }
             return;
         }
     }
 
+    /**
+     * @brief Sends a prepared log entry to the renderer with a five-second lifetime.
+     * @param entry Prepared entry to serialize.
+     * @param ipc IPC manager used to send the frame.
+     */
     inline void FrayManager::forwardLogEntry(
         const logs::Entry& entry,
         ipc::IPCManager& ipc)
@@ -229,7 +328,12 @@ namespace fray
         ipc.sendBuilt(options);
     }
 
-    // Lines from every process are written here and shown by the renderer; the renderer pages back through them.
+    /**
+     * @brief Stores and forwards external log entries or sends filtered log pages to the renderer.
+     * Invalid payloads and unsupported senders are ignored.
+     * @param incoming Parsed log entry or page request.
+     * @param ipc IPC manager used for renderer sends.
+     */
     inline void FrayManager::handleLogMessage(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
@@ -237,19 +341,20 @@ namespace fray
         const auto& prefix = incoming.prefix;
         if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF)
             return;
-        if (prefix.commandId == COMMAND_LOG_ENTRY)
+        if (prefix.operationId == COMMAND_LOG_ENTRY)
         {
             LogEntry entry;
             if (prefix.senderKind == PROCESS_KIND_ENGINE ||
                 !entry.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
                 return;
             logs::Entry stored;
+            stored.uid = identity::hex(prefix.uid);
             stored.process = static_cast<int>(prefix.senderKind);
             stored.level = entry.level();
             stored.thread = entry.thread();
             stored.project = entry.project();
             stored.text = entry.text();
-            forwardLogEntry(_logs.write(std::move(stored)), ipc);
+            recordLogEntry(std::move(stored), &ipc);
             return;
         }
         LogPageRequest request;

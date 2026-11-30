@@ -1,66 +1,150 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { FrayBridge, RendererState } from '../shared/types';
 
+/** Expose the host-operating-system platform string to the renderer. */
 contextBridge.exposeInMainWorld('platform', process.platform);
 
+/** Expose runtime version accessors without exposing Node.js APIs to the renderer. */
 contextBridge.exposeInMainWorld('versions', {
+  /** Return the Node.js version embedded in Electron.
+   * @returns Runtime version string.
+   */
   node: () => process.versions.node,
+  /** Return the Chromium version embedded in Electron.
+   * @returns Runtime version string.
+   */
   chrome: () => process.versions.chrome,
+  /** Return the Electron runtime version.
+   * @returns Runtime version string.
+   */
   electron: () => process.versions.electron
 });
 
+/** Narrow IPC facade exposed to the renderer through context isolation. */
 const frayBridge: FrayBridge = {
+  /** Send a frame from Renderer to Main without waiting for routing.
+   * @param frame Complete frame bytes to transfer over IPC.
+   * @returns Nothing; IPC delivery is asynchronous.
+   */
   sendFrame: (frame) => ipcRenderer.send('fray:frame', frame),
+  /** Report renderer lifecycle state and active worker names to Main.
+   * @param state Current renderer state.
+   * @param threads Names of renderer workers currently owned by this process.
+   * @returns Nothing; Main processes the state report asynchronously.
+   */
   reportState: (state: RendererState, threads) => ipcRenderer.send('fray:renderer-state', { state, threads }),
+  /** Subscribe to routed protocol frames and return an unsubscribe function.
+   * @param handler Receives frame bytes delivered from Main.
+   * @returns A function that removes this IPC listener.
+   */
   onFrame: (handler) => {
+    /** Strip Electron's event argument and pass the frame to the registered callback. */
     const listener = (_event: unknown, frame: Uint8Array) => handler(frame);
     ipcRenderer.on('fray:frame', listener);
     return () => ipcRenderer.removeListener('fray:frame', listener);
   },
+  /** Subscribe to the coordinated shutdown request from Main.
+   * @param handler Work to invoke when shutdown is requested.
+   * @returns A function that removes this IPC listener.
+   */
   onShutdown: (handler) => {
+    /** Invoke the registered no-argument callback when this IPC event arrives. */
     const listener = () => handler();
     ipcRenderer.on('fray:shutdown', listener);
     return () => ipcRenderer.removeListener('fray:shutdown', listener);
   },
+  /** Subscribe to Main's request to start creating a project.
+   * @param handler Work to invoke when the menu action arrives.
+   * @returns A function that removes this IPC listener.
+   */
   onNewProject: (handler) => {
+    /** Invoke the registered callback when Main requests project creation. */
     const listener = () => handler();
     ipcRenderer.on('fray:new-project', listener);
     return () => ipcRenderer.removeListener('fray:new-project', listener);
   },
+  /** Ask Main to open the save dialog, optionally rooted at the previous project path.
+   * @param previousPath Current path used to choose a default directory, when available.
+   * @returns Nothing; Main opens the dialog asynchronously and later emits its result.
+   */
   chooseNewProjectPath: (previousPath) => ipcRenderer.send('fray:choose-new-project-path', previousPath),
+  /** Subscribe to the result of a new-project path selection.
+   * @param handler Receives the selection result or error returned by Main.
+   * @returns A function that removes this IPC listener.
+   */
   onNewProjectPath: (handler) => {
+    /** Forward Main's path-selection result without exposing the Electron event. */
     const listener = (_event: unknown, result: Parameters<typeof handler>[0]) => handler(result);
     ipcRenderer.on('fray:new-project-path', listener);
     return () => ipcRenderer.removeListener('fray:new-project-path', listener);
   },
+  /** Subscribe to Main's request to start opening a project.
+   * @param handler Work to invoke when the menu action arrives.
+   * @returns A function that removes this IPC listener.
+   */
   onOpenProject: (handler) => {
+    /** Invoke the registered callback when Main requests project opening. */
     const listener = () => handler();
     ipcRenderer.on('fray:open-project', listener);
     return () => ipcRenderer.removeListener('fray:open-project', listener);
   },
+  /** Ask Main to open a project picker for the requested entry kind.
+   * @param kind Requested archive, folder, or platform-supported combined picker.
+   * @returns Nothing; Main opens the picker asynchronously and later emits its result.
+   */
   chooseOpenProjectPath: (kind) => ipcRenderer.send('fray:choose-open-project-path', kind),
+  /** Subscribe to the result of an open-project path selection.
+   * @param handler Receives the selected project descriptor or error from Main.
+   * @returns A function that removes this IPC listener.
+   */
   onOpenProjectPath: (handler) => {
+    /** Forward Main's selected project descriptor or error without exposing the Electron event. */
     const listener = (_event: unknown, result: Parameters<typeof handler>[0]) => handler(result);
     ipcRenderer.on('fray:open-project-path', listener);
     return () => ipcRenderer.removeListener('fray:open-project-path', listener);
   },
+  /** Report panel-menu availability and checked panel numbers to Main.
+   * @param enabled Whether panel menu items may be selected.
+   * @param visible One-based panel numbers currently visible in the renderer.
+   * @returns Nothing; Main synchronizes its menu state asynchronously.
+   */
   reportPanelMenu: (enabled, visible) => ipcRenderer.send('fray:panel-menu', { enabled, visible }),
+  /** Subscribe to a request to toggle a one-based panel number.
+   * @param handler Receives the selected panel number.
+   * @returns A function that removes this IPC listener.
+   */
   onTogglePanel: (handler) => {
+    /** Pass the panel number to the registered callback. */
     const listener = (_event: unknown, panel: number) => handler(panel);
     ipcRenderer.on('fray:toggle-panel', listener);
     return () => ipcRenderer.removeListener('fray:toggle-panel', listener);
   },
+  /** Subscribe to an undo or redo request from Main's Edit menu.
+   * @param handler Receives the requested history direction.
+   * @returns A function that removes this IPC listener.
+   */
   onHistoryStep: (handler) => {
+    /** Pass the history direction to the registered callback. */
     const listener = (_event: unknown, direction: 'undo' | 'redo') => handler(direction);
     ipcRenderer.on('fray:history-step', listener);
     return () => ipcRenderer.removeListener('fray:history-step', listener);
   },
+  /** Ask Main to reveal an existing absolute path in the file manager.
+   * @param path Absolute path to reveal; Main validates it before use.
+   * @returns Nothing; Main asks the operating system to reveal the path asynchronously.
+   */
   revealPath: (path) => ipcRenderer.send('fray:reveal-path', path),
+  /** Subscribe to a request to close the current project, optionally packaging it.
+   * @param handler Receives whether packaging was requested.
+   * @returns A function that removes this IPC listener.
+   */
   onCloseProject: (handler) => {
+    /** Pass the packaging choice to the registered callback. */
     const listener = (_event: unknown, packageProject: boolean) => handler(packageProject);
     ipcRenderer.on('fray:close-project', listener);
     return () => ipcRenderer.removeListener('fray:close-project', listener);
   },
 };
 
+/** Publish the validated Fray IPC facade into the renderer's main world. */
 contextBridge.exposeInMainWorld('frayBridge', frayBridge);

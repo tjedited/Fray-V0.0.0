@@ -17,12 +17,51 @@ int main()
     assert(builder.build(options, frame) == fray::errors::NONE);
     fray::message::InData decoded;
     assert(fray::message::parseFrame(frame, decoded) == fray::errors::NONE);
+    assert(decoded.prefix.version == 0 && decoded.header.protocol_version() == 0);
+    assert(fray::message::isCommand(decoded.prefix, fray::COMMAND_TEST));
     assert(decoded.prefix.senderKind == fray::PROCESS_KIND_ENGINE);
     assert(decoded.prefix.destinationId == 7);
     assert(decoded.header.target_project() == "Project");
     assert(decoded.header.ttl_ms() == 5000);
     assert(decoded.header.payload_type() == fray::PAYLOAD_TYPE_JSON);
     assert(std::string(reinterpret_cast<const char *>(decoded.payload()), decoded.payloadSize()) == "hello");
+
+    auto identified = fray::message::assignUid(frame, decoded.prefix);
+    assert(identified != frame);
+    fray::message::InData identifiedMessage;
+    assert(fray::message::parseFrame(identified, identifiedMessage) == fray::errors::NONE);
+    assert(identifiedMessage.prefix.uid == decoded.prefix.uid);
+    assert(fray::message::assignUid(identified, identifiedMessage.prefix) == identified);
+    fray::message::InData original;
+    assert(fray::message::parseFrame(frame, original) == fray::errors::NONE);
+    assert(original.prefix.uid != identifiedMessage.prefix.uid);
+    auto second = fray::message::assignUid(frame, original.prefix);
+    assert(second != frame && original.prefix.uid != identifiedMessage.prefix.uid);
+
+    auto notice = identifiedMessage.prefix;
+    notice.category = fray::MESSAGE_CATEGORY_MESSAGE;
+    notice.operationId = fray::COMMAND_QUIT;
+    assert(!fray::message::isCommand(notice, fray::COMMAND_QUIT));
+    notice.operationId = fray::MSG_READY;
+    assert(fray::message::isNotice(notice, fray::MSG_READY));
+    assert(fray::message::isControl(notice));
+    auto invalid = *identified;
+    invalid[39] = 2;
+    fray::message::Prefix rejected;
+    assert(fray::message::decodePrefix(invalid.data(), invalid.size(), rejected) == fray::errors::INVALID_MESSAGE);
+    fray::Header wrongVersion;
+    wrongVersion.set_protocol_version(1);
+    std::vector<F_uchar> invalidVersion(fray::message::PREFIX_SIZE + wrongVersion.ByteSizeLong());
+    fray::message::Prefix invalidPrefix;
+    invalidPrefix.length = wrongVersion.ByteSizeLong();
+    invalidPrefix.headerLength = invalidPrefix.length;
+    fray::message::encodePrefix(invalidPrefix, invalidVersion.data());
+    assert(wrongVersion.SerializeToArray(invalidVersion.data() + fray::message::PREFIX_SIZE, invalidPrefix.headerLength));
+    std::vector<F_uchar> rejectedBuild;
+    assert(fray::message::buildFrame(fray::message::Prefix{}, wrongVersion, nullptr, 0, rejectedBuild) ==
+        fray::errors::UNSUPPORTED_MESSAGE_VERSION);
+    auto invalidFrame = std::make_shared<const std::vector<F_uchar>>(std::move(invalidVersion));
+    assert(fray::message::parseFrame(invalidFrame, identifiedMessage) == fray::errors::UNSUPPORTED_MESSAGE_VERSION);
 
     options.payloadType = fray::PAYLOAD_TYPE_NONE;
     assert(builder.build(options, frame) == fray::errors::INVALID_MESSAGE);

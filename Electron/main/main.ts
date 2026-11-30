@@ -10,39 +10,64 @@ import { createMessageHandler } from './message_handler';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { RendererState } from '../shared/types';
 
+/** Process identifiers used by Electron Main's routing and validation. */
 const { ProcessKind } = message;
+/** Process kind assigned to frames originated by this Main process. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 
+/** Startup diagnostic emitted before the Engine IPC connection is established. */
 log.electronInfo("Starting Electron.");
 
 // The engine spawns Electron and passes the port it is listening on.
+/** Engine TCP port supplied by the Engine process at launch. */
 const enginePort = Number(process.env.FRAY_ENGINE_PORT);
+/** Main-process registry for the router and network worker threads. */
 const threads = new ThreadManager();
+/** IPC coordinator once created; absent before startup or after initialization failure. */
 let ipc: IPCManager | null = null;
+/** Whether coordinated application shutdown has started. */
 let shuttingDown = false;
+/** Whether renderer and IPC shutdown both finished and app.quit may proceed. */
 let shutdownComplete = false;
+/** Main-process frame builder with its own local message ID sequence. */
 const frames = createFrameBuilder(SELF, 1, message.buildFrame, message.processName);
+/** Active application window, if created and not yet closed. */
 let window: BrowserWindow | null = null;
+/** Latest validated lifecycle state reported by the renderer process. */
 let rendererState: RendererState | 'gone' = 'starting';
+/** Worker names most recently reported by the renderer for shutdown tracking. */
 let rendererThreads: string[] = [];
+/** Prevents duplicate renderer shutdown requests for the current page lifecycle. */
 let rendererShutdownRequested = false;
+/** Whether renderer workers have reported clean termination or the renderer is gone. */
 let rendererShutdownFinished = false;
+/** Whether Main's router and network workers have completed shutdown. */
 let ipcShutdownFinished = false;
+/** Deadline timer after which a renderer that has not stopped is forced closed. */
 let rendererShutdownTimer: NodeJS.Timeout | undefined;
 
+/** Quit Electron only after both renderer and IPC shutdown paths have completed.
+ * @returns Nothing; app.quit is called only after both completion flags are set.
+ */
 function finishShutdown(): void {
   if (!shuttingDown || !rendererShutdownFinished || !ipcShutdownFinished || shutdownComplete) return;
   shutdownComplete = true;
   app.quit();
 }
 
+/** Mark renderer shutdown complete, clear its deadline, and re-check overall shutdown.
+ * @returns Nothing; may call finishShutdown when IPC is also done.
+ */
 function finishRendererShutdown(): void {
   rendererShutdownFinished = true;
   clearTimeout(rendererShutdownTimer);
   finishShutdown();
 }
 
-// Hands a frame to the router thread, which sends it when its destination is ready and holds it until then.
+/** Submit a Main-originated frame to the router; it routes or queues without waiting for delivery.
+ * @param frame Complete encoded frame to route.
+ * @returns Nothing; failures are logged locally.
+ */
 function send(frame: Buffer): void {
   if (!ipc || shuttingDown) {
     log.electronWarn('Cannot send: IPC is not available.');
@@ -55,24 +80,64 @@ function send(frame: Buffer): void {
   }
 }
 
+/** Main's protocol, prompt, and project-picker handlers bound to the active IPC dependencies. */
 const messages = createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error('Cannot send prompt: IPC is not available.');
   ipc.send(frame);
-}, () => window, () => shuttingDown);
+}, () => window, () => shuttingDown, beginShutdown);
 
 // Every line Main prints about itself is also sent to the Engine, which stores it and shows it in the console.
+// Lines logged before IPC exists wait here and go out once it does. A line that cannot be sent, for instance during
+// shutdown, is only printed: warning about it would be a log line about a log line.
+/** Maximum number of startup log frames retained before IPC becomes available. */
+const MAX_HELD_LOG_LINES = 200;
+/** Main-process log frames buffered until the router worker can accept them. */
+const heldLogFrames: Buffer[] = [];
+
+/** Drain pre-IPC log frames into the router without blocking Main.
+ * @returns Nothing; frames are submitted in order and failed submission stops the drain.
+ */
+function sendHeldLogFrames(): void {
+  for (const frame of heldLogFrames.splice(0)) {
+    try {
+      ipc?.send(frame);
+    } catch {
+      return;
+    }
+  }
+}
+
+/** Forward Main log lines to the Engine when possible, buffering only startup output.
+ * @param level Severity label supplied by the logger.
+ * @param text Formatted log message to persist and display in the Engine console.
+ * @returns Nothing; does not wait for the router or Engine to handle the log frame.
+ */
 log.setSink((level, text) => {
-  send(frames.build({
-    destination: ProcessKind.PROCESS_KIND_ENGINE, command: message.Command.COMMAND_LOG_ENTRY,
+  const frame = frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_LOG_ENTRY,
     payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
     payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
     ttlMs: 5000,
-  }));
+  });
+  if (!ipc) {
+    if (!shuttingDown && heldLogFrames.length < MAX_HELD_LOG_LINES) heldLogFrames.push(frame);
+    return;
+  }
+  try {
+    ipc.send(frame);
+  } catch {
+    // Printed already; nothing else to do.
+  }
 });
 
+/** Start a Renderer prompt and receive its request ID without waiting for a response. */
 export const requestPrompt = messages.requestPrompt;
+/** Retrieve a completed prompt result previously requested through requestPrompt. */
 export const takePromptResult = messages.takePromptResult;
 
+/** Start worker-backed IPC, then announce Main readiness after the network connects.
+ * @returns Nothing; connection and readiness notifications arrive asynchronously.
+ */
 function connectToEngine(): void {
   if (!enginePort) {
     log.electronError("FRAY_ENGINE_PORT is not set; start Electron through the engine.");
@@ -80,6 +145,8 @@ function connectToEngine(): void {
   }
   log.electronInfo("Starting IPC threads.");
   ipc = new IPCManager('127.0.0.1', enginePort, threads);
+  sendHeldLogFrames();
+  /** Announce Main readiness only after the network worker confirms Engine connectivity. */
   ipc.on('connected', () => {
     if (shuttingDown) return;
     messages.announceReady();
@@ -87,15 +154,26 @@ function connectToEngine(): void {
   // A neighbor that has just become ready is answered with our own READY, so it need not ask. Only a change triggers
   // this, so the exchange ends after one reply each way. Until connected, Main is not ready and announces on connect.
   ipc.on('peer-ready', messages.onPeerReady);
+  /** Cancel prompts when the Renderer peer becomes unavailable.
+   * @param kind ProcessKind reported unavailable by the router worker.
+   */
   ipc.on('peer-unavailable', (kind) => {
     if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
       messages.cancelPrompts('Renderer is unavailable.');
   });
   ipc.on('message', messages.onMessage);
+  /** Pass routed frames to the window; broadcast delivery may skip an unavailable Renderer.
+   * @param frame Complete routed frame bytes.
+   * @param broadcast Whether a missing Renderer may be silently skipped.
+   */
   ipc.on('renderer-frame', (frame, broadcast) => sendToRenderer(frame, broadcast));
 }
 
-// A broadcast reaches whoever can be reached, so a renderer that is not ready is skipped without a warning.
+/** Forward a routed frame to the ready Renderer; unavailable broadcast recipients are silently skipped.
+ * @param frame Complete frame bytes received from the router worker.
+ * @param broadcast Whether a missing Renderer is an expected broadcast skip.
+ * @returns Nothing; sends through the window's asynchronous webContents IPC channel.
+ */
 function sendToRenderer(frame: Uint8Array | ArrayBuffer, broadcast = false): void {
   if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
     if (!broadcast) log.electronWarn('Cannot forward frame: renderer is not ready.');
@@ -104,6 +182,9 @@ function sendToRenderer(frame: Uint8Array | ArrayBuffer, broadcast = false): voi
   window.webContents.send('fray:frame', new Uint8Array(frame));
 }
 
+/** Send one coordinated shutdown request to an active renderer page.
+ * @returns Nothing; the renderer reports completion over IPC later.
+ */
 function requestRendererShutdown(): void {
   if (!window || window.isDestroyed() || rendererState === 'stopped' || rendererState === 'gone')
     return;
@@ -113,6 +194,10 @@ function requestRendererShutdown(): void {
   }
 }
 
+/** Validate the sending window and byte payload before routing renderer frames.
+ * @param event Electron IPC event used to verify the sender is the active window.
+ * @param frame Untrusted IPC value that must be a Uint8Array frame.
+ */
 ipcMain.on('fray:frame', (event, frame: unknown) => {
   if (!window || event.sender !== window.webContents) {
     log.electronError('Rejected frame from an unknown renderer.');
@@ -133,9 +218,15 @@ ipcMain.on('fray:frame', (event, frame: unknown) => {
   }
 });
 
+/** Route Renderer save-dialog requests through the validated Main message handler. */
 ipcMain.on('fray:choose-new-project-path', messages.onChooseNewProjectPath);
+/** Route Renderer project-picker requests through the validated Main message handler. */
 ipcMain.on('fray:choose-open-project-path', messages.onChooseOpenProjectPath);
 
+/** Validate the Renderer origin and target before revealing an existing absolute path.
+ * @param event Electron IPC event used to verify the sender window.
+ * @param target Untrusted path value to validate before calling the operating system.
+ */
 ipcMain.on('fray:reveal-path', (event, target: unknown) => {
   if (!window || event.sender !== window.webContents) {
     log.electronError('Rejected reveal request from an unknown renderer.');
@@ -148,8 +239,13 @@ ipcMain.on('fray:reveal-path', (event, target: unknown) => {
   shell.showItemInFolder(target);
 });
 
+/** Number of numbered panels exposed in the application menu. */
 const panelCount = 5;
 
+/** Validate panel state and synchronize the corresponding native menu items; the console is available without a project.
+ * @param event Electron IPC event used to verify the sender window.
+ * @param report Reported enabled state and one-based visible panel numbers, or null.
+ */
 ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: number[] } | null) => {
   if (!window || event.sender !== window.webContents) {
     log.electronError('Rejected panel menu state from an unknown renderer.');
@@ -164,11 +260,15 @@ ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: numbe
   for (let n = 1; n <= panelCount; n++) {
     const item = menu?.getMenuItemById(`panel-${n}`);
     if (!item) continue;
-    item.enabled = report.enabled;
-    item.checked = report.enabled && report.visible.includes(n);
+    item.enabled = report.enabled || n === 1;
+    item.checked = item.enabled && report.visible.includes(n);
   }
 });
 
+/** Validate renderer lifecycle reports and advance coordinated shutdown state.
+ * @param event Electron IPC event used to verify the sender window.
+ * @param report Renderer state and active worker names, or null.
+ */
 ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; threads: string[] } | null) => {
   if (!window || event.sender !== window.webContents) {
     log.electronError('Rejected state from an unknown renderer.');
@@ -197,6 +297,9 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
   if (shuttingDown) requestRendererShutdown();
 });
 
+/** Create the application window, install renderer lifecycle/console listeners, and connect IPC.
+ * @returns Nothing; navigation and readiness callbacks complete asynchronously.
+ */
 const createWindow = (): void => {
   const win = new BrowserWindow({
     width: 1280,
@@ -211,34 +314,41 @@ const createWindow = (): void => {
   })
   if (process.platform === 'darwin') win.setWindowButtonVisibility(true);
   window = win;
+  /** Ensures the ready-to-show and failed-load paths do not show the window twice. */
   let shown = false;
+  /** Reveal the window once, unless coordinated shutdown has already started.
+   * @returns Nothing; calls BrowserWindow.show synchronously when allowed.
+   */
   const showWindow = (): void => {
     if (shown || shuttingDown) return;
     shown = true;
     win.show();
   };
+  /** Reveal the window after Electron reports its first frame is ready. */
   win.once('ready-to-show', showWindow);
+  /** Mirror renderer console output locally, avoiding forwarding renderer lines twice.
+   * @param event Console level and text emitted by the renderer web contents.
+   */
   win.webContents.on('console-message', (event) => {
-    // The renderer sends its own log lines to the Engine; Main only echoes them to its terminal.
-    const own = /^\[RND\] \[(\w+)\] /.exec(event.message);
-    if (own) {
-      const text = event.message.slice(own[0].length);
-      return log.withoutSink(() => {
-        if (own[1] === 'ERR' || own[1] === 'FTL') log.electronError('Renderer: %s', text);
-        else if (own[1] === 'WRN') log.electronWarn('Renderer: %s', text);
-        else log.electronInfo('Renderer: %s', text);
-      });
-    }
+    // The renderer sends its own log lines to the Engine, so Main does not echo them.
+    if (/^\[RND\] \[(\w+)\] /.test(event.message)) return;
     if (event.level === 'error') log.electronError('Renderer: %s', event.message);
     else if (event.level === 'warning') log.electronWarn('Renderer: %s', event.message);
-    else log.electronInfo('Renderer: %s', event.message);
+    // Other info/debug output (Vite HMR, React DevTools hint) is development noise, not Fray logs.
   });
+  /** Intercept native close until renderer and IPC shutdown are complete.
+   * @param event Close event whose default action is prevented until shutdown completes.
+   */
   win.on('close', (event) => {
     if (!shutdownComplete) {
       event.preventDefault();
       app.quit();
     }
   });
+  /** Treat renderer process loss as an unclean but completed renderer shutdown.
+   * @param _event Electron event object, unused because the process has already exited.
+   * @param details Chromium's reason for renderer-process termination.
+   */
   win.webContents.on('render-process-gone', (_event, details) => {
     messages.cancelPrompts('Renderer process exited.');
     log.electronError('Renderer process exited (%s); its threads could not report a clean shutdown.', details.reason);
@@ -246,6 +356,12 @@ const createWindow = (): void => {
     ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
     finishRendererShutdown();
   });
+  /** Reset renderer lifecycle tracking for a new main-frame navigation.
+   * @param _event Electron navigation event, unused here.
+   * @param _url Navigated URL, unused because only main-frame status matters.
+   * @param isSameDocument Whether navigation kept the current document.
+   * @param isMainFrame Whether this navigation belongs to the top-level frame.
+   */
   win.webContents.on('did-start-navigation', (_event, _url, isSameDocument, isMainFrame) => {
     if (!isMainFrame || isSameDocument) return;
     messages.cancelPrompts('Renderer navigated.');
@@ -257,6 +373,9 @@ const createWindow = (): void => {
     rendererShutdownRequested = false;
     rendererShutdownFinished = false;
   });
+  /** Mark renderer shutdown complete if the native window disappears unexpectedly.
+   * @returns Nothing; may complete coordinated application shutdown.
+   */
   win.on('closed', () => {
     if (rendererState !== 'stopped' && rendererState !== 'gone') {
       log.electronError('Renderer window was destroyed before its threads reported a clean shutdown.');
@@ -264,6 +383,13 @@ const createWindow = (): void => {
       finishRendererShutdown();
     }
   });
+  /** Show a failed main-frame load and finish startup shutdown if no renderer workers exist.
+   * @param _event Electron load event, unused here.
+   * @param code Chromium load failure code.
+   * @param description Human-readable load failure reason.
+   * @param _url Failed URL, unused because only the main frame is handled.
+   * @param isMainFrame Whether the failed load belongs to the top-level frame.
+   */
   win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
     if (!isMainFrame) return;
     log.electronError('Renderer failed to load (%d): %s.', code, description);
@@ -277,10 +403,10 @@ const createWindow = (): void => {
   connectToEngine();
 }
 
-// Tells the engine to quit before Electron exits.
-app.on('before-quit', (event) => {
-  if (shutdownComplete) return;
-  event.preventDefault();
+/** Start Main's local teardown after receiving the Engine's independent close command.
+ * @returns Nothing; renderer and worker shutdown proceed asynchronously.
+ */
+function beginShutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
   messages.cancelPrompts();
@@ -291,6 +417,7 @@ app.on('before-quit', (event) => {
     finishRendererShutdown();
   }
   if (!rendererShutdownFinished) {
+    /** Force-close the renderer after the bounded graceful-shutdown interval. */
     rendererShutdownTimer = setTimeout(() => {
       log.electronError('Renderer did not shut down within 1000ms; forcing the window closed.');
       rendererState = 'gone';
@@ -299,22 +426,42 @@ app.on('before-quit', (event) => {
     }, 1000);
   }
   requestRendererShutdown();
+  /** Close Main's IPC workers asynchronously after the Engine's command. */
   Promise.resolve().then(() => {
     if (!ipc) return;
-    let finalFrame = null;
-    if (ipc.connected) {
-      log.electronInfo("Telling the engine to quit.");
-      finalFrame = frames.build({ command: message.Command.COMMAND_QUIT, destination: ProcessKind.PROCESS_KIND_ENGINE });
-    }
-    return ipc.close(finalFrame);
+    return ipc.close();
+  /** Record an asynchronous IPC shutdown failure without blocking app exit. */
   }).catch((err) => {
     log.electronError("Failed to stop IPC threads: %s", (err as Error).message);
+  /** Mark IPC shutdown settled and re-evaluate whether Electron can quit. */
   }).finally(() => {
     ipcShutdownFinished = true;
     finishShutdown();
   });
+}
+
+/** Send the user's close action to the Engine without closing the window.
+ * @param event Quit event whose default action is prevented until Engine commands local teardown.
+ * @returns Nothing; sending does not wait for delivery or a response.
+ */
+app.on('before-quit', (event) => {
+  if (shutdownComplete) return;
+  event.preventDefault();
+  if (shuttingDown) return;
+  if (!ipc) {
+    log.electronError('Cannot request shutdown: Engine IPC is unavailable.');
+    return;
+  }
+  if (!ipc.connected)
+    log.electronWarn('Engine is disconnected; the shutdown command will be queued locally.');
+  log.electronInfo('Requesting Engine shutdown.');
+  send(frames.build({ operation: message.Command.COMMAND_QUIT, destination: ProcessKind.PROCESS_KIND_ENGINE }));
 });
 
+/** Forward an undo/redo menu action to the ready Renderer.
+ * @param direction History operation requested by the native menu.
+ * @returns Nothing; sends a webContents event without waiting for history processing.
+ */
 const sendHistoryStep = (direction: 'undo' | 'redo'): void => {
   if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
     log.electronWarn(`Cannot ${direction}: renderer is not ready.`);
@@ -323,11 +470,16 @@ const sendHistoryStep = (direction: 'undo' | 'redo'): void => {
   window.webContents.send('fray:history-step', direction);
 };
 
+/** Build the native menus and create the application window after Electron startup.
+ * @returns Nothing from the callback; Electron invokes it after its readiness promise resolves.
+ */
 app.whenReady().then(() => {
+  /** Native application menu entries that forward project/history/panel commands to Renderer. */
   const menu: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'File',
       submenu: [
+        /** Forward the New Project menu action when Renderer is ready. */
         { label: 'New Project', click: () => {
           if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
             log.electronWarn('Cannot create project: renderer is not ready.');
@@ -335,6 +487,7 @@ app.whenReady().then(() => {
           }
           window.webContents.send('fray:new-project');
         } },
+        /** Forward the Open Project menu action when Renderer is ready. */
         { label: 'Open Project', click: () => {
           if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
             log.electronWarn('Cannot open project: renderer is not ready.');
@@ -343,6 +496,7 @@ app.whenReady().then(() => {
           window.webContents.send('fray:open-project');
         } },
         { label: 'Project Preferences', enabled: false },
+        /** Forward a non-packaging project close request when Renderer is ready. */
         { label: 'Close Project', click: () => {
           if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
             log.electronWarn('Cannot close project: renderer is not ready.');
@@ -350,6 +504,7 @@ app.whenReady().then(() => {
           }
           window.webContents.send('fray:close-project', false);
         } },
+        /** Forward a packaging project close request when Renderer is ready. */
         { label: 'Package Project', click: () => {
           if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
             log.electronWarn('Cannot package project: renderer is not ready.');
@@ -363,18 +518,25 @@ app.whenReady().then(() => {
       label: 'Edit',
       submenu: [
         // Custom items rather than roles so the renderer decides between text editing and project history.
+        /** Send undo through the renderer's project-history path rather than Electron's text role. */
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => sendHistoryStep('undo') },
+        /** Send redo through the renderer's project-history path rather than Electron's text role. */
         { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: () => sendHistoryStep('redo') }
       ]
     },
     {
       label: 'Panel',
+      /** Build one checkbox menu item per numbered panel.
+       * @param _ Unused array slot; only the panel index determines each item.
+       * @param index Zero-based array index used to derive the visible one-based panel number.
+       */
       submenu: Array.from({ length: panelCount }, (_, index) => ({
         id: `panel-${index + 1}`,
         label: `Panel ${index + 1}`,
         type: 'checkbox' as const,
         enabled: false,
         checked: false,
+        /** Forward this panel's one-based number to Renderer when it is ready. */
         click: () => {
           if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
             log.electronWarn('Cannot toggle panel: renderer is not ready.');
@@ -393,6 +555,9 @@ app.whenReady().then(() => {
   createWindow()
 })
 
+/** Quit the app when all native windows have closed.
+ * @returns Nothing; app.quit begins the coordinated before-quit path.
+ */
 app.on('window-all-closed', () => {
   log.electronInfo("Exiting Electron.");
   app.quit();

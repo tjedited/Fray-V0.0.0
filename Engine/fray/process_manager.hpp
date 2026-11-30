@@ -24,8 +24,17 @@ namespace fray
 {
     namespace process
     {
-        // Starts a child process without waiting for it. The child inherits this process's
-        // stdio and the given environment variables, and runs in workingDirectory.
+        /**
+         * @brief Starts a child process without waiting for it (fire and forget).
+         * The child inherits this process's stdio and the given environment variables, and runs in workingDirectory.
+         * Side effect: the variables are set in this process's own environment (not restored) before spawning, so call it
+         * while the engine is still single-threaded. On Windows the command runs through `cmd /c`; elsewhere it uses
+         * fork + execvp (a child that cannot chdir or exec exits with 126 / 127, which is not reported to the caller).
+         * @param command Program followed by its arguments; must not be empty.
+         * @param workingDirectory Directory the child runs in.
+         * @param environment Name/value pairs added to the environment, overwriting existing values. Empty by default.
+         * @return errors::NONE once the child was started; errors::FAILED_SPAWN_PROCESS if command is empty or fork / CreateProcess failed.
+         */
         inline F_err spawn(
             const std::vector<std::string> &command,
             const std::filesystem::path &workingDirectory,

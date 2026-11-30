@@ -8,7 +8,10 @@ const { pathToFileURL } = require('node:url');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const { crc32 } = require('node:zlib');
-const message = require('../Electron/dist-electron/message');
+const mainDirectory = process.env.FRAY_TEST_ELECTRON_MAIN
+    ? path.dirname(process.env.FRAY_TEST_ELECTRON_MAIN)
+    : path.join(__dirname, '../Electron/dist-electron');
+const message = require(path.join(mainDirectory, 'message'));
 
 function storedZip(name, content) {
     const filename = Buffer.from(name);
@@ -109,7 +112,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         });
         const failOnExit = exited.then(() => { throw new Error(`Electron exited early: ${output}`); });
         await Promise.race([waitFor('STATE:{"state":"ready"'), failOnExit]);
-        await Promise.race([waitFor('Renderer received frame: command=3 message_id='), failOnExit]);
+        await Promise.race([waitFor('Renderer received frame: operation=3 message_id='), failOnExit]);
         await Promise.race([waitFor('sender=Electron Renderer'), failOnExit]);
         await Promise.race([waitFor(':SHOWN_END'), failOnExit]);
         assert.match(output, /SHOWN:1:SHOWN_END/);
@@ -158,6 +161,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         child.stdin.write('panel-menu-test\n');
         await Promise.race([waitFor('PANEL_MENU_TEST:PASS'), failOnExit]);
         if (mode === 'development') {
+            child.stdin.write('console-workspace-test\n');
+            await Promise.race([waitFor('CONSOLE_WORKSPACE_TEST:PASS'), failOnExit]);
             child.stdin.write('notifications-test\n');
             await Promise.race([waitFor('NOTIFICATIONS_TEST:PASS'), failOnExit]);
             child.stdin.write('prompts-test\n');
@@ -188,43 +193,44 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
             assert.equal(menu[0].submenu[0].enabled, true);
         }
         // Main announced itself and asked for readiness, and the renderer's own announcement reached the Engine.
-        const readyFrom = (kind) => received.some((frame) => frame.prefix.commandId === message.Command.COMMAND_READY
+        const readyFrom = (kind) => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
             && frame.prefix.senderKind === kind && frame.prefix.destinationKind === message.ProcessKind.PROCESS_KIND_BROADCAST);
         for (let attempt = 0; attempt < 100 && !readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER); attempt++)
             await new Promise((resolve) => setTimeout(resolve, 20));
         assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN), output);
         assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER), output);
-        assert.equal(received.some((frame) => frame.prefix.commandId === message.Command.COMMAND_TEST), false);
-        assert.doesNotMatch(output, /Renderer received frame: command=1 message_id=/);
+        assert.equal(received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_TEST), false);
+        assert.doesNotMatch(output, /Renderer received frame: operation=1 message_id=/);
         const malformed = Buffer.concat([
             message.encodePrefix({ destinationKind: 4, senderKind: 1, length: 1, headerLength: 1 }),
             Buffer.from([0x80]),
         ]);
         const toRenderer = message.buildFrame({
-            destinationKind: 4, senderKind: 1, commandId: 42,
+            destinationKind: 4, senderKind: 1, operationId: 42,
         }, { messageId: { low: -1, high: -1, unsigned: true } }, Buffer.alloc(65536, 0x7f));
         socket.write(Buffer.concat([malformed, toRenderer]));
         await Promise.race([waitFor('Message thread:'), failOnExit]);
-        await Promise.race([waitFor('command=42 message_id=18446744073709551615 payload_bytes=65536'), failOnExit]);
+        await Promise.race([waitFor('operation=42 message_id=18446744073709551615 payload_bytes=65536'), failOnExit]);
 
         if (mode === 'development') child.stdin.write('send\n');
         else {
-            const frame = message.buildFrame({ destinationKind: 1, senderKind: 4, commandId: 77 },
+            const frame = message.buildFrame({ destinationKind: 1, senderKind: 4, operationId: 77 },
                 { messageId: { low: -1, high: -1, unsigned: true }, senderName: 'Renderer' },
                 Buffer.from([0, 1, 128, 255]));
             child.stdin.write(`sendhex ${frame.toString('hex')}\n`);
         }
         // The Engine has not said it is ready, so the routers hold the renderer's message instead of sending it.
         await new Promise((resolve) => setTimeout(resolve, 200));
-        assert.equal(received.some((frame) => frame.prefix.commandId === 77), false, output);
+        assert.equal(received.some((frame) => frame.prefix.operationId === 77), false, output);
         socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            commandId: message.Command.COMMAND_READY,
+            operationId: message.MessageNotice.MSG_READY,
+            category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
         }, { senderName: 'Engine', messageId: 3 }));
-        for (let attempt = 0; attempt < 100 && !received.some((frame) => frame.prefix.commandId === 77); attempt++)
+        for (let attempt = 0; attempt < 100 && !received.some((frame) => frame.prefix.operationId === 77); attempt++)
             await new Promise((resolve) => setTimeout(resolve, 20));
-        const outgoing = received.find((frame) => frame.prefix.commandId === 77);
+        const outgoing = received.find((frame) => frame.prefix.operationId === 77);
         assert.ok(outgoing, output);
         assert.equal(outgoing.prefix.senderKind, message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
         assert.equal(outgoing.header.messageId, '18446744073709551615');
@@ -232,10 +238,10 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
 
         child.stdin.write('close-project\npackage-project\n');
         for (let attempt = 0; attempt < 100 && received.filter((frame) =>
-            frame.prefix.commandId === message.Command.COMMAND_CLOSE_PROJECT).length < 2; attempt++)
+            frame.prefix.operationId === message.Command.COMMAND_CLOSE_PROJECT).length < 2; attempt++)
             await new Promise((resolve) => setTimeout(resolve, 20));
         assert.equal(received.filter((frame) =>
-            frame.prefix.commandId === message.Command.COMMAND_CLOSE_PROJECT).length, 2,
+            frame.prefix.operationId === message.Command.COMMAND_CLOSE_PROJECT).length, 2,
         'Renderer must send another project command without waiting for a result.');
 
         const protobuf = require('../Electron/node_modules/protobufjs');
@@ -245,7 +251,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         const sendPrompt = (id, title) => socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            commandId: message.Command.COMMAND_PROMPT_REQUEST,
+            operationId: message.Command.COMMAND_PROMPT_REQUEST,
         }, { senderName: 'Engine', messageId: protobuf.util.Long.fromString(id),
             payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROMPT_REQUEST },
@@ -261,9 +267,9 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         child.stdin.write(`dismiss-prompt ${Buffer.from('Engine prompt two').toString('base64')}\n`);
         await Promise.race([waitFor('DISMISSED:Engine prompt two'), failOnExit]);
         for (let attempt = 0; attempt < 100 && received.filter((frame) =>
-            frame.prefix.commandId === message.Command.COMMAND_PROMPT_RESPONSE).length < 2; attempt++)
+            frame.prefix.operationId === message.Command.COMMAND_PROMPT_RESPONSE).length < 2; attempt++)
             await new Promise((resolve) => setTimeout(resolve, 20));
-        const replies = received.filter((frame) => frame.prefix.commandId === message.Command.COMMAND_PROMPT_RESPONSE);
+        const replies = received.filter((frame) => frame.prefix.operationId === message.Command.COMMAND_PROMPT_RESPONSE);
         assert.equal(replies.length, 2, output);
         const decoded = replies.map((frame) => promptResponse.toObject(promptResponse.decode(frame.payload), { defaults: true, longs: String }));
         assert.deepEqual(decoded.map(({ requestId, dismissed, value }) => ({ requestId, dismissed, value })), [
@@ -275,13 +281,13 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            commandId: message.Command.COMMAND_PING,
+            operationId: message.Command.COMMAND_PING,
         }, { senderName: 'Engine', messageId: 4 }));
         for (let attempt = 0; attempt < 100 && !received.some((frame) =>
-            frame.prefix.commandId === message.Command.COMMAND_PONG &&
+            frame.prefix.operationId === message.Command.COMMAND_PONG &&
             frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER); attempt++)
             await new Promise((resolve) => setTimeout(resolve, 20));
-        const rendererPong = received.find((frame) => frame.prefix.commandId === message.Command.COMMAND_PONG &&
+        const rendererPong = received.find((frame) => frame.prefix.operationId === message.Command.COMMAND_PONG &&
             frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
         assert.ok(rendererPong, output);
         assert.equal(rendererPong.header.messageType, message.MessageType.MESSAGE_TYPE_HEALTH_REPORT);
@@ -300,7 +306,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.equal(code, 0, output);
         assert.match(output, /STATE:{"state":"stopped","threads":\[\]}/);
         assert.ok(output.indexOf('Telling the engine to quit.') < output.indexOf('STATE:{"state":"stopped"'), output);
-        assert.equal(received.at(-1).prefix.commandId, message.Command.COMMAND_QUIT);
+        assert.equal(received.at(-1).prefix.operationId, message.Command.COMMAND_QUIT);
     } finally {
         if (child && child.exitCode === null && child.signalCode === null) child.kill();
         if (socket) socket.destroy();
@@ -312,6 +318,83 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
     }
 });
 
+test('Console displays Engine closing snapshots and clears them after completion', { timeout: 30000 }, async () => {
+    const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
+    const server = await vite.createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'), logLevel: 'silent', server: { port: 0 },
+    });
+    const tcp = net.createServer();
+    let child, socket, output = '';
+    const received = [];
+    async function waitFor(condition, description) {
+        const deadline = Date.now() + 12000;
+        while (!condition()) {
+            if (child && child.exitCode !== null) throw new Error(`Electron exited: ${output}`);
+            if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}: ${output}`);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+    }
+    try {
+        await server.listen();
+        await warmUp(server);
+        tcp.listen(0, '127.0.0.1');
+        await once(tcp, 'listening');
+        const connection = once(tcp, 'connection');
+        const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port),
+            FRAY_TEST_RENDERER_URL: server.resolvedUrls.local[0] };
+        delete env.ELECTRON_RUN_AS_NODE;
+        child = spawn(require('../Electron/node_modules/electron'),
+            [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        const exited = once(child, 'exit');
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { output += data.toString(); });
+        [socket] = await connection;
+        let buffer = Buffer.alloc(0);
+        socket.on('data', (data) => {
+            buffer = Buffer.concat([buffer, data]);
+            while (buffer.length >= message.PREFIX_SIZE) {
+                const length = message.PREFIX_SIZE + message.decodePrefix(buffer).length;
+                if (buffer.length < length) break;
+                received.push(message.parseFrame(buffer.subarray(0, length)));
+                buffer = buffer.subarray(length);
+            }
+        });
+        await waitFor(() => received.some((frame) => frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+            frame.prefix.operationId === message.MessageNotice.MSG_READY), 'renderer readiness');
+        socket.write(message.buildFrame({
+            destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        }, { senderName: 'Engine', messageId: 3 }));
+        await waitFor(() => received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_PROJECT_CLOSING_REQUEST),
+            'closing status subscription');
+        const schema = require('../Electron/node_modules/protobufjs').loadSync(path.join(__dirname, '../Schemas/fray.proto'));
+        const statuses = schema.lookupType('fray.ProjectClosingStatuses');
+        const send = (revision, projects) => socket.write(message.buildFrame({
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_PROJECT_CLOSING_STATUSES,
+        }, { senderName: 'Engine', messageId: 81, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CLOSING_STATUSES },
+        statuses.encode(statuses.fromObject({ revision, projects })).finish()));
+        const check = (present, token) => child.stdin.write(`await-closing ${Buffer.from(JSON.stringify({
+            name: 'Pending Project', present, token,
+        })).toString('base64')}\n`);
+        send(1, [{ id: 'pending-id', name: 'Pending Project', path: '/Pending Project' }]);
+        check(true, 'pending');
+        await waitFor(() => output.includes('CLOSING_STATUS:pending'), 'pending Console status');
+        send(2, []);
+        check(false, 'finished');
+        await waitFor(() => output.includes('CLOSING_STATUS:finished'), 'cleared Console status');
+        child.stdin.write('quit\n');
+        assert.equal((await exited)[0], 0, output);
+    } finally {
+        if (child && child.exitCode === null && child.signalCode === null) child.kill();
+        if (socket) socket.destroy();
+        if (tcp.listening) await new Promise((resolve) => tcp.close(resolve));
+        await server.close();
+    }
+});
+
 test('real Engine and renderer exchange frames and project requests', { timeout: 60000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const server = await vite.createServer({
@@ -319,6 +402,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         logLevel: 'silent', server: { port: 5173, strictPort: true },
     });
     const enginePath = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
+    const startupArgument = `--console-startup-${require('node:crypto').randomUUID()}`;
     let engine;
     let electron;
     let engineOutput = '';
@@ -345,7 +429,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
     try {
         await server.listen();
         await warmUp(server);
-        engine = spawn(enginePath, ['--no-ui'], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
+        engine = spawn(enginePath, ['--no-ui', startupArgument], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
         const engineExit = once(engine, 'exit');
         watch(engine.stdout, (data) => { engineOutput += data; });
         watch(engine.stderr, (data) => { engineOutput += data; });
@@ -373,12 +457,17 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
             ...failures,
         ]);
         await Promise.race([
-            waitFor(() => /Renderer: Renderer received frame: command=3 message_id=\d+ payload_bytes=0 sender=Engine/.test(electronOutput),
+            waitFor(() => /Renderer: Renderer received frame: operation=3 message_id=\d+ payload_bytes=0 sender=Engine/.test(electronOutput),
                 'Engine readiness at the renderer'),
             ...failures,
         ]);
-        assert.doesNotMatch(engineOutput, /command=1 sender=Electron Renderer destination=Engine /);
-        assert.doesNotMatch(electronOutput, /Renderer: Renderer received frame: command=1 message_id=/);
+        electron.stdin.write(`await-console ${Buffer.from(startupArgument).toString('base64')}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_LOG_FOUND'), 'startup log in Console'), ...failures]);
+        electron.stdin.write(`await-console ${Buffer.from('Constructed server on port').toString('base64')}\n`);
+        await Promise.race([waitFor(() => (electronOutput.match(/CONSOLE_LOG_FOUND/g) || []).length === 2,
+            'Engine log in Console'), ...failures]);
+        assert.doesNotMatch(engineOutput, /operation=1 category=0 sender=Electron Renderer destination=Engine /);
+        assert.doesNotMatch(electronOutput, /Renderer: Renderer received frame: operation=1 message_id=/);
         let uiToken = 0;
         const encoded = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
         async function waitForUi(text) {
@@ -537,13 +626,13 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
 
         electron.stdin.write('send\n');
         await Promise.race([
-            waitFor(() => /command=77 sender=Renderer .*message_id=18446744073709551615 .*payload_bytes=4 /.test(engineOutput),
+            waitFor(() => /operation=77 category=0 sender=Renderer .*message_id=18446744073709551615 .*payload_bytes=4 /.test(engineOutput),
                 'renderer frame at the Engine'),
             ...failures,
         ]);
         await Promise.race([new Promise((resolve) => setTimeout(resolve, 4500)), ...failures]);
         assert.doesNotMatch(engineOutput + electronOutput, / is (?:DEGRADED|SUSPECT|DOWN)\./);
-        assert.doesNotMatch(engineOutput + electronOutput, /Sending PING|received frame: command=(?:5|6) /i);
+        assert.doesNotMatch(engineOutput + electronOutput, /Sending PING|received frame: operation=(?:5|6) /i);
         assert.doesNotMatch(engineOutput, /Sending health report|Health report from|Health queue /);
         electron.stdin.write('quit\n');
         const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
@@ -595,7 +684,7 @@ test('renderer and Main exchange readiness before the Engine link and reannounce
             assert.ok(condition(), `Timed out waiting for ${description}:\n${output}`);
         };
         await until(() => output.includes('STATE:{"state":"ready"'), 'the renderer to be ready');
-        await until(() => output.includes('Renderer received frame: command=3') &&
+        await until(() => output.includes('Renderer received frame: operation=3') &&
             output.includes('sender=Electron Main'), 'Main readiness without an Engine connection');
         const received = [];
         let pending = Buffer.alloc(0);
@@ -613,7 +702,7 @@ test('renderer and Main exchange readiness before the Engine link and reannounce
             });
         });
         tcp.listen(port, '127.0.0.1');
-        await until(() => received.some((frame) => frame.prefix.commandId === message.Command.COMMAND_READY
+        await until(() => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
             && frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER),
         'the renderer announcement at the Engine');
         electron.stdin.write('quit\n');

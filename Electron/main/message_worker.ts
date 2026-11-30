@@ -8,20 +8,32 @@ import { parseHealthReport } from '../shared/health';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { DecodedHeader, Prefix } from '../shared/types';
 
+/** Protocol identifiers used by this routing worker. */
 const { ProcessKind, Command } = message;
+/** Process kind placed on frames originated by this Main-owned router. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
+/** Parent port used to exchange routed frames and health events with Main. */
 const parent = parentPort!;
+/** Port used to send and receive frames from the TCP network worker. */
 const networkPort: MessagePort = workerData.port;
+/** Stops routing network frames after the network worker reports a malformed one. */
 let invalid = false;
+/** Tracks whether this router has announced an active Engine connection. */
 let engineConnected = false;
+/** Builder that gives Main-originated frames their source identity and message IDs. */
 const frames = createFrameBuilder(SELF, 2, message.buildFrame, message.processName);
+/** Most recent heartbeat counter received from Main. */
 let heartbeat = 0;
+/** Number of routed data frames included in health reports. */
 let processedCount = 0;
+/** Monotonic time of the last counted routing progress. */
 let lastProgress = performance.now();
 
 // Where a frame came from: the Engine, the renderer, or Electron Main itself.
+/** Origin category used to prevent frames being routed back to their source. */
 type Source = 'network' | 'renderer' | 'local';
 
+/** Process-kind lookup for destinations accepted by the outgoing queue. */
 const TARGET_KINDS: Record<string, number> = {
     engine: ProcessKind.PROCESS_KIND_ENGINE,
     'electron-renderer': ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
@@ -29,19 +41,32 @@ const TARGET_KINDS: Record<string, number> = {
 
 // This thread is the router, so it alone owns the table of which neighbors are ready and the queue of messages
 // waiting for each. Everything else learns about changes through messages.
+/** Router-thread-owned readiness table and per-neighbor outgoing queues.
+ * The callback transfers ready frames to Main for asynchronous forwarding.
+ */
 const outgoing = new OutgoingRouter<ArrayBuffer>((kind, bytes) => forward(kind === ProcessKind.PROCESS_KIND_ENGINE
     ? 'engine' : 'electron-renderer', bytes, false));
 
-function control(kind: number, commandId: number, destinationId = 0, payload: Uint8Array = new Uint8Array()): void {
-    const bytes = Uint8Array.from(frames.build({ destination: kind, destinationId, command: commandId, payload,
-        payloadType: commandId === Command.COMMAND_PONG
+/** Build and route an immediate protocol-control frame from this worker.
+ * @param kind Destination process kind.
+ * @param operationId Control command identifier.
+ * @param destinationId Optional recipient ID, defaulting to the process-wide ID.
+ * @param payload Optional control payload bytes.
+ * @returns Nothing; transfers the frame asynchronously to the selected destination.
+ */
+function control(kind: number, operationId: number, destinationId = 0, payload: Uint8Array = new Uint8Array()): void {
+    const bytes = Uint8Array.from(frames.build({ destination: kind, destinationId, operation: operationId, payload,
+        payloadType: operationId === Command.COMMAND_PONG
             ? message.PayloadType.PAYLOAD_TYPE_PROTOBUF : message.PayloadType.PAYLOAD_TYPE_NONE,
-        messageType: commandId === Command.COMMAND_PONG
+        messageType: operationId === Command.COMMAND_PONG
             ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE,
     }));
     routeFrame(bytes.buffer, 'local');
 }
 
+/** Sweep expired queued frames and encode this router's current health report.
+ * @returns Protobuf-encoded counters and outgoing-queue health.
+ */
 function healthPayload(): Uint8Array {
     outgoing.sweep();
     return message.HealthReport.encode(message.HealthReport.fromObject({
@@ -50,12 +75,25 @@ function healthPayload(): Uint8Array {
     })).finish();
 }
 
+/** Tracks peer health and readiness entirely inside the routing worker. */
 const monitor = new NeighborMonitor(
+    /** Send probes and pings through this router without waiting for peer responses.
+     * @param kind Neighbor process kind to probe.
+     * @param command Monitor control action to send.
+     */
     (kind, command) => {
         if (command === 'probe') log('info', `Sending readiness probe to ${message.processName(kind)}.`);
         control(kind, command === 'probe' ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING);
     },
+    /** Read this router's current readiness state for a neighbor.
+     * @param kind Neighbor process kind.
+     * @returns Current state held by the local outgoing router.
+     */
     (kind) => outgoing.state(kind),
+    /** Apply monitor state changes and notify Main when peer availability changes.
+     * @param kind Neighbor process kind.
+     * @param state New monitor state for that neighbor.
+     */
     (kind, state) => {
         if (state === 'ready') {
             if (outgoing.markReady(kind)) parent.postMessage({ type: 'peer-ready', kind });
@@ -70,9 +108,16 @@ const monitor = new NeighborMonitor(
     },
 );
 monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+/** Periodic task that expires queued frames and advances peer-health monitoring. */
+/** Periodic task that expires queued frames and advances peer-health monitoring.
+ * @returns Nothing; timer work runs on this worker's event loop without blocking Main.
+ */
 const monitorTimer = setInterval(() => { outgoing.sweep(); monitor.tick(); }, 1000);
 monitorTimer.unref();
 
+/** Mark the Engine unreachable and notify Main when the network worker disconnects.
+ * @returns Nothing; availability changes are posted to Main asynchronously.
+ */
 function networkEnded(): void {
     const engine = ProcessKind.PROCESS_KIND_ENGINE;
     if (outgoing.state(engine) !== 'unreachable') {
@@ -85,15 +130,30 @@ function networkEnded(): void {
     }
 }
 
+/** Transfer a frame to Main for Engine forwarding or Renderer delivery.
+ * @param destination Local delivery target selected by the router.
+ * @param bytes Frame bytes transferred to the parent process.
+ * @param broadcast Whether a Renderer delivery may be skipped when unavailable.
+ * @returns Nothing; transfers bytes to Main without waiting for delivery.
+ */
 function forward(destination: Target, bytes: ArrayBuffer, broadcast: boolean): void {
     parent.postMessage({ type: 'forward', destination, frame: bytes, broadcast }, [bytes]);
 }
 
+/** Send a router diagnostic to Main for local printing.
+ * @param level Severity used by Main when printing the line.
+ * @param text Diagnostic text without a process prefix.
+ * @returns Nothing; Main prints the diagnostic when its message event runs.
+ */
 function log(level: 'info' | 'warn', text: string): void {
     parent.postMessage({ type: 'log', level, message: text });
 }
 
 // Relayed frames are not inspected beyond their time to live; the process they are for rejects a bad header itself.
+/** Read a frame's TTL for queueing without rejecting or relaying its header.
+ * @param frame Complete frame bytes to inspect.
+ * @returns Header TTL in milliseconds, or zero when parsing fails.
+ */
 function timeToLive(frame: Buffer): number {
     try {
         return message.parseFrame(frame).header.ttlMs;
@@ -103,14 +163,24 @@ function timeToLive(frame: Buffer): number {
 }
 
 // A READY from a neighbor marks it ready and delivers whatever was waiting for it.
+/** Update neighbor readiness when a nonlocal peer sends a READY frame.
+ * @param prefix Decoded routing fields identifying the announcing peer.
+ * @param source Where this frame entered the router.
+ * @returns Nothing; readiness updates are held locally and announced asynchronously.
+ */
 function noteReadiness(prefix: Prefix, source: Source): void {
     const sender = prefix.senderKind;
-    if (source === 'local' || prefix.commandId !== Command.COMMAND_READY ||
+    if (source === 'local' || !message.isNotice(prefix, message.MessageNotice.MSG_READY) ||
         sender === SELF || sender === ProcessKind.PROCESS_KIND_BROADCAST) return;
     if (outgoing.state(sender) !== 'degraded' && outgoing.markReady(sender))
         parent.postMessage({ type: 'peer-ready', kind: sender });
 }
 
+/** Validate, inspect, queue, and dispatch one frame in the router worker.
+ * @param bytes Complete frame bytes received from Main, Renderer, or network worker.
+ * @param source Origin category used for validation and loop prevention.
+ * @returns Nothing; dispatch is posted asynchronously to the relevant process/worker.
+ */
 function routeFrame(bytes: ArrayBuffer, source: Source): void {
     let frame: Buffer;
     let prefix: Prefix;
@@ -139,9 +209,7 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
     // Readiness messages and broadcasts always go out at once, because they are how readiness is learned.
     // Everything else waits in the queue until its destination is ready.
     const broadcast = prefix.destinationKind === ProcessKind.PROCESS_KIND_BROADCAST;
-    const queued = !broadcast && prefix.commandId !== Command.COMMAND_READY &&
-        prefix.commandId !== Command.COMMAND_REQUEST_READY && prefix.commandId !== Command.COMMAND_PING &&
-        prefix.commandId !== Command.COMMAND_PONG;
+    const queued = !broadcast && !message.isControl(prefix);
     let incoming: { prefix: Prefix; header: DecodedHeader; payload: Buffer } | null = null;
     if (targets.includes('electron-main')) {
         try {
@@ -155,14 +223,12 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
             return;
         }
     }
-    if (queued || (broadcast && prefix.commandId !== Command.COMMAND_READY &&
-        prefix.commandId !== Command.COMMAND_REQUEST_READY && prefix.commandId !== Command.COMMAND_PING &&
-        prefix.commandId !== Command.COMMAND_PONG)) {
+    if (!message.isControl(prefix)) {
         processedCount++;
         lastProgress = performance.now();
     }
     if (source !== 'local') {
-        if (incoming && prefix.commandId === Command.COMMAND_PONG) {
+        if (incoming && message.isCommand(prefix, Command.COMMAND_PONG)) {
             try {
                 if (incoming.header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
                     incoming.header.messageType !== message.MessageType.MESSAGE_TYPE_HEALTH_REPORT)
@@ -174,10 +240,10 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
                 parent.postMessage({ type: 'error', message: `Invalid health report: ${(error as Error).message}` });
             }
         }
-        if (incoming || prefix.commandId === Command.COMMAND_READY)
-            monitor.observe(prefix.senderKind, prefix.commandId === Command.COMMAND_READY);
+        if (incoming || message.isNotice(prefix, message.MessageNotice.MSG_READY))
+            monitor.observe(prefix.senderKind, message.isNotice(prefix, message.MessageNotice.MSG_READY));
         noteReadiness(prefix, source);
-        if (incoming && prefix.commandId === Command.COMMAND_PING)
+        if (incoming && message.isCommand(prefix, Command.COMMAND_PING))
             control(prefix.senderKind, Command.COMMAND_PONG, prefix.senderId, healthPayload());
     }
     // Every delivery but the last gets its own copy, because posting an ArrayBuffer transfers it away.
@@ -193,7 +259,7 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
         } else if (queued) {
             // A log line about a log line would never end.
             if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) &&
-                prefix.commandId !== Command.COMMAND_LOG_ENTRY)
+                !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
                 log('info', `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
         } else {
             forward(target, bytesToSend, broadcast);
@@ -201,6 +267,10 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
     });
 }
 
+/** Handle TCP-worker connection state and complete frames in this routing thread.
+ * @param event Network-worker event type and frame bytes when a frame is available.
+ * @returns Nothing; state and routing updates are handled locally in this worker.
+ */
 networkPort.on('message', (event: { type: string; frame: ArrayBuffer }) => {
     if (event.type === 'connected') {
         invalid = false;
@@ -216,6 +286,10 @@ networkPort.on('message', (event: { type: string; frame: ArrayBuffer }) => {
     if (event.type === 'frame' && !invalid) routeFrame(event.frame, 'network');
 });
 
+/** Handle Main's frame, heartbeat, readiness, network, and shutdown messages.
+ * @param event Command fields posted by Main over the worker parent port.
+ * @returns Nothing; responses and routing are posted asynchronously over worker ports.
+ */
 parent.on('message', (event: { type: string; frame: ArrayBuffer; source?: Source; kind: number; heartbeat: number }) => {
     if (event.type === 'frame') {
         routeFrame(event.frame, event.source ?? 'renderer');

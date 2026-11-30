@@ -18,29 +18,59 @@ namespace fray
 {
     namespace history
     {
-        // One recorded action. Payloads are opaque text; what they mean belongs to the domain that recorded them.
+        /**
+         * @brief One recorded history action with domain-defined opaque payload.
+         */
         struct Node
         {
+            /**
+             * @brief Database identifier of this node.
+             */
             std::int64_t id = 0;
-            std::int64_t parentId = 0;  // 0 for the first node of a domain.
-            std::int64_t sequence = 0;  // Orders nodes across every domain.
-            std::uint64_t revision = 0; // Counted by the recorder, per domain, never reused.
+            /**
+             * @brief Parent node identifier, or 0 for the first node in a domain.
+             */
+            std::int64_t parentId = 0;
+            /**
+             * @brief Global recording order across domains.
+             */
+            std::int64_t sequence = 0;
+            /**
+             * @brief Recorder-assigned, never-reused revision within the domain.
+             */
+            std::uint64_t revision = 0;
+            /**
+             * @brief Domain that owns and interprets this action.
+             */
             std::string domain;
+            /**
+             * @brief Opaque action data interpreted by its domain.
+             */
             std::string payload;
         };
 
-        // The project's undo/redo history, stored in the project database beside its state table.
-        //
-        // Every domain (the layout, a plug-in, ...) owns a tree of nodes and a head pointing at its current node.
-        // Recording while the head is not a leaf starts a branch; nodes are never deleted, so abandoned branches
-        // stay recoverable. The global sequence orders actions across domains, which is what a global undo needs
-        // to find the most recent action still in effect.
+        /**
+         * @brief Accesses project undo/redo trees stored beside state in the project database.
+         * Each domain has a head; recording after undo creates a recoverable branch. The referenced state must outlive this manager. Database operations run on the calling thread under the state mutex.
+         */
         class HistoryManager
         {
             private:
+                /**
+                 * @brief Owns an SQLite statement and finalizes it on destruction.
+                 */
                 using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+                /**
+                 * @brief Non-owning reference to the state store and its database mutex.
+                 */
                 state::StateManager& _state;
 
+                /**
+                 * @brief Prepares an SQLite statement and logs failures.
+                 * @param db Open database connection, protected by its state mutex.
+                 * @param sql SQL text to prepare.
+                 * @return Owning statement, or a null statement on error.
+                 */
                 static Statement prepare(
                     sqlite3* db,
                     const char* sql)
@@ -55,6 +85,13 @@ namespace fray
                     return Statement(raw, sqlite3_finalize);
                 }
 
+                /**
+                 * @brief Binds a copied UTF-8 string to a statement parameter.
+                 * @param statement Prepared statement.
+                 * @param index One-based SQLite parameter index.
+                 * @param value Text to copy into the binding.
+                 * @return True on success; false on an SQLite binding error.
+                 */
                 static bool bindText(
                     sqlite3_stmt* statement,
                     int index,
@@ -64,6 +101,12 @@ namespace fray
                                                SQLITE_UTF8) == SQLITE_OK;
                 }
 
+                /**
+                 * @brief Executes SQL and logs an SQLite failure.
+                 * @param db Open database connection, protected by its state mutex.
+                 * @param sql SQL text to execute.
+                 * @return True on success; false if execution fails.
+                 */
                 static bool run(
                     sqlite3* db,
                     const char* sql)
@@ -74,6 +117,11 @@ namespace fray
                     return false;
                 }
 
+                /**
+                 * @brief Creates the history node and head tables if absent.
+                 * @param db Open database connection, protected by its state mutex.
+                 * @return True if both tables exist or were created; false on SQL failure.
+                 */
                 static bool ensureTables(
                     sqlite3* db)
                 {
@@ -93,6 +141,11 @@ namespace fray
                         "node_id INTEGER NOT NULL)");
                 }
 
+                /**
+                 * @brief Reads a node from the current row in nodeColumns order.
+                 * @param statement Statement positioned on a node row.
+                 * @return Copied node data.
+                 */
                 static Node readNode(
                     sqlite3_stmt* statement)
                 {
@@ -108,9 +161,21 @@ namespace fray
                     return node;
                 }
 
+                /**
+                 * @brief Column order expected by readNode, with null parents mapped to zero.
+                 */
                 static constexpr const char* nodeColumns =
                     "node_id, domain, revision, COALESCE(parent_id, 0), sequence, payload";
 
+                /**
+                 * @brief Ensures history tables and reads at most one node.
+                 * @param db Open database connection, protected by its state mutex.
+                 * @param sql Query selecting columns in nodeColumns order.
+                 * @param domain Domain bound at parameter 1 when nonempty.
+                 * @param number Optional integer bound at parameter 2.
+                 * @param found Cleared and populated when a row is found.
+                 * @return errors::NONE on success, including no row; errors::FAILED_HISTORY on SQL failure.
+                 */
                 static F_err selectNode(
                     sqlite3* db,
                     const char* sql,
@@ -137,14 +202,25 @@ namespace fray
                 }
 
             public:
+                /**
+                 * @brief Borrows the state store that owns the project database.
+                 * @param state State store that must outlive this manager.
+                 */
                 explicit HistoryManager(
                     state::StateManager& state)
                     : _state(state)
                 {
                 }
 
-                // Adds a node under the domain's head and makes it the head. A revision the domain already has is
-                // ignored, so a repeated message does nothing; `created` says which happened.
+                /**
+                 * @brief Records a new node under the domain head and advances the head transactionally.
+                 * An existing domain/revision is ignored; recording after moving the head creates a branch. Takes the state mutex on the calling thread.
+                 * @param domain Nonempty owning domain.
+                 * @param revision Domain revision, at most INT64_MAX.
+                 * @param payload Opaque domain data to store.
+                 * @param created Set true only when a new node commits; otherwise false.
+                 * @return errors::NONE on insertion or duplicate; errors::FAILED_HISTORY for invalid input, a closed store, or database failure.
+                 */
                 F_err record(
                     const std::string& domain,
                     std::uint64_t revision,
@@ -209,7 +285,12 @@ namespace fray
                     });
                 }
 
-                // The domain's current node, or nothing when it has no history yet.
+                /**
+                 * @brief Finds the current node for a domain under the state mutex.
+                 * @param domain Domain to query.
+                 * @param node Receives the node, or an empty optional if none exists.
+                 * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err head(
                     const std::string& domain,
                     std::optional<Node>& node)
@@ -223,6 +304,13 @@ namespace fray
                     });
                 }
 
+                /**
+                 * @brief Finds a domain node by revision under the state mutex.
+                 * @param domain Domain to query.
+                 * @param revision Revision to look up, converted to an SQLite signed integer.
+                 * @param node Receives the node, or an empty optional if not found.
+                 * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err find(
                     const std::string& domain,
                     std::uint64_t revision,
@@ -236,8 +324,12 @@ namespace fray
                     });
                 }
 
-                // The node with the highest revision in the domain, on any branch. Revisions are never reused, so
-                // the next one is numbered after it.
+                /**
+                 * @brief Finds the highest revision in a domain across all branches under the state mutex.
+                 * @param domain Domain to query.
+                 * @param node Receives the node, or an empty optional if none exists.
+                 * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err latest(
                     const std::string& domain,
                     std::optional<Node>& node)
@@ -251,6 +343,12 @@ namespace fray
                     });
                 }
 
+                /**
+                 * @brief Finds a node’s parent under the state mutex.
+                 * @param node Node whose parent identifier is queried.
+                 * @param found Receives the parent, or an empty optional if absent.
+                 * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err parent(
                     const Node& node,
                     std::optional<Node>& found)
@@ -263,7 +361,12 @@ namespace fray
                     });
                 }
 
-                // The most recently recorded child, which is where a redo goes when the node has branches.
+                /**
+                 * @brief Finds the most recently recorded child for redo under the state mutex.
+                 * @param node Parent node to query.
+                 * @param found Receives the child, or an empty optional if absent.
+                 * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err child(
                     const Node& node,
                     std::optional<Node>& found)
@@ -277,7 +380,11 @@ namespace fray
                     });
                 }
 
-                // Every domain's current node.
+                /**
+                 * @brief Reads all domain heads under the state mutex.
+                 * @param nodes Cleared then populated with current nodes; may be partial on SQL failure.
+                 * @return errors::NONE on success; errors::FAILED_HISTORY on a closed store or SQL failure.
+                 */
                 F_err heads(
                     std::vector<Node>& nodes)
                 {
@@ -297,8 +404,13 @@ namespace fray
                     });
                 }
 
-                // Points the domain's head at a node it already has. Nothing is deleted, so moving back to a node
-                // and recording again starts a branch.
+                /**
+                 * @brief Moves a domain head to an existing node without deleting branches.
+                 * Runs on the calling thread under the state mutex.
+                 * @param domain Domain whose head is moved.
+                 * @param nodeId Identifier of a node in that domain.
+                 * @return errors::NONE on success; errors::FAILED_HISTORY if the store is closed, the node is absent, or SQL fails.
+                 */
                 F_err moveHead(
                     const std::string& domain,
                     std::int64_t nodeId)

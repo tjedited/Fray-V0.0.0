@@ -1,27 +1,59 @@
 /* message_schema.ts */
 import { fray } from 'virtual:fray-schema';
 
+/** Generated protobuf binding for Header: Wire header schema used to validate and encode message metadata. */
 export const Header = fray.Header;
+/** Generated protobuf binding for HealthReport: Router-worker health counters and readiness-queue report. */
 export const HealthReport = fray.HealthReport;
+/** Generated protobuf binding for PromptRequest: Prompt request payload displayed by a renderer. */
 export const PromptRequest = fray.PromptRequest;
+/** Generated protobuf binding for PromptResponse: Prompt selection, dismissal, or error response payload. */
 export const PromptResponse = fray.PromptResponse;
+/** Generated protobuf binding for ProjectCreateRequest: Project create/open request sent to the Engine. */
 export const ProjectCreateRequest = fray.ProjectCreateRequest;
+/** Generated protobuf binding for ProjectCreateResult: Engine result for a project create/open request. */
 export const ProjectCreateResult = fray.ProjectCreateResult;
+/** Generated protobuf binding for ProjectCloseRequest: Project close or package request sent to the Engine. */
 export const ProjectCloseRequest = fray.ProjectCloseRequest;
+/** Generated protobuf binding for ProjectCloseResult: Engine result for a project close/package request. */
 export const ProjectCloseResult = fray.ProjectCloseResult;
+/** Generated protobuf binding for the Engine's complete pending-close snapshot. */
+export const ProjectClosingStatuses = fray.ProjectClosingStatuses;
+/** Generated protobuf binding for LayoutChanged: Serialized workspace snapshot and revision sent for Engine persistence. */
 export const LayoutChanged = fray.LayoutChanged;
+/** Generated protobuf binding for ActiveProjectChanged: Engine announcement of the currently active project and saved layout. */
 export const ActiveProjectChanged = fray.ActiveProjectChanged;
+/** Generated protobuf binding for ProjectRenamed: Engine announcement of a stable project id with its new path. */
 export const ProjectRenamed = fray.ProjectRenamed;
+/** Generated protobuf binding for HistoryStep: Undo/redo request evaluated by the Engine. */
 export const HistoryStep = fray.HistoryStep;
+/** Generated protobuf binding for HistoryRestored: Engine response carrying restored history metadata and payload. */
 export const HistoryRestored = fray.HistoryRestored;
+/** Generated protobuf binding for HistoryRequested: Engine request for renderer-held history revisions. */
 export const HistoryRequested = fray.HistoryRequested;
+/** Generated protobuf binding for HistoryDirection: Protocol enum distinguishing undo from redo. */
 export const HistoryDirection = fray.HistoryDirection;
+/** Generated protobuf binding for ProjectCreateChoice: Protocol enum selecting a project create/open source operation. */
 export const ProjectCreateChoice = fray.ProjectCreateChoice;
+/** Generated protobuf binding for ProjectCreateStatus: Protocol enum describing create/open success, conflict, or failure. */
 export const ProjectCreateStatus = fray.ProjectCreateStatus;
+/** Generated protobuf binding for LogEntry: Engine-stamped log entry transported to renderer consumers. */
 export const LogEntry = fray.LogEntry;
+/** Generated protobuf binding for LogPageRequest: Request for an older page of persisted Engine log entries. */
 export const LogPageRequest = fray.LogPageRequest;
+/** Generated protobuf binding for LogPage: Persisted log page response and exhaustion indicator. */
 export const LogPage = fray.LogPage;
+/** Generated protobuf binding for LogProjectResolved: Mapping from a temporary project-opening log tag to a stable id. */
+export const LogProjectResolved = fray.LogProjectResolved;
+/** Generated protobuf binding for ProcessKind: Protocol enum identifying an application process type. */
 export const ProcessKind = fray.ProcessKind;
+/** Generated protobuf binding for PayloadType: Protocol enum identifying the encoded message payload format. */
 export const PayloadType = fray.PayloadType;
+/** Generated protobuf binding for MessageType: Protocol enum identifying the protobuf schema carried by a frame. */
 export const MessageType = fray.MessageType;
+/** Generated protobuf binding for Command: Protocol enum identifying a routed operation. */
 export const Command = fray.Command;
+/** Category discriminator for command and protocol-message identifiers. */
+export const MessageCategory = fray.MessageCategory;
+/** Protocol notification identifiers, including readiness. */
+export const MessageNotice = fray.MessageNotice;

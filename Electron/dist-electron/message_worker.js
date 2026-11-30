@@ -21,14 +21,14 @@ const TARGET_KINDS = {
   "electron-renderer": ProcessKind.PROCESS_KIND_ELECTRON_RENDERER
 };
 const outgoing = new outgoing_router.OutgoingRouter((kind, bytes) => forward(kind === ProcessKind.PROCESS_KIND_ENGINE ? "engine" : "electron-renderer", bytes, false));
-function control(kind, commandId, destinationId = 0, payload = new Uint8Array()) {
+function control(kind, operationId, destinationId = 0, payload = new Uint8Array()) {
   const bytes = Uint8Array.from(frames.build({
     destination: kind,
     destinationId,
-    command: commandId,
+    operation: operationId,
     payload,
-    payloadType: commandId === Command.COMMAND_PONG ? message.PayloadType.PAYLOAD_TYPE_PROTOBUF : message.PayloadType.PAYLOAD_TYPE_NONE,
-    messageType: commandId === Command.COMMAND_PONG ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE
+    payloadType: operationId === Command.COMMAND_PONG ? message.PayloadType.PAYLOAD_TYPE_PROTOBUF : message.PayloadType.PAYLOAD_TYPE_NONE,
+    messageType: operationId === Command.COMMAND_PONG ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE
   }));
   routeFrame(bytes.buffer, "local");
 }
@@ -42,11 +42,23 @@ function healthPayload() {
   })).finish();
 }
 const monitor = new neighbor_monitor.NeighborMonitor(
+  /** Send probes and pings through this router without waiting for peer responses.
+   * @param kind Neighbor process kind to probe.
+   * @param command Monitor control action to send.
+   */
   (kind, command) => {
     if (command === "probe") log("info", `Sending readiness probe to ${message.processName(kind)}.`);
     control(kind, command === "probe" ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING);
   },
+  /** Read this router's current readiness state for a neighbor.
+   * @param kind Neighbor process kind.
+   * @returns Current state held by the local outgoing router.
+   */
   (kind) => outgoing.state(kind),
+  /** Apply monitor state changes and notify Main when peer availability changes.
+   * @param kind Neighbor process kind.
+   * @param state New monitor state for that neighbor.
+   */
   (kind, state) => {
     if (state === "ready") {
       if (outgoing.markReady(kind)) parent.postMessage({ type: "peer-ready", kind });
@@ -92,7 +104,7 @@ function timeToLive(frame) {
 }
 function noteReadiness(prefix, source) {
   const sender = prefix.senderKind;
-  if (source === "local" || prefix.commandId !== Command.COMMAND_READY || sender === SELF || sender === ProcessKind.PROCESS_KIND_BROADCAST) return;
+  if (source === "local" || !message.isNotice(prefix, message.MessageNotice.MSG_READY) || sender === SELF || sender === ProcessKind.PROCESS_KIND_BROADCAST) return;
   if (outgoing.state(sender) !== "degraded" && outgoing.markReady(sender))
     parent.postMessage({ type: "peer-ready", kind: sender });
 }
@@ -121,7 +133,7 @@ function routeFrame(bytes, source) {
     return;
   }
   const broadcast = prefix.destinationKind === ProcessKind.PROCESS_KIND_BROADCAST;
-  const queued = !broadcast && prefix.commandId !== Command.COMMAND_READY && prefix.commandId !== Command.COMMAND_REQUEST_READY && prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG;
+  const queued = !broadcast && !message.isControl(prefix);
   let incoming = null;
   if (targets.includes("electron-main")) {
     try {
@@ -135,12 +147,12 @@ function routeFrame(bytes, source) {
       return;
     }
   }
-  if (queued || broadcast && prefix.commandId !== Command.COMMAND_READY && prefix.commandId !== Command.COMMAND_REQUEST_READY && prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG) {
+  if (!message.isControl(prefix)) {
     processedCount++;
     lastProgress = performance.now();
   }
   if (source !== "local") {
-    if (incoming && prefix.commandId === Command.COMMAND_PONG) {
+    if (incoming && message.isCommand(prefix, Command.COMMAND_PONG)) {
       try {
         if (incoming.header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF || incoming.header.messageType !== message.MessageType.MESSAGE_TYPE_HEALTH_REPORT)
           throw new Error("Unexpected health report type.");
@@ -153,10 +165,10 @@ function routeFrame(bytes, source) {
         parent.postMessage({ type: "error", message: `Invalid health report: ${error.message}` });
       }
     }
-    if (incoming || prefix.commandId === Command.COMMAND_READY)
-      monitor.observe(prefix.senderKind, prefix.commandId === Command.COMMAND_READY);
+    if (incoming || message.isNotice(prefix, message.MessageNotice.MSG_READY))
+      monitor.observe(prefix.senderKind, message.isNotice(prefix, message.MessageNotice.MSG_READY));
     noteReadiness(prefix, source);
-    if (incoming && prefix.commandId === Command.COMMAND_PING)
+    if (incoming && message.isCommand(prefix, Command.COMMAND_PING))
       control(prefix.senderKind, Command.COMMAND_PONG, prefix.senderId, healthPayload());
   }
   targets.forEach((target, index) => {
@@ -169,7 +181,7 @@ function routeFrame(bytes, source) {
         frame: bytesToSend
       }, [bytesToSend]);
     } else if (queued) {
-      if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && prefix.commandId !== Command.COMMAND_LOG_ENTRY)
+      if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
         log("info", `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
     } else {
       forward(target, bytesToSend, broadcast);

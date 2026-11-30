@@ -8,16 +8,37 @@
 
 namespace fray
 {
-    // The layout's history domain, and a bound on one serialized layout.
+    /**
+     * @brief History domain used for the default renderer layout.
+     */
     inline constexpr const char* layoutDomain = "layout:default";
+    /**
+     * @brief Maximum accepted size in bytes of a serialized layout.
+     */
     inline constexpr std::size_t maxLayoutBytes = 1024 * 1024;
 
+    /**
+     * @brief Project message status and optional response frame.
+     */
     struct ProjectMessageResult
     {
+        /**
+         * @brief Handler result; NONE denotes success.
+         */
         F_err status;
+        /**
+         * @brief Optional frame to send after handling the message.
+         */
         std::optional<message::FrameOptions> response;
     };
 
+    /**
+     * @brief Builds a project-renamed notification for the renderer.
+     * @param id Stable project ID.
+     * @param path New project path key.
+     * @param name New project name.
+     * @return Serialized notification frame options.
+     */
     inline message::FrameOptions projectRenamedFrame(
         const std::string& id,
         const std::string& path,
@@ -34,6 +55,15 @@ namespace fray
         return options;
     }
 
+    /**
+     * @brief Builds a close result addressed to the request sender.
+     * @param incoming Original request, supplying sender and message ID.
+     * @param name Project name or requested target.
+     * @param result Close status; non-NONE values produce an error message.
+     * @param packaged Whether an archive was produced.
+     * @param path Resulting archive or working path, if known.
+     * @return Serialized close-result frame options.
+     */
     inline message::FrameOptions projectCloseResult(
         const message::InData& incoming,
         const std::string& name,
@@ -60,9 +90,13 @@ namespace fray
         return options;
     }
 
-    // Resolves one undo or redo and moves the head. The renderer's revision is the truth for the layout, so the
-    // layout head follows it first. If the Engine never recorded that revision, it asks for it and finishes
-    // later, when the revision arrives.
+    /**
+     * @brief Resolves an undo or redo, updating history heads or requesting a missing layout revision.
+     * Run on the project queue; the renderer-provided revision first selects the layout head.
+     * @param project Open project whose history and pending step may change.
+     * @param step Direction, optional domain, and source layout revision.
+     * @return NONE with a history request or restoration frame, or FAILED_HISTORY or a move-head error without a response.
+     */
     inline ProjectMessageResult stepHistory(
         ProjectManager& project,
         const ProjectManager::PendingStep& step)
@@ -147,11 +181,21 @@ namespace fray
         return {errors::NONE, frame(COMMAND_HISTORY_RESTORED, MESSAGE_TYPE_HISTORY_RESTORED, restored)};
     }
 
-    // Called on the selected project's queue.
+    /**
+     * @brief Handles a close, layout change, or history step on the project queue.
+     * May close the project, record layout history, or resume a pending step; rejects protocol notifications.
+     * @param incoming Parsed project message.
+     * @return Status and optional reply; invalid messages return INVALID_MESSAGE, and history failures return FAILED_HISTORY or the underlying history error.
+     */
     inline ProjectMessageResult ProjectManager::handleProjectMessage(
         const message::InData& incoming)
     {
-        if (incoming.prefix.commandId == COMMAND_CLOSE_PROJECT)
+        if (incoming.prefix.category != MESSAGE_CATEGORY_COMMAND)
+        {
+            log::engineError("Cannot handle project message: expected a command.");
+            return {errors::INVALID_MESSAGE, std::nullopt};
+        }
+        if (incoming.prefix.operationId == COMMAND_CLOSE_PROJECT)
         {
             ProjectCloseRequest request;
             if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
@@ -166,11 +210,11 @@ namespace fray
             const std::string workingPath = fileManager().workingDirectory().string();
             const std::string archivePath = fileManager().archivePath().string();
             bool packaged = false;
-            const F_err result = close(request.package(), &packaged);
+            const F_err result = closeNow(request.package(), &packaged);
             return {result, projectCloseResult(incoming, projectName, result, packaged,
                 packaged ? archivePath : workingPath)};
         }
-        if (incoming.prefix.commandId == COMMAND_LAYOUT_CHANGED)
+        if (incoming.prefix.operationId == COMMAND_LAYOUT_CHANGED)
         {
             LayoutChanged request;
             if (incoming.prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER ||
@@ -201,7 +245,7 @@ namespace fray
             }
             return {result, std::nullopt};
         }
-        if (incoming.prefix.commandId == COMMAND_HISTORY_STEP)
+        if (incoming.prefix.operationId == COMMAND_HISTORY_STEP)
         {
             HistoryStep request;
             if (incoming.prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER ||
@@ -227,10 +271,15 @@ namespace fray
                 return {errors::FAILED_HISTORY, std::nullopt};
             }
         }
-        log::engineError("Cannot handle project message: unsupported command %u.", incoming.prefix.commandId);
+        log::engineError("Cannot handle project message: unsupported command %u.", incoming.prefix.operationId);
         return {errors::INVALID_MESSAGE, std::nullopt};
     }
 
+    /**
+     * @brief Registers renderer notifications for renames and resolved opening log tags.
+     * Callbacks capture ipc by reference; shutdown clears them.
+     * @param ipc IPC manager that must outlive the callbacks.
+     */
     inline void FrayManager::watchRenames(
         ipc::IPCManager& ipc)
     {
@@ -238,10 +287,26 @@ namespace fray
         {
             ipc.sendBuilt(projectRenamedFrame(id, path, name));
         });
+        // Lines logged while a project opened carry a temporary tag; the renderer learns whose they are.
+        setLogResolvedNotifier([&ipc](const std::string& openingTag, const std::string& id)
+        {
+            LogProjectResolved payload;
+            payload.set_opening_tag(openingTag);
+            payload.set_project(id);
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PROJECT_RESOLVED};
+            options.payload = payload.SerializeAsString();
+            options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+            options.messageType = MESSAGE_TYPE_LOG_PROJECT_RESOLVED;
+            options.ttlMs = 5000;
+            ipc.sendBuilt(options);
+        });
     }
 
-    // Tells the renderer which project is active now, which is the most recently opened one still open, along with
-    // its saved layout. Nobody waits on the renderer: it is queued until the renderer is ready.
+    /**
+     * @brief Announces the most recently opened eligible project and its saved layout to the renderer.
+     * Selects under _mutex, reads layout on the project queue, and installs rename and log callbacks; sends are queued.
+     * @param ipc IPC manager that must outlive queued work and registered callbacks.
+     */
     inline void FrayManager::announceActiveProject(
         ipc::IPCManager& ipc)
     {
@@ -307,12 +372,18 @@ namespace fray
         });
     }
 
+    /**
+     * @brief Validates and posts a project message to the selected project queue.
+     * Close failures receive a reply; failed layout dispatch triggers an active-project resync.
+     * @param incoming Parsed message, including target and sender.
+     * @param ipc IPC manager for asynchronous replies; must outlive queued work.
+     */
     inline void FrayManager::handleProjectMessage(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
     {
         const auto& prefix = incoming.prefix;
-        const bool closing = prefix.commandId == COMMAND_CLOSE_PROJECT;
+        const bool closing = prefix.operationId == COMMAND_CLOSE_PROJECT;
         if (closing && prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN &&
             prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER)
         {
@@ -346,7 +417,7 @@ namespace fray
         if (result != errors::NONE && closing)
             ipc.sendBuilt(projectCloseResult(incoming, target, result, false));
         // The renderer may be using a stale path or project; telling it which project is active lets it resync.
-        else if (result != errors::NONE && prefix.commandId == COMMAND_LAYOUT_CHANGED)
+        else if (result != errors::NONE && prefix.operationId == COMMAND_LAYOUT_CHANGED)
             announceActiveProject(ipc);
     }
 }

@@ -3,10 +3,13 @@
 import { ProcessKind } from './message';
 import type { Prefix } from '../shared/types';
 
+/** A process destination that Electron Main can route a frame to. */
 export type Target = 'electron-main' | 'electron-renderer' | 'engine';
 
-// Returns every place Electron Main must deliver this frame, never including the sender.
-// An empty list means the frame cannot be routed.
+/** Select valid local recipients for a frame, excluding its originating process.
+ * @param prefix Decoded routing fields that identify sender and destination.
+ * @returns Every destination to deliver to, or an empty list if unsupported.
+ */
 export function routeMessage(prefix: Prefix): Target[] {
     const kind = prefix.destinationKind;
     let targets: Target[];
@@ -19,6 +22,10 @@ export function routeMessage(prefix: Prefix): Target[] {
     return targets.filter((target) => target !== senderTarget(prefix.senderKind));
 }
 
+/** Map a process-kind number to its local routing target when supported.
+ * @param senderKind Numeric process kind from the frame prefix.
+ * @returns The matching route target, or null for nonlocal process kinds.
+ */
 function senderTarget(senderKind: number): Target | null {
     if (senderKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN) return 'electron-main';
     if (senderKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) return 'electron-renderer';

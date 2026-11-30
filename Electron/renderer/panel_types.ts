@@ -1,5 +1,5 @@
-// Panel types the application itself provides. Plug-in panels bring their own type names.
+/** Built-in console panel type id; plugin panels define their own ids. */
 export const consolePanelType = 'console';
 
-// Types that may appear at most once in a project's workspace.
+/** Panel type ids restricted to one instance per workspace. */
 export const singletonPanelTypes: ReadonlySet<string> = new Set([consolePanelType]);

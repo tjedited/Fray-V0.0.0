@@ -1,91 +1,182 @@
-/* log_hub.ts */
+/** Renderer-side live and historical log cache; page requests are asynchronous and never block the UI. */
 
+/** One Engine-stamped log entry shown by the renderer console. */
 export interface LogLine {
-  /** Microseconds since the Unix epoch, assigned by the Engine and never repeated. */
+  /** Stable 128-bit entry identity in lowercase hexadecimal. */
+  uid: string;
+  /** Arrival timestamp in microseconds since the Unix epoch, assigned by the Engine. */
   arrivedUs: bigint;
+  /** ProcessKind value of the process that emitted the line. */
   process: number;
+  /** Severity label recorded by the Engine. */
   level: string;
+  /** Engine thread identifier that emitted the line. */
   thread: number;
   /** The project's id. Empty means the application. */
   project: string;
   text: string;
 }
 
+/** Request for an older page of Engine-persisted log entries. */
 export interface LogPageRequest {
+  /** Correlation id echoed by the page response. */
   requestId: number;
+  /** Exclusive upper arrival timestamp in microseconds; zero requests the newest page. */
   beforeUs: bigint;
+  /** Maximum number of entries requested. */
   limit: number;
+  /** Restrict the request to a project, or omit to include all available logs. */
+  project?: string;
 }
 
+/** Callback notified after the cached log snapshot changes. */
 type Listener = () => void;
+/** Sends a log-history request to the Engine without waiting for its response. */
 type PageSender = (request: LogPageRequest) => void;
 
-// How many lines come back at a time, and the most the renderer keeps before dropping the oldest it loaded.
+/** Maximum number of entries requested per history page. */
 export const LOG_CHUNK = 200;
+/** Maximum number of log entries retained in the renderer cache. */
 const MAX_LINES = 20000;
-// A page request that was never answered, for instance because the Engine restarted, stops blocking after this.
+/** Time in milliseconds before an unanswered history request may be replaced. */
 const REQUEST_EXPIRY_MS = 10000;
 
 // Connects the message handler and the console without either waiting on the other. The Engine writes every line to
 // disk and sends it back; this keeps what has been shown so far, sorted by arrival, and asks for older chunks on demand.
+/** Chronologically ordered deduplicated entries retained by the renderer. */
 let lines: LogLine[] = [];
+/** Whether the Engine has reported that no older history remains. */
 let exhausted = false;
+/** Next local history-page correlation id. */
 let nextRequest = 1;
+/** Current page request and its local send time, used for expiry/retry. */
 let pending: { id: number; sentAt: number } | null = null;
+/** Exclusive cursor of the oldest global history page, independent of project backfills and live entries. */
+let olderBefore = 0n;
+/** Project history requests being paged back to the previously loaded global history. */
+const backfills = new Map<string, { id: number; sentAt: number; beforeUs: bigint; boundary: bigint; loaded: number }>();
+/** Installed asynchronous sender for Engine log-page requests. */
 let sender: PageSender | null = null;
+/** Snapshot identity consumed by external-store subscribers. */
 let state: { lines: readonly LogLine[]; exhausted: boolean } = { lines, exhausted };
+/** Current console subscribers, called synchronously on renderer-thread updates. */
 const listeners = new Set<Listener>();
 
+/** Publishes a fresh immutable snapshot to current subscribers. @sideEffects Replaces the cached snapshot and synchronously invokes listeners on the renderer thread. */
 function notify(): void {
   state = { lines, exhausted };
   for (const listener of listeners) listener();
 }
 
+/** Opening-tag to stable project-id mappings, retained to relabel current and later-arriving lines. */
+const resolved = new Map<string, string>();
+
+/** Replaces an opening tag with its resolved project id when known. @param line Cached or incoming log line. @returns Original line if unresolved, otherwise a copied line with stable project id. */
+function relabel(line: LogLine): LogLine {
+  const project = resolved.get(line.project);
+  return project === undefined ? line : { ...line, project };
+}
+
+/** Deduplicates by entry UID, sorts chronologically, and trims oldest cached entries. @param incoming Lines to merge. @sideEffects Updates the renderer cache; does not notify subscribers itself. */
 function merge(incoming: LogLine[]): void {
-  const known = new Set(lines.map((line) => line.arrivedUs));
-  const fresh = incoming.filter((line) => !known.has(line.arrivedUs));
+  const known = new Set(lines.map((line) => line.uid));
+  const fresh = incoming.map(relabel).filter((line) => {
+    if (known.has(line.uid)) return false;
+    known.add(line.uid);
+    return true;
+  });
   if (!fresh.length) return;
   lines = [...lines, ...fresh].sort((a, b) => (a.arrivedUs < b.arrivedUs ? -1 : a.arrivedUs > b.arrivedUs ? 1 : 0));
   if (lines.length > MAX_LINES) lines = lines.slice(lines.length - MAX_LINES);
 }
 
+/** Sends the next asynchronous page for a project backfill. @param project Project whose history is being loaded. @sideEffects Updates request correlation and sends if a sender is available. */
+function sendBackfill(project: string): void {
+  const backfill = backfills.get(project);
+  if (!sender || !backfill) return;
+  backfill.id = nextRequest++;
+  backfill.sentAt = Date.now();
+  sender({ requestId: backfill.id, beforeUs: backfill.beforeUs, limit: LOG_CHUNK, project });
+}
+
+/** Shared renderer log cache, subscription, project-label, and history-request interface. */
 export const logHub = {
+/** Installs or clears the Engine page-request sender; an installed sender immediately requests older lines. @param next Sender function, or null when IPC is unavailable. @sideEffects May send one asynchronous request; never waits for a reply. */
   setSender(next: PageSender | null): void {
     sender = next;
-    if (next) this.requestOlder();
+    if (next) {
+      for (const project of backfills.keys()) sendBackfill(project);
+      this.requestOlder();
+    }
   },
-  /** One line arriving live. */
+  /** Adds one live Engine line and notifies subscribers. @param line Newly received log entry. @sideEffects Updates cache and synchronously notifies renderer listeners. */
   add(line: LogLine): void {
     merge([line]);
     notify();
   },
-  /** The answer to requestOlder; answers to anything else are ignored. */
-  addPage(requestId: number, page: LogLine[], isExhausted: boolean): void {
-    if (!pending || pending.id !== requestId) return;
+  /** Associates opening lines with their project and loads its history into the existing timeline. @param openingTag Temporary tag supplied during project opening. @param project Stable project id returned by the Engine. @sideEffects Relabels lines, resets global exhaustion and requests project history asynchronously. */
+  resolveProject(openingTag: string, project: string): void {
+    resolved.set(openingTag, project);
+    if (lines.some((line) => line.project === openingTag)) lines = lines.map(relabel);
+    const hadPending = pending !== null;
     pending = null;
-    exhausted = isExhausted;
+    exhausted = false;
+    backfills.set(project, { id: 0, sentAt: 0, beforeUs: 0n, boundary: olderBefore, loaded: 0 });
+    sendBackfill(project);
+    notify();
+    if (hadPending) this.requestOlder();
+  },
+  /** Accepts a matching global or project history-page response and merges its entries. @param requestId Id of the outstanding page request. @param page Entries returned by the Engine. @param isExhausted Whether no still-older entries exist. @sideEffects Advances the appropriate cursor, requests additional project pages if needed, and notifies listeners; stale responses are ignored. */
+  addPage(requestId: number, page: LogLine[], isExhausted: boolean): void {
+    const project = [...backfills.entries()].find(([, request]) => request.id === requestId)?.[0];
+    if (project !== undefined) {
+      const backfill = backfills.get(project)!;
+      const first = page[0]?.arrivedUs;
+      backfill.loaded += page.length;
+      if (!isExhausted && first !== undefined && backfill.boundary !== 0n && first > backfill.boundary &&
+          backfill.loaded < MAX_LINES) {
+        backfill.beforeUs = first;
+        sendBackfill(project);
+      } else {
+        backfills.delete(project);
+      }
+    } else {
+      if (!pending || pending.id !== requestId) return;
+      pending = null;
+      exhausted = isExhausted;
+      if (page.length) olderBefore = page[0].arrivedUs;
+    }
     merge(page);
     notify();
   },
-  /** Asks for the chunk before the oldest line held; the first call asks for the newest chunk. */
+  /** Requests the next global history page and retries expired project backfills. @sideEffects Sends asynchronous Engine requests without waiting for responses. */
   requestOlder(): void {
-    if (!sender || exhausted) return;
+    if (!sender) return;
+    for (const [project, backfill] of backfills) {
+      if (Date.now() - backfill.sentAt >= REQUEST_EXPIRY_MS) sendBackfill(project);
+    }
+    if (exhausted) return;
     if (pending && Date.now() - pending.sentAt < REQUEST_EXPIRY_MS) return;
     pending = { id: nextRequest++, sentAt: Date.now() };
-    sender({ requestId: pending.id, beforeUs: lines.length ? lines[0].arrivedUs : 0n, limit: LOG_CHUNK });
+    sender({ requestId: pending.id, beforeUs: olderBefore, limit: LOG_CHUNK });
   },
+  /** Returns the current immutable-by-convention cache snapshot. @returns Cached lines and whether older history is exhausted. */
   snapshot(): { lines: readonly LogLine[]; exhausted: boolean } {
     return state;
   },
+  /** Registers a synchronous change listener. @param listener Callback invoked after cache updates. @returns Unsubscribe function. */
   subscribe(listener: Listener): () => void {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  /** Forgets everything, for tests. */
+  /** Clears cached state, sender, and subscribers; primarily used to isolate tests. @sideEffects Resets all module-level log-hub state. */
   reset(): void {
     lines = [];
+    resolved.clear();
     exhausted = false;
     pending = null;
+    olderBefore = 0n;
+    backfills.clear();
     sender = null;
     nextRequest = 1;
     listeners.clear();

@@ -9,26 +9,40 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CloseIcon from '@mui/icons-material/Close';
 import { gsap } from 'gsap';
 
+/** Severity and default icon category for a notification. */
 export type NotificationType = 'info' | 'success' | 'warning' | 'error';
 
+/** Content and behavior supplied when creating a notification. */
 export interface NotificationOptions {
+  /** Severity, which also chooses the default icon and accessibility role. */
   type: NotificationType;
+  /** Nonempty notification title. */
   title: string;
+  /** Optional detail text; clickable when onDescriptionClick is supplied. */
   description?: string;
-  /** Turns the description into a link that runs this when clicked. */
+  /** Runs when the description link is clicked. */
   onDescriptionClick?: () => void;
+  /** Optional custom icon; null hides it, and undefined uses the severity default. */
   icon?: React.ReactNode;
+  /** Auto-dismiss delay in milliseconds; undefined defaults to 4000, null disables the timer. */
   timeoutMs?: number | null;
 }
 
+/** Queued notification with an assigned id and normalized timeout. */
 interface Notification extends NotificationOptions {
+  /** Provider-assigned notification identifier. */
   id: number;
+  /** Normalized auto-dismiss delay in milliseconds, or null for no timeout. */
   timeoutMs: number | null;
 }
 
+/** Visible and queued notifications and the currently hovered card. */
 interface NotificationState {
+  /** Notifications currently shown, in insertion order. */
   visible: Notification[];
+  /** Notifications waiting for a visible slot. */
   pending: Notification[];
+  /** Hovered notification identifier, or null. */
   hoveredId: number | null;
 }
 
@@ -42,10 +56,19 @@ const defaultIcons: Record<NotificationType, React.JSX.Element> = {
 };
 const NotificationContext = createContext<((options: NotificationOptions) => void) | null>(null);
 
+/**
+ * Checks the user’s reduced-motion preference.
+ * @returns Whether reduced motion is requested.
+ */
 function reduceMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/**
+ * Moves queued notifications into free visible slots unless a notification is hovered.
+ * @param state Current visible, pending and hover state.
+ * @returns The updated state.
+ */
 function fillVisible(state: NotificationState): NotificationState {
   if (state.hoveredId !== null) return state;
   const count = Math.max(0, maximumVisible - state.visible.length);
@@ -56,10 +79,22 @@ function fillVisible(state: NotificationState): NotificationState {
   };
 }
 
+/**
+ * Renders a notification with animated controls, clipboard copying and an auto-dismiss timer that restarts after hover.
+ * @param notification Notification to display.
+ * @param hovered Whether this card is held by hover.
+ * @param onHover Reports the hovered notification id or null.
+ * @param onDismiss Removes the notification after its exit animation.
+ * @returns A notification card.
+ */
 function NotificationCard({ notification, hovered, onHover, onDismiss }: {
+  /** Notification to display. */
   notification: Notification;
+  /** Whether hover is holding this notification. */
   hovered: boolean;
+  /** Reports the hovered notification id or null. */
   onHover: (id: number | null) => void;
+  /** Removes this notification after its exit animation. */
   onDismiss: (id: number) => void;
 }): React.JSX.Element {
   const [timerCycle, setTimerCycle] = useState(0);
@@ -77,6 +112,10 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   const expanded = controlsHovered || controlsFocused;
   const icon = notification.icon === undefined ? defaultIcons[notification.type] : notification.icon;
 
+  /**
+   * Copies the title and optional description to the clipboard and displays a failure if copying fails.
+   * @returns A promise that resolves after the copy attempt.
+   */
   const copyNotification = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(
@@ -154,6 +193,9 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
     if (hovered || exiting || timeoutMs === null) return;
     const start = performance.now();
     let timer: number;
+    /**
+     * Expires the card when its timeout elapses, otherwise schedules the next timer tick.
+     */
     const tick = () => {
       const remaining = timeoutMs - (performance.now() - start);
       if (remaining <= 0) setExiting(true);
@@ -251,12 +293,20 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   );
 }
 
+/**
+ * Owns the notification queue and hover state, animates stack changes, and provides notification creation to descendants.
+ * @param children Descendants that can use notifications.
+ * @returns The provider and notification stack.
+ */
 export function NotificationProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const nextId = useRef(0);
   const stackRef = useRef<HTMLElement>(null);
   const previousPositions = useRef<Map<string, number> | null>(null);
   const [state, setState] = useState<NotificationState>({ visible: [], pending: [], hoveredId: null });
 
+  /**
+   * Records card positions before a stack update for subsequent layout animation.
+   */
   const capturePositions = useCallback((): void => {
     const cards = stackRef.current?.querySelectorAll<HTMLElement>('[data-notification-id]');
     previousPositions.current = new Map(
@@ -290,6 +340,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     return () => { if (stack) gsap.killTweensOf(stack.querySelectorAll('[data-notification-id]')); };
   }, []);
 
+  /**
+   * Validates and queues a notification, using a four-second default timeout.
+   * @param options Notification content and optional timeout.
+   */
   const notify = useCallback((options: NotificationOptions): void => {
     const timeoutMs = options.timeoutMs === undefined ? 4000 : options.timeoutMs;
     if (timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
@@ -300,11 +354,19 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     setState((current) => fillVisible({ ...current, pending: [...current.pending, notification] }));
   }, [capturePositions]);
 
+  /**
+   * Updates the hovered card and fills free slots when hover ends.
+   * @param hoveredId Hovered notification id, or null.
+   */
   const onHover = useCallback((hoveredId: number | null): void => {
     capturePositions();
     setState((current) => fillVisible({ ...current, hoveredId }));
   }, [capturePositions]);
 
+  /**
+   * Removes a visible notification and fills free slots when allowed.
+   * @param id Notification id to remove.
+   */
   const onDismiss = useCallback((id: number): void => {
     capturePositions();
     setState((current) => fillVisible({
@@ -332,6 +394,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   );
 }
 
+/**
+ * Gets the notification creation function from the provider.
+ * @returns A function that validates and queues notifications; throws outside the provider.
+ */
 export function useNotifications(): (options: NotificationOptions) => void {
   const notify = useContext(NotificationContext);
   if (!notify) throw new Error('useNotifications must be used inside NotificationProvider.');

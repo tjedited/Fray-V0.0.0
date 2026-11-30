@@ -1,16 +1,23 @@
 /* log_manager.js */
 
+/** ANSI sequence that resets terminal formatting. */
 const ANSI_RESET = "\x1b[0m";
+/** ANSI foreground sequence used for Electron log labels. */
 const ANSI_FG_YELLOW = "\x1b[33m";
+/** ANSI foreground sequence used for Engine log labels. */
 const ANSI_FG_BLUE = "\x1b[34m";
+/** ANSI background sequence used for informational level labels. */
 const ANSI_BG_WHITE = "\x1b[47m";
+/** ANSI background sequence used for warning level labels. */
 const ANSI_BG_ORANGE = "\x1b[48;5;208m";
+/** ANSI background sequence used for error level labels. */
 const ANSI_BG_RED = "\x1b[41m";
+/** ANSI background sequence used for fatal level labels. */
 const ANSI_BG_MAGENTA = "\x1b[45m";
 
 /**
- * Get the current time formatted as HH:MM:SS.mmm.
- * @returns {string} The formatted time.
+ * Format the current local time as HH:MM:SS.mmm.
+ * @returns The formatted timestamp.
  */
 function getTime(): string {
     const now = new Date();
@@ -21,16 +28,28 @@ function getTime(): string {
     return `${h}:${m}:${s}.${ms}`;
 }
 
+/** Callback that forwards a printed log level and its formatted message.
+ * @param level Severity label supplied to the sink.
+ * @param message Formatted text printed by the logger.
+ */
 type Sink = (level: string, message: string) => void;
+/** Optional destination invoked for eligible Electron log output. */
 let sink: Sink | undefined;
+/** Prevents recursive forwarding while a sink is handling a log line. */
 let inSink = false;
 
-/** Receives every line Electron prints about itself after it prints. A line logged while the sink runs is printed only. */
+/** Set the optional destination for Electron logs after local printing.
+ * @param next Forwarding callback to install, or undefined to disable forwarding.
+ * @returns Nothing; forwarding runs synchronously when an eligible line is printed.
+ */
 function setSink(next: Sink | undefined): void {
     sink = next;
 }
 
-/** Runs a function whose log lines are printed only, because they already reached the Engine another way. */
+/** Run work without forwarding its log lines, restoring the previous guard afterward.
+ * @param run Work whose output has already reached the Engine by another route.
+ * @returns Nothing; exceptions propagate after the guard is restored.
+ */
 function withoutSink(run: () => void): void {
     const previous = inSink;
     inSink = true;
@@ -42,13 +61,13 @@ function withoutSink(run: () => void): void {
 }
 
 /**
- * Print a formatted log line with PID, level, and colors.
- * @param {string} PID Process identifier (e.g., "ENG", "ELC").
- * @param {string} PIDColor ANSI color code for the PID label.
- * @param {string} level Log level label (e.g., "INF", "WRN").
- * @param {string} levelColor ANSI color code for the level block.
- * @param {string} message The formatted message string.
- * @returns {void}
+ * Print a timestamped, colored line and forward eligible Electron output to its sink.
+ * @param PID Process identifier shown in the label.
+ * @param PIDColor ANSI color sequence for the process label.
+ * @param level Short severity label shown in the line and passed to the sink.
+ * @param levelColor ANSI background sequence for the severity label.
+ * @param message Already-formatted text to print and optionally forward.
+ * @returns Nothing; writes to the console and may synchronously invoke the sink.
  */
 function printf(PID: string, PIDColor: string, level: string, levelColor: string, message: string): void {
     const time = getTime();
@@ -68,37 +87,76 @@ function printf(PID: string, PIDColor: string, level: string, levelColor: string
     }
 }
 
+/** Print an informational Electron log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously, and only Electron-labeled lines may be sent to the configured sink.
+ */
 function electronInfo(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args));
 }
+/** Print a warning Electron log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously, and only Electron-labeled lines may be sent to the configured sink.
+ */
 function electronWarn(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "WRN", ANSI_BG_ORANGE, format(fmt, ...args));
 }
+/** Print an error Electron log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously, and only Electron-labeled lines may be sent to the configured sink.
+ */
 function electronError(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "ERR", ANSI_BG_RED, format(fmt, ...args));
 }
+/** Print a fatal Electron log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously, and only Electron-labeled lines may be sent to the configured sink.
+ */
 function electronFatal(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "FTL", ANSI_BG_MAGENTA, format(fmt, ...args));
 }
+/** Print an informational Engine-labeled log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously as Engine output and is not forwarded to the Electron sink.
+ */
 function engineInfo(fmt: string, ...args: unknown[]): void {
     printf("ENG", ANSI_FG_BLUE, "INF", ANSI_BG_WHITE, format(fmt, ...args));
 }
+/** Print a warning Engine-labeled log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously as Engine output and is not forwarded to the Electron sink.
+ */
 function engineWarn(fmt: string, ...args: unknown[]): void {
     printf("ENG", ANSI_FG_BLUE, "WRN", ANSI_BG_ORANGE, format(fmt, ...args));
 }
+/** Print an error Engine-labeled log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously as Engine output and is not forwarded to the Electron sink.
+ */
 function engineError(fmt: string, ...args: unknown[]): void {
     printf("ENG", ANSI_FG_BLUE, "ERR", ANSI_BG_RED, format(fmt, ...args));
 }
+/** Print a fatal Engine-labeled log line.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; prints synchronously as Engine output and is not forwarded to the Electron sink.
+ */
 function engineFatal(fmt: string, ...args: unknown[]): void {
     printf("ENG", ANSI_FG_BLUE, "FTL", ANSI_BG_MAGENTA, format(fmt, ...args));
 }
 
 /**
- * Simple printf-style formatter supporting %s, %d, %i, %f tokens.
- * Tokens are replaced left-to-right by provided args.
- * @param {string} fmt Format string containing tokens.
- * @param {...any} args Values to insert into tokens.
- * @returns {string} The formatted string.
+ * Replace printf-style %s, %d, %i, and %f tokens from left to right.
+ * @param fmt Format string containing supported tokens.
+ * @param args Values substituted into tokens in encounter order.
+ * @returns Formatted text; unmatched tokens stringify to `undefined`.
  */
 function format(fmt: string, ...args: unknown[]): string {
     let i = 0;

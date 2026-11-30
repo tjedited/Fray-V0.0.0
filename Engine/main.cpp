@@ -4,7 +4,14 @@
 #include <filesystem>
 #include <string>
 
-// Starts the UI and tells it which port the engine is listening on.
+/**
+ * @brief Starts the Electron UI (`npm run start` in the Electron folder) without waiting for it.
+ * The Electron folder is located relative to the Engine executable (three directories up, then "Electron").
+ * The UI is told the engine's TCP port through the FRAY_ENGINE_PORT environment variable.
+ * @param executable Path of the running Engine executable (argv[0]).
+ * @param port TCP port the engine server is listening on.
+ * @return fray::errors::NONE on success, otherwise the error from fray::process::spawn (FAILED_SPAWN_PROCESS).
+ */
 static F_err launchElectron(
     const char* executable,
     F_ushort port)
@@ -15,15 +22,24 @@ static F_err launchElectron(
         {{"FRAY_ENGINE_PORT", std::to_string(port)}});
 }
 
+/**
+ * @brief Engine entry point: builds the managers, starts the TCP server and message threads, then blocks until quit.
+ * Runs on the main thread. Pass `--no-ui` to skip launching Electron. Engine startup logs are buffered
+ * until managers are ready, and shutdown logs are stored until the application log worker stops.
+ * @param argc Number of command-line arguments.
+ * @param argv Command-line arguments; argv[0] locates the logs folder and the Electron folder.
+ * @return fray::errors::NONE on a normal exit, or the error returned when launching the UI fails.
+ */
 F_err main(
     F_long argc,
     F_char *argv[])
 {
+    fray::log::EngineLogSink logSink;
     bool launchUI = true;
     fray::log::engineInfo("Receieved the following arguments:");
     for (F_long i = 0; i < argc; i++)
     {
-        fray::log::engineInfo(argv[i]);
+        fray::log::engineInfo("%s", argv[i]);
         if (std::string(argv[i]) == "--no-ui")
             launchUI = false;
     }
@@ -39,32 +55,26 @@ F_err main(
     // Port 0 lets the OS pick a free port, which Electron is told about when it is launched.
     app.logStore().setApplicationFolder(std::filesystem::absolute(argv[0]).parent_path() / "logs");
 
-    // Every line the Engine prints is also stored and shown in the renderer. Declared after ipc so it goes first.
-    struct SinkGuard
-    {
-        ~SinkGuard() { fray::log::setSink(nullptr); }
-    } sinkGuard;
-    fray::log::setSink([&app, &ipc](const F_char* pid, const F_char* level, F_long thread,
-                                    const std::string& project, const F_char* message)
-    {
-        // Storing and sending can log too; those lines print but are not stored again.
-        thread_local bool busy = false;
-        if (busy)
-            return;
-        busy = true;
-        app.recordEngineLog(level, thread, project, message, ipc);
-        busy = false;
-    });
+    // Replay startup lines and forward subsequent logs while the managers are alive.
+    fray::log::EngineLogSink::Attachment logAttachment(logSink, app, ipc);
 
-    const auto server = ipc.createTCPServer(0);
+    const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
 
+    F_err result = fray::errors::NONE;
     if (launchUI)
-        ERR(launchElectron(argv[0], server->port()));
+    {
+        result = launchElectron(argv[0], port);
+        if (result != fray::errors::NONE)
+            fray::log::engineError("%s", fray::errors::description(result));
+    }
 
     // The network and message threads do the work; main waits until the UI sends the quit command.
-    ipc.wait();
+    if (result == fray::errors::NONE)
+        ipc.wait();
+    logSink.stopForwarding();
 
     fray::log::engineInfo("Exiting Engine.");
-    return fray::errors::NONE;
+    ipc.finish();
+    return result;
 }

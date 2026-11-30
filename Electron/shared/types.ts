@@ -7,11 +7,16 @@ export interface Prefix {
   destinationId: number;
   senderKind: number;
   senderId: number;
-  commandId: number;
+  /** Identifier in the namespace selected by category. */
+  operationId: number;
   /** Bytes after the prefix (header + payload). */
   length: number;
   /** Bytes of the protobuf header. */
   headerLength: number;
+  /** 128-bit Engine-assigned UID as 32 hexadecimal characters; all zero means unassigned. */
+  uid: string;
+  /** Protocol category: command (0) or message (1). */
+  category: number;
 }
 
 /** The routing fields a sender chooses; the lengths are filled in when the frame is built. */
@@ -21,8 +26,12 @@ export interface PrefixFields {
   destinationId?: number;
   senderKind: number;
   senderId?: number;
-  /** 0 = none. */
-  commandId?: number;
+  /** Identifier within the category; 0 = none. */
+  operationId?: number;
+  /** Existing routing UID, encoded as 32 hexadecimal characters. */
+  uid?: string;
+  /** Protocol category; defaults to command (0). */
+  category?: number;
 }
 
 /** Fields of fray.Header as the application sets them. */

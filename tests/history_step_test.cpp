@@ -1,3 +1,4 @@
+#include "project_open_test_helper.hpp"
 #include "fray/fray_manager.hpp"
 #include "fray/project_message_handler.hpp"
 
@@ -18,7 +19,7 @@ namespace
         fray::message::Prefix prefix;
         prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
         prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-        prefix.commandId = command;
+        prefix.operationId = command;
         fray::Header header;
         header.set_target_project("Steps");
         header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
@@ -71,7 +72,7 @@ int main(int argc, char** argv)
     fs::current_path(argv[1]);
     assert(std::freopen("step.log", "w", stdout));
     fray::FrayManager app;
-    assert(app.openProject("Steps").get() == fray::errors::NONE);
+    assert(openProjectForTest(app, "Steps") == fray::errors::NONE);
     auto& project = app.project("Steps");
     for (std::uint64_t revision = 1; revision <= 3; ++revision)
         assert(project.handleProjectMessage(layout(revision, "L" + std::to_string(revision))).status ==

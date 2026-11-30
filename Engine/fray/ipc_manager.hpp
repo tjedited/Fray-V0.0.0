@@ -9,6 +9,8 @@
 #include <vector>
 #include <algorithm>
 #include <deque>
+#include <new>
+#include <stdexcept>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -30,43 +32,89 @@ namespace fray
     namespace ipc
     {
 
+        /** @brief Shared, immutable, fully built frame (prefix + header + payload); shared between threads without copying. */
         using Frame = std::shared_ptr<const std::vector<F_uchar>>;
+        /** @brief Shared TCP client socket; only the network thread may use it. */
         using Socket = std::shared_ptr<boost::asio::ip::tcp::socket>;
+        /** @brief Callback invoked on the network thread with each newly accepted client socket. */
         using ConnectionHandler = std::function<void(Socket)>;
 
         class IPCManager; // forward
 
+        /**
+         * @brief Listens on one TCP port and exchanges frames with the connected clients.
+         * All members and handlers run on the network thread (the thread running the io_context); the only
+         * exceptions are the constructor/destructor and port(). Shared ownership keeps it alive while async operations are pending.
+         */
         class TCPServer : public std::enable_shared_from_this<TCPServer>
         {
         private:
+            /** Accepts new client connections. */
             boost::asio::ip::tcp::acceptor _acceptor;
+            /** False once accepting must stop. */
             F_bool _accepting = true;
+            /** True after stop(); all handlers then do nothing. */
             F_bool _stopped = false;
+            /** True while existing local socket writes drain before stop. */
+            F_bool _draining = false;
+            /** Limits local socket draining if a write cannot complete. */
+            boost::asio::steady_timer _drainTimer;
+            /** The port actually bound (resolved by the OS when 0 was requested). */
             F_ushort _port = 0;
+            /** Currently connected client sockets. */
             std::set<std::shared_ptr<boost::asio::ip::tcp::socket>> _sessions;
+            /** Not owned; the IPCManager that owns this server and receives its frames. */
             IPCManager *_manager = nullptr;
+            /** Optional callback run for each accepted client. */
             ConnectionHandler _connectionHandler = nullptr;
             // Frames waiting to be written, per session. Only the network thread touches these.
             std::map<std::shared_ptr<boost::asio::ip::tcp::socket>,
                      std::deque<Frame>> _outgoing;
 
+            /** @brief Starts (and re-arms) an asynchronous accept; each client gets a session and starts being read. Does nothing once stopped. */
             F_void accept();
+            /**
+             * @brief Reads one frame (prefix, then header + payload) from the client and hands it to IPCManager::queueMessage, then reads the next.
+             * A read error or malformed prefix closes the session.
+             * @param session Client to read from.
+             */
             F_void startRead(
                 std::shared_ptr<boost::asio::ip::tcp::socket> session);
+            /**
+             * @brief Appends a frame to the session's write queue and starts writing if none is in flight.
+             * @param session Client to write to.
+             * @param frame Frame to send.
+             */
             F_void write(
                 Socket session,
                 Frame frame);
+            /**
+             * @brief Writes the frame at the front of the session's queue; on completion pops it and writes the next. Only one write is in flight per socket.
+             * @param session Client to write to.
+             */
             F_void writeNext(
                 std::shared_ptr<boost::asio::ip::tcp::socket> session);
+            /**
+             * @brief Closes the client socket and forgets its session and pending writes (queued frames are lost).
+             * @param session Client to disconnect.
+             */
             F_void closeSession(
                 Socket session);
+            /** @brief Stops the server once all locally queued writes have completed. */
+            F_void stopIfDrained();
 
         public:
+            /**
+             * @brief Binds a listening IPv4 socket on the port. Throws (boost) if the port cannot be bound.
+             * @param ctx The io_context whose thread will run this server's handlers.
+             * @param port TCP port to listen on; 0 lets the OS pick a free one (read it back with port()).
+             * @param manager Owner that receives incoming frames; not owned and must outlive the server.
+             */
             TCPServer(
                 boost::asio::io_context &ctx,
                 F_ushort port,
                 IPCManager *manager)
-                : _acceptor(ctx, {boost::asio::ip::tcp::v4(), port}),
+                : _acceptor(ctx, {boost::asio::ip::tcp::v4(), port}), _drainTimer(ctx),
                   _port(port),
                   _manager(manager)
             {
@@ -75,19 +123,39 @@ namespace fray
                 fray::log::engineInfo("Constructed server on port %d.", _port);
             }
 
+            /** @brief Logs that the server was destroyed. */
             ~TCPServer()
             {
                 fray::log::engineInfo("Destroyed TCPServer on port %d.", _port);
             }
 
+            /**
+             * @brief Sets the callback run on the network thread for each accepted client. Set before start().
+             * @param handler Callback receiving the new client socket.
+             */
             F_void setConnectionHandler(
                 ConnectionHandler handler) { _connectionHandler = std::move(handler); }
+            /** @brief Begins accepting clients (called by IPCManager::createTCPServer). Network thread / before the io_context runs. */
             F_void start() { accept(); }
+            /**
+             * @brief Stops accepting, closes every client, drops pending writes and asks the owning IPCManager to remove this server.
+             * Network thread only. Idempotent.
+             */
             F_void stop();
-            // Queues a message for every connected client. Network thread only; use IPCManager::send elsewhere.
+            /** @brief Stops accepting and drains queued socket writes for at most one second. Network thread only. */
+            F_void drainAndStop();
+            /**
+             * @brief Queues a message for every connected client. Network thread only; use IPCManager::send elsewhere.
+             * @param frame Frame to write to all clients; ignored once stopped.
+             */
             F_void broadcast(
                 Frame frame);
-            // Network thread only.
+            /**
+             * @brief Queues a message for one client. Network thread only.
+             * Logs an error and sends nothing if session or frame is null.
+             * @param session Client to send to.
+             * @param frame Frame to send.
+             */
             F_void sendTo(
                 Socket session,
                 Frame frame)
@@ -99,35 +167,71 @@ namespace fray
                 }
                 write(std::move(session), std::move(frame));
             }
+            /** @brief The port the server is listening on (the OS-chosen one if 0 was requested). */
             F_ushort port() const { return _port; }
         };
 
+        /** @brief Shared pointer to a TCPServer. */
         using TCPServerSP = std::shared_ptr<TCPServer>;
 
-        // Owns the TCP servers and the threads around them:
-        //  - the network thread runs the io_context and is the only thread that touches sockets;
-        //  - the engine message thread runs the message router, one message at a time, in arrival order.
-        // Messages are one-way. Nothing is sent back unless the engine calls send().
+        /**
+         * @brief Owns the TCP servers and the threads around them.
+         *  - the network thread runs the io_context and is the only thread that touches sockets;
+         *  - the engine message thread runs the message router, one message at a time, in arrival order.
+         * Messages are one-way. Nothing is sent back unless the engine calls send().
+         * The router state (_outgoing, _monitor, counters) belongs to the engine message thread alone.
+         */
         class IPCManager
         {
         private:
+            /** Boost io_context run by the network thread. */
             boost::asio::io_context _io;
+            /** Fires once a second to queue a router sweep and a neighbor-monitor tick. */
             boost::asio::steady_timer _monitorTimer{_io};
+            /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
             std::vector<TCPServerSP> _servers;
+            /** Queue drained in order by the engine message thread. */
             threads::TaskQueue _messages;
+            /** True once start() has run. */
             bool _started = false;
+            /** True once wait() has joined the IPC workers on the controlling thread. */
+            bool _waited = false;
+            /** True after the controlling thread has finished IPC and application shutdown. */
+            bool _finished = false;
+            /** True once the terminal Engine command has been scheduled; message thread only. */
+            bool _shutdownCommandSent = false;
+            /** Fires while shutdown is pending so progress is noticed within milliseconds. */
+            boost::asio::steady_timer _shutdownTimer{_io};
+            /** True while the fast shutdown poll is armed; message thread only. */
+            bool _shutdownPolling = false;
+            /** True after Console delivery has been asked to drain; message thread only. */
+            bool _shutdownConsoleStarted = false;
+            /** ThreadManager id of the network thread. */
             threads::ThreadManager::Id _networkThread = 0;
+            /** ThreadManager id of the engine message thread. */
             threads::ThreadManager::Id _messageThread = 0;
+            /** Guards _networkStopped; paired with _networkWake. */
             std::mutex _networkMutex;
+            /** Notified when the network thread finishes so wait() can continue. */
             std::condition_variable _networkWake;
+            /** True once the network thread has finished (guarded by _networkMutex). */
             bool _networkStopped = false;
+            /** Counter bumped on the message thread by wait(); lets a health report show that thread is alive. */
             uint64_t _heartbeat = 0;
+            /** Number of non-readiness messages processed (sent or received); message thread only. */
             uint64_t _processedCount = 0;
+            /** When _processedCount last changed; message thread only. */
             std::chrono::steady_clock::time_point _lastProgress = std::chrono::steady_clock::now();
+            /** The application that handles engine messages; must outlive this object. */
             FrayManager &_application;
             // Owned by the engine message thread, which is the router: nothing else may touch it.
+            /** Readiness table and waiting-message queues per neighbor kind; delivery writes to every client via transmit(). */
             routing::OutgoingRouter<ProcessKind, Frame> _outgoing{
                 [this](ProcessKind, const Frame &frame) { transmit(frame); }};
+            /**
+             * Health monitor for neighbors: its callbacks send probes/pings, read the router's state, and apply state changes
+             * (marking ready, discarding queues of down neighbors, cancelling prompts if Electron Main is lost). Message thread only.
+             */
             routing::NeighborMonitor<ProcessKind> _monitor{
                 [this](ProcessKind neighbor, routing::MonitorCommand command)
                 {
@@ -164,12 +268,16 @@ namespace fray
                     }
                 }};
             // Declared last so any threads it owns are joined before anything they use is destroyed.
+            /** ThreadManager created by the single-argument constructor; null when an external one is used. */
             std::unique_ptr<threads::ThreadManager> _ownedThreads;
+            /** The ThreadManager that registers the network and message threads (owned or external). */
             threads::ThreadManager *_threads;
 
         public:
-            // FrayManager must outlive IPCManager, which drains its application and project work on shutdown.
-            // Uses its own ThreadManager, which is convenient for tests.
+            /**
+             * @brief Creates an IPCManager with its own ThreadManager, which is convenient for tests.
+             * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
+             */
             explicit IPCManager(
                 FrayManager &application)
                 : _application(application), _ownedThreads(std::make_unique<threads::ThreadManager>()),
@@ -178,7 +286,11 @@ namespace fray
                 fray::log::engineInfo("Constructed IPCManager.");
             }
 
-            // Registers its threads with a ThreadManager owned by someone else, which must outlive this object.
+            /**
+             * @brief Creates an IPCManager whose threads register with a ThreadManager owned by someone else.
+             * @param threads Shared ThreadManager; must outlive this object.
+             * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
+             */
             IPCManager(
                 threads::ThreadManager &threads,
                 FrayManager &application)
@@ -187,12 +299,27 @@ namespace fray
                 fray::log::engineInfo("Constructed IPCManager.");
             }
 
-            ~IPCManager()
+            /**
+             * @brief Finishes IPC and application shutdown if not already finished.
+             */
+            ~IPCManager() { finish(); }
+
+            /**
+             * @brief Stops IPC, releases servers, and shuts the application down exactly once.
+             * Call on the controlling thread; waits for local workers to finish.
+             */
+            F_void finish()
             {
+                if (_finished)
+                    return;
+                _finished = true;
                 if (_started)
                 {
-                    stop();
-                    wait();
+                    if (!_waited)
+                    {
+                        stop();
+                        wait();
+                    }
                 }
                 else
                 {
@@ -201,21 +328,34 @@ namespace fray
                         if (s)
                             s->stop();
                 }
-                _application.shutdown();
                 _servers.clear();
-                fray::log::engineInfo("Destroyed IPCManager.");
+                fray::log::engineInfo("Shutting down IPCManager.");
+                _application.finishShutdown();
+                _messages.shutdown();
             }
 
-            // Servers must be created before start().
+            /**
+             * @brief Creates a TCP server and starts it accepting. Must be called before start().
+             * Not thread-safe; call from the thread that owns the IPCManager.
+             * @param port TCP port to listen on; 0 lets the OS pick a free port (read it from the result's port()).
+             * @return The new server, also kept by this manager. Throws if finished or if the port cannot be bound.
+             */
             TCPServerSP createTCPServer(
                 F_ushort port)
             {
+                if (_finished)
+                    throw std::logic_error("Cannot create a server after IPC shutdown.");
                 auto s = std::make_shared<TCPServer>(_io, port, this);
                 s->start();
                 _servers.push_back(s);
                 return s;
             }
 
+            /**
+             * @brief Forgets the server on the port (called by TCPServer::stop on the network thread).
+             * When no servers remain, cancels the monitor timer and stops the io_context so the network thread ends.
+             * @param port Port of the server to remove; nothing is removed if none matches.
+             */
             F_void removeTCPServer(
                 F_ushort port)
             {
@@ -229,13 +369,22 @@ namespace fray
                 {
                     fray::log::engineInfo("No servers remaining; stopping io_context.");
                     _monitorTimer.cancel();
+                    _shutdownTimer.cancel();
                     _io.stop();
                 }
             }
 
-            // Starts the network thread and the engine message thread, then returns.
+            /**
+             * @brief Starts the network thread and the engine message thread, then returns. Does nothing if already started.
+             * Also starts monitoring Electron Main and the once-a-second monitor timer.
+             */
             F_void start()
             {
+                if (_finished)
+                {
+                    fray::log::engineError("Cannot start IPC after shutdown.");
+                    return;
+                }
                 if (_started)
                     return;
                 _started = true;
@@ -251,6 +400,10 @@ namespace fray
                 });
             }
 
+            /**
+             * @brief Marks the network thread as finished and wakes wait(). Takes _networkMutex briefly.
+             * Called by the network thread as its last act, including after an exception.
+             */
             F_void networkFinished()
             {
                 {
@@ -260,6 +413,10 @@ namespace fray
                 _networkWake.notify_all();
             }
 
+            /**
+             * @brief Arms the one-second monitor timer; each firing queues a router sweep and neighbor-monitor tick on the message thread, then re-arms.
+             * Runs on the network thread (timer handler); stops re-arming if the timer is cancelled or errors.
+             */
             F_void scheduleMonitor()
             {
                 _monitorTimer.expires_after(std::chrono::seconds(1));
@@ -271,14 +428,102 @@ namespace fray
                         fray::log::engineError("Monitor timer failed: %s", error.message().c_str());
                         return;
                     }
-                    _messages.post([this] { _outgoing.sweep(); _monitor.tick(); });
+                    _messages.post([this] { _outgoing.sweep(); _monitor.tick(); advanceShutdown(); });
                     scheduleMonitor();
                 });
             }
 
-            // Blocks until every server has stopped and the queued messages have been handled.
+            /**
+             * @brief Starts a short-interval local poll that advances shutdown until its terminal command is queued.
+             * Message thread only; repeated calls while polling do nothing.
+             */
+            F_void pollShutdown()
+            {
+                if (_shutdownPolling || _shutdownCommandSent)
+                    return;
+                _shutdownPolling = true;
+                armShutdownPoll();
+            }
+
+            /** @brief Advances shutdown now and re-arms the poll on the network thread while it is still pending. */
+            F_void armShutdownPoll()
+            {
+                advanceShutdown();
+                if (_shutdownCommandSent)
+                {
+                    _shutdownPolling = false;
+                    return;
+                }
+                boost::asio::post(_io, [this]
+                {
+                    _shutdownTimer.expires_after(std::chrono::milliseconds(20));
+                    _shutdownTimer.async_wait([this](const boost::system::error_code& error)
+                    {
+                        if (!error)
+                            _messages.post([this] { armShutdownPoll(); });
+                    });
+                });
+            }
+
+            /** @brief Advances Engine-local shutdown and sends Main an independent terminal command when ready. */
+            F_void advanceShutdown()
+            {
+                if (_shutdownCommandSent || _application.advanceShutdown() != FrayManager::ShutdownPhase::ready)
+                    return;
+                if (!_shutdownConsoleStarted)
+                {
+                    _shutdownConsoleStarted = true;
+                    _application.beginConsoleShutdown();
+                }
+                if (!_application.consoleStopped())
+                    return;
+                _shutdownCommandSent = true;
+                if (!_messages.post([this]
+                {
+                    Frame frame;
+                    const F_err result = message::FrameBuilder{}.build(
+                        {PROCESS_KIND_ELECTRON_MAIN, COMMAND_QUIT}, frame);
+                    if (result != errors::NONE)
+                    {
+                        _shutdownCommandSent = false;
+                        fray::log::engineError("Cannot build Engine close command: %s", errors::description(result));
+                        return;
+                    }
+                    message::InData parsed;
+                    if (message::parseFrame(frame, parsed) != errors::NONE)
+                    {
+                        _shutdownCommandSent = false;
+                        fray::log::engineError("Cannot parse Engine close command.");
+                        return;
+                    }
+                    const Frame identified = identify(frame, parsed.prefix);
+                    boost::asio::post(_io, [this, identified]
+                    {
+                        const auto servers = _servers;
+                        for (const auto& server : servers)
+                            if (server)
+                                server->broadcast(identified);
+                        for (const auto& server : servers)
+                            if (server)
+                                server->drainAndStop();
+                    });
+                }))
+                {
+                    _shutdownCommandSent = false;
+                    fray::log::engineError("Cannot queue Engine close command: message thread is stopped.");
+                }
+            }
+
+            /**
+             * @brief Blocks until every server has stopped and the queued messages have been handled.
+             * While waiting it posts a heartbeat task to the message thread each second, then joins both threads.
+             * Subsequent calls on the controlling thread do nothing.
+             * Takes _networkMutex only while checking/waiting (released during the wait). Call from the owning (main) thread, not from the managed threads.
+             */
             F_void wait()
             {
+                if (_waited)
+                    return;
                 {
                     std::unique_lock<std::mutex> lock(_networkMutex);
                     while (!_networkStopped)
@@ -288,11 +533,13 @@ namespace fray
                     }
                 }
                 _threads->join(_networkThread);
+                _application.stopConsoleDelivery();
                 _messages.shutdown();
                 _threads->join(_messageThread);
+                _waited = true;
             }
 
-            // Asks every server to stop. Safe from any thread; wait() returns once the last one is gone.
+            /** @brief Asks every server to stop (run on the network thread). Safe from any thread; wait() returns once the last one is gone. */
             F_void stop()
             {
                 boost::asio::post(_io, [this]()
@@ -303,10 +550,14 @@ namespace fray
                             s->stop(); });
             }
 
-            // Hands a message to the router and returns at once. Safe from any thread.
-            // The router delivers it now if its destination is ready, otherwise it waits in that destination's queue
-            // for as long as the header's ttl_ms allows (0 = until the destination is ready).
-            // Nothing is sent back to the caller either way.
+            /**
+             * @brief Hands a message to the router and returns at once. Safe from any thread.
+             * The router delivers it now if its destination is ready, otherwise it waits in that destination's queue
+             * for as long as the header's ttl_ms allows (0 = until the destination is ready).
+             * Nothing is sent back to the caller either way.
+             * @param frame Complete frame to send; must not be null.
+             * @return true if it was queued for the router; false (and an error is logged) if frame is null or the message thread is shutting down.
+             */
             bool send(
                 Frame frame)
             {
@@ -323,6 +574,11 @@ namespace fray
                 return true;
             }
 
+            /**
+             * @brief Builds an Engine frame from the options and sends it with send(). Safe from any thread.
+             * Failures are logged, not returned.
+             * @param options Destination, command, payload and header fields for the message.
+             */
             F_void sendBuilt(
                 const message::FrameOptions &options)
             {
@@ -336,8 +592,54 @@ namespace fray
                 send(std::move(frame));
             }
 
-            // Router thread only. Readiness messages and broadcasts always go out at once, because they are how
-            // readiness is learned and who is reachable is not known yet. Everything else goes through the outgoing queue.
+            /**
+             * @brief Sends a readiness notification without waiting for the destination.
+             * @param destination Process kind receiving the notification.
+             * @param destinationId Recipient instance identifier.
+             */
+            F_void sendReady(
+                ProcessKind destination,
+                F_ulong destinationId)
+            {
+                message::FrameOptions options{destination, MSG_READY, destinationId};
+                options.category = MESSAGE_CATEGORY_MESSAGE;
+                sendBuilt(options);
+            }
+
+            /**
+             * @brief Assigns a routing UID without preventing delivery if UID generation fails.
+             * @param frame Validated frame to identify.
+             * @param prefix Decoded frame prefix, updated when an identity is assigned.
+             * @return Identified frame, or the original frame if identity assignment fails.
+             */
+            Frame identify(
+                const Frame& frame,
+                message::Prefix& prefix)
+            {
+                try
+                {
+                    return message::assignUid(frame, prefix);
+                }
+                catch (const std::runtime_error& error)
+                {
+                    fray::log::engineError("Cannot assign message UID: %s", error.what());
+                    return frame;
+                }
+                catch (const std::bad_alloc& error)
+                {
+                    fray::log::engineError("Cannot assign message UID: %s", error.what());
+                    return frame;
+                }
+            }
+
+            /**
+             * @brief Router thread only. Delivers an outgoing frame, or queues it if its destination is not ready.
+             * Readiness messages and broadcasts always go out at once, because they are how
+             * readiness is learned and who is reachable is not known yet. Everything else goes through the outgoing queue.
+             * Non-readiness messages also count toward the health progress counters.
+             * Assigns a UID when needed before handing the frame to its destination.
+             * @param frame Frame to route; an unparsable frame is logged and dropped.
+             */
             F_void route(
                 const Frame &frame)
             {
@@ -348,23 +650,24 @@ namespace fray
                     fray::log::engineError("Cannot send message: %s", fray::errors::description(err));
                     return;
                 }
+                const Frame identified = identify(frame, outgoing.prefix);
                 const auto &prefix = outgoing.prefix;
-                if (prefix.commandId != COMMAND_READY && prefix.commandId != COMMAND_REQUEST_READY &&
-                    prefix.commandId != COMMAND_PING && prefix.commandId != COMMAND_PONG)
+                if (!message::isControl(prefix))
                 {
                     ++_processedCount;
                     _lastProgress = std::chrono::steady_clock::now();
                 }
-                if (prefix.destinationKind == PROCESS_KIND_BROADCAST || prefix.commandId == COMMAND_READY ||
-                    prefix.commandId == COMMAND_REQUEST_READY || prefix.commandId == COMMAND_PING ||
-                    prefix.commandId == COMMAND_PONG)
-                    transmit(frame);
-                else if (!_outgoing.send(prefix.destinationKind, frame, outgoing.header.ttl_ms()) &&
-                         prefix.commandId != COMMAND_LOG_ENTRY) // a log line about a log line would never end
+                if (prefix.destinationKind == PROCESS_KIND_BROADCAST || message::isControl(prefix))
+                    transmit(identified);
+                else if (!_outgoing.send(prefix.destinationKind, identified, outgoing.header.ttl_ms()) &&
+                         !message::isCommand(prefix, COMMAND_LOG_ENTRY)) // a log line about a log line would never end
                     fray::log::engineInfo("%s is not ready; the message is waiting.", message::processName(prefix.destinationKind));
             }
 
-            // Writes a frame to every connected client. Safe from any thread.
+            /**
+             * @brief Writes a frame to every connected client. Safe from any thread (posts to the network thread).
+             * @param frame Frame to broadcast.
+             */
             F_void transmit(
                 Frame frame)
             {
@@ -375,15 +678,21 @@ namespace fray
                             s->broadcast(frame); });
             }
 
-            // A READY marks the sender ready and delivers whatever was waiting for it. A REQUEST_READY is answered with
-            // a READY sent back to the sender only, so no peer ever has to announce to everyone because someone else asked.
+            /**
+             * @brief Message thread only. Handles readiness and health traffic from a neighbor.
+             * A READY marks the sender ready and delivers whatever was waiting for it. A REQUEST_READY is answered with
+             * a READY sent back to the sender only, so no peer ever has to announce to everyone because someone else asked.
+             * A PING is answered with a PONG carrying a health report; a PONG's report is passed to the neighbor monitor.
+             * Any message except READY also counts as the sender being heard. Messages from the Engine or broadcast senders are ignored.
+             * @param incoming Parsed incoming message.
+             */
             F_void handleReadiness(
                 const message::InData &incoming)
             {
                 const auto &prefix = incoming.prefix;
                 if (prefix.senderKind == PROCESS_KIND_ENGINE || prefix.senderKind == PROCESS_KIND_BROADCAST)
                     return;
-                if (prefix.commandId == COMMAND_READY)
+                if (message::isNotice(prefix, MSG_READY))
                 {
                     const bool wasReady = _outgoing.isReady(prefix.senderKind);
                     _monitor.observe(prefix.senderKind, true);
@@ -394,14 +703,14 @@ namespace fray
                     if (!wasReady && _outgoing.isReady(prefix.senderKind))
                     {
                         fray::log::engineInfo("%s is ready.", message::processName(prefix.senderKind));
-                        sendBuilt({prefix.senderKind, COMMAND_READY, prefix.senderId});
+                        sendReady(prefix.senderKind, prefix.senderId);
                     }
                 }
-                else if (prefix.commandId == COMMAND_REQUEST_READY)
+                else if (message::isCommand(prefix, COMMAND_REQUEST_READY))
                 {
-                    sendBuilt({prefix.senderKind, COMMAND_READY, prefix.senderId});
+                    sendReady(prefix.senderKind, prefix.senderId);
                 }
-                else if (prefix.commandId == COMMAND_PING)
+                else if (message::isCommand(prefix, COMMAND_PING))
                 {
                     HealthReport report;
                     report.set_processed_count(_processedCount);
@@ -421,7 +730,7 @@ namespace fray
                     options.messageType = MESSAGE_TYPE_HEALTH_REPORT;
                     sendBuilt(options);
                 }
-                else if (prefix.commandId == COMMAND_PONG)
+                else if (message::isCommand(prefix, COMMAND_PONG))
                 {
                     HealthReport report;
                     if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
@@ -439,11 +748,16 @@ namespace fray
                         _monitor.report(prefix.senderKind, std::move(health));
                     }
                 }
-                if (prefix.commandId != COMMAND_READY)
+                if (!message::isNotice(prefix, MSG_READY))
                     _monitor.observe(prefix.senderKind, false);
             }
 
-            // Called by the network thread: queues a received message for the engine message thread.
+            /**
+             * @brief Called by the network thread: queues a received message for the engine message thread.
+             * On the message thread the frame is validated and routed; engine-bound messages are logged, readiness is handled, and
+             * non-readiness commands are passed to FrayManager::handleApplicationMessage. Assigns a UID when needed. Errors are logged.
+             * @param frame Complete received frame.
+             */
             F_void queueMessage(
                 Frame frame)
             {
@@ -464,18 +778,18 @@ namespace fray
                         fray::log::engineError("Message processing failed: %s", fray::errors::description(err));
                     else
                     {
-                        if (prefix.commandId != COMMAND_READY && prefix.commandId != COMMAND_REQUEST_READY &&
-                            prefix.commandId != COMMAND_PING && prefix.commandId != COMMAND_PONG)
+                        incoming.frame = identify(incoming.frame, incoming.prefix);
+                        if (!message::isControl(prefix))
                         {
                             ++_processedCount;
                             _lastProgress = std::chrono::steady_clock::now();
                         }
                         routing::handleEngineMessage(incoming);
                         handleReadiness(incoming);
-                        if (prefix.commandId != COMMAND_READY &&
-                            prefix.commandId != COMMAND_REQUEST_READY && prefix.commandId != COMMAND_PING &&
-                            prefix.commandId != COMMAND_PONG)
+                        if (prefix.category == MESSAGE_CATEGORY_COMMAND && !message::isControl(prefix))
                             _application.handleApplicationMessage(incoming, *this);
+                        else if (prefix.category == MESSAGE_CATEGORY_MESSAGE && !message::isNotice(prefix, MSG_READY))
+                            fray::log::engineWarn("Cannot handle protocol message: unknown id=%u.", prefix.operationId);
                     } }))
                     fray::log::engineError("Cannot queue message: message thread is shutting down.");
             }
@@ -483,6 +797,7 @@ namespace fray
 
         /* ---- TCPServer method definitions ---- */
 
+        /** Definition of TCPServer::accept. */
         inline F_void TCPServer::accept()
         {
             if (!_accepting || _stopped)
@@ -494,7 +809,7 @@ namespace fray
                     boost::system::error_code ec,
                     boost::asio::ip::tcp::socket sock)
                 {
-        if (_stopped) return;
+        if (_stopped || !_accepting) return;
         if (!ec)
         {
             fray::log::engineInfo("Client connected.");
@@ -570,7 +885,7 @@ namespace fray
         inline F_void TCPServer::broadcast(
             Frame frame)
         {
-            if (_stopped)
+            if (_stopped || _draining)
                 return;
             const auto sessions = _sessions;
             for (const auto &session : sessions)
@@ -614,6 +929,7 @@ namespace fray
                     pending->second.pop_front();
                     if (!_stopped)
                         writeNext(session);
+                    stopIfDrained();
                 });
         }
 
@@ -624,6 +940,43 @@ namespace fray
             session->close(ec);
             _sessions.erase(session);
             _outgoing.erase(session);
+            stopIfDrained();
+        }
+
+        inline F_void TCPServer::stopIfDrained()
+        {
+            if (!_draining || _stopped)
+                return;
+            for (const auto& queue : _outgoing)
+                if (!queue.second.empty())
+                    return;
+            stop();
+        }
+
+        inline F_void TCPServer::drainAndStop()
+        {
+            if (_stopped || _draining)
+                return;
+            _draining = true;
+            if (_sessions.empty())
+                fray::log::engineWarn("No clients are connected to receive the Engine close command on port %d.", _port);
+            _accepting = false;
+            boost::system::error_code ec;
+            _acceptor.cancel(ec);
+            _acceptor.close(ec);
+            _drainTimer.expires_after(std::chrono::seconds(1));
+            auto self = shared_from_this();
+            _drainTimer.async_wait([this, self](const boost::system::error_code& error)
+            {
+                if (error == boost::asio::error::operation_aborted)
+                    return;
+                if (error)
+                    fray::log::engineError("Cannot monitor socket drain: %s", error.message().c_str());
+                else
+                    fray::log::engineWarn("Socket writes did not drain before the shutdown deadline.");
+                stop();
+            });
+            stopIfDrained();
         }
 
         inline F_void TCPServer::stop()
@@ -634,6 +987,7 @@ namespace fray
             _accepting = false;
 
             boost::system::error_code ec;
+            _drainTimer.cancel();
             _acceptor.cancel(ec);
             if (_acceptor.is_open())
                 _acceptor.close(ec);

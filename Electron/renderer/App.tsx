@@ -6,11 +6,19 @@ import Workspace from './workspace';
 import { layoutHub } from './layout_hub';
 import { workspaceHub, type WorkspaceStatus } from './workspace_hub';
 
-// A project's name is the last part of its path, without the .fry extension.
+/**
+ * Extracts a project name from the last path component without its .fry extension.
+ * @param path Project path, with either separator style.
+ * @returns The project name.
+ */
 function projectName(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop()!.replace(/\.fry$/i, '');
 }
 
+/**
+ * Renders the title bar and workspace, subscribing to project and workspace status hubs and requesting mode changes.
+ * @returns The application shell.
+ */
 export default function App(): React.JSX.Element {
   const [active, setActive] = useState<{ id: string; name: string } | null>(null);
   const [status, setStatus] = useState<WorkspaceStatus>({ mode: 'fixed', enabled: false, fullscreen: false });

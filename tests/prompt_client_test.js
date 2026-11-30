@@ -24,20 +24,23 @@ test('Main correlates prompt responses and rejects invalid choices', () => {
     const client = createPromptClient(frames, (frame) => sent.push(frame));
     const first = client.request({ title: 'Choose', buttons: [{ label: 'Yes', value: 'yes' }], dismissible: false });
     const request = message.parseFrame(sent[0]);
-    assert.equal(request.prefix.commandId, message.Command.COMMAND_PROMPT_REQUEST);
+    assert.equal(request.prefix.operationId, message.Command.COMMAND_PROMPT_REQUEST);
     const response = (value, dismissed = false, senderKind = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) => {
         const payload = message.PromptResponse.encode(message.PromptResponse.fromObject({
             requestId: request.header.messageId, value, dismissed,
         })).finish();
         return message.parseFrame(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN, senderKind,
-            commandId: message.Command.COMMAND_PROMPT_RESPONSE,
+            operationId: message.Command.COMMAND_PROMPT_RESPONSE,
         }, { messageId: 7, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload));
     };
     assert.throws(() => client.onMessage(response('bad')), /allowed choice/);
     assert.throws(() => client.onMessage(response('', true)), /allowed choice/);
     assert.throws(() => client.onMessage(response('yes', false, message.ProcessKind.PROCESS_KIND_ENGINE)), /sender/);
+    const unrelated = response('yes');
+    unrelated.prefix.category = message.MessageCategory.MESSAGE_CATEGORY_MESSAGE;
+    assert.equal(client.onMessage(unrelated), false);
     assert.equal(client.takeResult(first), undefined);
     assert.equal(client.onMessage(response('yes')), true);
     assert.throws(() => client.onMessage(response('yes')), /Unknown/);
@@ -50,7 +53,7 @@ test('Main correlates prompt responses and rejects invalid choices', () => {
         return message.parseFrame(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
             senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
-            commandId: message.Command.COMMAND_PROMPT_RESPONSE,
+            operationId: message.Command.COMMAND_PROMPT_RESPONSE,
         }, { messageId: 8, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload));
     };

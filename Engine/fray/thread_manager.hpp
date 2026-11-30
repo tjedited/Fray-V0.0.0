@@ -8,7 +8,6 @@
 #include <deque>
 #include <exception>
 #include <functional>
-#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,26 +22,36 @@ namespace fray
 {
     namespace threads
     {
-        // Cooperative cancellation shared by every copy of a token.
+        /**
+         * @brief Cooperative cancellation shared by every copy of a token.
+         * Copies share one state guarded by an internal mutex, so any thread may use any copy.
+         */
         class StopToken
         {
             private:
+                /** Shared stop flag with its mutex and wake-up condition. */
                 struct State
                 {
                     std::mutex mutex;
                     std::condition_variable wake;
                     bool stop = false;
                 };
+                /** State shared by all copies of this token. */
                 std::shared_ptr<State> _state = std::make_shared<State>();
 
             public:
+                /** @brief True once requestStop() was called on any copy. Briefly takes the token's mutex. */
                 bool stopRequested() const
                 {
                     std::lock_guard<std::mutex> lock(_state->mutex);
                     return _state->stop;
                 }
 
-                // Sleeps for up to `duration`; returns true as soon as a stop is requested.
+                /**
+                 * @brief Sleeps for up to `duration`; returns true as soon as a stop is requested.
+                 * @param duration Maximum time to sleep. The token's mutex is released while sleeping.
+                 * @return true if a stop was requested (immediately or during the wait); false if the time ran out.
+                 */
                 template<typename Rep, typename Period>
                 bool waitFor(
                     const std::chrono::duration<Rep, Period>& duration) const
@@ -51,6 +60,7 @@ namespace fray
                     return _state->wake.wait_for(lock, duration, [this] { return _state->stop; });
                 }
 
+                /** @brief Requests a stop on all copies and wakes any waitFor() callers. Safe from any thread; idempotent. */
                 void requestStop() const
                 {
                     {
@@ -61,17 +71,28 @@ namespace fray
                 }
         };
 
-        // A task loop that runs on one thread. Other threads post work to it.
+        /**
+         * @brief A task loop that runs on one thread. Other threads post work to it.
+         * Tasks run one at a time in posting order. post() and shutdown() are safe from any thread; run() belongs to the one thread that drains it.
+         */
         class TaskQueue
         {
             private:
+                /** Guards _tasks and _shutdown. Tasks run with it released. */
                 std::mutex _mutex;
+                /** Wakes run() when a task is posted or shutdown is requested. */
                 std::condition_variable _wake;
+                /** Tasks waiting to run, oldest first. */
                 std::deque<std::function<void()>> _tasks;
+                /** True once shutdown() was called; no new tasks are accepted. */
                 bool _shutdown = false;
 
             public:
-                // Returns false (and drops the task) once the queue has been shut down.
+                /**
+                 * @brief Queues a task to run on the queue's thread. Never waits for it to run.
+                 * @param task Work to run later.
+                 * @return false (and drops the task) once the queue has been shut down; true if queued.
+                 */
                 bool post(
                     std::function<void()> task)
                 {
@@ -85,18 +106,7 @@ namespace fray
                     return true;
                 }
 
-                // If the queue is shut down the returned future reports a broken promise.
-                template<typename Function>
-                auto call(
-                    Function function) -> std::future<decltype(function())>
-                {
-                    using Result = decltype(function());
-                    auto task = std::make_shared<std::packaged_task<Result()>>(std::move(function));
-                    auto future = task->get_future();
-                    post([task] { (*task)(); });
-                    return future;
-                }
-
+                /** @brief Stops accepting new tasks; run() returns once the queue is empty (and keepAlive is false). Safe from any thread. */
                 void shutdown()
                 {
                     {
@@ -106,7 +116,11 @@ namespace fray
                     _wake.notify_all();
                 }
 
-                // Runs queued tasks until shutdown() was called, the queue is empty and keepAlive() is false.
+                /**
+                 * @brief Runs queued tasks until shutdown() was called, the queue is empty and keepAlive() is false.
+                 * Call on the thread that should execute the tasks. Exceptions thrown by a task are logged and do not stop the loop.
+                 * @param keepAlive Optional predicate; while it returns true the loop keeps running even after shutdown(). Evaluated under the queue's mutex.
+                 */
                 void run(
                     const std::function<bool()>& keepAlive = nullptr)
                 {
@@ -143,30 +157,49 @@ namespace fray
                 }
         };
 
+        /**
+         * @brief Registry of the engine's threads: starts them, names them, asks them to stop and joins them.
+         * Every method is safe from any thread; one internal mutex guards the registry and is never held while joining or running thread bodies.
+         * The destructor logs the names of threads still running, requests stop on all, and joins them (blocking).
+         * Not copyable.
+         */
         class ThreadManager
         {
             public:
+                /** @brief Handle for a spawned thread; ids start at 1 and are never reused. */
                 using Id = std::uint64_t;
 
             private:
+                /** Registry record for one thread. */
                 struct Entry
                 {
+                    /** Name shown in logs. */
                     std::string name;
+                    /** The owned thread, joined by join(). */
                     std::thread thread;
+                    /** Token passed to the thread body to signal stop. */
                     StopToken token;
+                    /** Set to true when the thread body has returned. */
                     std::shared_ptr<std::atomic<bool>> finished;
                 };
+                /** Guards _entries and _next. */
                 mutable std::mutex _mutex;
+                /** All threads not yet joined. */
                 std::map<Id, Entry> _entries;
+                /** Next id to hand out. */
                 Id _next = 1;
 
             public:
+                /** @brief Creates an empty manager. */
                 ThreadManager() = default;
+                /** @brief Not copyable: it owns threads. */
                 ThreadManager(
                     const ThreadManager&) = delete;
+                /** @brief Not copy-assignable: it owns threads. */
                 ThreadManager& operator=(
                     const ThreadManager&) = delete;
 
+                /** @brief Warns about threads still running, requests stop on all of them, then joins them all (blocks until they end). */
                 ~ThreadManager()
                 {
                     const std::vector<std::string> remaining = runningNames();
@@ -181,6 +214,13 @@ namespace fray
                     joinAll();
                 }
 
+                /**
+                 * @brief Starts a new thread running body and registers it.
+                 * Exceptions escaping the body are logged, not propagated.
+                 * @param name Label used in logs and runningNames().
+                 * @param body Function run on the new thread; receives the token it should poll to know when to stop.
+                 * @return Id to use with running(), requestStop() and join().
+                 */
                 Id spawn(
                     const std::string& name,
                     std::function<void(StopToken)> body)
@@ -209,6 +249,11 @@ namespace fray
                     return id;
                 }
 
+                /**
+                 * @brief Whether a specific thread is still running.
+                 * @param id Id from spawn().
+                 * @return true if it exists and its body has not returned; false if finished, joined or unknown.
+                 */
                 bool running(
                     Id id) const
                 {
@@ -217,6 +262,7 @@ namespace fray
                     return found != _entries.end() && !found->second.finished->load();
                 }
 
+                /** @brief Number of registered threads whose body has not yet returned. */
                 std::size_t running() const
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -227,7 +273,7 @@ namespace fray
                     return count;
                 }
 
-                // Names of the threads that are still running, to show what is holding up a shutdown.
+                /** @brief Names of the threads that are still running, to show what is holding up a shutdown. */
                 std::vector<std::string> runningNames() const
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -238,6 +284,10 @@ namespace fray
                     return names;
                 }
 
+                /**
+                 * @brief Asks one thread to stop by triggering its StopToken. Does not wait; the body must poll the token.
+                 * @param id Id from spawn(); unknown ids are ignored.
+                 */
                 void requestStop(
                     Id id)
                 {
@@ -247,7 +297,12 @@ namespace fray
                         found->second.token.requestStop();
                 }
 
-                // Blocks until the thread ends, then forgets it. Joining the calling thread is refused.
+                /**
+                 * @brief Blocks until the thread ends, then forgets it. Joining the calling thread is refused.
+                 * The registry mutex is released before blocking.
+                 * @param id Id from spawn().
+                 * @return false if id is the calling thread itself (nothing done); true otherwise, including when the id is unknown or already joined.
+                 */
                 bool join(
                     Id id)
                 {
@@ -267,6 +322,7 @@ namespace fray
                     return true;
                 }
 
+                /** @brief Requests stop on every registered thread's token. Does not wait. */
                 void stopAll()
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -274,6 +330,7 @@ namespace fray
                         entry.second.token.requestStop();
                 }
 
+                /** @brief Joins every registered thread (blocks until all have ended); a thread cannot join itself, so call from outside the managed threads. */
                 void joinAll()
                 {
                     std::vector<Id> ids;

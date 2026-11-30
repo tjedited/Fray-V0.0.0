@@ -40,7 +40,7 @@ test('renderer schema is regenerated and interoperates in development and produc
     try {
         await fs.mkdir(path.dirname(tempSchema), { recursive: true });
         await fs.mkdir(root, { recursive: true });
-        for (const file of ['vite.config.ts', 'vite.schema.ts', 'package.json', 'renderer/message_schema.ts', 'renderer/fray-schema.d.ts',
+        for (const file of ['vite.config.ts', 'vite.schema.ts', 'package.json', 'renderer/message_schema.ts', 'renderer/message.ts', 'renderer/fray-schema.d.ts',
             'tests/schema_probe.html', 'tests/schema_probe.js', 'tests/schema_probe_worker.js']) {
             const target = path.join(root, file);
             await fs.mkdir(path.dirname(target), { recursive: true });
@@ -52,7 +52,7 @@ test('renderer schema is regenerated and interoperates in development and produc
 
         const Header = protobuf.loadSync(schema).lookupType('fray.Header');
         const input = Buffer.from(Header.encode(Header.fromObject({
-            protocolVersion: 1,
+            protocolVersion: 0,
             messageId: '18446744073709551615',
             timestamp: '18446744073709551614',
             senderName: 'Engine',
@@ -66,6 +66,8 @@ test('renderer schema is regenerated and interoperates in development and produc
             const result = await probe(url, input);
             assert.deepEqual(result.decoded, expected);
             assert.equal(result.nodeAvailable, false);
+            assert.equal(result.prefixUid, '00112233445566778899aabbccddeeff');
+            assert.equal(result.notice, true);
             assert.equal(result.malformedRejected, true);
             assert.equal(result.processKind, 4);
             assert.equal(result.payloadType, 2);

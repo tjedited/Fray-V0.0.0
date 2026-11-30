@@ -4,6 +4,7 @@
 #define _FRAY_LOG_STORE_HPP_
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -13,73 +14,198 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <sqlite3.h>
 
+#include "uid.hpp"
+
 namespace fray
 {
     namespace logs
     {
-        // One line of any process's log. arrivedUs is microseconds since the Unix epoch, assigned by the store
-        // and never repeated, so it is both the sort order and the paging cursor.
+        /**
+         * @brief One log line from a process.
+         * This store instance assigns arrivedUs as an increasing microsecond timestamp used for sorting and paging.
+         */
         struct Entry
         {
+            /** @brief Globally unique lowercase hexadecimal entry identity. */
+            std::string uid;
+            /**
+             * @brief Store-assigned arrival timestamp in microseconds since the Unix epoch.
+             */
             std::uint64_t arrivedUs = 0;
+            /**
+             * @brief Source process identifier.
+             */
             int process = 0;
+            /**
+             * @brief Log severity label.
+             */
             std::string level;
+            /**
+             * @brief Source thread identifier.
+             */
             std::uint32_t thread = 0;
-            // The project's id. Empty means the application.
+            /**
+             * @brief Project identifier; empty denotes the application.
+             */
             std::string project;
+            /**
+             * @brief Log message text.
+             */
             std::string text;
         };
 
+        /**
+         * @brief Filters and cursor for a page of log entries.
+         */
         struct Query
         {
-            // 0 means the newest entries.
+            /**
+             * @brief Exclusive arrival cursor; zero selects the newest entries.
+             */
             std::uint64_t beforeUs = 0;
+            /**
+             * @brief Maximum results requested; page enforces a minimum of one.
+             */
             std::uint32_t limit = 100;
+            /**
+             * @brief Allowed process identifiers; empty disables this filter.
+             */
             std::vector<int> processes;
+            /**
+             * @brief Allowed severity labels; empty disables this filter.
+             */
             std::vector<std::string> levels;
+            /**
+             * @brief Whether to filter by the exact project identifier.
+             */
             bool filterProject = false;
+            /**
+             * @brief Project identifier to match when filterProject is true; empty selects application entries.
+             */
             std::string project;
+            /**
+             * @brief Literal SQLite LIKE substring filter for message text; empty disables it.
+             */
             std::string contains;
         };
 
+        /**
+         * @brief A page of matching log entries and its exhaustion status.
+         */
         struct Page
         {
-            // Oldest first.
+            /**
+             * @brief Matching entries ordered oldest first.
+             */
             std::vector<Entry> entries;
+            /**
+             * @brief True when no additional matching entries were found beyond this page.
+             */
             bool exhausted = true;
         };
 
-        // Every session writes its own SQLite file, kept forever. Application entries go to the folder next to the
-        // Engine; a project's entries go to the logs folder inside its working folder. A page spans all of them.
+        /**
+         * @brief Persist and query application and project logs across session SQLite files.
+         * Project logs use their working folder's logs directory. Pages span the application and currently open projects.
+         */
         class LogStore
         {
             private:
+                /**
+                 * @brief Own an SQLite connection and close it on destruction.
+                 */
                 struct Database
                 {
+                    /**
+                     * @brief Owned SQLite handle, or null before opening.
+                     */
                     sqlite3* db = nullptr;
+                    /** @brief Path used when this connection was opened. */
+                    std::filesystem::path path;
+                    /** @brief Serializes use and explicit closure of this connection. */
+                    std::mutex mutex;
+                    /**
+                     * @brief Closes the connection after any in-flight use completes.
+                     * @return True if closed; false if SQLite refuses to close it.
+                     */
+                    bool close()
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        if (!db)
+                            return true;
+                        const int result = sqlite3_close(db);
+                        if (result != SQLITE_OK)
+                        {
+                            std::fprintf(stderr, "Cannot close log database: %s\n", sqlite3_errmsg(db));
+                            return false;
+                        }
+                        db = nullptr;
+                        return true;
+                    }
+                    /**
+                     * @brief Close the owned SQLite connection if present.
+                     */
                     ~Database()
                     {
-                        if (db)
-                            sqlite3_close(db);
+                        close();
                     }
                 };
+                /**
+                 * @brief Associate a log folder with its live session database.
+                 */
                 struct Folder
                 {
+                    /**
+                     * @brief Directory containing session database files.
+                     */
                     std::filesystem::path path;
+                    /**
+                     * @brief Shared owner of the current session connection, if available.
+                     */
                     std::shared_ptr<Database> session;
                 };
 
+                /**
+                 * @brief Protects folder registrations, opening buffers, and session references.
+                 */
                 std::mutex _mutex;
+                /**
+                 * @brief Application log session directory.
+                 */
                 std::filesystem::path _appFolder;
+                /**
+                 * @brief Currently open project folders indexed by project id.
+                 */
                 std::map<std::string, Folder> _projects;
+                /**
+                 * @brief Lines buffered before a project opens, keyed by opening tag.
+                 */
+                std::map<std::string, std::vector<Entry>> _opening;
+                /**
+                 * @brief Resolved opening tags; an empty ID sends late entries to the application log.
+                 */
+                std::map<std::string, std::string> _resolvedOpening;
+                /**
+                 * @brief Shared owner of the current application session connection.
+                 */
                 std::shared_ptr<Database> _app;
-                std::uint64_t _last = 0;
+                /**
+                 * @brief Last allocated arrival timestamp or session stamp.
+                 */
+                std::atomic<std::uint64_t> _last{0};
 
+                /**
+                 * @brief Read the system clock in Unix-epoch microseconds.
+                 * @return Current clock value in microseconds.
+                 */
                 static std::uint64_t nowUs()
                 {
                     using namespace std::chrono;
@@ -87,16 +213,35 @@ namespace fray
                         duration_cast<microseconds>(system_clock::now().time_since_epoch()).count());
                 }
 
-                static std::shared_ptr<Database> create(
-                    const std::filesystem::path& folder,
-                    std::uint64_t stamp)
+                /**
+                 * @brief Allocates a timestamp without waiting for SQLite or project operations.
+                 * @param observedUs Captured arrival time, or zero to use the current time.
+                 * @return A timestamp at least observedUs and greater than every previous stamp in this store.
+                 */
+                std::uint64_t nextStamp(
+                    std::uint64_t observedUs = 0)
                 {
-                    std::error_code error;
-                    std::filesystem::create_directories(folder, error);
-                    if (error)
-                        return nullptr;
+                    auto previous = _last.load(std::memory_order_relaxed);
+                    const auto observed = observedUs ? observedUs : nowUs();
+                    for (;;)
+                    {
+                        const auto next = std::max(previous + 1, observed);
+                        if (_last.compare_exchange_weak(previous, next, std::memory_order_relaxed))
+                            return next;
+                    }
+                }
+
+                /**
+                 * @brief Open or create an SQLite log database and ensure its schema exists.
+                 * Configures WAL and normal synchronization; SQLite setup failures other than opening or schema creation are ignored.
+                 * @param file Database path to open.
+                 * @return Shared database owner on success; null on open or schema failure.
+                 */
+                static std::shared_ptr<Database> openFile(
+                    const std::filesystem::path& file)
+                {
                     auto database = std::make_shared<Database>();
-                    const auto file = folder / ("session-" + std::to_string(stamp) + ".sqlite");
+                    database->path = file;
                     if (sqlite3_open(file.string().c_str(), &database->db) != SQLITE_OK)
                         return nullptr;
                     // Some SQLite builds (Apple's) keep the -wal and -shm files after the last connection closes.
@@ -105,32 +250,71 @@ namespace fray
                     sqlite3_exec(database->db, "PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
                     const char* schema =
                         "CREATE TABLE IF NOT EXISTS log("
-                        "arrived_us INTEGER PRIMARY KEY, process INTEGER NOT NULL, level TEXT NOT NULL,"
+                        "arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
                         "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL);";
                     if (sqlite3_exec(database->db, schema, nullptr, nullptr, nullptr) != SQLITE_OK)
                         return nullptr;
                     return database;
                 }
 
+                /**
+                 * @brief Create a session database in a log folder.
+                 * @param folder Directory to create if necessary.
+                 * @param stamp Timestamp incorporated in the session filename.
+                 * @return Shared database owner on success; null if directory creation or database opening fails.
+                 */
+                static std::shared_ptr<Database> create(
+                    const std::filesystem::path& folder,
+                    std::uint64_t stamp)
+                {
+                    std::error_code error;
+                    std::filesystem::create_directories(folder, error);
+                    if (error)
+                        return nullptr;
+                    return openFile(folder / ("session-" + std::to_string(stamp) + ".sqlite"));
+                }
+
+                /**
+                 * @brief Insert an entry into an open session database.
+                 * SQLite prepare or write failures are reported directly to stderr to avoid log recursion.
+                 * @param database Open database receiving the entry.
+                 * @param entry Stamped entry to insert.
+                 */
                 static void insert(
                     Database& database,
                     const Entry& entry)
                 {
+                    std::lock_guard<std::mutex> lock(database.mutex);
+                    if (!database.db)
+                    {
+                        std::fprintf(stderr, "Cannot write log entry: session is closed.\n");
+                        return;
+                    }
                     sqlite3_stmt* statement = nullptr;
                     if (sqlite3_prepare_v2(database.db,
-                            "INSERT INTO log(arrived_us,process,level,thread,project,text) VALUES(?,?,?,?,?,?);",
+                            "INSERT INTO log(arrived_us,uid,process,level,thread,project,text) VALUES(?,?,?,?,?,?,?);",
                             -1, &statement, nullptr) != SQLITE_OK)
+                    {
+                        std::fprintf(stderr, "Cannot prepare log entry: %s\n", sqlite3_errmsg(database.db));
                         return;
+                    }
                     sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(entry.arrivedUs));
-                    sqlite3_bind_int(statement, 2, entry.process);
-                    sqlite3_bind_text(statement, 3, entry.level.c_str(), -1, SQLITE_TRANSIENT);
-                    sqlite3_bind_int64(statement, 4, entry.thread);
-                    sqlite3_bind_text(statement, 5, entry.project.c_str(), -1, SQLITE_TRANSIENT);
-                    sqlite3_bind_text(statement, 6, entry.text.c_str(), -1, SQLITE_TRANSIENT);
-                    sqlite3_step(statement);
+                    sqlite3_bind_text(statement, 2, entry.uid.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int(statement, 3, entry.process);
+                    sqlite3_bind_text(statement, 4, entry.level.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int64(statement, 5, entry.thread);
+                    sqlite3_bind_text(statement, 6, entry.project.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(statement, 7, entry.text.c_str(), -1, SQLITE_TRANSIENT);
+                    if (sqlite3_step(statement) != SQLITE_DONE)
+                        std::fprintf(stderr, "Cannot write log entry: %s\n", sqlite3_errmsg(database.db));
                     sqlite3_finalize(statement);
                 }
 
+                /**
+                 * @brief Escape SQLite LIKE wildcard and escape characters.
+                 * @param text Literal substring to escape.
+                 * @return Escaped LIKE pattern fragment.
+                 */
                 static std::string escape(
                     const std::string& text)
                 {
@@ -144,14 +328,21 @@ namespace fray
                     return out;
                 }
 
-                // The newest entries matching the query in one database file, newest first.
+                /**
+                 * @brief Append the newest matching rows from one database, newest first.
+                 * SQL preparation or stepping failures are reported directly to stderr.
+                 * @param db Open SQLite database to query.
+                 * @param query Cursor and filters to apply.
+                 * @param count Maximum number of rows to append.
+                 * @param out Destination vector; existing entries are retained.
+                 */
                 static void select(
                     sqlite3* db,
                     const Query& query,
                     std::size_t count,
                     std::vector<Entry>& out)
                 {
-                    std::string sql = "SELECT arrived_us,process,level,thread,project,text FROM log WHERE 1=1";
+                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text FROM log WHERE 1=1";
                     if (query.beforeUs)
                         sql += " AND arrived_us < ?";
                     if (!query.processes.empty())
@@ -176,7 +367,10 @@ namespace fray
 
                     sqlite3_stmt* statement = nullptr;
                     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+                    {
+                        std::fprintf(stderr, "Cannot read log entries: %s\n", sqlite3_errmsg(db));
                         return;
+                    }
                     int index = 1;
                     if (query.beforeUs)
                         sqlite3_bind_int64(statement, index++, static_cast<sqlite3_int64>(query.beforeUs));
@@ -192,20 +386,32 @@ namespace fray
                         sqlite3_bind_text(statement, index++, pattern.c_str(), -1, SQLITE_TRANSIENT);
                     }
                     sqlite3_bind_int64(statement, index, static_cast<sqlite3_int64>(count));
-                    while (sqlite3_step(statement) == SQLITE_ROW)
+                    int result;
+                    while ((result = sqlite3_step(statement)) == SQLITE_ROW)
                     {
                         Entry entry;
                         entry.arrivedUs = static_cast<std::uint64_t>(sqlite3_column_int64(statement, 0));
-                        entry.process = sqlite3_column_int(statement, 1);
-                        entry.level = reinterpret_cast<const char*>(sqlite3_column_text(statement, 2));
-                        entry.thread = static_cast<std::uint32_t>(sqlite3_column_int64(statement, 3));
-                        entry.project = reinterpret_cast<const char*>(sqlite3_column_text(statement, 4));
-                        entry.text = reinterpret_cast<const char*>(sqlite3_column_text(statement, 5));
+                        entry.uid = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+                        entry.process = sqlite3_column_int(statement, 2);
+                        entry.level = reinterpret_cast<const char*>(sqlite3_column_text(statement, 3));
+                        entry.thread = static_cast<std::uint32_t>(sqlite3_column_int64(statement, 4));
+                        entry.project = reinterpret_cast<const char*>(sqlite3_column_text(statement, 5));
+                        entry.text = reinterpret_cast<const char*>(sqlite3_column_text(statement, 6));
                         out.push_back(std::move(entry));
                     }
+                    if (result != SQLITE_DONE)
+                        std::fprintf(stderr, "Cannot read log entries: %s\n", sqlite3_errmsg(db));
                     sqlite3_finalize(statement);
                 }
 
+                /**
+                 * @brief Append matching entries from session files in a folder.
+                 * Uses the live connection for its current file and opens closed sessions read-only and immutable.
+                 * @param folder Folder and optional live session to scan.
+                 * @param query Cursor and filters to apply.
+                 * @param count Maximum rows to select from each session.
+                 * @param out Destination vector; existing entries are retained.
+                 */
                 void selectFolder(
                     const Folder& folder,
                     const Query& query,
@@ -219,16 +425,16 @@ namespace fray
                         const auto name = path.filename().string();
                         if (name.rfind("session-", 0) != 0 || path.extension() != ".sqlite")
                             continue;
-                        const auto stamp = std::strtoull(name.c_str() + 8, nullptr, 10);
-                        // A session cannot hold entries older than its own start.
-                        if (query.beforeUs && stamp >= query.beforeUs)
-                            continue;
                         std::shared_ptr<Database> live = folder.session;
-                        if (live && live->db && sqlite3_db_filename(live->db, "main") &&
-                            std::filesystem::path(sqlite3_db_filename(live->db, "main")).filename() == path.filename())
+                        if (live)
                         {
-                            select(live->db, query, count, out);
-                            continue;
+                            std::lock_guard<std::mutex> lock(live->mutex);
+                            if (live->db && sqlite3_db_filename(live->db, "main") &&
+                                std::filesystem::path(sqlite3_db_filename(live->db, "main")).filename() == path.filename())
+                            {
+                                select(live->db, query, count, out);
+                                continue;
+                            }
                         }
                         // A closed session is never written again, so open it immutable: no -wal or -shm is needed or created.
                         std::string uri = "file:";
@@ -252,7 +458,11 @@ namespace fray
                 }
 
             public:
-                // The folder for application entries, which are also where a project's go if it has no folder yet.
+                /**
+                 * @brief Set the destination folder for application and fallback entries.
+                 * Locks _mutex and closes the current application session when no other owner remains.
+                 * @param folder Directory for application session files.
+                 */
                 void setApplicationFolder(
                     const std::filesystem::path& folder)
                 {
@@ -261,60 +471,316 @@ namespace fray
                     _app.reset();
                 }
 
-                // A project's entries go to <working folder>/logs/. A new file starts each time one is opened.
+                /**
+                 * @brief Check whether a project identifier is an opening tag.
+                 * @param project Project identifier or opening tag.
+                 * @return True if it starts with "opening:"; false otherwise.
+                 */
+                static bool isOpeningTag(
+                    const std::string& project)
+                {
+                    return project.rfind("opening:", 0) == 0;
+                }
+
+                /**
+                 * @brief Starts a new opening tag, clearing any previous resolution of the same tag.
+                 * @param openingTag Temporary identifier for the opening project.
+                 */
+                void beginOpening(
+                    const std::string& openingTag)
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    _resolvedOpening.erase(openingTag);
+                }
+
+                /**
+                 * @brief Open a new project log session and flush buffered opening lines.
+                 * Creates <workingFolder>/logs and a session file. Falls back to the application log if creation fails.
+                 * @param id Project identifier assigned to buffered entries.
+                 * @param workingFolder Project working directory.
+                 * @param openingTag Tag whose buffered lines should be transferred, if present.
+                 */
                 void openProject(
+                    const std::string& id,
+                    const std::filesystem::path& workingFolder,
+                    const std::string& openingTag = std::string())
+                {
+                    Folder folder;
+                    folder.path = workingFolder / "logs";
+                    folder.session = create(folder.path, nextStamp());
+                    if (!folder.session)
+                        std::fprintf(stderr, "Cannot open project log session in %s; using application log.\n",
+                                     folder.path.string().c_str());
+                    std::vector<Entry> buffered;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        const auto held = _opening.find(openingTag);
+                        if (held != _opening.end())
+                        {
+                            buffered = std::move(held->second);
+                            _opening.erase(held);
+                        }
+                        _projects[id] = folder;
+                        if (!openingTag.empty())
+                            _resolvedOpening[openingTag] = id;
+                    }
+                    for (auto& entry : buffered)
+                    {
+                        entry.project = id;
+                        if (folder.session)
+                            insert(*folder.session, entry);
+                        else
+                            persistApplication(entry);
+                    }
+                }
+
+                /**
+                 * @brief Move a failed project opening's buffered lines into the application log.
+                 * Clears the project tag and discards buffered lines even if the application session cannot be opened.
+                 * @param openingTag Tag identifying the buffered lines.
+                 */
+                void discardOpening(
+                    const std::string& openingTag)
+                {
+                    {
+                        std::vector<Entry> buffered;
+                        {
+                            std::lock_guard<std::mutex> lock(_mutex);
+                            _resolvedOpening[openingTag] = "";
+                            const auto held = _opening.find(openingTag);
+                            if (held == _opening.end())
+                                return;
+                            buffered = std::move(held->second);
+                            _opening.erase(held);
+                        }
+                        for (auto& entry : buffered)
+                        {
+                            entry.project.clear();
+                            persist(entry);
+                        }
+                    }
+                }
+
+                /**
+                 * @brief Close a project's live session before its folder is renamed.
+                 * @param id Open project identifier.
+                 * @return True if the connection is closed or no session exists.
+                 */
+                bool suspendProject(
+                    const std::string& id)
+                {
+                    std::shared_ptr<Database> session;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        const auto found = _projects.find(id);
+                        if (found != _projects.end())
+                            session = found->second.session;
+                    }
+                    return !session || session->close();
+                }
+
+                /**
+                 * @brief Reopen a project session after its working folder moves.
+                 * Closes the old-path connection and reopens the moved file so SQLite can clean up WAL files.
+                 * @param id Open project identifier.
+                 * @param workingFolder New project working directory.
+                 * @return True when the session was reopened or no session exists.
+                 */
+                bool moveProject(
                     const std::string& id,
                     const std::filesystem::path& workingFolder)
                 {
+                    std::shared_ptr<Database> session;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        const auto found = _projects.find(id);
+                        if (found == _projects.end() || !found->second.session)
+                            return true;
+                        session = found->second.session;
+                    }
+                    if (!session->close())
+                        return false;
+                    const auto folder = workingFolder / "logs";
+                    const auto file = folder / session->path.filename();
+                    // Open and close once so the last connection removes the files, then keep writing.
+                    openFile(file).reset();
+                    auto reopened = openFile(file);
+                    if (!reopened)
+                        std::fprintf(stderr, "Cannot reopen project log session in %s.\n", folder.string().c_str());
+                    const bool success = static_cast<bool>(reopened);
                     std::lock_guard<std::mutex> lock(_mutex);
-                    Folder folder;
-                    folder.path = workingFolder / "logs";
-                    folder.session = create(folder.path, _last = std::max(_last + 1, nowUs()));
-                    _projects[id] = std::move(folder);
+                    const auto found = _projects.find(id);
+                    if (found != _projects.end() && found->second.session == session)
+                    {
+                        found->second.path = folder;
+                        found->second.session = std::move(reopened);
+                    }
+                    return success;
                 }
 
-                void closeProject(
+                /**
+                 * @brief Forget a project folder and release its session connection.
+                 * Waits for in-flight operations on this connection before releasing it.
+                 * @param id Project identifier to close.
+                 * @return True if the connection was closed or the project was absent.
+                 */
+                bool closeProject(
                     const std::string& id)
                 {
-                    std::lock_guard<std::mutex> lock(_mutex);
-                    _projects.erase(id);
+                    Folder folder;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        const auto found = _projects.find(id);
+                        if (found == _projects.end())
+                            return true;
+                        folder = std::move(found->second);
+                        _projects.erase(found);
+                    }
+                    if (folder.session && !folder.session->close())
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        _projects.emplace(id, std::move(folder));
+                        return false;
+                    }
+                    return true;
                 }
 
-                // Stamps and writes the entry, and returns it as stored.
-                Entry write(
+                /**
+                 * @brief Identify and stamp an entry without accessing SQLite.
+                 * UID generation failures and invalid supplied UIDs are reported directly to stderr and the entry is dropped.
+                 * @param entry Entry to stamp and route; arrivedUs may contain a captured arrival time, and an empty UID is assigned.
+                 * @return Stamped entry, or nullopt if the UID is invalid or could not be assigned.
+                 */
+                std::optional<Entry> prepare(
                     Entry entry)
                 {
-                    std::lock_guard<std::mutex> lock(_mutex);
-                    entry.arrivedUs = _last = std::max(_last + 1, nowUs());
-                    const auto project = _projects.find(entry.project);
-                    if (!entry.project.empty() && project != _projects.end() && project->second.session)
+                    if (entry.uid.empty())
                     {
-                        insert(*project->second.session, entry);
-                        return entry;
+                        try
+                        {
+                            entry.uid = identity::hex(identity::generate());
+                        }
+                        catch (const std::runtime_error& error)
+                        {
+                            std::fprintf(stderr, "Cannot identify log entry: %s\n", error.what());
+                            return std::nullopt;
+                        }
+                        catch (const std::bad_alloc& error)
+                        {
+                            std::fprintf(stderr, "Cannot identify log entry: %s\n", error.what());
+                            return std::nullopt;
+                        }
                     }
-                    if (!_app && !_appFolder.empty())
-                        _app = create(_appFolder, entry.arrivedUs);
-                    if (_app)
-                        insert(*_app, entry);
+                    if (!identity::valid(entry.uid))
+                    {
+                        std::fprintf(stderr, "Cannot identify log entry: invalid UID.\n");
+                        return std::nullopt;
+                    }
+                    entry.arrivedUs = nextStamp(entry.arrivedUs);
                     return entry;
                 }
 
-                // The newest entries before the cursor, across the application and every open project, oldest first.
+                /**
+                 * @brief Persist an already stamped entry in its project, opening buffer, or application session.
+                 * Database insert errors are printed directly to stderr.
+                 * @param original Entry returned by prepare.
+                 */
+                void persist(
+                    const Entry& original)
+                {
+                    Entry entry = original;
+                    std::shared_ptr<Database> database;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        if (isOpeningTag(entry.project))
+                        {
+                            const auto resolved = _resolvedOpening.find(entry.project);
+                            if (resolved != _resolvedOpening.end())
+                                entry.project = resolved->second;
+                        }
+                        const auto project = _projects.find(entry.project);
+                        if (isOpeningTag(entry.project) && project == _projects.end())
+                        {
+                            _opening[entry.project].push_back(entry);
+                            return;
+                        }
+                        if (!entry.project.empty() && project != _projects.end() && project->second.session)
+                            database = project->second.session;
+                        else
+                        {
+                            if (!_app && !_appFolder.empty())
+                                _app = create(_appFolder, entry.arrivedUs);
+                            database = _app;
+                            if (!database)
+                                std::fprintf(stderr, "Cannot open application log session in %s.\n", _appFolder.string().c_str());
+                        }
+                    }
+                    if (database)
+                        insert(*database, entry);
+                }
+
+                /**
+                 * @brief Persist an entry only in the application session while retaining its project identity.
+                 * @param original Prepared entry to persist.
+                 */
+                void persistApplication(
+                    const Entry& original)
+                {
+                    Entry entry = original;
+                    std::shared_ptr<Database> database;
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        if (isOpeningTag(entry.project))
+                        {
+                            const auto resolved = _resolvedOpening.find(entry.project);
+                            if (resolved != _resolvedOpening.end())
+                                entry.project = resolved->second;
+                        }
+                        if (!_app && !_appFolder.empty())
+                            _app = create(_appFolder, entry.arrivedUs);
+                        database = _app;
+                        if (!database)
+                            std::fprintf(stderr, "Cannot open application log session in %s.\n", _appFolder.string().c_str());
+                    }
+                    if (database)
+                        insert(*database, entry);
+                }
+
+                /**
+                 * @brief Identify, stamp, and persist an entry synchronously.
+                 * @param entry Entry with an optional captured arrival time and missing UID to assign.
+                 * @return Prepared entry even if persistence fails, or nullopt if its UID is invalid or unavailable.
+                 */
+                std::optional<Entry> write(
+                    Entry entry)
+                {
+                    auto prepared = prepare(std::move(entry));
+                    if (prepared)
+                        persist(*prepared);
+                    return prepared;
+                }
+
+                /**
+                 * @brief Query the newest matching entries across the application and open projects.
+                 * Takes a snapshot of registered folders; inaccessible files and SQLite query errors are skipped.
+                 * @param query Cursor, limit, and filters for the page.
+                 * @return Matching entries oldest first and an exhaustion flag; at least one entry is requested.
+                 */
                 Page page(
                     const Query& query)
                 {
-                    std::lock_guard<std::mutex> lock(_mutex);
                     const std::size_t limit = std::max<std::uint32_t>(query.limit, 1);
                     std::vector<Entry> found;
-                    if (!_appFolder.empty())
+                    std::vector<Folder> folders;
                     {
-                        Folder app;
-                        app.path = _appFolder;
-                        app.session = _app;
-                        selectFolder(app, query, limit + 1, found);
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        if (!_appFolder.empty())
+                            folders.push_back(Folder{_appFolder, _app});
+                        for (const auto& project : _projects)
+                            folders.push_back(project.second);
                     }
-                    for (const auto& project : _projects)
-                        selectFolder(project.second, query, limit + 1, found);
+                    for (const auto& folder : folders)
+                        selectFolder(folder, query, limit + 1, found);
                     std::sort(found.begin(), found.end(),
                         [](const Entry& a, const Entry& b) { return a.arrivedUs > b.arrivedUs; });
                     Page result;

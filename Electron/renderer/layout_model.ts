@@ -1,39 +1,60 @@
 import { singletonPanelTypes } from './panel_types.ts';
 
+/** Edge of a target panel or layout where another panel is placed. */
 export type LayoutSide = 'left' | 'right' | 'top' | 'bottom';
 
+/** One resizable leaf panel in the fixed workspace tree. Dimensions are renderer CSS pixels. */
 export interface LayoutPanel {
   kind: 'panel';
+  /** Stable identifier unique among layout nodes. */
   id: string;
+  /** Built-in or plugin-provided panel type id. */
   panelType: string;
+  /** Required width in CSS pixels. */
   minWidth: number;
+  /** Required height in CSS pixels. */
   minHeight: number;
+  /** Maximum width in CSS pixels, or null when unbounded. */
   maxWidth: number | null;
+  /** Maximum height in CSS pixels, or null when unbounded. */
   maxHeight: number | null;
 }
 
+/** Binary divider joining two layout nodes; ratio is the first child's share of available space. */
 export interface LayoutSplit {
   kind: 'split';
+  /** Stable identifier unique among layout nodes. */
   id: string;
+  /** Axis along which the two children are arranged. */
   direction: 'horizontal' | 'vertical';
+  /** Fraction of available axis size allocated to the first child, from 0 to 1. */
   ratio: number;
+  /** First child in split order; its share is controlled by ratio. */
   first: LayoutNode;
+  /** Second child in split order, occupying the remaining axis space. */
   second: LayoutNode;
 }
 
+/** A panel leaf or a split branch in a layout tree. */
 export type LayoutNode = LayoutPanel | LayoutSplit;
 
+/** Versioned fixed-layout tree; a null root represents an empty workspace. */
 export interface Layout {
   version: 1;
   root: LayoutNode | null;
 }
 
+/** Describes a new split relative to an existing panel. */
 export interface PanelPlacement {
+  /** Existing panel beside which the new panel is placed. */
   targetId: string;
+  /** Edge of the target used for insertion. */
   side: LayoutSide;
+  /** Unique id assigned to the newly created split. */
   splitId: string;
 }
 
+/** Minimum and maximum dimensions a layout subtree can occupy, in CSS pixels. */
 interface Bounds {
   minWidth: number;
   minHeight: number;
@@ -41,49 +62,63 @@ interface Bounds {
   maxHeight: number;
 }
 
+/** Measured position and size of one panel or split, relative to the workspace origin. */
 export interface LayoutRect {
   id: string;
+  /** Left coordinate in CSS pixels. */
   x: number;
+  /** Top coordinate in CSS pixels. */
   y: number;
+  /** Width in CSS pixels. */
   width: number;
+  /** Height in CSS pixels. */
   height: number;
 }
 
+/** Workspace measurement plus rectangles for every panel and split. */
 export interface LayoutGeometry {
+  /** Measured workspace width in CSS pixels. */
   width: number;
+  /** Measured workspace height in CSS pixels. */
   height: number;
   panels: LayoutRect[];
   splits: LayoutRect[];
 }
 
+/** Validates an unknown value is a non-array object. @param value Candidate parsed value. @param label Name used in validation errors. @returns The same value narrowed to a record. */
 function record(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`${label} must be an object.`);
   return value as Record<string, unknown>;
 }
 
+/** Rejects object fields outside the schema's allowlist. @param value Object to inspect. @param expected Allowed field names. @param label Schema name for errors. */
 function keys(value: Record<string, unknown>, expected: string[], label: string): void {
   if (Object.keys(value).some((key) => !expected.includes(key)))
     throw new Error(`${label} contains an unknown field.`);
 }
 
+/** Requires a non-empty string identifier. @param value Candidate identifier. @param label Field name for errors. @returns The validated identifier unchanged. */
 function identifier(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.trim().length === 0)
     throw new Error(`${label} must be a non-empty string.`);
   return value;
 }
 
+/** Parses a finite nonnegative dimension. @param value Candidate number. @param label Field name for errors. @returns The validated number. */
 function minimumNumber(value: unknown, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
     throw new Error(`${label} must be a non-negative finite number.`);
   return value;
 }
 
+/** Throws unless a measurement is finite and nonnegative. @param value Measurement in CSS pixels. @param label Field name for errors. */
 function nonnegativeNumber(value: number, label: string): void {
   if (!Number.isFinite(value) || value < 0)
     throw new Error(`${label} must be a non-negative finite number.`);
 }
 
+/** Computes feasible dimensions for a subtree, including divider gaps. @param node Subtree to inspect. @param gap Gap between adjacent panes in CSS pixels. @returns Combined minimum and maximum dimensions; throws for incompatible constraints. */
 function bounds(node: LayoutNode, gap: number): Bounds {
   if (node.kind === 'panel') {
     return {
@@ -112,6 +147,7 @@ function bounds(node: LayoutNode, gap: number): Bounds {
   return combined;
 }
 
+/** Collects panel leaves in tree order. @param node Root node to traverse. @param into Optional accumulator to append to. @returns The accumulator containing every panel. */
 export function layoutPanels(node: LayoutNode, into: LayoutPanel[] = []): LayoutPanel[] {
   if (node.kind === 'panel') into.push(node);
   else {
@@ -121,6 +157,7 @@ export function layoutPanels(node: LayoutNode, into: LayoutPanel[] = []): Layout
   return into;
 }
 
+/** Rejects repeated panel types that are configured as singletons. @param panels Panels whose types are checked. @throws If a singleton type occurs more than once. */
 export function assertSingletons(panels: LayoutPanel[]): void {
   const seen = new Set<string>();
   for (const { panelType } of panels) {
@@ -130,13 +167,14 @@ export function assertSingletons(panels: LayoutPanel[]): void {
   }
 }
 
-// Parse rather than cast persisted or message-provided data; unknown versions and fields must not be discarded.
+/** Validates untrusted or persisted layout data without discarding unknown schema fields. @param value Candidate layout value. @returns A normalized version-1 layout. @throws For malformed nodes, unsupported versions, or invalid sizing. */
 export function parseLayout(value: unknown): Layout {
   const layout = record(value, 'Layout');
   keys(layout, ['version', 'root'], 'Layout');
   if (layout.version !== 1) throw new Error('Unsupported layout version.');
   const ids = new Set<string>();
   const visited = new Set<object>();
+/** Parses and validates one recursive layout node, tracking ids and object cycles. @param input Candidate node. @returns A typed panel or split node. @throws If its shape, ids, or constraints are invalid. */
   const readNode = (input: unknown): LayoutNode => {
     const node = record(input, 'Layout node');
     if (visited.has(node)) throw new Error('Layout nodes must not be repeated or cyclic.');
@@ -172,18 +210,21 @@ export function parseLayout(value: unknown): Layout {
   return { version: 1, root };
 }
 
+/** Finds a panel leaf by id. @param node Subtree to search. @param id Panel id to match. @returns The matching panel, or null when absent. */
 function findPanel(node: LayoutNode | null, id: string): LayoutPanel | null {
   if (!node) return null;
   if (node.kind === 'panel') return node.id === id ? node : null;
   return findPanel(node.first, id) ?? findPanel(node.second, id);
 }
 
+/** Replaces a panel leaf immutably while preserving the surrounding tree. @param node Root of the tree to copy. @param id Panel id to replace. @param replacement New subtree. @returns Updated tree. */
 function replacePanel(node: LayoutNode, id: string, replacement: LayoutNode): LayoutNode {
   if (node.kind === 'panel') return node.id === id ? replacement : node;
   return { ...node, first: replacePanel(node.first, id, replacement),
     second: replacePanel(node.second, id, replacement) };
 }
 
+/** Removes a panel and collapses any split left with one child. @param node Subtree to copy. @param id Panel id to remove. @returns Updated subtree, or null if it becomes empty. */
 function removeNode(node: LayoutNode, id: string): LayoutNode | null {
   if (node.kind === 'panel') return node.id === id ? null : node;
   const first = removeNode(node.first, id);
@@ -193,17 +234,20 @@ function removeNode(node: LayoutNode, id: string): LayoutNode | null {
   return { ...node, first, second };
 }
 
+/** Finds any panel or split by id. @param node Subtree to search. @param id Node id to match. @returns The node, or null when absent. */
 function findNode(node: LayoutNode | null, id: string): LayoutNode | null {
   if (!node || node.id === id) return node;
   return node.kind === 'split' ? findNode(node.first, id) ?? findNode(node.second, id) : null;
 }
 
+/** Replaces any layout node immutably. @param node Root of the tree to copy. @param id Node id to replace. @param replacement New subtree. @returns Updated tree. */
 function replaceNode(node: LayoutNode, id: string, replacement: LayoutNode): LayoutNode {
   if (node.id === id) return replacement;
   if (node.kind === 'panel') return node;
   return { ...node, first: replaceNode(node.first, id, replacement), second: replaceNode(node.second, id, replacement) };
 }
 
+/** Inserts a validated panel at the root of an empty layout or beside a target. @param layout Current tree. @param panel Panel definition to add. @param placement Target id, edge, and new split id; null is valid only for an empty tree. @returns A new validated layout. @throws If ids, placement, or sizing constraints are invalid. */
 export function insertPanel(layout: Layout, panel: LayoutPanel, placement: PanelPlacement | null): Layout {
   const current = parseLayout(layout);
   const checkedPanel = parseLayout({ version: 1, root: panel }).root;
@@ -227,12 +271,14 @@ export function insertPanel(layout: Layout, panel: LayoutPanel, placement: Panel
   return parseLayout({ version: 1, root: replacePanel(current.root, target.id, split) });
 }
 
+/** Removes a panel and collapses its parent split. @param layout Current tree. @param panelId Panel to remove. @returns A new validated layout. @throws If the panel is absent. */
 export function removePanel(layout: Layout, panelId: string): Layout {
   const current = parseLayout(layout);
   if (!current.root || !findPanel(current.root, panelId)) throw new Error(`Panel "${panelId}" was not found.`);
   return parseLayout({ version: 1, root: removeNode(current.root, panelId) });
 }
 
+/** Moves an existing panel beside another panel. @param layout Current tree. @param panelId Panel to move. @param placement Destination target and edge. @returns A new validated layout. @throws If either panel is absent or the target is the moved panel. */
 export function movePanel(layout: Layout, panelId: string, placement: PanelPlacement): Layout {
   const current = parseLayout(layout);
   const panel = findPanel(current.root, panelId);
@@ -242,6 +288,7 @@ export function movePanel(layout: Layout, panelId: string, placement: PanelPlace
   return insertPanel(removePanel(current, panelId), panel, placement);
 }
 
+/** Places a panel beside the second branch of a split divider. @param layout Current tree. @param panelId Panel to move. @param dividerId Existing split to target. @param splitId Id for the inserted split. @returns A new validated layout. @throws If the target divider or panel is unavailable. */
 export function movePanelToDivider(layout: Layout, panelId: string, dividerId: string, splitId: string): Layout {
   const current = parseLayout(layout);
   const panel = findPanel(current.root, panelId);
@@ -258,6 +305,7 @@ export function movePanelToDivider(layout: Layout, panelId: string, dividerId: s
   return parseLayout({ version: 1, root: replaceNode(remaining.root, dividerId, replacement) });
 }
 
+/** Moves a panel to an outer edge of the remaining layout. @param layout Current tree. @param panelId Panel to move. @param side Destination edge. @param splitId Id for the new root split. @returns A new validated layout. @throws If no other panel remains. */
 export function movePanelToEdge(layout: Layout, panelId: string, side: LayoutSide, splitId: string): Layout {
   const current = parseLayout(layout);
   const panel = findPanel(current.root, panelId);
@@ -273,6 +321,7 @@ export function movePanelToEdge(layout: Layout, panelId: string, side: LayoutSid
   return parseLayout({ version: 1, root });
 }
 
+/** Adds a new panel at the outer edge of a fixed layout. @param layout Current tree. @param panel Panel definition to add. @param side Destination edge. @param splitId Id for the new split. @returns A new validated layout. */
 export function insertPanelAtEdge(layout: Layout, panel: LayoutPanel, side: LayoutSide, splitId: string): Layout {
   const current = parseLayout(layout);
   if (!current.root) return insertPanel(current, panel, null);
@@ -286,8 +335,10 @@ export function insertPanelAtEdge(layout: Layout, panel: LayoutPanel, side: Layo
   return parseLayout({ version: 1, root });
 }
 
+/** Lists panel ids in depth-first layout order. @param layout Tree to inspect. @returns Panel ids from first branch to second. */
 export function layoutPanelIds(layout: Layout): string[] {
   const ids: string[] = [];
+/** Walks the tree and appends panel identifiers in display order. @param node Current subtree, if present. */
   const visit = (node: LayoutNode | null): void => {
     if (!node) return;
     if (node.kind === 'panel') ids.push(node.id);
@@ -297,14 +348,15 @@ export function layoutPanelIds(layout: Layout): string[] {
   return ids;
 }
 
-// Whether two layouts place the same panels in the same arrangement. Split ids and ratios are ignored, since a
-// move that lands where the panel already is creates a fresh split.
+/** Compares panel arrangement while ignoring split ids and ratios. @param a First layout. @param b Second layout. @returns Whether their normalized split trees place panels identically. */
 export function sameArrangement(a: Layout, b: Layout): boolean {
-  // Nested splits in the same direction are one row (or column) however they are grouped, so A|(B|C) equals (A|B)|C.
+  /** Canonicalized split tree used only to compare arrangements independent of split ids/ratios. */
   type Flat = { id: string } | { direction: string; items: Flat[] };
+/** Flattens nested same-direction splits into a single row or column regardless of grouping. @param node Subtree to flatten. @returns Canonical panel/split representation. */
   const flatten = (node: LayoutNode): Flat => {
     if (node.kind === 'panel') return { id: node.id };
     const items: Flat[] = [];
+/** Adds a child to the canonical split list, flattening matching directions. @param child Child node to append or recurse into. */
     const add = (child: LayoutNode): void => {
       if (child.kind === 'split' && child.direction === node.direction) {
         add(child.first);
@@ -318,10 +370,9 @@ export function sameArrangement(a: Layout, b: Layout): boolean {
   return JSON.stringify(a.root && flatten(a.root)) === JSON.stringify(b.root && flatten(b.root));
 }
 
-// A copy of the layout with every split above `panelId` moved `fraction` of the way toward giving that panel's side
-// all of the space. Measuring it yields what a resize toward the panel would: the panel grows, its neighbours give way
-// along the same axes, and nothing is left empty.
+/** Returns a copy with ancestor dividers shifted toward the selected panel. @param layout Current tree. @param panelId Target panel. @param fraction Interpolation factor applied to ancestor ratios toward the target panel. @returns Layout geometry inputs with adjusted ancestor ratios; does not mutate the input. */
 export function squeezeToward(layout: Layout, panelId: string, fraction: number): Layout {
+/** Walks toward the requested panel and adjusts ratios along its ancestor path. @param node Current subtree. @returns Updated subtree when it contains the panel, otherwise null. */
   const visit = (node: LayoutNode): LayoutNode | null => {
     if (node.kind === 'panel') return node.id === panelId ? node : null;
     const first = visit(node.first);
@@ -334,8 +385,7 @@ export function squeezeToward(layout: Layout, panelId: string, fraction: number)
   return { ...layout, root: layout.root && (visit(layout.root) ?? layout.root) };
 }
 
-// The panel a drag moved between two layouts: the one whose removal leaves both with the same arrangement.
-// Resizes and unrelated edits return null.
+/** Identifies the single panel moved between two arrangements. @param before Original layout. @param after Updated layout. @returns Moved panel id, or null for a resize, unrelated edit, or ambiguous change. */
 export function movedPanel(before: Layout, after: Layout): string | null {
   if (sameArrangement(before, after)) return null;
   const ids = layoutPanelIds(after);
@@ -350,9 +400,7 @@ export function movedPanel(before: Layout, after: Layout): string | null {
   }) ?? null;
 }
 
-// Where a panel that has just entered the layout starts its grow animation: it already sits in its slot but only
-// `fraction` of the way along the parent split's direction, anchored to its outer edge. The sibling stretches to
-// take up the difference. Returns start rects for the panel, the sibling's subtree, and nothing else.
+/** Calculates initial rectangles for a panel-entry grow animation and its sibling subtree. @param layout Current tree. @param geometry Measured final rectangles. @param panelId Entering panel. @param fraction Its initial size as a fraction of its final size. @returns Start rectangles keyed by node id, or an empty map when the panel has no direct parent split. */
 export function entryStartRects(
   layout: Layout,
   geometry: LayoutGeometry,
@@ -361,6 +409,7 @@ export function entryStartRects(
 ): Map<string, LayoutRect> {
   const starts = new Map<string, LayoutRect>();
   const rects = new Map([...geometry.panels, ...geometry.splits].map((rect) => [rect.id, rect]));
+/** Finds the split whose direct child is the entering panel. @param node Subtree to inspect. @returns Direct parent split, or null. */
   const find = (node: LayoutNode | null): LayoutSplit | null => {
     if (!node || node.kind === 'panel') return null;
     if (node.first.id === panelId || node.second.id === panelId) return node;
@@ -374,8 +423,11 @@ export function entryStartRects(
   const siblingRect = rects.get(sibling.id);
   if (!siblingRect) return starts;
   const horizontal = parent.direction === 'horizontal';
+  /** Reads the rectangle coordinate along the split axis. @param rect Rectangle to inspect. @returns Its x or y coordinate in CSS pixels. */
   const position = (rect: LayoutRect): number => horizontal ? rect.x : rect.y;
+  /** Reads the rectangle dimension along the split axis. @param rect Rectangle to inspect. @returns Its width or height in CSS pixels. */
   const size = (rect: LayoutRect): number => horizontal ? rect.width : rect.height;
+/** Repositions and resizes one rectangle along the animation axis. @param rect Original rectangle. @param start New axis coordinate. @param length New axis size. @returns A copied rectangle. */
   const place = (rect: LayoutRect, start: number, length: number): LayoutRect =>
     horizontal ? { ...rect, x: start, width: length } : { ...rect, y: start, height: length };
 
@@ -387,6 +439,7 @@ export function entryStartRects(
   const siblingEnd = enteringFirst ? position(siblingRect) + size(siblingRect)
     : enteringStart - geometryGap(entering, siblingRect, horizontal);
   const scale = size(siblingRect) > 0 ? (siblingEnd - siblingStart) / size(siblingRect) : 1;
+/** Scales every rectangle in the sibling subtree into its animation start area. @param node Subtree whose start rectangles are recorded. */
   const stretch = (node: LayoutNode): void => {
     const rect = rects.get(node.id);
     if (rect) starts.set(node.id, place(rect, siblingStart + (position(rect) - position(siblingRect)) * scale,
@@ -397,17 +450,20 @@ export function entryStartRects(
   return starts;
 }
 
-// The space between two neighbours along the split's direction.
+/** Measures the space between neighbouring rectangles along the split direction. @param first First rectangle. @param second Second rectangle. @param horizontal Selects x/width instead of y/height. @returns Distance between their facing edges. */
+
 function geometryGap(first: LayoutRect, second: LayoutRect, horizontal: boolean): number {
   const [before, after] = (horizontal ? first.x : first.y) < (horizontal ? second.x : second.y)
     ? [first, second] : [second, first];
   return horizontal ? after.x - (before.x + before.width) : after.y - (before.y + before.height);
 }
 
+/** Restricts a value to an inclusive range. @param value Requested value. @param min Lower bound. @param max Upper bound. @returns The bounded value. */
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+/** Measures panel and split rectangles subject to each panel's limits. @param layout Tree to measure. @param viewportWidth Available width in CSS pixels. @param viewportHeight Available height in CSS pixels. @param gap Space between adjacent panes in CSS pixels. @returns Clamped workspace dimensions and rectangles in renderer coordinates. */
 export function measureLayout(layout: Layout, viewportWidth: number, viewportHeight: number, gap: number): LayoutGeometry {
   nonnegativeNumber(viewportWidth, 'Viewport width');
   nonnegativeNumber(viewportHeight, 'Viewport height');
@@ -418,6 +474,7 @@ export function measureLayout(layout: Layout, viewportWidth: number, viewportHei
   const rootBounds = bounds(current.root, gap);
   geometry.width = clamp(viewportWidth, rootBounds.minWidth, rootBounds.maxWidth);
   geometry.height = clamp(viewportHeight, rootBounds.minHeight, rootBounds.maxHeight);
+/** Recursively records node rectangles and allocates each split's available dimension. @param node Current subtree. @param x Left coordinate in CSS pixels. @param y Top coordinate in CSS pixels. @param width Allocated width in CSS pixels. @param height Allocated height in CSS pixels. */
   const measure = (node: LayoutNode, x: number, y: number, width: number, height: number): void => {
     const rect = { id: node.id, x, y, width, height };
     if (node.kind === 'panel') {
@@ -448,6 +505,7 @@ export function measureLayout(layout: Layout, viewportWidth: number, viewportHei
   return geometry;
 }
 
+/** Recomputes split ratios from measured child rectangles on selected axes. @param node Subtree to normalize. @param rects Measured rectangles keyed by node id. @param directions Axes whose ratios should be updated. @returns A copied subtree with adjusted ratios. */
 function normalizeNode(node: LayoutNode, rects: Map<string, LayoutRect>,
   directions: ReadonlySet<LayoutSplit['direction']>): LayoutNode {
   if (node.kind === 'panel') return node;
@@ -464,6 +522,7 @@ function normalizeNode(node: LayoutNode, rects: Map<string, LayoutRect>,
   return { ...node, first, second, ratio: available === 0 ? node.ratio : firstSize / available };
 }
 
+/** Preserves measured pane sizes across a viewport change by rebasing affected split ratios. @param layout Current tree. @param previous Previous viewport dimensions in CSS pixels. @param next New viewport dimensions in CSS pixels. @param gap Divider gap in CSS pixels. @returns A layout with ratios normalized on changed axes; inputs are not mutated. */
 export function rebaseViewport(layout: Layout, previous: { width: number; height: number },
   next: { width: number; height: number }, gap: number): Layout {
   nonnegativeNumber(next.width, 'Viewport width');
@@ -478,12 +537,13 @@ export function rebaseViewport(layout: Layout, previous: { width: number; height
   return { ...current, root: normalizeNode(current.root, rects, directions) };
 }
 
-// The requested divider offset may lie outside its split when aligned ancestors also resize.
+/** Resizes a divider and redistributes space across aligned neighboring panes. @param layout Current tree. @param splitId Divider to resize. @param firstSize Requested first-child size in CSS pixels. @param viewportWidth Workspace width in CSS pixels. @param viewportHeight Workspace height in CSS pixels. @param gap Divider gap in CSS pixels. @param adjacentOnly If true, restricts redistribution to the divider's immediate branches. @returns A new validated layout with adjusted ratios. @throws If the divider is missing or has no measurable space. */
 export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
   viewportWidth: number, viewportHeight: number, gap: number, adjacentOnly = false): Layout {
   if (!Number.isFinite(firstSize)) throw new Error('Requested split size must be finite.');
   const current = parseLayout(layout);
   const geometry = measureLayout(current, viewportWidth, viewportHeight, gap);
+/** Builds the root-to-target split path used for resizing. @param node Current subtree. @returns Ancestor splits through the target, or null if absent. */
   const path = (node: LayoutNode): LayoutSplit[] | null => {
     if (node.kind === 'panel') return null;
     if (node.id === splitId) return [node];
@@ -505,6 +565,7 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
   const group = ancestors[groupIndex];
   const segments: LayoutNode[] = [];
   let divider = -1;
+/** Flattens an aligned split group into ordered resize segments. @param node Current node in the group. */
   const collect = (node: LayoutNode): void => {
     if (node.id === target.id) {
       if (adjacentOnly) {
@@ -535,11 +596,13 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
       ? { min: constraint.minWidth, max: constraint.maxWidth }
       : { min: constraint.minHeight, max: constraint.maxHeight });
   }
+/** Reads a segment's measured size or throws if geometry is missing. @param id Layout node id. @returns Size along the resize axis in CSS pixels. */
   const sizeOf = (id: string): number => {
     const size = sizes.get(id);
     if (size === undefined) throw new Error(`Missing size for layout node "${id}".`);
     return size;
   };
+/** Reads a segment's resize limits or throws if constraints are missing. @param id Layout node id. @returns Minimum and maximum axis sizes in CSS pixels. */
   const limitsOf = (id: string): { min: number; max: number } => {
     const limit = limits.get(id);
     if (!limit) throw new Error(`Missing constraints for layout node "${id}".`);
@@ -553,16 +616,19 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
     const after = segments.slice(divider, adjacentOnly ? divider + 1 : undefined);
     const expanding = delta > 0 ? before : after;
     const shrinking = delta > 0 ? after : before;
+/** Computes remaining growth or shrinkage capacity for one segment. @param node Segment to measure. @param grow Whether it is expanding rather than shrinking. @returns Available capacity in CSS pixels. */
     const capacity = (node: LayoutNode, grow: boolean): number => {
       const size = sizeOf(node.id);
       const limit = limitsOf(node.id);
       return Math.max(0, grow ? limit.max - size : size - limit.min);
     };
+/** Sums the resize capacity of a set of segments. @param nodes Segments to measure. @param grow Whether capacity is for expansion or shrinkage. @returns Total available capacity in CSS pixels. */
     const totalCapacity = (nodes: LayoutNode[], grow: boolean): number =>
       nodes.reduce((total, node) => total + capacity(node, grow), 0);
     const expansionCapacity = totalCapacity(expanding, true);
     const shrinkCapacity = totalCapacity(shrinking, false);
     const amount = Math.min(Math.abs(delta), expansionCapacity, shrinkCapacity);
+/** Distributes the clamped divider movement proportionally, respecting segment limits. @param nodes Segments to resize. @param grow Whether their sizes increase. */
     const distribute = (nodes: LayoutNode[], grow: boolean): void => {
       let remaining = amount;
       let active = nodes.filter((node) => capacity(node, grow) > 0)
@@ -592,8 +658,8 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
     distribute(expanding, true);
     distribute(shrinking, false);
   }
-  // Orthogonal splits remain groups; aligned splits are rebuilt from their resized segments.
   const directions = new Set([target.direction]);
+/** Rebuilds aligned splits from resized segments while preserving orthogonal subtrees. @param node Current subtree. @returns Rebuilt subtree and its aggregate axis size. */
   const rebuild = (node: LayoutNode): { node: LayoutNode; size: number } => {
     const size = sizes.get(node.id);
     if (size !== undefined) {
@@ -619,6 +685,7 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
     };
   };
   const updatedGroup = rebuild(group).node;
+/** Replaces the resized aligned group in the full tree. @param node Current subtree. @returns Updated tree node. */
   const replace = (node: LayoutNode): LayoutNode => {
     if (node.id === group.id) return updatedGroup;
     if (node.kind === 'panel') return node;

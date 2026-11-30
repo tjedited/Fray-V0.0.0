@@ -7,6 +7,9 @@
 
 #include "types.hpp"
 
+/**
+ * @brief Error return type used across the Engine; the value is a fray::errors::code (0 / NONE means success).
+ */
 typedef F_long F_err;
 
 namespace fray
@@ -14,7 +17,20 @@ namespace fray
     namespace errors
     {
 
-// Define all errors in one macro list
+/**
+ * @brief X-macro list of every error code: X(NAME, "description").
+ * Each entry becomes an enumerator of fray::errors::code (values count up from 0 in list order) and a case in
+ * description(). The quoted text is the meaning of the code:
+ * - NONE: success. GENERAL: unspecified failure. FLAG_1..FLAG_9: generic numbered flag errors.
+ * - FAILED_SET_STATE, INVALID_APPLICATION_ID, FAILED_SAVE/LOAD/REMOVE_STATE, STATE_NOT_FOUND, INVALID_STATE_KEY,
+ *   STATE_TYPE_MISMATCH, STATE_VALUE_OUT_OF_RANGE, FAILED_RENAME_STATE_TABLE: state store key/value failures.
+ * - FAILED_OPEN_STORE, FAILED_CLOSE_STORE, FAILED_HISTORY: store (database) and project history failures.
+ * - FAILED_OPEN/SAVE/CLOSE/RENAME_PROJECT, PROJECT_CONFLICT, PROJECT_ALREADY_OPEN, DATABASE_CONFLICT,
+ *   PROJECT_FOLDER/ARCHIVE_EXISTS, PROJECT_BOTH_EXIST, PROJECT_NOT_FOUND, INVALID_PROJECT_DATABASE,
+ *   PROJECT_DATABASE_OCCUPIED, PROJECT_AMBIGUOUS: project lifecycle and on-disk layout failures.
+ * - NO_MESSAGE_ROUTER, INVALID_MESSAGE, MESSAGE_TOO_LARGE, UNSUPPORTED_MESSAGE_VERSION: messaging failures.
+ * - FAILED_START, FAILED_SPAWN_PROCESS: process start-up failures.
+ */
 #define FRAY_ERROR_LIST          \
     X(NONE, "No error.")         \
     X(FLAG_1, "Flag 1 error.")   \
@@ -61,6 +77,9 @@ namespace fray
     X(PROJECT_DATABASE_OCCUPIED, "A project database path is already occupied.") \
     X(PROJECT_AMBIGUOUS, "Multiple open projects have this name; use the full path.")
 
+        /**
+         * @brief All Engine error codes, generated from FRAY_ERROR_LIST. NONE is 0 and means success.
+         */
         enum code : F_err
         {
 #define X(name, desc) name,
@@ -68,6 +87,12 @@ namespace fray
 #undef X
         };
 
+        /**
+         * @brief Formats an error code as "Error <number>: <description>".
+         * Not thread-safe: the text lives in a shared static buffer, so copy it before another call or thread can overwrite it.
+         * @param err The error code to describe.
+         * @return Pointer to the static buffer; unknown values give "Error <number>: Unknown error.".
+         */
         inline const F_char *description(
             code err)
         {
@@ -86,6 +111,11 @@ namespace fray
             }
         }
 
+        /**
+         * @brief Overload of description() for a plain F_err value.
+         * @param err Error value, cast to code.
+         * @return Same static buffer as description(code); see that overload for the thread-safety caveat.
+         */
         inline const F_char *description(
             F_err err)
         {

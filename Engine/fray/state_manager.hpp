@@ -25,23 +25,61 @@ namespace fray
 {
     namespace state
     {
+        /**
+         * @brief Owns a project SQLite connection and a typed key/value state table.
+         * Database operations serialize on a recursive mutex; the attached FileManager is borrowed, not owned.
+         */
         class StateManager
         {
             public:
+                /**
+                 * @brief Byte sequence stored as a SQLite blob.
+                 */
                 using Binary = std::vector<std::uint8_t>;
 
             private:
-                // Variant order defines the persisted type tags and must remain stable.
+                /**
+                 * @brief Supported state value; variant order defines persistent type tags and must remain stable.
+                 */
                 using Value = std::variant<std::string, std::int64_t, double, bool, Binary>;
+                /**
+                 * @brief SQLite statement owner that finalizes its statement on destruction.
+                 */
                 using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+                /**
+                 * @brief Serializes database and mutable store operations; recursive for nested calls.
+                 */
                 mutable std::recursive_mutex _mutex;
+                /**
+                 * @brief Owned SQLite connection, or null when closed.
+                 */
                 sqlite3* _db = nullptr;
+                /**
+                 * @brief Encoded name of the active state table.
+                 */
                 std::string _table;
+                /**
+                 * @brief Borrowed attached project file manager, valid only while its lifetime token is alive.
+                 */
                 fray::files::FileManager* _files = nullptr;
+                /**
+                 * @brief Weak lifetime token guarding access to the borrowed file manager.
+                 */
                 std::weak_ptr<int> _filesLifetime;
+                /**
+                 * @brief Project name captured when the store opened.
+                 */
                 std::string _projectName;
+                /**
+                 * @brief Application identifier captured when the store opened.
+                 */
                 std::string _applicationId;
 
+                /**
+                 * @brief Check that the borrowed file manager still exists.
+                 * Logs on failure; callers accessing store state must hold _mutex.
+                 * @return True if available; false if missing or destroyed.
+                 */
                 F_bool projectAvailable()
                 {
                     if (_files == nullptr || _filesLifetime.expired())
@@ -52,6 +90,10 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Detach the live file manager and clear the associated project metadata.
+                 * Call while holding _mutex, or during destruction after concurrent use has stopped.
+                 */
                 F_void releaseProject()
                 {
                     if (_files != nullptr && !_filesLifetime.expired())
@@ -62,6 +104,11 @@ namespace fray
                     _applicationId.clear();
                 }
 
+                /**
+                 * @brief Encode a logical table name as a safe SQLite identifier.
+                 * @param name Logical table name, encoded byte by byte.
+                 * @return The fray_state_ prefix followed by lowercase hexadecimal bytes.
+                 */
                 static std::string tableName(
                     const std::string& name)
                 {
@@ -75,6 +122,12 @@ namespace fray
                     return result;
                 }
 
+                /**
+                 * @brief Create a typed state table or validate an existing table's columns.
+                 * Requires an open database and _mutex held; logs SQLite or schema failures.
+                 * @param name Encoded SQL table identifier.
+                 * @return True on success; false on inspection, schema, or creation failure.
+                 */
                 F_bool createTable(
                     const std::string& name)
                 {
@@ -99,6 +152,10 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Close the SQLite connection after initialization fails.
+                 * Requires _mutex held; logs a close failure.
+                 */
                 F_void closeAfterOpenFailure()
                 {
                     if (_db == nullptr)
@@ -110,12 +167,21 @@ namespace fray
                         fray::log::engineError("Failed to close store: %s", sqlite3_errstr(result));
                 }
 
+                /**
+                 * @brief Roll back the current SQLite transaction and log any failure.
+                 * Requires an open database and _mutex held.
+                 */
                 F_void rollback()
                 {
                     if (sqlite3_exec(_db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
                         fray::log::engineError("Failed to roll back store transaction: %s", sqlite3_errmsg(_db));
                 }
 
+                /**
+                 * @brief Validate a state key and log invalid input.
+                 * @param key Key to check; must be nonempty and contain no NUL.
+                 * @return True for a valid key; false otherwise.
+                 */
                 F_bool validKey(
                     const std::string& key) const
                 {
@@ -127,6 +193,13 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Inspect whether an SQLite table exists, rejecting a matching view.
+                 * Requires an open database and _mutex held.
+                 * @param name Table name to look up case-insensitively.
+                 * @param exists Receives whether the table exists on success.
+                 * @return True if inspection succeeded; false on SQL failure or a matching view.
+                 */
                 F_bool tableExists(
                     const F_char* name,
                     F_bool& exists)
@@ -161,6 +234,13 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Check that a table has exactly the named columns.
+                 * Requires an open database and _mutex held; column types are not checked.
+                 * @param table Table to inspect.
+                 * @param expected Exact expected column names.
+                 * @return True if names and count match; false on mismatch or SQL error.
+                 */
                 F_bool hasExpectedColumns(
                     const F_char* table,
                     std::initializer_list<const F_char*> expected)
@@ -200,6 +280,14 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Classify and log a failed state statement after finalizing it.
+                 * Requires an open database and _mutex held.
+                 * @param statement Statement to finalize before inspecting the table.
+                 * @param operation Operation name used in the error message.
+                 * @param failure Error to return when the table exists or inspection fails.
+                 * @return STATE_NOT_FOUND if the table is missing; otherwise failure.
+                 */
                 F_err statementFailure(
                     Statement& statement,
                     const F_char* operation,
@@ -219,6 +307,11 @@ namespace fray
                     return failure;
                 }
 
+                /**
+                 * @brief Escape bytes for diagnostic log output.
+                 * @param text Bytes to escape.
+                 * @return Escaped text without surrounding quotes.
+                 */
                 static std::string escaped(
                     const std::string& text)
                 {
@@ -243,6 +336,11 @@ namespace fray
                     return result;
                 }
 
+                /**
+                 * @brief Log a successfully saved key and its formatted value.
+                 * @param key Saved state key.
+                 * @param value Saved typed value.
+                 */
                 static F_void logSet(
                     const std::string& key,
                     const Value& value)
@@ -273,6 +371,14 @@ namespace fray
                     fray::log::engineInfo("Set state \"" + escaped(key) + "\" = " + formatted);
                 }
 
+                /**
+                 * @brief Insert or replace a typed value in the state table.
+                 * Locks _mutex, may recreate a missing table once, and logs successful writes and failures.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to persist; floating-point values must be finite.
+                 * @param retry Whether a missing table may be recreated and the write retried.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on store, value, or SQLite failure.
+                 */
                 F_err write(
                     const std::string& key,
                     const Value& value,
@@ -368,6 +474,14 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Read and validate a typed state value.
+                 * Locks _mutex; output is changed only on a successful read.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param output Receives the decoded value on success.
+                 * @param expectedType Persisted type tag expected for T (1 through 5).
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE for other failures.
+                 */
                 template<typename T>
                 F_err read(
                     const std::string& key,
@@ -467,6 +581,10 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Log an invalid stored value.
+                 * @return FAILED_LOAD_STATE.
+                 */
                 F_err invalidStoredValue()
                 {
                     fray::log::engineError("Failed to load state: invalid stored value.");
@@ -474,12 +592,25 @@ namespace fray
                 }
 
             public:
+                /**
+                 * @brief Construct a closed state manager.
+                 */
                 StateManager() = default;
+                /**
+                 * @brief Disallow copying the owned connection.
+                 */
                 StateManager(
                     const StateManager&) = delete;
+                /**
+                 * @brief Disallow copy assignment of the owned connection.
+                 */
                 StateManager& operator=(
                     const StateManager&) = delete;
 
+                /**
+                 * @brief Close the connection and detach from the file manager if still alive.
+                 * The owner must stop concurrent use before destruction; close failures are logged.
+                 */
                 ~StateManager()
                 {
                     if (_db != nullptr)
@@ -491,6 +622,14 @@ namespace fray
                     releaseProject();
                 }
 
+                /**
+                 * @brief Open and initialize a project's SQLite state table.
+                 * Locks _mutex, creates the table in a transaction, and attaches to the borrowed file manager on success.
+                 * @param files Open project file manager; it must remain alive while used.
+                 * @param table Nonempty logical table name without NUL bytes.
+                 * @param applicationId Application identifier retained as metadata.
+                 * @return NONE on success; FAILED_OPEN_STORE for an invalid project, name, path, existing connection, or SQLite failure.
+                 */
                 F_err open(
                     fray::files::FileManager& files,
                     const std::string& table = "Fray",
@@ -556,16 +695,33 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Return the project name captured at open; its contents change on open or close.
+                 * Does not acquire _mutex; synchronize with open and close.
+                 */
                 const std::string& projectName() const { return _projectName; }
+                /**
+                 * @brief Return the application identifier captured at open; its contents change on open or close.
+                 * Does not acquire _mutex; synchronize with open and close.
+                 */
                 const std::string& applicationId() const { return _applicationId; }
+                /**
+                 * @brief Check whether a database connection is open.
+                 * Locks _mutex.
+                 * @return True if open; false otherwise.
+                 */
                 bool isOpen() const
                 {
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     return _db != nullptr;
                 }
 
-                // Runs the function with the open database while holding the store's lock, so it cannot be closed or
-                // swapped by a rename meanwhile. For supporting tables that live beside the state table.
+                /**
+                 * @brief Run a callback against the open database for supporting tables.
+                 * Holds _mutex throughout the callback so close or rename cannot swap the connection; the pointer is borrowed for the call.
+                 * @param function Callable receiving sqlite3* and returning an F_err.
+                 * @return FAILED_HISTORY if closed; otherwise the callback's result.
+                 */
                 template<typename Function>
                 F_err withDatabase(
                     Function&& function)
@@ -579,9 +735,16 @@ namespace fray
                     return function(_db);
                 }
 
-                // Held by the owner while it closes and reopens the database around a file rename.
+                /**
+                 * @brief Return the store mutex, held by the owner across close and reopen during file rename.
+                 */
                 std::recursive_mutex& mutex() { return _mutex; }
 
+                /**
+                 * @brief Close the database and detach the project.
+                 * Locks _mutex; logs errors.
+                 * @return NONE on success; FAILED_CLOSE_STORE if not open or SQLite close fails.
+                 */
                 F_err close()
                 {
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
@@ -602,9 +765,23 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Save a string state value.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to save.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on an invalid value or storage failure.
+                 */
                 F_err set(
                     const std::string& key,
                     const std::string& value) { return write(key, Value(value)); }
+                /**
+                 * @brief Save a NUL-terminated string; null is rejected state value.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to save.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on an invalid value or storage failure.
+                 */
                 F_err set(
                     const std::string& key,
                     const F_char* value)
@@ -616,16 +793,44 @@ namespace fray
                     }
                     return set(key, std::string(value));
                 }
+                /**
+                 * @brief Save a finite double state value.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to save.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on an invalid value or storage failure.
+                 */
                 F_err set(
                     const std::string& key,
                     double value) { return write(key, Value(value)); }
+                /**
+                 * @brief Save a boolean state value.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to save.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on an invalid value or storage failure.
+                 */
                 F_err set(
                     const std::string& key,
                     bool value) { return write(key, Value(value)); }
+                /**
+                 * @brief Save a binary blob state value.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Value to save.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on an invalid value or storage failure.
+                 */
                 F_err set(
                     const std::string& key,
                     const Binary& value) { return write(key, Value(value)); }
 
+                /**
+                 * @brief Save an integral value as signed 64-bit state.
+                 * The underlying write locks _mutex and logs successful writes.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Integer to save; unsigned values must fit in int64_t.
+                 * @return NONE on success, STATE_VALUE_OUT_OF_RANGE for an oversized unsigned value, INVALID_STATE_KEY for an invalid key, or FAILED_SAVE_STATE on storage failure.
+                 */
                 template<typename T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, int> = 0>
                 F_err set(
                     const std::string& key,
@@ -643,19 +848,54 @@ namespace fray
                     return write(key, Value(static_cast<std::int64_t>(value)));
                 }
 
+                /**
+                 * @brief Read a string state value.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the value on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err get(
                     const std::string& key,
                     std::string& value) { return read(key, value, 1); }
+                /**
+                 * @brief Read a double state value.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the value on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err get(
                     const std::string& key,
                     double& value) { return read(key, value, 3); }
+                /**
+                 * @brief Read a boolean state value.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the value on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err get(
                     const std::string& key,
                     bool& value) { return read(key, value, 4); }
+                /**
+                 * @brief Read a binary blob state value.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the value on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err get(
                     const std::string& key,
                     Binary& value) { return read(key, value, 5); }
 
+                /**
+                 * @brief Check whether a state key exists.
+                 * Locks _mutex.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param exists Receives true if present or false if absent on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing table, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err contains(
                     const std::string& key,
                     F_bool& exists)
@@ -688,6 +928,13 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Read a float state value.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the value on success.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, STATE_VALUE_OUT_OF_RANGE if the stored double is outside float range, or FAILED_LOAD_STATE on other failures.
+                 */
                 F_err get(
                     const std::string& key,
                     float& value)
@@ -706,6 +953,13 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Read an integer state value into a checked destination type.
+                 * The underlying read locks _mutex; value is unchanged on failure.
+                 * @param key Nonempty key without NUL bytes.
+                 * @param value Receives the converted value on success.
+                 * @return NONE on success, STATE_VALUE_OUT_OF_RANGE if conversion cannot fit, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, STATE_TYPE_MISMATCH for a different type, or FAILED_LOAD_STATE on other failures.
+                 */
                 template<typename T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, int> = 0>
                 F_err get(
                     const std::string& key,
@@ -734,6 +988,12 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Remove a state key.
+                 * Locks _mutex.
+                 * @param key Nonempty key without NUL bytes.
+                 * @return NONE on success, INVALID_STATE_KEY for an invalid key, STATE_NOT_FOUND for a missing key or table, or FAILED_REMOVE_STATE on other failures.
+                 */
                 F_err remove(
                     const std::string& key)
                 {
@@ -773,6 +1033,11 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Drop the current state table without closing the store.
+                 * Locks _mutex; a later write can recreate the table.
+                 * @return NONE on success, STATE_NOT_FOUND if the table is missing, or FAILED_REMOVE_STATE on other failures.
+                 */
                 F_err removeTable()
                 {
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
@@ -800,6 +1065,12 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Rename the current state table to an encoded logical name.
+                 * Locks _mutex and updates the active table name on success.
+                 * @param name New nonempty logical name without NUL bytes.
+                 * @return NONE on success, STATE_NOT_FOUND if the source is missing, or FAILED_RENAME_STATE_TABLE for invalid input, an existing destination, or other failure.
+                 */
                 F_err renameTable(
                     const std::string& name)
                 {

@@ -17,30 +17,58 @@ namespace fray
 {
     namespace routing
     {
+        /**
+         * @brief Readiness of a neighbor process as seen by the router.
+         * unknown: nothing known yet; probing: readiness requested, no answer yet; ready: messages are delivered at once;
+         * suspect: quiet for a while; degraded: heard from but its health looks bad (stalled heartbeat, stuck queue or no report);
+         * down: silent too long, its queue is discarded; unreachable: never answered the initial probe.
+         * Only ready delivers immediately; every other state queues messages.
+         */
         enum class NeighborState { unknown, probing, ready, suspect, degraded, down, unreachable };
-        // The router thread's single source of truth about which neighbors are ready, plus the messages waiting for them.
-        // Nothing here is thread safe: only the router thread may touch it. Nothing waits on a neighbor either.
-        // A message for a neighbor that is not ready stays in its queue until the neighbor says it is ready,
-        // its time to live runs out, or the neighbor is declared down and its queue is discarded.
+        /**
+         * @brief The router thread's single source of truth about which neighbors are ready, plus the messages waiting for them.
+         * Nothing here is thread safe: only the router thread may touch it. Nothing waits on a neighbor either.
+         * A message for a neighbor that is not ready stays in its queue until the neighbor says it is ready,
+         * its time to live runs out, or the neighbor is declared down and its queue is discarded.
+         * @tparam Key Identifies a neighbor (ordered; for example ProcessKind).
+         * @tparam Frame The message type held in queues and passed to the deliver callback.
+         */
         template <class Key, class Frame>
         class OutgoingRouter
         {
         public:
+            /** Monotonic clock used for message ages and expiry. */
             using Clock = std::chrono::steady_clock;
+            /** Callback that actually sends a frame to a ready neighbor; receives the neighbor and the frame. */
             using Deliver = std::function<void(Key, const Frame &)>;
+            /** Callback returning the current time; replaceable for tests. */
             using Now = std::function<Clock::time_point()>;
+            /** Snapshot of one neighbor's waiting messages. */
             struct QueueHealth
             {
+                /** Neighbor the messages wait for. */
                 Key destination;
+                /** Number of waiting messages. */
                 size_t depth;
+                /** Age in milliseconds of the oldest waiting message. */
                 uint64_t oldestAgeMs;
             };
 
+            /**
+             * @brief Creates a router with no neighbors known.
+             * @param deliver Called synchronously on the router thread to send a frame to a ready neighbor.
+             * @param now Time source; defaults to the steady clock.
+             */
             explicit OutgoingRouter(
                 Deliver deliver,
                 Now now = [] { return Clock::now(); })
                 : _deliver(std::move(deliver)), _now(std::move(now)) {}
 
+            /**
+             * @brief Current state of a neighbor.
+             * @param neighbor Neighbor to look up.
+             * @return Its state, or NeighborState::unknown if none was recorded.
+             */
             NeighborState state(
                 Key neighbor) const
             {
@@ -48,9 +76,16 @@ namespace fray
                 return found == _states.end() ? NeighborState::unknown : found->second;
             }
 
+            /** @brief True when the neighbor's state is NeighborState::ready. */
             bool isReady(
                 Key neighbor) const { return state(neighbor) == NeighborState::ready; }
 
+            /**
+             * @brief Records a neighbor's state. Setting ready goes through markReady, which also delivers waiting messages.
+             * @param neighbor Neighbor to update.
+             * @param value New state.
+             * @return true if the state changed (for ready: it was not ready before); false if unchanged.
+             */
             bool setState(
                 Key neighbor,
                 NeighborState value)
@@ -61,7 +96,11 @@ namespace fray
                 return true;
             }
 
-            // Number of messages still waiting for the neighbor.
+            /**
+             * @brief Number of messages still waiting for the neighbor.
+             * @param neighbor Neighbor to look up.
+             * @return The queue length, 0 if none.
+             */
             size_t queued(
                 Key neighbor) const
             {
@@ -69,6 +108,10 @@ namespace fray
                 return found == _queues.end() ? 0 : found->second.size();
             }
 
+            /**
+             * @brief Describes every non-empty queue (neighbor, depth, age of the oldest message).
+             * @return One QueueHealth per neighbor with waiting messages.
+             */
             std::vector<QueueHealth> queueHealth() const
             {
                 std::vector<QueueHealth> result;
@@ -82,8 +125,12 @@ namespace fray
                 return result;
             }
 
-            // Marks the neighbor ready and delivers its waiting messages in order, skipping any that expired.
-            // Returns true only when the neighbor was not ready before, so callers act once per transition.
+            /**
+             * @brief Marks the neighbor ready and delivers its waiting messages in order, skipping any that expired.
+             * Calls the deliver callback synchronously for each message.
+             * @param neighbor Neighbor that became ready.
+             * @return true only when the neighbor was not ready before, so callers act once per transition.
+             */
             bool markReady(
                 Key neighbor)
             {
@@ -102,8 +149,12 @@ namespace fray
                 return true;
             }
 
-            // The neighbor can no longer be reached for now. Messages sent to it wait in its queue again.
-            // Returns true when it was ready before.
+            /**
+             * @brief The neighbor can no longer be reached for now. Messages sent to it wait in its queue again.
+             * Forgets its state (it becomes unknown); the queue is kept.
+             * @param neighbor Neighbor that is no longer ready.
+             * @return true when it was ready before.
+             */
             bool markNotReady(
                 Key neighbor)
             {
@@ -112,8 +163,11 @@ namespace fray
                 return wasReady;
             }
 
-            // For a neighbor declared down or unreachable: what was waiting for it may no longer make sense, so it is
-            // dropped. Returns how many messages were dropped.
+            /**
+             * @brief For a neighbor declared down or unreachable: what was waiting for it may no longer make sense, so it is dropped.
+             * @param neighbor Neighbor whose queue is cleared.
+             * @return How many messages were dropped.
+             */
             size_t discardQueue(
                 Key neighbor)
             {
@@ -125,8 +179,14 @@ namespace fray
                 return discarded;
             }
 
-            // Delivers now if the neighbor is ready, otherwise queues. ttlMs 0 means the message never expires.
-            // Returns true when the message was delivered immediately.
+            /**
+             * @brief Delivers now if the neighbor is ready, otherwise queues the frame. Never waits.
+             * Expired queued messages are swept first when queueing.
+             * @param neighbor Destination neighbor.
+             * @param frame Message to send; moved into the queue when not delivered.
+             * @param ttlMs Milliseconds the message may wait in the queue; 0 means the message never expires.
+             * @return true when the message was delivered immediately; false when it was queued.
+             */
             bool send(
                 Key neighbor,
                 Frame frame,
@@ -146,7 +206,10 @@ namespace fray
                 return false;
             }
 
-            // Drops every queued message whose time to live has run out. Returns how many were dropped.
+            /**
+             * @brief Drops every queued message whose time to live has run out; removes emptied queues.
+             * @return How many were dropped.
+             */
             size_t sweep()
             {
                 const auto now = _now();
@@ -170,16 +233,24 @@ namespace fray
             }
 
         private:
+            /** One waiting message. */
             struct Entry
             {
+                /** The message itself. */
                 Frame frame;
+                /** When it was queued (used for the queue age). */
                 Clock::time_point queuedAt;
+                /** When it expires; empty means never. */
                 std::optional<Clock::time_point> expires;
             };
 
+            /** Sends a frame to a ready neighbor. */
             Deliver _deliver;
+            /** Time source. */
             Now _now;
+            /** Known state per neighbor; a missing key means unknown. */
             std::map<Key, NeighborState> _states;
+            /** Waiting messages per neighbor, oldest first. */
             std::map<Key, std::deque<Entry>> _queues;
         };
     }

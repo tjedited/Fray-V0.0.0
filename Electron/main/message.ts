@@ -6,25 +6,61 @@ import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../share
 // A frame is three separate sections:
 //   [routing prefix: fixed binary] [Header: protobuf] [payload: opaque bytes]
 // Routers read only the prefix. The header is parsed once by the receiving process.
-export const PREFIX_VERSION = 1;
-export const PREFIX_SIZE = 23;
+/** Version byte expected at the start of every Fray routing prefix. */
+export const PREFIX_VERSION = 0;
+/** Protocol version expected in the protobuf header. */
+export const PROTOCOL_VERSION = 0;
+/** Number of bytes in the fixed-size routing prefix. */
+export const PREFIX_SIZE = 40;
 // Largest allowed prefix length field (header + payload), checked before any buffer is allocated. Matches the Engine.
+/** Maximum combined header and payload size accepted for one frame. */
 export const MAX_FRAME_LENGTH = 16 * 1024 * 1024;
 
 // Both main/ and its build output sit one level below Electron/, so the schema is found the same way.
+/** Loaded protobuf schema shared with the Engine for Fray message encoding. */
 const root = protobuf.loadSync(path.join(__dirname, '..', '..', 'Schemas', 'fray.proto'));
+/** Protobuf definition used to encode and decode frame headers. */
 const Header = root.lookupType('fray.Header');
+/** Protobuf definition for peer health and queue reports. */
 export const HealthReport = root.lookupType('fray.HealthReport');
+/** Protobuf definition for structured log entries. */
 export const LogEntry = root.lookupType('fray.LogEntry');
+/** Protobuf definition for interactive prompt requests. */
 export const PromptRequest = root.lookupType('fray.PromptRequest');
+/** Protobuf definition for interactive prompt responses. */
 export const PromptResponse = root.lookupType('fray.PromptResponse');
 
 // Enum name -> number objects, generated from the same schema as the engine.
+/** Process-kind enum values used to identify frame endpoints. */
 export const ProcessKind = root.lookupEnum('fray.ProcessKind').values;
+/** Payload encoding enum values carried in message headers. */
 export const PayloadType = root.lookupEnum('fray.PayloadType').values;
+/** Message-content enum values carried in message headers. */
 export const MessageType = root.lookupEnum('fray.MessageType').values;
+/** Command identifiers used by the frame routing protocol. */
 export const Command = root.lookupEnum('fray.Command').values;
+/** Category discriminator for command and protocol-message identifiers. */
+export const MessageCategory = root.lookupEnum('fray.MessageCategory').values;
+/** Identifiers for protocol notifications such as readiness. */
+export const MessageNotice = root.lookupEnum('fray.MessageNotice').values;
 
+/** Tests a decoded prefix against a command identifier. @param prefix Routing prefix. @param id Command identifier. @returns Whether both category and identifier match. */
+export function isCommand(prefix: Prefix, id: number): boolean {
+    return prefix.category === MessageCategory.MESSAGE_CATEGORY_COMMAND && prefix.operationId === id;
+}
+
+/** Tests a decoded prefix against a protocol-message identifier. @param prefix Routing prefix. @param id Message identifier. @returns Whether both category and identifier match. */
+export function isNotice(prefix: Prefix, id: number): boolean {
+    return prefix.category === MessageCategory.MESSAGE_CATEGORY_MESSAGE && prefix.operationId === id;
+}
+
+/** Recognizes readiness and health control frames. @param prefix Routing prefix. @returns Whether the frame is readiness or health control traffic. */
+export function isControl(prefix: Prefix): boolean {
+    return isNotice(prefix, MessageNotice.MSG_READY) || isCommand(prefix, Command.COMMAND_REQUEST_READY) ||
+        isCommand(prefix, Command.COMMAND_PING) || isCommand(prefix, Command.COMMAND_PONG);
+}
+
+/** Human-readable names for known process kinds. */
 const PROCESS_NAMES: Record<number, string> = {
     [ProcessKind.PROCESS_KIND_ENGINE]: 'Engine',
     [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN]: 'Engine Plugin',
@@ -34,12 +70,18 @@ const PROCESS_NAMES: Record<number, string> = {
     [ProcessKind.PROCESS_KIND_BROADCAST]: 'Everyone',
 };
 
-/** Human-readable name for a ProcessKind, used in headers and logs. */
+/** Return the display name for a process kind, or `Unknown` if it is unmapped.
+ * @param kind Numeric ProcessKind value to describe.
+ * @returns The human-readable process name.
+ */
 export function processName(kind: number): string {
     return PROCESS_NAMES[kind] || 'Unknown';
 }
 
-/** Encode the 23-byte routing prefix (all integers big-endian). */
+/** Encode the fixed routing prefix with all integer fields in big-endian order.
+ * @param p Prefix fields plus the encoded total and header lengths.
+ * @returns A buffer containing exactly one encoded routing prefix.
+ */
 export function encodePrefix(p: PrefixFields & { length: number; headerLength: number }): Buffer {
     const buf = Buffer.alloc(PREFIX_SIZE);
     buf.writeUInt8(PREFIX_VERSION, 0);
@@ -47,14 +89,24 @@ export function encodePrefix(p: PrefixFields & { length: number; headerLength: n
     buf.writeUInt32BE(p.destinationId || 0, 2);
     buf.writeUInt8(p.senderKind, 6);
     buf.writeUInt32BE(p.senderId || 0, 7);
-    buf.writeUInt32BE(p.commandId || 0, 11);
+    buf.writeUInt32BE(p.operationId || 0, 11);
     buf.writeUInt32BE(p.length, 15);
     buf.writeUInt32BE(p.headerLength, 19);
+    if (p.uid !== undefined) {
+        if (!/^[0-9a-f]{32}$/i.test(p.uid)) throw new Error('Message UID must contain 32 hexadecimal characters.');
+        buf.set(Buffer.from(p.uid, 'hex'), 23);
+    }
+    const category = p.category ?? MessageCategory.MESSAGE_CATEGORY_COMMAND;
+    if (category !== MessageCategory.MESSAGE_CATEGORY_COMMAND && category !== MessageCategory.MESSAGE_CATEGORY_MESSAGE)
+        throw new Error(`Invalid message category ${category}.`);
+    buf.writeUInt8(category, 39);
     return buf;
 }
 
 /**
- * Decode the routing prefix from the start of a buffer.
+ * Decode and validate the routing prefix at the start of a buffer.
+ * @param buf Buffer whose first bytes contain a routing prefix.
+ * @returns The decoded prefix fields.
  * @throws If the buffer is too short, the version is unsupported, or the lengths are inconsistent.
  */
 export function decodePrefix(buf: Buffer): Prefix {
@@ -68,18 +120,30 @@ export function decodePrefix(buf: Buffer): Prefix {
         destinationId: buf.readUInt32BE(2),
         senderKind: buf.readUInt8(6),
         senderId: buf.readUInt32BE(7),
-        commandId: buf.readUInt32BE(11),
+        operationId: buf.readUInt32BE(11),
         length: buf.readUInt32BE(15),
         headerLength: buf.readUInt32BE(19),
+        uid: buf.subarray(23, 39).toString('hex'),
+        category: buf.readUInt8(39),
     };
+    if (prefix.category !== MessageCategory.MESSAGE_CATEGORY_COMMAND && prefix.category !== MessageCategory.MESSAGE_CATEGORY_MESSAGE)
+        throw new Error(`Invalid message category ${prefix.category}.`);
     if (prefix.headerLength > prefix.length) throw new Error('Message header is longer than the message.');
     if (prefix.length > MAX_FRAME_LENGTH)
         throw new Error(`Message length ${prefix.length} exceeds the maximum of ${MAX_FRAME_LENGTH} bytes.`);
     return prefix;
 }
 
-/** Build a full frame. The prefix lengths are filled in. */
+/** Encode a protobuf header and opaque payload into a complete frame.
+ * @param prefix Routing and sender fields for the frame.
+ * @param header Header fields to validate and encode.
+ * @param payload Opaque body bytes appended after the header; defaults to empty.
+ * @returns The complete prefix, header, and payload buffer.
+ * @throws If the UID or header is invalid or the encoded body exceeds the frame limit.
+ */
 export function buildFrame(prefix: PrefixFields, header: HeaderFields, payload: Uint8Array = Buffer.alloc(0)): Buffer {
+    if (header.protocolVersion !== undefined && header.protocolVersion !== PROTOCOL_VERSION)
+        throw new Error(`Unsupported message protocol version ${header.protocolVersion}.`);
     const problem = Header.verify(header);
     if (problem) throw new Error(`Invalid message header: ${problem}`);
 
@@ -94,12 +158,18 @@ export function buildFrame(prefix: PrefixFields, header: HeaderFields, payload: 
     ]);
 }
 
-/** Parse a complete frame. The payload is a view into the frame, not a copy. */
+/** Validate and decode a complete frame; the returned payload is a view, not a copy.
+ * @param frame Complete frame buffer to parse.
+ * @returns The decoded routing prefix, header, and payload view.
+ * @throws If frame lengths, the encoded header, or its protocol version are invalid.
+ */
 export function parseFrame(frame: Buffer): { prefix: Prefix; header: DecodedHeader; payload: Buffer } {
     const prefix = decodePrefix(frame);
     if (frame.length !== PREFIX_SIZE + prefix.length) throw new Error('Message length does not match its prefix.');
 
     const headerEnd = PREFIX_SIZE + prefix.headerLength;
     const header = Header.toObject(Header.decode(frame.subarray(PREFIX_SIZE, headerEnd)), { defaults: true, longs: String }) as DecodedHeader;
+    if (header.protocolVersion !== PROTOCOL_VERSION)
+        throw new Error(`Unsupported message protocol version ${header.protocolVersion}.`);
     return { prefix, header, payload: frame.subarray(headerEnd) };
 }

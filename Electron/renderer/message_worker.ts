@@ -1,39 +1,45 @@
-import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName } from './message';
+import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, isCommand, isNotice, isControl } from './message';
 import { routeMessage } from './message_router';
-import { Command, HealthReport, MessageType, PayloadType, ProcessKind } from './message_schema';
+import { Command, HealthReport, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind } from './message_schema';
 import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
 import { parseHealthReport } from '../shared/health';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { Prefix } from '../shared/types';
 
-// Workers have no DOM window, so the DOM typing of `self` is narrowed to what this worker uses.
+/** Worker-global messaging surface narrowed to APIs used by this router worker. */
 const worker = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null;
   postMessage(message: unknown, transfer?: Transferable[]): void;
   close(): void;
 };
 
+/** Process-kind identity used for frames originating from this renderer. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+/** Builds router-originated protocol frames with this worker's sender identity. */
 const frames = createFrameBuilder(SELF, 2, buildFrame, processName);
+/** Latest UI-thread heartbeat sequence received by this worker. */
 let heartbeat = 0;
+/** Count of meaningful frames processed since worker startup. */
 let processedCount = 0;
+/** Worker-local timestamp used to report age of the last meaningful progress. */
 let lastProgress = performance.now();
 
-// This thread is the router, so it alone owns the table of which neighbors are ready and the queue of messages
-// waiting for each. The UI thread learns about changes through messages and hands over frames to be sent.
+/** Router-owned readiness and outbound queues; UI and other processes do not share this state. */
 const outgoing = new OutgoingRouter<ArrayBuffer>((_kind, frame) => {
   worker.postMessage({ type: 'outgoing', frame }, [frame]);
 });
 
-function control(kind: number, commandId: number, destinationId = 0, payload: Uint8Array = new Uint8Array()): void {
-  const frame = frames.build({ destination: kind, destinationId, command: commandId, payload,
-      payloadType: commandId === Command.COMMAND_PONG ? PayloadType.PAYLOAD_TYPE_PROTOBUF : PayloadType.PAYLOAD_TYPE_NONE,
-      messageType: commandId === Command.COMMAND_PONG
+/** Sends a small readiness or health-control frame from this worker. @param kind Destination process kind. @param operationId Control command id. @param destinationId Destination process instance id. @param payload Optional protobuf body. @sideEffects Posts encoded bytes to Electron Main; does not wait for delivery. */
+function control(kind: number, operationId: number, destinationId = 0, payload: Uint8Array = new Uint8Array()): void {
+  const frame = frames.build({ destination: kind, destinationId, operation: operationId, payload,
+      payloadType: operationId === Command.COMMAND_PONG ? PayloadType.PAYLOAD_TYPE_PROTOBUF : PayloadType.PAYLOAD_TYPE_NONE,
+      messageType: operationId === Command.COMMAND_PONG
         ? MessageType.MESSAGE_TYPE_HEALTH_REPORT : MessageType.MESSAGE_TYPE_NONE });
   worker.postMessage({ type: 'outgoing', frame: frame.buffer }, [frame.buffer]);
 }
 
+/** Builds a health report after sweeping expired outgoing messages. @returns Encoded health-report protobuf payload. @sideEffects Updates router queues via sweep; runs on the router worker thread. */
 function healthPayload(): Uint8Array {
   outgoing.sweep();
   return HealthReport.encode(HealthReport.fromObject({
@@ -42,13 +48,14 @@ function healthPayload(): Uint8Array {
   })).finish();
 }
 
-function noteProgress(commandId: number): void {
-  if (commandId === Command.COMMAND_READY || commandId === Command.COMMAND_REQUEST_READY ||
-      commandId === Command.COMMAND_PING || commandId === Command.COMMAND_PONG) return;
+/** Counts meaningful router work and records its latest progress time. @param prefix Operation being processed; liveness/control traffic is excluded. @sideEffects Updates worker-local health counters only. */
+function noteProgress(prefix: Prefix): void {
+  if (isControl(prefix)) return;
   processedCount++;
   lastProgress = performance.now();
 }
 
+/** Monitors Electron Main readiness and updates this worker's outgoing router state. */
 const monitor = new NeighborMonitor(
   (kind, command) => {
     if (command === 'probe') console.info(`Sending readiness probe to ${processName(kind)}.`);
@@ -66,7 +73,9 @@ const monitor = new NeighborMonitor(
   },
 );
 monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_MAIN);
+/** One-second worker-thread maintenance tick for outbound queues and neighbor probes. */
 const monitorTimer = setInterval(() => { outgoing.sweep(); monitor.tick(); }, 1000);
+/** Validates the frame envelope and decodes its routing prefix. @param buffer Transferred frame buffer. @returns Byte view and decoded prefix. @throws If prefix or frame length is invalid. */
 function readFrame(buffer: ArrayBuffer): { frame: Uint8Array; prefix: Prefix } {
   const frame = new Uint8Array(buffer);
   const prefix = decodePrefix(frame);
@@ -74,7 +83,7 @@ function readFrame(buffer: ArrayBuffer): { frame: Uint8Array; prefix: Prefix } {
   return { frame, prefix };
 }
 
-// A frame from Electron Main. A READY from a neighbor marks it ready and delivers whatever was waiting for it.
+/** Routes a frame received from Electron Main, updating peer health and readiness as needed. @param buffer Transferred frame bytes. @sideEffects May respond to PING, deliver queued frames, and post decoded messages to the UI thread; never waits on another process. */
 function receive(buffer: ArrayBuffer): void {
   const { frame, prefix } = readFrame(buffer);
   if (routeMessage(prefix) !== 'electron-renderer') {
@@ -82,50 +91,48 @@ function receive(buffer: ArrayBuffer): void {
   }
   const sender = prefix.senderKind;
   const { header, payload } = parseFrame(frame);
-  noteProgress(prefix.commandId);
-  if (prefix.commandId === Command.COMMAND_PONG) {
+  noteProgress(prefix);
+  if (isCommand(prefix, Command.COMMAND_PONG)) {
     if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
         header.messageType !== MessageType.MESSAGE_TYPE_HEALTH_REPORT)
       throw new Error('Invalid health report type.');
     const report = HealthReport.decode(payload);
     monitor.report(sender, parseHealthReport(HealthReport.toObject(report, { defaults: true, longs: String })));
   }
-  monitor.observe(sender, prefix.commandId === Command.COMMAND_READY);
-  if (prefix.commandId === Command.COMMAND_READY && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST
+  monitor.observe(sender, isNotice(prefix, MessageNotice.MSG_READY));
+  if (isNotice(prefix, MessageNotice.MSG_READY) && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST
       && outgoing.state(sender) !== 'degraded' && outgoing.markReady(sender)) {
     worker.postMessage({ type: 'peer-ready', kind: sender });
   }
-  if (prefix.commandId === Command.COMMAND_PING)
+  if (isCommand(prefix, Command.COMMAND_PING))
     control(sender, Command.COMMAND_PONG, prefix.senderId, healthPayload());
   worker.postMessage({ type: 'message', prefix, header, frame: buffer }, [buffer]);
 }
 
-// A frame from the UI thread. Readiness messages and broadcasts always go out at once, because they are how readiness
-// is learned. Everything else waits in the queue until its destination is ready.
+/** Routes a frame from the UI thread, bypassing readiness queues for control traffic. @param buffer Transferred frame bytes. @sideEffects Sends immediately or queues by destination and ttl; runs on the router worker and does not wait for delivery. */
 function send(buffer: ArrayBuffer): void {
   const { frame, prefix } = readFrame(buffer);
   const kind = prefix.destinationKind;
   if (kind === SELF) {
-    if (prefix.senderKind !== SELF || prefix.destinationId !== 0 ||
-        (prefix.commandId !== Command.COMMAND_PROMPT_REQUEST && prefix.commandId !== Command.COMMAND_PROMPT_RESPONSE))
+    if (prefix.category !== MessageCategory.MESSAGE_CATEGORY_COMMAND || prefix.senderKind !== SELF || prefix.destinationId !== 0 ||
+        (prefix.operationId !== Command.COMMAND_PROMPT_REQUEST && prefix.operationId !== Command.COMMAND_PROMPT_RESPONSE))
       throw new Error('Cannot send this message to the renderer itself.');
     const { header } = parseFrame(frame);
-    noteProgress(prefix.commandId);
+    noteProgress(prefix);
     worker.postMessage({ type: 'message', prefix, header, frame: buffer }, [buffer]);
     return;
   }
-  noteProgress(prefix.commandId);
-  if (kind === ProcessKind.PROCESS_KIND_BROADCAST || prefix.commandId === Command.COMMAND_READY
-      || prefix.commandId === Command.COMMAND_REQUEST_READY || prefix.commandId === Command.COMMAND_PING
-      || prefix.commandId === Command.COMMAND_PONG) {
+  noteProgress(prefix);
+  if (kind === ProcessKind.PROCESS_KIND_BROADCAST || isControl(prefix)) {
     worker.postMessage({ type: 'outgoing', frame: buffer }, [buffer]);
     return;
   }
   const { header } = parseFrame(frame);
   // A log line about a log line would never end.
-  if (!outgoing.send(kind, buffer, header.ttlMs) && prefix.commandId !== Command.COMMAND_LOG_ENTRY) console.info(`${processName(kind)} is not ready; the message is waiting.`);
+  if (!outgoing.send(kind, buffer, header.ttlMs) && !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
 }
 
+/** Handles UI-thread control and frame-transfer messages on the router worker. @param data Worker message payload. @sideEffects Processes frames, stops the timer, or reports errors to the UI thread; does not block on peers. */
 worker.onmessage = ({ data }) => {
   if (data.type === 'shutdown') {
     clearInterval(monitorTimer);

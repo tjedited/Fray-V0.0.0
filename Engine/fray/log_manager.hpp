@@ -20,71 +20,130 @@ namespace fray
 {
     namespace log
     {
-        /// ANSI reset code.
+        /**
+         * @brief ANSI reset code.
+         */
         constexpr const F_char *ANSI_RESET = "\033[0m";
-        /// ANSI bold.
+        /**
+         * @brief ANSI bold.
+         */
         constexpr const F_char *ANSI_BOLD = "\033[1m";
-        /// ANSI underline.
+        /**
+         * @brief ANSI underline.
+         */
         constexpr const F_char *ANSI_UNDERLINE = "\033[4m";
-        /// ANSI blink.
+        /**
+         * @brief ANSI blink.
+         */
         constexpr const F_char *ANSI_BLINK = "\033[5m";
-        /// ANSI inverse.
+        /**
+         * @brief ANSI inverse.
+         */
         constexpr const F_char *ANSI_INVERSE = "\033[7m";
 
-        /// ANSI FG black.
+        /**
+         * @brief ANSI FG black.
+         */
         constexpr const F_char *ANSI_FG_BLACK = "\033[30m";
-        /// ANSI FG red.
+        /**
+         * @brief ANSI FG red.
+         */
         constexpr const F_char *ANSI_FG_RED = "\033[31m";
-        /// ANSI FG green.
+        /**
+         * @brief ANSI FG green.
+         */
         constexpr const F_char *ANSI_FG_GREEN = "\033[32m";
-        /// ANSI FG yellow.
+        /**
+         * @brief ANSI FG yellow.
+         */
         constexpr const F_char *ANSI_FG_YELLOW = "\033[33m";
-        /// ANSI FG blue.
+        /**
+         * @brief ANSI FG blue.
+         */
         constexpr const F_char *ANSI_FG_BLUE = "\033[34m";
-        /// ANSI FG magenta.
+        /**
+         * @brief ANSI FG magenta.
+         */
         constexpr const F_char *ANSI_FG_MAGENTA = "\033[35m";
-        /// ANSI FG cyan.
+        /**
+         * @brief ANSI FG cyan.
+         */
         constexpr const F_char *ANSI_FG_CYAN = "\033[36m";
-        /// ANSI FG white.
+        /**
+         * @brief ANSI FG white.
+         */
         constexpr const F_char *ANSI_FG_WHITE = "\033[37m";
-        /// ANSI FG orange (256-color).
+        /**
+         * @brief ANSI FG orange (256-color).
+         */
         constexpr const F_char *ANSI_FG_ORANGE = "\x1b[38;5;208m";
 
-        /// ANSI BG black.
+        /**
+         * @brief ANSI BG black.
+         */
         constexpr const F_char *ANSI_BG_BLACK = "\033[40m";
-        /// ANSI BG red.
+        /**
+         * @brief ANSI BG red.
+         */
         constexpr const F_char *ANSI_BG_RED = "\033[41m";
-        /// ANSI BG green.
+        /**
+         * @brief ANSI BG green.
+         */
         constexpr const F_char *ANSI_BG_GREEN = "\033[42m";
-        /// ANSI BG yellow.
+        /**
+         * @brief ANSI BG yellow.
+         */
         constexpr const F_char *ANSI_BG_YELLOW = "\033[43m";
-        /// ANSI BG blue.
+        /**
+         * @brief ANSI BG blue.
+         */
         constexpr const F_char *ANSI_BG_BLUE = "\033[44m";
-        /// ANSI BG magenta.
+        /**
+         * @brief ANSI BG magenta.
+         */
         constexpr const F_char *ANSI_BG_MAGENTA = "\033[45m";
-        /// ANSI BG cyan.
+        /**
+         * @brief ANSI BG cyan.
+         */
         constexpr const F_char *ANSI_BG_CYAN = "\033[46m";
-        /// ANSI BG white.
+        /**
+         * @brief ANSI BG white.
+         */
         constexpr const F_char *ANSI_BG_WHITE = "\033[47m";
-        /// ANSI BG orange (256-color).
+        /**
+         * @brief ANSI BG orange (256-color).
+         */
         constexpr const F_char *ANSI_BG_ORANGE = "\033[48;5;208m";
 
-        /// Timestamp buffer size.
+        /**
+         * @brief Timestamp buffer size.
+         */
         constexpr F_long TIMESTAMP_SIZE = 32;
-        /// Timestamp buffer type.
+        /**
+         * @brief Timestamp buffer type.
+         */
         using TimestampBuffer = F_char[TIMESTAMP_SIZE];
-        /// Date buffer size.
+        /**
+         * @brief Date buffer size.
+         */
         constexpr F_long DATE_SIZE = 32;
-        /// Date buffer type.
+        /**
+         * @brief Date buffer type.
+         */
         using dateBuffer = F_char[DATE_SIZE];
-        /// Time buffer size.
+        /**
+         * @brief Time buffer size.
+         */
         constexpr F_long TIME_SIZE = 32;
-        /// Time buffer type.
+        /**
+         * @brief Time buffer type.
+         */
         using timeBuffer = F_char[TIME_SIZE];
 
         /**
          * @brief Write "[HH:MM:SS:mmm] [YY.MM.DD]" into buffer.
          * @param timestamp Output buffer (>=32 bytes).
+         * @param now Time point formatted in local time; defaults to the current time.
          */
         inline F_void generateTimestamp(
             F_char *timestamp,
@@ -133,6 +192,7 @@ namespace fray
         /**
          * @brief Write "HH:MM:SS.mmm" into buffer.
          * @param time Output buffer (>=32 bytes).
+         * @param now Time point formatted in local time; defaults to the current time.
          */
         inline F_void getTime(
             F_char *time,
@@ -157,6 +217,7 @@ namespace fray
 
         /**
          * @brief Small sequential id for the calling thread, assigned on its first call (the first caller is 0).
+         * @return This thread's stable id for the lifetime of the thread.
          */
         inline F_long threadId()
         {
@@ -165,22 +226,44 @@ namespace fray
             return id;
         }
 
-        /// Receives every line after it prints. It must not log.
+        /**
+
+         * @brief Receives each printed line synchronously on the logging thread; it must not log.
+         * The sink runs without the output or sink mutex held; concurrent calls may overlap.
+         * @param PID Borrowed process label.
+         * @param level Borrowed severity label.
+         * @param thread Calling thread's logging id.
+         * @param project Calling thread's project tag; empty denotes the application.
+         * @param message Borrowed formatted message, valid for the call.
+
+         */
         using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message)>;
 
+        /**
+         * @brief Return the mutex protecting access to the shared sink slot.
+         */
         inline std::mutex &sinkMutex()
         {
             static std::mutex mutex;
             return mutex;
         }
 
+        /**
+         * @brief Return the shared sink slot; callers must hold sinkMutex when accessing it.
+         */
         inline std::shared_ptr<Sink> &sinkSlot()
         {
             static std::shared_ptr<Sink> slot;
             return slot;
         }
 
-        /// Replaces the sink; an empty function removes it.
+        /**
+
+         * @brief Replace the sink; an empty function removes it.
+         * Locks sinkMutex; an in-flight logging call may still invoke the previous sink.
+         * @param sink Callback to own and invoke after printing, or an empty function to remove it.
+
+         */
         inline F_void setSink(
             Sink sink)
         {
@@ -188,7 +271,12 @@ namespace fray
             sinkSlot() = sink ? std::make_shared<Sink>(std::move(sink)) : nullptr;
         }
 
-        /// The id of the project the calling thread works for; lines it logs are tagged with it. Empty is the application.
+        /**
+
+         * @brief Return the calling thread's project tag; an empty tag denotes the application.
+         * @return Mutable thread-local project identifier used for subsequent log lines.
+
+         */
         inline std::string &threadProject()
         {
             thread_local std::string project;
@@ -196,7 +284,52 @@ namespace fray
         }
 
         /**
+
+         * @brief Temporarily tag log lines on the calling thread, then restore its previous tag.
+         * Construct and destroy the scope on the same thread.
+
+         */
+        class ProjectScope
+        {
+            private:
+                /**
+                 * @brief Project tag to restore when this scope ends.
+                 */
+                std::string _previous;
+
+            public:
+                /**
+                 * @brief Save the calling thread's tag and optionally replace it.
+                 * @param project New project tag; empty leaves the current tag unchanged.
+                 */
+                explicit ProjectScope(
+                    const std::string &project)
+                    : _previous(threadProject())
+                {
+                    // An unknown project (still opening) leaves the thread's tag alone.
+                    if (!project.empty())
+                        threadProject() = project;
+                }
+                /**
+                 * @brief Disallow copying a project tag scope.
+                 */
+                ProjectScope(
+                    const ProjectScope &) = delete;
+                /**
+                 * @brief Disallow copy assignment of a project tag scope.
+                 */
+                ProjectScope &operator=(
+                    const ProjectScope &) = delete;
+                /**
+                 * @brief Restore the saved tag on the calling thread.
+                 */
+                ~ProjectScope() { threadProject() = _previous; }
+        };
+
+        /**
          * @brief Print a formatted log line with PID, level and colors.
+         * Serializes and flushes stdout, then invokes a snapshot of the sink on the calling thread
+         * without holding either mutex. The sink must not log and may run concurrently.
          * @param PID PID label (e.g., "ENG", "ELC").
          * @param PIDColor ANSI color for PID.
          * @param level Level label (e.g., "INF").
@@ -246,7 +379,7 @@ namespace fray
         }
 
         /**
-         * @brief vsnprintf wrapper that delegates to printf().
+         * @brief Format up to 1023 message bytes and delegate to printf().
          * @param PID PID label.
          * @param PIDColor ANSI color for PID.
          * @param level Level label.
@@ -342,6 +475,10 @@ namespace fray
             va_end(args);
         }
 
+        /**
+         * @brief Print an Engine info line without interpreting the message as a format string.
+         * @param message Preformatted message text.
+         */
         inline F_void engineInfo(
             const std::string& message)
         {

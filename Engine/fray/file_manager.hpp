@@ -48,38 +48,109 @@ namespace fray
 {
     namespace files
     {
+        /**
+         * @brief Selects how an archive/folder name conflict is resolved.
+         * Ask reports a conflict; Archive selects the archive; Folder selects the folder.
+         */
         enum class ConflictChoice { Ask, Archive, Folder };
+        /**
+         * @brief Selects existence and conflict requirements when opening a project.
+         * OpenOrCreate opens or creates; CreateNew requires neither representation to exist.
+         * OpenExisting requires a representation; OpenSelected and CreateInFolder reject unresolved conflicts.
+         * CreateInFolderResolve requires a folder and permits explicit conflict resolution.
+         */
         enum class OpenMode { OpenOrCreate, CreateNew, OpenExisting, OpenSelected, CreateInFolder,
                               CreateInFolderResolve };
 
+        /**
+         * @brief Owns one project workspace, archive paths and nonblocking project-file locks.
+         * Operations run on the calling thread; the class has no internal mutex and callers must serialize access.
+         * State managers must detach before saving, closing or destroying this manager.
+         */
         class FileManager
         {
             private:
                 friend class fray::state::StateManager;
                 friend class fray::ProjectManager;
+                /**
+                 * @brief Path of the project archive associated with the workspace.
+                 */
                 std::filesystem::path _archive;
+                /**
+                 * @brief Working folder path; empty when no project is open.
+                 */
                 std::filesystem::path _workspace;
+                /**
+                 * @brief Current project name and database stem.
+                 */
                 std::string _name;
+                /**
+                 * @brief Whether the archive is expected to exist.
+                 */
                 bool _archiveExists = false;
+                /**
+                 * @brief Whether the workspace was extracted from an archive.
+                 */
                 bool _extracted = false;
+                /**
+                 * @brief Owns the operating-system handle and path of a project lock file.
+                 */
                 struct ProjectLock
                 {
 #ifdef _WIN32
+                    /**
+                     * @brief Open exclusive lock-file handle, or INVALID_HANDLE_VALUE.
+                     */
                     HANDLE handle = INVALID_HANDLE_VALUE;
 #else
+                    /**
+                     * @brief Open locked file descriptor, or -1.
+                     */
                     int handle = -1;
 #endif
+                    /**
+                     * @brief Path of the locked file.
+                     */
                     std::filesystem::path path;
                 };
+                /**
+                 * @brief Lock for the selected project archive path.
+                 */
                 ProjectLock _lock;
+                /**
+                 * @brief Temporary lock for the renamed, unselected conflict representation.
+                 */
                 ProjectLock _extraLock;
+                /**
+                 * @brief Original path of an unselected representation awaiting conflict commit or rollback.
+                 */
                 std::filesystem::path _conflictSource;
+                /**
+                 * @brief Renamed path of the unselected representation awaiting resolution.
+                 */
                 std::filesystem::path _conflictDestination;
+                /**
+                 * @brief New database stem of the unselected representation.
+                 */
                 std::string _conflictName;
+                /**
+                 * @brief Whether the unselected representation is a folder rather than an archive.
+                 */
                 bool _conflictFolder = false;
+                /**
+                 * @brief Number of attached state managers; nonzero prevents save and close.
+                 */
                 unsigned _users = 0;
+                /**
+                 * @brief Lifetime sentinel observed weakly by attached state managers.
+                 */
                 std::shared_ptr<int> _lifetime = std::make_shared<int>(0);
 
+                /**
+                 * @brief Checks whether a project entry name is a safe relative path.
+                 * @param name Entry name to validate.
+                 * @return True if nonempty, rootless and free of rejected components or characters.
+                 */
                 static bool safeRelative(
                     const std::string& name)
                 {
@@ -95,6 +166,13 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Acquires a nonblocking exclusive lock on the archive path’s .lock file.
+                 * Creates the lock file if needed; rejects non-regular, nonempty or replaced lock files where checked.
+                 * @param archive Archive path whose extension is replaced with .lock.
+                 * @param lock Receives the owned handle and path on success.
+                 * @return True if acquired; false on an open, validation or locking failure.
+                 */
                 bool lockProject(
                     const std::filesystem::path& archive,
                     ProjectLock& lock)
@@ -147,6 +225,11 @@ namespace fray
                 }
 
 #ifndef _WIN32
+                /**
+                 * @brief Checks that a POSIX lock descriptor still names the same empty regular file as its path.
+                 * @param lock Lock to inspect.
+                 * @return True if the descriptor and path remain valid and match.
+                 */
                 static bool lockIntact(
                     const ProjectLock& lock)
                 {
@@ -158,7 +241,10 @@ namespace fray
                 }
 #endif
 
-                // Recreates the lock file if the user renamed or deleted it while the project is open.
+                /**
+                 * @brief Attempts to recreate the primary lock if its file was renamed or removed.
+                 * On POSIX, closes the stale descriptor before attempting a nonblocking reacquisition; logs failure.
+                 */
                 void restoreLock()
                 {
 #ifndef _WIN32
@@ -171,6 +257,12 @@ namespace fray
 #endif
                 }
 
+                /**
+                 * @brief Removes and releases an owned project lock.
+                 * On POSIX, only unlinks the path if it still identifies the locked file.
+                 * @param lock Lock to release; cleared after successful release.
+                 * @return True if already unlocked or released; false if removal or release fails.
+                 */
                 static bool unlockProject(
                     ProjectLock& lock)
                 {
@@ -205,6 +297,10 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Releases both locks and clears the current project and conflict paths.
+                 * @return True on success; false if a lock cannot be released, leaving remaining state uncleared.
+                 */
                 bool reset()
                 {
                     if (!unlockProject(_extraLock) || !unlockProject(_lock))
@@ -220,6 +316,10 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Attempts to restore an unselected conflict representation and its database names.
+                 * @return True if nothing needed restoring or rollback succeeded; false on rename failure.
+                 */
                 bool rollbackConflict()
                 {
                     if (_conflictSource.empty())
@@ -249,6 +349,10 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Finalizes a conflict rename by releasing its extra lock and clearing rollback state.
+                 * @return True on success; false if the extra lock cannot be released.
+                 */
                 bool commitConflict()
                 {
                     if (!unlockProject(_extraLock))
@@ -259,8 +363,12 @@ namespace fray
                     return true;
                 }
 
-                // Copies <workspace>/<stem>.sqlite into <workspace>/snapshots as <stem>-<yyyymmddhhmmss>[-#].sqlite.
-                // Call while the database is closed. A missing database is not an error.
+                /**
+                 * @brief Copies an existing workspace database into snapshots with a timestamp and collision suffix.
+                 * Call while the database is closed; a missing database is not an error.
+                 * @param stem Database filename stem.
+                 * @return True if absent or copied; false on inspection, directory creation or copy failure.
+                 */
                 bool snapshotDatabase(
                     const std::string& stem)
                 {
@@ -305,7 +413,10 @@ namespace fray
                     return true;
                 }
 
-                // Deletes the .fry the working folder was extracted from; it is recreated when packaging.
+                /**
+                 * @brief Removes the existing archive while the project is open, logging any failure.
+                 * A later save recreates the archive.
+                 */
                 void removeArchive()
                 {
                     if (!_archiveExists)
@@ -319,7 +430,13 @@ namespace fray
                         _archiveExists = false;
                 }
 
-                // Locks the archive path the project will have under `newName`; fails if it is taken.
+                /**
+                 * @brief Locks the proposed archive path after checking that the archive does not exist.
+                 * Attempts to restore the current lock first; locking does not wait for another owner.
+                 * @param newName Proposed project name.
+                 * @param lock Receives the new lock on success.
+                 * @return True if acquired; false if the path exists, cannot be inspected or cannot be locked.
+                 */
                 bool acquireRename(
                     const std::string& newName,
                     ProjectLock& lock)
@@ -337,6 +454,12 @@ namespace fray
                     return lockProject(newArchive, lock);
                 }
 
+                /**
+                 * @brief Transfers a new lock and updates the project name and paths, then releases the old lock.
+                 * @param newName New project name.
+                 * @param workspace New working folder path.
+                 * @param lock New lock, consumed and cleared by this call.
+                 */
                 void commitRename(
                     const std::string& newName,
                     const std::filesystem::path& workspace,
@@ -352,6 +475,12 @@ namespace fray
                         fray::log::engineError("The previous project lock could not be removed.");
                 }
 
+                /**
+                 * @brief Inspects a path without following its final symbolic link.
+                 * @param path Path to inspect.
+                 * @param exists Receives whether an entry exists on success.
+                 * @return True if inspected or absent; false on another filesystem error.
+                 */
                 static bool pathExists(
                     const std::filesystem::path& path,
                     bool& exists)
@@ -367,6 +496,13 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Finds an unused numbered folder name with no matching .fry archive.
+                 * @param parent Parent directory to search.
+                 * @param stem Base name before the numeric suffix.
+                 * @param output Receives the unused folder path on success.
+                 * @return True if found; false on inspection error or exhaustion of the search range.
+                 */
                 static bool unusedPath(
                     const std::filesystem::path& parent,
                     const std::string& stem,
@@ -389,6 +525,12 @@ namespace fray
                     return false;
                 }
 
+                /**
+                 * @brief Renames a filesystem entry without replacing an existing destination.
+                 * @param from Existing source path.
+                 * @param to Destination path, which must not exist.
+                 * @return True on success; false on failure or an unsupported platform.
+                 */
                 static bool renameExclusive(
                     const std::filesystem::path& from,
                     const std::filesystem::path& to)
@@ -413,6 +555,14 @@ namespace fray
                     return false;
                 }
 
+                /**
+                 * @brief Renames a folder’s database and SQLite sidecars without overwriting destinations.
+                 * Attempts to reverse completed renames if a later rename fails.
+                 * @param folder Folder containing the files.
+                 * @param oldName Existing database stem.
+                 * @param newName Destination database stem.
+                 * @return True if all required renames succeed; false on inspection, collision or rename failure.
+                 */
                 static bool renameFolderDatabase(
                     const std::filesystem::path& folder,
                     const std::string& oldName,
@@ -452,6 +602,14 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Renames database and SQLite sidecar entries within an archive.
+                 * Unreadable non-ZIP, inconsistent or truncated archives are left unchanged and treated as success.
+                 * @param path Archive to update.
+                 * @param oldName Existing entry stem.
+                 * @param newName Destination entry stem.
+                 * @return True if updated or no update is needed; false on other ZIP errors or collisions.
+                 */
                 static bool renameArchiveDatabase(
                     const std::filesystem::path& path,
                     const std::string& oldName,
@@ -520,6 +678,11 @@ namespace fray
                     return true;
                 }
 
+                /**
+                 * @brief Extracts the archive into a newly created workspace, rejecting unsafe or unsupported entries.
+                 * Attempts to remove the incomplete workspace on failure.
+                 * @return True on successful extraction; false on ZIP, validation or filesystem failure.
+                 */
                 bool extract()
                 {
                     int error = 0;
@@ -610,12 +773,25 @@ namespace fray
                 }
 
             public:
+                /**
+                 * @brief Constructs a closed file manager.
+                 */
                 FileManager() = default;
+                /**
+                 * @brief Copy construction is disabled; project locks have a single owner.
+                 */
                 FileManager(
                     const FileManager&) = delete;
+                /**
+                 * @brief Copy assignment is disabled; project locks have a single owner.
+                 */
                 FileManager& operator=(
                     const FileManager&) = delete;
 
+                /**
+                 * @brief Invalidates the lifetime sentinel and releases project locks.
+                 * Logs if state managers remain attached; closes lock handles if normal reset fails.
+                 */
                 ~FileManager()
                 {
                     if (_users != 0)
@@ -637,11 +813,29 @@ namespace fray
                     }
                 }
 
+                /**
+                 * @brief Returns whether a working directory is associated with this manager.
+                 */
                 bool isOpen() const { return !_workspace.empty(); }
+                /**
+                 * @brief Returns a borrowed reference to the current project name.
+                 */
                 const std::string& projectName() const { return _name; }
+                /**
+                 * @brief Returns a borrowed reference to the working folder path.
+                 */
                 const std::filesystem::path& workingDirectory() const { return _workspace; }
+                /**
+                 * @brief Returns a borrowed reference to the archive path.
+                 */
                 const std::filesystem::path& archivePath() const { return _archive; }
 
+                /**
+                 * @brief Resolves a safe relative project path without accepting symbolic-link components.
+                 * @param name Relative project entry name.
+                 * @param result Receives the resolved path on success; the entry need not exist.
+                 * @return NONE on success; FAILED_OPEN_PROJECT if closed, invalid or inspection fails.
+                 */
                 F_err filePath(
                     const std::string& name,
                     std::filesystem::path& result) const
@@ -668,6 +862,18 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Opens or creates a project workspace and acquires its nonblocking project lock.
+                 * May extract an archive or rename the unselected representation and its database on conflict.
+                 * A deferred conflict retains rollback state and an extra lock for the owner to resolve.
+                 * @param path Archive or folder path identifying the project.
+                 * @param choice Which representation to select when both exist, or Ask to report a conflict.
+                 * @param mode Existence and conflict requirements for this open.
+                 * @param deferConflictCommit Whether to retain conflict rollback state and its lock.
+                 * @return NONE on success; PROJECT_CONFLICT for unresolved conflicts; PROJECT_NOT_FOUND when required
+                 *   input is missing; PROJECT_BOTH_EXIST, PROJECT_ARCHIVE_EXISTS or PROJECT_FOLDER_EXISTS for
+                 *   CreateNew collisions; FAILED_OPEN_PROJECT for invalid paths, lock or filesystem failures.
+                 */
                 F_err open(
                     const std::string& path,
                     ConflictChoice choice = ConflictChoice::Ask,
@@ -846,6 +1052,11 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Packages the workspace into its .fry archive without deleting the workspace.
+                 * Requires an open project and no attached state managers.
+                 * @return NONE on success; FAILED_SAVE_PROJECT if closed, in use or archiving fails.
+                 */
                 F_err save()
                 {
                     if (!isOpen() || _users != 0)
@@ -919,6 +1130,11 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Releases locks and forgets the open project without saving or deleting its workspace.
+                 * Requires no attached state managers.
+                 * @return NONE on success; FAILED_CLOSE_PROJECT if closed, in use or lock release fails.
+                 */
                 F_err close()
                 {
                     if (!isOpen() || _users != 0)
@@ -930,6 +1146,11 @@ namespace fray
                 }
 
             private:
+                /**
+                 * @brief Deletes the workspace tree after checking it does not contain protected locations.
+                 * Requires an open project and no attached state managers; does not release project locks.
+                 * @return NONE on success; FAILED_CLOSE_PROJECT if unsafe, in use, closed or removal fails.
+                 */
                 F_err removeWorkingDirectory()
                 {
                     if (!isOpen() || _users != 0)
@@ -938,6 +1159,12 @@ namespace fray
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     std::error_code error;
+                    /**
+                     * @brief Tests whether one path is a component-wise prefix of another.
+                     * @param parent Candidate containing path.
+                     * @param child Path to test.
+                     * @return True if every parent component matches the start of child.
+                     */
                     const auto contains = [](const std::filesystem::path& parent, const std::filesystem::path& child)
                     {
                         auto part = parent.begin();
@@ -991,8 +1218,17 @@ namespace fray
                     return fray::errors::NONE;
                 }
 
+                /**
+                 * @brief Registers an attached state manager; callers must balance this with detach().
+                 */
                 void attach() { ++_users; }
+                /**
+                 * @brief Unregisters an attached state manager; requires a prior unmatched attach().
+                 */
                 void detach() { --_users; }
+                /**
+                 * @brief Returns a weak lifetime sentinel that expires when this manager is destroyed.
+                 */
                 std::weak_ptr<int> lifetime() const { return _lifetime; }
         };
     }

@@ -76,6 +76,13 @@ declare module 'virtual:fray-schema' {
   interface ProjectCloseResultStatic {
     decode(bytes: Uint8Array): ProjectCloseResultMessage;
   }
+  interface ProjectClosingStatusesMessage {
+    revision: number | { toString(): string };
+    projects: { id: string; name: string; path: string }[];
+  }
+  interface ProjectClosingStatusesStatic {
+    decode(bytes: Uint8Array): ProjectClosingStatusesMessage;
+  }
 
   interface LayoutChangedStatic {
     fromObject(object: { revision: number; layout: string }): object;
@@ -129,6 +136,7 @@ declare module 'virtual:fray-schema' {
   }
 
   interface LogEntryMessage {
+    uid: string;
     arrivedUs: number | { toString(): string };
     process: number;
     level: string;
@@ -157,8 +165,19 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): LogPageMessage;
   }
 
+  interface LogProjectResolvedMessage {
+    openingTag: string;
+    project: string;
+  }
+  interface LogProjectResolvedStatic {
+    decode(bytes: Uint8Array): LogProjectResolvedMessage;
+  }
+
   export namespace fray {
     const LogEntry: LogEntryStatic;
+    const LogProjectResolved: LogProjectResolvedStatic;
+    const MessageCategory: EnumValues;
+    const MessageNotice: EnumValues;
     const LogPageRequest: LogPageRequestStatic;
     const LogPage: LogPageStatic;
     const Header: HeaderStatic;
@@ -169,6 +188,7 @@ declare module 'virtual:fray-schema' {
     const ProjectCreateResult: ProjectCreateResultStatic;
     const ProjectCloseRequest: ProjectCloseRequestStatic;
     const ProjectCloseResult: ProjectCloseResultStatic;
+    const ProjectClosingStatuses: ProjectClosingStatusesStatic;
     const LayoutChanged: LayoutChangedStatic;
     const ActiveProjectChanged: ActiveProjectChangedStatic;
     const ProjectRenamed: ProjectRenamedStatic;

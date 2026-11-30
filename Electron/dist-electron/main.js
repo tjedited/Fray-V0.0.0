@@ -66,16 +66,35 @@ function send(frame) {
 const messages = message_handler.createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
   ipc.send(frame);
-}, () => window, () => shuttingDown);
+}, () => window, () => shuttingDown, beginShutdown);
+const MAX_HELD_LOG_LINES = 200;
+const heldLogFrames = [];
+function sendHeldLogFrames() {
+  for (const frame of heldLogFrames.splice(0)) {
+    try {
+      ipc?.send(frame);
+    } catch {
+      return;
+    }
+  }
+}
 log_manager.setSink((level, text) => {
-  send(frames.build({
+  const frame = frames.build({
     destination: ProcessKind.PROCESS_KIND_ENGINE,
-    command: message.Command.COMMAND_LOG_ENTRY,
+    operation: message.Command.COMMAND_LOG_ENTRY,
     payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
     payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
     messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
     ttlMs: 5e3
-  }));
+  });
+  if (!ipc) {
+    if (!shuttingDown && heldLogFrames.length < MAX_HELD_LOG_LINES) heldLogFrames.push(frame);
+    return;
+  }
+  try {
+    ipc.send(frame);
+  } catch {
+  }
 });
 const requestPrompt = messages.requestPrompt;
 const takePromptResult = messages.takePromptResult;
@@ -86,6 +105,7 @@ function connectToEngine() {
   }
   log_manager.electronInfo("Starting IPC threads.");
   ipc = new ipc_manager.IPCManager("127.0.0.1", enginePort, threads);
+  sendHeldLogFrames();
   ipc.on("connected", () => {
     if (shuttingDown) return;
     messages.announceReady();
@@ -159,8 +179,8 @@ electron.ipcMain.on("fray:panel-menu", (event, report) => {
   for (let n = 1; n <= panelCount; n++) {
     const item = menu?.getMenuItemById(`panel-${n}`);
     if (!item) continue;
-    item.enabled = report.enabled;
-    item.checked = report.enabled && report.visible.includes(n);
+    item.enabled = report.enabled || n === 1;
+    item.checked = item.enabled && report.visible.includes(n);
   }
 });
 electron.ipcMain.on("fray:renderer-state", (event, report) => {
@@ -222,7 +242,6 @@ const createWindow = () => {
     }
     if (event.level === "error") log_manager.electronError("Renderer: %s", event.message);
     else if (event.level === "warning") log_manager.electronWarn("Renderer: %s", event.message);
-    else log_manager.electronInfo("Renderer: %s", event.message);
   });
   win.on("close", (event) => {
     if (!shutdownComplete) {
@@ -267,9 +286,7 @@ const createWindow = () => {
   win.loadURL("http://localhost:5173");
   connectToEngine();
 };
-electron.app.on("before-quit", (event) => {
-  if (shutdownComplete) return;
-  event.preventDefault();
+function beginShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   messages.cancelPrompts();
@@ -290,18 +307,26 @@ electron.app.on("before-quit", (event) => {
   requestRendererShutdown();
   Promise.resolve().then(() => {
     if (!ipc) return;
-    let finalFrame = null;
-    if (ipc.connected) {
-      log_manager.electronInfo("Telling the engine to quit.");
-      finalFrame = frames.build({ command: message.Command.COMMAND_QUIT, destination: ProcessKind.PROCESS_KIND_ENGINE });
-    }
-    return ipc.close(finalFrame);
+    return ipc.close();
   }).catch((err) => {
     log_manager.electronError("Failed to stop IPC threads: %s", err.message);
   }).finally(() => {
     ipcShutdownFinished = true;
     finishShutdown();
   });
+}
+electron.app.on("before-quit", (event) => {
+  if (shutdownComplete) return;
+  event.preventDefault();
+  if (shuttingDown) return;
+  if (!ipc) {
+    log_manager.electronError("Cannot request shutdown: Engine IPC is unavailable.");
+    return;
+  }
+  if (!ipc.connected)
+    log_manager.electronWarn("Engine is disconnected; the shutdown command will be queued locally.");
+  log_manager.electronInfo("Requesting Engine shutdown.");
+  send(frames.build({ operation: message.Command.COMMAND_QUIT, destination: ProcessKind.PROCESS_KIND_ENGINE }));
 });
 const sendHistoryStep = (direction) => {
   if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
@@ -315,6 +340,7 @@ electron.app.whenReady().then(() => {
     {
       label: "File",
       submenu: [
+        /** Forward the New Project menu action when Renderer is ready. */
         { label: "New Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
             log_manager.electronWarn("Cannot create project: renderer is not ready.");
@@ -322,6 +348,7 @@ electron.app.whenReady().then(() => {
           }
           window.webContents.send("fray:new-project");
         } },
+        /** Forward the Open Project menu action when Renderer is ready. */
         { label: "Open Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
             log_manager.electronWarn("Cannot open project: renderer is not ready.");
@@ -330,6 +357,7 @@ electron.app.whenReady().then(() => {
           window.webContents.send("fray:open-project");
         } },
         { label: "Project Preferences", enabled: false },
+        /** Forward a non-packaging project close request when Renderer is ready. */
         { label: "Close Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
             log_manager.electronWarn("Cannot close project: renderer is not ready.");
@@ -337,6 +365,7 @@ electron.app.whenReady().then(() => {
           }
           window.webContents.send("fray:close-project", false);
         } },
+        /** Forward a packaging project close request when Renderer is ready. */
         { label: "Package Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
             log_manager.electronWarn("Cannot package project: renderer is not ready.");
@@ -350,18 +379,25 @@ electron.app.whenReady().then(() => {
       label: "Edit",
       submenu: [
         // Custom items rather than roles so the renderer decides between text editing and project history.
+        /** Send undo through the renderer's project-history path rather than Electron's text role. */
         { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => sendHistoryStep("undo") },
+        /** Send redo through the renderer's project-history path rather than Electron's text role. */
         { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => sendHistoryStep("redo") }
       ]
     },
     {
       label: "Panel",
+      /** Build one checkbox menu item per numbered panel.
+       * @param _ Unused array slot; only the panel index determines each item.
+       * @param index Zero-based array index used to derive the visible one-based panel number.
+       */
       submenu: Array.from({ length: panelCount }, (_, index) => ({
         id: `panel-${index + 1}`,
         label: `Panel ${index + 1}`,
         type: "checkbox",
         enabled: false,
         checked: false,
+        /** Forward this panel's one-based number to Renderer when it is ready. */
         click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
             log_manager.electronWarn("Cannot toggle panel: renderer is not ready.");

@@ -1,3 +1,4 @@
+#include "project_open_test_helper.hpp"
 #include "fray/fray_manager.hpp"
 #include "fray/ipc_manager.hpp"
 
@@ -26,15 +27,15 @@ int main(int argc, char** argv)
     fray::FrayManager app(threads);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
 
-    assert(app.openProject("Target").get() == fray::errors::NONE);
+    assert(openProjectForTest(app, "Target") == fray::errors::NONE);
     auto& target = app.project("Target");
-    assert(app.openProject("Latest").get() == fray::errors::NONE);
+    assert(openProjectForTest(app, "Latest") == fray::errors::NONE);
     fray::ProjectCloseRequest closeRequest;
     closeRequest.set_package(true);
     fray::message::Prefix closePrefix;
     closePrefix.destinationKind = fray::PROCESS_KIND_ENGINE;
     closePrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-    closePrefix.commandId = fray::COMMAND_CLOSE_PROJECT;
+    closePrefix.operationId = fray::COMMAND_CLOSE_PROJECT;
     fray::Header closeHeader;
     closeHeader.set_message_id(41);
     closeHeader.set_target_project("Target");
@@ -67,7 +68,7 @@ int main(int argc, char** argv)
     layoutChanged.set_revision(7);
     layoutChanged.set_layout("{\"version\":1}");
     auto layoutPrefix = closePrefix;
-    layoutPrefix.commandId = fray::COMMAND_LAYOUT_CHANGED;
+    layoutPrefix.operationId = fray::COMMAND_LAYOUT_CHANGED;
     auto layoutHeader = closeHeader;
     layoutHeader.set_target_project("Latest");
     layoutHeader.set_message_type(fray::MESSAGE_TYPE_LAYOUT_CHANGED);
@@ -92,11 +93,11 @@ int main(int argc, char** argv)
     fs::create_directories("two");
     const std::string first = fs::absolute("one/Shared").string();
     const std::string second = fs::absolute("two/Shared").string();
-    assert(app.openProject(first).get() == fray::errors::NONE);
-    assert(app.openProject(second).get() == fray::errors::NONE);
+    assert(openProjectForTest(app, first) == fray::errors::NONE);
+    assert(openProjectForTest(app, second) == fray::errors::NONE);
 
     auto unknown = closeIncoming;
-    unknown.prefix.commandId = 987654;
+    unknown.prefix.operationId = 987654;
     unknown.header.set_target_project("Shared");
     app.handleApplicationMessage(unknown, *ipc);
     unknown.header.set_target_project("Missing");
@@ -172,7 +173,7 @@ int main(int argc, char** argv)
     fray::message::Prefix prefix;
     prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
     prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-    prefix.commandId = fray::COMMAND_CREATE_PROJECT;
+    prefix.operationId = fray::COMMAND_CREATE_PROJECT;
     fray::Header header;
     header.set_message_id(42);
     header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
@@ -182,11 +183,17 @@ int main(int argc, char** argv)
                                      payload.size(), *bytes) == fray::errors::NONE);
     fray::message::InData incoming;
     assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
-    incoming.prefix.commandId = fray::COMMAND_TEST;
+    incoming.prefix.operationId = fray::COMMAND_TEST;
     app.handleApplicationMessage(incoming, *ipc);
-    incoming.prefix.commandId = fray::COMMAND_CREATE_PROJECT;
+    incoming.prefix.operationId = fray::COMMAND_CREATE_PROJECT;
     dispatchFromOtherTranslationUnit(app, incoming, *ipc);
 
+    app.logStore().setApplicationFolder(fs::absolute("ApplicationLogs"));
+    for (int i = 0; i < 500; ++i)
+    {
+        const auto text = "shutdown-log-" + std::to_string(i);
+        app.recordEngineLog("INF", 0, "", text.c_str(), nullptr);
+    }
     auto shuttingDown = std::async(std::launch::async, [&] { ipc.reset(); });
     assert(shuttingDown.wait_for(100ms) == std::future_status::timeout);
     release.set_value();
@@ -197,5 +204,9 @@ int main(int argc, char** argv)
     assert(fs::is_regular_file("Pending/Pending.sqlite"));
     assert(!fs::exists("Pending.lock"));
     assert(threads.runningNames().empty());
-    assert(app.openProject("AfterShutdown.fry").get() == fray::errors::FAILED_OPEN_PROJECT);
+    fray::logs::Query logged;
+    logged.contains = "shutdown-log-";
+    logged.limit = 1000;
+    assert(app.logStore().page(logged).entries.size() == 500);
+    assert(openProjectForTest(app, "AfterShutdown.fry") == fray::errors::FAILED_OPEN_PROJECT);
 }

@@ -1,3 +1,6 @@
+#include "manager_close_test_helper.hpp"
+#include "project_close_test_helper.hpp"
+#include "project_open_test_helper.hpp"
 #include "fray/fray_manager.hpp"
 
 #include <sqlite3.h>
@@ -89,12 +92,12 @@ int main(int argc, char** argv)
         catch (const std::logic_error&) { rejectedSecond = true; }
         assert(rejectedSecond);
 
-        assert(app.openProject(archive.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, archive.string()) == fray::errors::NONE);
         assert(fs::is_regular_file(root / "TestProject.lock"));
         assert(!fs::exists(root / "TestProject.fry.lock"));
         fray::files::FileManager competingProject;
         assert(competingProject.open(folder.string()) == fray::errors::FAILED_OPEN_PROJECT);
-        assert(app.openProject(archive.string()).get() == fray::errors::PROJECT_ALREADY_OPEN);
+        assert(openProjectForTest(app, archive.string()) == fray::errors::PROJECT_ALREADY_OPEN);
         auto& project = app.project("TestProject");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(project.name() == "TestProject");
@@ -120,19 +123,19 @@ int main(int argc, char** argv)
         writeFile(asset, "plugin content");
         assert(project.fileManager().filePath("../outside", asset) == fray::errors::FAILED_OPEN_PROJECT);
 
-        assert(app.openProject(other.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, other.string()) == fray::errors::NONE);
         assert(app.project("OtherProject").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(app.project("OtherProject").set("project.version.major", 7) == fray::errors::NONE);
         const fs::path trailing = root / "Trailing";
         assert(fs::create_directory(trailing));
-        assert(app.openProject(trailing.string() + "/").get() == fray::errors::NONE);
+        assert(openProjectForTest(app, trailing.string() + "/") == fray::errors::NONE);
         assert(app.project("Trailing").name() == "Trailing");
         assert(app.project("Trailing").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
-        assert(app.closeProject("Trailing") == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "Trailing") == fray::errors::NONE);
         int version = -1;
         assert(project.get("project.version.major", version) == fray::errors::NONE && version == 0);
         fs::copy(folder, backup, fs::copy_options::recursive);
-        assert(app.close() == fray::errors::NONE);
+        assert(closeAllForTest(app) == fray::errors::NONE);
         assert(!fs::exists(root / "TestProject.lock") && !fs::exists(root / "OtherProject.lock"));
         assert(fs::exists(archive) && fs::exists(root / "OtherProject.fry"));
         assert(!fs::exists(folder) && !fs::exists(other) && !fs::exists(trailing));
@@ -145,8 +148,8 @@ int main(int argc, char** argv)
         writeFile(root / "TestProject-unselected-1" / "keep.txt", "keep folder");
         createArchive(root / "TestProject-unselected-2.fry", "keep.txt", "keep archive");
         fray::FrayManager app("ExampleApplication");
-        assert(app.openProject(archive.string()).get() == fray::errors::PROJECT_CONFLICT);
-        assert(app.openProject(archive.string(), fray::files::ConflictChoice::Folder).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, archive.string()) == fray::errors::PROJECT_CONFLICT);
+        assert(openProjectForTest(app, archive.string(), fray::files::ConflictChoice::Folder) == fray::errors::NONE);
         auto& project = app.project("TestProject");
         const fs::path renamedArchive = root / "TestProject-unselected-3.fry";
         assert(!fs::exists(root / "TestProject-unselected-3.lock"));
@@ -156,22 +159,22 @@ int main(int argc, char** argv)
         assert(archiveHas(root / "TestProject-unselected-2.fry", "keep.txt"));
         assert(project.set("project.version.major", 9) == fray::errors::NONE);
         assert(storedVersion(database) == 9);
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(fs::exists(archive) && !fs::exists(folder));
-        assert(app.closeProject("TestProject") == fray::errors::NONE);
-        assert(app.openProject(renamedArchive.string()).get() == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "TestProject") == fray::errors::NONE);
+        assert(openProjectForTest(app, renamedArchive.string()) == fray::errors::NONE);
         auto& renamedProject = app.project("TestProject-unselected-3");
         int version = -1;
         assert(renamedProject.get("project.version.major", version) == fray::errors::NONE && version == 0);
         assert(renamedProject.openState("plugin") == fray::errors::NONE);
         std::string value;
         assert(renamedProject.state("plugin").get("plugin.value", value) == fray::errors::NONE && value == "preserved");
-        assert(renamedProject.close() == fray::errors::NONE);
-        assert(app.closeProject("TestProject-unselected-3") == fray::errors::NONE);
+        assert(closeProjectForTest(renamedProject) == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "TestProject-unselected-3") == fray::errors::NONE);
 
         fs::copy(backup, folder, fs::copy_options::recursive);
-        assert(app.openProject(archive.string()).get() == fray::errors::PROJECT_CONFLICT);
-        assert(app.openProject(archive.string(), fray::files::ConflictChoice::Archive).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, archive.string()) == fray::errors::PROJECT_CONFLICT);
+        assert(openProjectForTest(app, archive.string(), fray::files::ConflictChoice::Archive) == fray::errors::NONE);
         auto& fromArchive = app.project("TestProject");
         const fs::path archiveWorkspace = fromArchive.fileManager().workingDirectory();
         assert(archiveWorkspace.filename() == "TestProject");
@@ -197,26 +200,26 @@ int main(int argc, char** argv)
         for (const auto& entry : fs::directory_iterator(fromArchive.fileManager().workingDirectory() / "snapshots"))
             snapshots += entry.path().extension() == ".sqlite";
         assert(snapshots >= 1);
-        assert(fromArchive.close() == fray::errors::FAILED_SAVE_PROJECT);
+        assert(closeProjectForTest(fromArchive) == fray::errors::FAILED_SAVE_PROJECT);
         assert(fs::is_regular_file(root / "TestProject.lock"));
         assert(!fs::exists(archive) && fs::is_directory(fromArchive.fileManager().workingDirectory()));
         assert(fs::remove(link));
 #endif
-        assert(fromArchive.close() == fray::errors::NONE);
+        assert(closeProjectForTest(fromArchive) == fray::errors::NONE);
         assert(storedVersion(renamedFolder / "TestProject-unselected-4.sqlite") == 0);
         assert(!fs::exists(archiveWorkspace));
         assert(archiveHas(archive, "plugins/example.txt"));
-        assert(app.closeProject("TestProject") == fray::errors::NONE);
-        assert(app.openProject(archive.string()).get() == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "TestProject") == fray::errors::NONE);
+        assert(openProjectForTest(app, archive.string()) == fray::errors::NONE);
         auto& reopenedArchive = app.project("TestProject");
         assert(reopenedArchive.get("project.version.major", version) == fray::errors::NONE && version == 12);
-        assert(reopenedArchive.close() == fray::errors::NONE);
-        assert(app.closeProject("TestProject") == fray::errors::NONE);
-        assert(app.openProject(renamedFolder.string()).get() == fray::errors::NONE);
+        assert(closeProjectForTest(reopenedArchive) == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "TestProject") == fray::errors::NONE);
+        assert(openProjectForTest(app, renamedFolder.string()) == fray::errors::NONE);
         auto& renamedFolderProject = app.project("TestProject-unselected-4");
         assert(renamedFolderProject.get("project.version.major", version) == fray::errors::NONE && version == 0);
         assert(renamedFolderProject.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
-        assert(renamedFolderProject.close() == fray::errors::NONE);
+        assert(closeProjectForTest(renamedFolderProject) == fray::errors::NONE);
         assert(fs::is_directory(renamedFolder) && !fs::exists(root / "TestProject-unselected-4.fry"));
     }
 
@@ -344,48 +347,48 @@ int main(int argc, char** argv)
         const fs::path path = root / "Unpackaged.fry";
         const fs::path workspace = root / "Unpackaged";
         fray::FrayManager app;
-        assert(app.openProject(path.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& project = app.project("Unpackaged");
         assert(project.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
         assert(project.set("project.version.major", 42) == fray::errors::NONE);
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(fs::is_directory(workspace) && !fs::exists(path));
-        assert(app.closeProject("Unpackaged") == fray::errors::NONE);
-        assert(app.openProject(workspace.string()).get() == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "Unpackaged") == fray::errors::NONE);
+        assert(openProjectForTest(app, workspace.string()) == fray::errors::NONE);
         auto& reopened = app.project("Unpackaged");
         bool package = true;
         int version = 0;
         assert(reopened.get("project.preferences.packageOnClose", package) == fray::errors::NONE && !package);
         assert(reopened.get("project.version.major", version) == fray::errors::NONE && version == 42);
         assert(reopened.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
-        assert(reopened.close() == fray::errors::NONE);
+        assert(closeProjectForTest(reopened) == fray::errors::NONE);
         assert(!fs::exists(workspace) && archiveHas(path, "Unpackaged.sqlite"));
-        assert(app.closeProject("Unpackaged") == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "Unpackaged") == fray::errors::NONE);
         const std::string saved = readFile(path);
-        assert(app.openProject(path.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& extracted = app.project("Unpackaged");
         assert(extracted.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
         assert(extracted.set("project.version.major", 43) == fray::errors::NONE);
-        assert(extracted.close() == fray::errors::NONE);
+        assert(closeProjectForTest(extracted) == fray::errors::NONE);
         assert(fs::is_directory(workspace) && !fs::exists(path));
         assert(std::distance(fs::directory_iterator(workspace / "snapshots"), fs::directory_iterator()) >= 1);
-        assert(app.closeProject("Unpackaged") == fray::errors::NONE);
-        assert(app.openProject(path.string()).get() == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "Unpackaged") == fray::errors::NONE);
+        assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         assert(app.project("Unpackaged").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
-        assert(app.closeProject("Unpackaged") == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "Unpackaged") == fray::errors::NONE);
         assert(fs::exists(path) && !fs::exists(workspace));
     }
 
     {
         fray::FrayManager app;
         const fs::path path = root / "InvalidPreference.fry";
-        assert(app.openProject(path.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& project = app.project("InvalidPreference");
         assert(project.set("project.preferences.packageOnClose", "not a boolean") == fray::errors::NONE);
-        assert(project.close() == fray::errors::FAILED_CLOSE_PROJECT);
+        assert(closeProjectForTest(project) == fray::errors::FAILED_CLOSE_PROJECT);
         assert(!fs::exists(path) && fs::is_directory(root / "InvalidPreference"));
         assert(project.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
     }
 
     {
@@ -469,12 +472,12 @@ int main(int argc, char** argv)
         const fs::path missing = root / "Missing.fry";
         createArchive(missing, "asset.txt", "keep");
         fray::FrayManager app;
-        assert(app.openProject(missing.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, missing.string()) == fray::errors::NONE);
         auto& project = app.project("Missing");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(fs::exists(root / "Missing" / "Missing.sqlite"));
         assert(readFile(root / "Missing" / "asset.txt") == "keep");
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(!fs::exists(root / "Missing"));
         assert(archiveHas(missing, "Missing.sqlite") && archiveHas(missing, "asset.txt"));
     }
@@ -483,7 +486,7 @@ int main(int argc, char** argv)
         const fs::path unsafe = root / "Unsafe.fry";
         createArchive(unsafe, "../escape.txt", "unsafe");
         fray::FrayManager app;
-        assert(app.openProject(unsafe.string()).get() == fray::errors::FAILED_OPEN_PROJECT);
+        assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "escape.txt") && !fs::exists(root / "Unsafe"));
         assert(!fs::exists(root / "Unsafe.lock"));
         assert(archiveHas(unsafe, "../escape.txt"));
@@ -493,7 +496,7 @@ int main(int argc, char** argv)
         const fs::path unsafe = root / "Symlink.fry";
         createArchive(unsafe, "link", "target", true);
         fray::FrayManager app;
-        assert(app.openProject(unsafe.string()).get() == fray::errors::FAILED_OPEN_PROJECT);
+        assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "Symlink"));
     }
 
@@ -501,7 +504,7 @@ int main(int argc, char** argv)
         const fs::path broken = root / "Broken";
         writeFile(broken / "Broken.sqlite", "not a database");
         fray::FrayManager app;
-        assert(app.openProject(broken.string()).get() == fray::errors::FAILED_OPEN_STORE);
+        assert(openProjectForTest(app, broken.string()) == fray::errors::FAILED_OPEN_STORE);
         assert(readFile(broken / "Broken.sqlite") == "not a database");
         assert(!fs::exists(root / "Broken.fry"));
     }
@@ -509,16 +512,16 @@ int main(int argc, char** argv)
     {
         const fs::path race = root / "Race.fry";
         fray::FrayManager app;
-        assert(app.openProject(race.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, race.string()) == fray::errors::NONE);
         auto& project = app.project("Race");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         createArchive(race, "external.txt", "keep");
         const std::string external = readFile(race);
-        assert(project.close() == fray::errors::FAILED_SAVE_PROJECT);
+        assert(closeProjectForTest(project) == fray::errors::FAILED_SAVE_PROJECT);
         assert(readFile(race) == external);
         assert(fs::exists(project.fileManager().workingDirectory() / "Race.sqlite"));
         assert(fs::remove(race));
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(!fs::exists(root / "Race"));
     }
 
@@ -529,9 +532,9 @@ int main(int argc, char** argv)
         fs::current_path(protectedFolder);
         {
             fray::FrayManager app;
-            assert(app.openProject(protectedFolder.string()).get() == fray::errors::NONE);
+            assert(openProjectForTest(app, protectedFolder.string()) == fray::errors::NONE);
             assert(app.project("Protected").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
-            assert(app.project("Protected").close() == fray::errors::FAILED_CLOSE_PROJECT);
+            assert(closeProjectForTest(app.project("Protected")) == fray::errors::FAILED_CLOSE_PROJECT);
             assert(fs::exists(root / "Protected.fry") && fs::is_directory(protectedFolder));
         }
         fs::current_path(previous);
@@ -541,9 +544,9 @@ int main(int argc, char** argv)
         const fs::path repository = root / "Repository";
         writeFile(repository / ".git" / "config", "keep");
         fray::FrayManager app;
-        assert(app.openProject(repository.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, repository.string()) == fray::errors::NONE);
         assert(app.project("Repository").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
-        assert(app.project("Repository").close() == fray::errors::NONE);
+        assert(closeProjectForTest(app.project("Repository")) == fray::errors::NONE);
         assert(!fs::exists(repository));
         assert(archiveHas(root / "Repository.fry", ".git/config"));
     }
@@ -552,15 +555,15 @@ int main(int argc, char** argv)
     {
         const fs::path linkProject = root / "LinkProject.fry";
         fray::FrayManager app;
-        assert(app.openProject(linkProject.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, linkProject.string()) == fray::errors::NONE);
         auto& project = app.project("LinkProject");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         const fs::path link = project.fileManager().workingDirectory() / "link";
         fs::create_symlink(root / "outside", link);
-        assert(project.close() == fray::errors::FAILED_SAVE_PROJECT);
+        assert(closeProjectForTest(project) == fray::errors::FAILED_SAVE_PROJECT);
         assert(!fs::exists(linkProject) && fs::exists(project.fileManager().workingDirectory()));
         assert(fs::remove(link));
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(!fs::exists(root / "LinkProject"));
         assert(archiveHas(linkProject, "LinkProject.sqlite"));
     }
@@ -570,29 +573,29 @@ int main(int argc, char** argv)
         const fs::path cleanup = root / "Cleanup.fry";
         const fs::path workspace = root / "Cleanup";
         fray::FrayManager app;
-        assert(app.openProject(cleanup.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, cleanup.string()) == fray::errors::NONE);
         auto& project = app.project("Cleanup");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(project.set("value", 42) == fray::errors::NONE);
         fs::permissions(workspace, fs::perms::owner_read | fs::perms::owner_exec);
-        assert(project.close() == fray::errors::FAILED_CLOSE_PROJECT);
+        assert(closeProjectForTest(project) == fray::errors::FAILED_CLOSE_PROJECT);
         assert(fs::exists(cleanup) && fs::exists(workspace));
         const std::string saved = readFile(cleanup);
         assert(project.openState("plugin") == fray::errors::FAILED_OPEN_STORE);
         fs::permissions(workspace, fs::perms::owner_all);
-        assert(project.close() == fray::errors::NONE);
+        assert(closeProjectForTest(project) == fray::errors::NONE);
         assert(!fs::exists(workspace) && readFile(cleanup) == saved);
-        assert(app.openProject(cleanup.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, cleanup.string()) == fray::errors::NONE);
         int value = 0;
         assert(app.project("Cleanup").get("value", value) == fray::errors::NONE && value == 42);
-        assert(app.project("Cleanup").close() == fray::errors::NONE);
+        assert(closeProjectForTest(app.project("Cleanup")) == fray::errors::NONE);
     }
 #endif
 
     {
         fray::FrayManager app;
         const fs::path automatic = root / "Automatic.fry";
-        assert(app.openProject(automatic.string()).get() == fray::errors::NONE);
+        assert(openProjectForTest(app, automatic.string()) == fray::errors::NONE);
         assert(app.project("Automatic").set("value", 42) == fray::errors::NONE);
     }
     assert(!fs::exists(root / "Automatic.fry"));

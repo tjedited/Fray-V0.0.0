@@ -26,6 +26,19 @@ enum PayloadType {
   PAYLOAD_TYPE_CUSTOM = 3;
 }
 
+// Selects which identifier namespace the routing prefix's operation id belongs to.
+enum MessageCategory {
+  MESSAGE_CATEGORY_COMMAND = 0;
+  MESSAGE_CATEGORY_MESSAGE = 1;
+}
+
+// Protocol notifications, distinct from commands and from on-screen notifications.
+enum MessageNotice {
+  MESSAGE_NOTICE_UNSPECIFIED = 0;
+  // "I can receive messages now."
+  MSG_READY = 3;
+}
+
 // Which schema to decode the payload with. Never reuse a number.
 enum MessageType {
   MESSAGE_TYPE_NONE = 0;
@@ -45,16 +58,19 @@ enum MessageType {
   MESSAGE_TYPE_LOG_ENTRY = 16;
   MESSAGE_TYPE_LOG_PAGE_REQUEST = 17;
   MESSAGE_TYPE_LOG_PAGE = 18;
+  MESSAGE_TYPE_LOG_PROJECT_RESOLVED = 19;
+  MESSAGE_TYPE_PROJECT_CLOSING_STATUSES = 20;
 }
 
 // Initial core commands used by the Engine and Electron main process.
 enum Command {
   COMMAND_UNSPECIFIED = 0;
   COMMAND_TEST = 1;
+  // Main -> Engine requests shutdown; Engine -> Main independently commands local exit.
+  // Both directions use the default instance IDs and an empty, untyped payload.
   COMMAND_QUIT = 2;
-  // "I can receive messages now." Sent to everyone when a process starts, or to one process as a reply.
-  COMMAND_READY = 3;
-  // "Tell me if you are ready." Answered with COMMAND_READY, sent only to the sender.
+  reserved 3;
+  // "Tell me if you are ready." Answered with MSG_READY, sent only to the sender.
   COMMAND_REQUEST_READY = 4;
   COMMAND_PING = 5;
   COMMAND_PONG = 6;
@@ -83,6 +99,11 @@ enum Command {
   COMMAND_LOG_PAGE_REQUEST = 22;
   // Engine to Renderer: the page that was asked for.
   COMMAND_LOG_PAGE = 23;
+  // Engine to Renderer: lines tagged with a temporary opening tag belong to this project. Nothing waits for it.
+  COMMAND_LOG_PROJECT_RESOLVED = 24;
+  // Renderer requests the current pending-close snapshot; Engine also sends updates when it changes.
+  COMMAND_PROJECT_CLOSING_REQUEST = 25;
+  COMMAND_PROJECT_CLOSING_STATUSES = 26;
 }
 
 // The complete layout document, never a delta. The revision counts layout changes within one project and
@@ -123,6 +144,18 @@ message ProjectCloseResult {
   string error = 5;
   // Where the project can be found: the .fry file when packaged, otherwise the working folder.
   string path = 6;
+}
+
+message ProjectClosingStatus {
+  string id = 1;
+  string name = 2;
+  string path = 3;
+}
+
+// A complete snapshot, ordered by an Engine-local revision.
+message ProjectClosingStatuses {
+  uint64 revision = 1;
+  repeated ProjectClosingStatus projects = 2;
 }
 
 enum ProjectCreateChoice {
@@ -180,6 +213,7 @@ message PromptResponse {
 }
 
 message Header {
+  // Current message protocol version is 0.
   uint32 protocol_version = 1;
   uint64 message_id = 2;        // Unique per sender
   uint64 timestamp = 3;         // Sender clock, milliseconds since the Unix epoch
@@ -240,7 +274,8 @@ message HistoryRequested {
 }
 
 // One log line. Senders fill in level, thread, project and text; the Engine adds who sent it and when it arrived.
-// arrived_us is microseconds since the Unix epoch and never repeats, so it is the order and the paging cursor.
+// arrived_us is microseconds since the Unix epoch and is used for order and paging.
+// uid is the entry's 128-bit identity as 32 lowercase hexadecimal characters.
 message LogEntry {
   uint64 arrived_us = 1;
   ProcessKind process = 2;
@@ -249,6 +284,7 @@ message LogEntry {
   // The id of the project the line belongs to. Empty means the application.
   string project = 5;
   string text = 6;
+  string uid = 7;
 }
 
 // A page of log lines older than before_us, across every session the Engine can reach. Every filter that is set
@@ -263,6 +299,12 @@ message LogPageRequest {
   string contains = 6;
   // Echoed in the LogPage that answers this request.
   uint64 request_id = 7;
+}
+
+// A project logs lines while it opens, before its id is known, under a temporary tag. This says whose they are.
+message LogProjectResolved {
+  string opening_tag = 1;
+  string project = 2;
 }
 
 // Oldest first. When exhausted is true nothing older matched.

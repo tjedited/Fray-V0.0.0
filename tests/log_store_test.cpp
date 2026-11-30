@@ -3,7 +3,11 @@
 
 #include <cassert>
 #include <filesystem>
+#include <fstream>
+#include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 using fray::logs::Entry;
 using fray::logs::LogStore;
@@ -27,13 +31,60 @@ int main()
 {
     const auto root = std::filesystem::temp_directory_path() / "fray_log_store_test";
     std::filesystem::remove_all(root);
+    std::string appUid;
+    std::string projectUid;
+
+    // Preparing an entry does not write it; the same identity and stamp are used when it is later persisted.
+    {
+        LogStore store;
+        store.setApplicationFolder(root / "prepared" / "logs");
+        const auto prepared = store.prepare(entry(1, "INF", "", "prepared independently"));
+        assert(prepared && store.page(Query()).entries.empty());
+        store.persist(*prepared);
+        const auto page = store.page(Query());
+        assert(page.entries.size() == 1 && page.entries[0].uid == prepared->uid);
+        assert(page.entries[0].arrivedUs == prepared->arrivedUs);
+
+        std::vector<std::vector<std::uint64_t>> stamps(4);
+        std::vector<std::thread> writers;
+        for (auto& values : stamps)
+            writers.emplace_back([&store, &values]
+            {
+                for (int i = 0; i < 100; ++i)
+                {
+                    const auto value = store.prepare(entry(1, "INF", "", "concurrent"));
+                    assert(value);
+                    values.push_back(value->arrivedUs);
+                }
+            });
+        for (auto& writer : writers)
+            writer.join();
+        std::set<std::uint64_t> unique;
+        for (const auto& values : stamps)
+            for (const auto stamp : values)
+                assert(unique.insert(stamp).second);
+        assert(unique.size() == 400);
+    }
 
     {
         LogStore store;
         store.setApplicationFolder(root / "logs");
         store.openProject("p1", root / "Project");
+        auto invalid = entry(1, "INF", "", "invalid identity");
+        invalid.uid = "not-a-uid";
+        assert(!store.write(std::move(invalid)));
         for (int i = 0; i < 10; ++i)
-            store.write(entry(i % 2 ? 3 : 1, i == 4 ? "ERR" : "INF", i % 3 == 0 ? "p1" : "", "line " + std::to_string(i) + " 50%"));
+        {
+            auto value = entry(i % 2 ? 3 : 1, i == 4 ? "ERR" : "INF", i % 3 == 0 ? "p1" : "", "line " + std::to_string(i) + " 50%");
+            if (i == 0)
+                value.uid = "00112233445566778899aabbccddeeff";
+            const auto stored = store.write(std::move(value));
+            assert(stored);
+            if (i == 0)
+                projectUid = stored->uid;
+            if (i == 1)
+                appUid = stored->uid;
+        }
 
         // Application and project lines come back as one list in arrival order, and project lines are in the project.
         Query all;
@@ -42,6 +93,14 @@ int main()
         assert(everything.entries.size() == 10 && everything.exhausted);
         for (std::size_t i = 0; i < 10; ++i)
             assert(everything.entries[i].text == "line " + std::to_string(i) + " 50%");
+        std::set<std::string> identities;
+        for (const auto& value : everything.entries)
+        {
+            assert(value.uid.size() == 32);
+            assert(identities.insert(value.uid).second);
+        }
+        assert(everything.entries[0].uid == "00112233445566778899aabbccddeeff");
+        assert(everything.entries[1].uid == appUid);
         assert(std::filesystem::exists(root / "Project" / "logs"));
         assert(std::filesystem::exists(root / "logs"));
 
@@ -82,6 +141,15 @@ int main()
         Query all;
         const auto page = store.page(all);
         assert(page.entries.size() >= 6 && page.entries.back().text == "second session");
+        store.openProject("p1", root / "Project");
+        Query projectHistory;
+        projectHistory.filterProject = true;
+        projectHistory.project = "p1";
+        const auto previousProject = store.page(projectHistory);
+        assert(previousProject.entries.size() == 4 && previousProject.exhausted);
+        const auto combined = store.page(all);
+        assert(combined.entries.size() == 11 && combined.entries.back().text == "second session");
+        assert(combined.entries[0].uid == projectUid && combined.entries[1].uid == appUid);
         std::size_t files = 0;
         for (const auto& item : std::filesystem::directory_iterator(root / "logs"))
             if (item.path().extension() == ".sqlite")
@@ -89,9 +157,87 @@ int main()
         assert(files == 2);
         store.openProject("p2", root / "Closed");
         store.write(entry(1, "INF", "p2", "closing"));
+        const auto fallback = store.prepare(entry(1, "INF", "p2", "post-barrier"));
+        assert(fallback);
+        store.persistApplication(*fallback);
         store.closeProject("p2");
+        Query fallbackQuery;
+        fallbackQuery.filterProject = true;
+        fallbackQuery.project = "p2";
+        const auto fallbackPage = store.page(fallbackQuery);
+        assert(fallbackPage.entries.size() == 1 && fallbackPage.entries[0].uid == fallback->uid);
         for (const auto& item : std::filesystem::directory_iterator(root / "Closed" / "logs"))
             assert(item.path().extension() == ".sqlite");
+    }
+
+    // Lines logged while a project opens are held, then written to its log once its id is known.
+    {
+        LogStore store;
+        store.setApplicationFolder(root / "logs");
+        const auto opening = store.write(entry(1, "INF", "opening:1", "opening line"));
+        assert(opening);
+        store.write(entry(1, "INF", "opening:2", "failed line"));
+        store.openProject("p3", root / "Opened", "opening:1");
+        store.discardOpening("opening:2");
+        store.write(entry(1, "INF", "opening:1", "late opening line"));
+        store.write(entry(1, "INF", "opening:2", "late failed line"));
+        Query mine;
+        mine.filterProject = true;
+        mine.project = "p3";
+        const auto page = store.page(mine);
+        assert(page.entries.size() == 2 && page.entries[0].text == "opening line" && page.entries[0].uid == opening->uid);
+        assert(page.entries[1].text == "late opening line");
+        mine.beforeUs = page.entries[0].arrivedUs + 1;
+        assert(store.page(mine).entries.size() == 1);
+        mine.beforeUs = 0;
+        Query all;
+        bool failedKept = false, lateFailedKept = false;
+        for (const auto& line : store.page(all).entries)
+        {
+            failedKept = failedKept || (line.text == "failed line" && line.project.empty());
+            lateFailedKept = lateFailedKept || (line.text == "late failed line" && line.project.empty());
+        }
+        assert(failedKept && lateFailedKept);
+
+        // A folder renamed from outside moves the open session file; closing must still remove its -wal and -shm.
+        store.write(entry(1, "INF", "p3", "before rename"));
+        std::filesystem::rename(root / "Opened", root / "Renamed");
+        assert(store.moveProject("p3", root / "Renamed"));
+        store.write(entry(1, "INF", "p3", "after rename"));
+        assert(store.page(mine).entries.size() == 4);
+        store.closeProject("p3");
+        for (const auto& item : std::filesystem::directory_iterator(root / "Renamed" / "logs"))
+            assert(item.path().extension() == ".sqlite");
+    }
+
+    // A failed session reopen is reported and later entries fall back to the application log.
+    {
+        LogStore store;
+        store.setApplicationFolder(root / "logs");
+        store.openProject("p5", root / "MoveFailure");
+        assert(!store.moveProject("p5", root / "MissingFolder"));
+        store.write(entry(1, "INF", "p5", "rename reopen fallback"));
+        Query query;
+        query.filterProject = true;
+        query.project = "p5";
+        const auto page = store.page(query);
+        assert(page.entries.size() == 1 && page.entries[0].text == "rename reopen fallback");
+    }
+
+    // Opening lines fall back to the application log if a project log directory cannot be created.
+    {
+        LogStore store;
+        store.setApplicationFolder(root / "logs");
+        const auto blocked = root / "not-a-directory";
+        std::ofstream(blocked) << "file";
+        store.beginOpening("opening:failure");
+        store.write(entry(1, "INF", "opening:failure", "project opening fallback"));
+        store.openProject("p4", blocked, "opening:failure");
+        Query query;
+        query.filterProject = true;
+        query.project = "p4";
+        const auto page = store.page(query);
+        assert(page.entries.size() == 1 && page.entries[0].text == "project opening fallback");
     }
 
     // With the store gone, the application folder has no -wal or -shm files left either.

@@ -1,34 +1,50 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
-  ProjectCloseRequest, ProjectCloseResult, PromptRequest, PromptResponse, ProjectCreateChoice,
-  ProjectCreateStatus, LogEntry, LogPage, LogPageRequest } from './message_schema';
+  ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
+  ProjectCreateStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
+import { projectClosingHub } from './project_closing_hub';
 import * as log from './log_manager';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { FrayBridge, IncomingMessage, ProjectPathResult, ProjectSelection, PromptResult } from '../shared/types';
 import type { PromptOptions } from './prompts';
 import type { NotificationOptions } from './notifications';
 
+/** Renderer process identity used by all frames built in this module. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+/** Prompt fields sent over IPC, excluding the renderer-local response callback. */
 type ProjectPrompt = Omit<PromptOptions, 'onResponse'>;
 
+/** Renderer-normalized result of an Engine project create/open request. */
 export interface ProjectCreateReply {
+  /** Requested source path or resulting project path. */
   path: string;
+  /** Working-directory path when the Engine resolved or created one. */
   workingPath?: string;
+  /** ProjectCreateStatus enum value from the Engine protocol. */
   status: number;
+  /** Empty when the request succeeded; otherwise the Engine's explanation. */
   error: string;
 }
 
+/** Renderer-normalized result of an Engine project close/package request. */
 export interface ProjectCloseReply {
+  /** Project name reported by the Engine. */
   name: string;
+  /** Whether the close operation completed successfully. */
   success: boolean;
+  /** Whether the Engine produced a package. */
   packaged: boolean;
+  /** Empty on success; otherwise the Engine's failure explanation. */
   error: string;
+  /** Optional path supplied by the Engine and used as a reveal target on success. */
   path?: string;
+  /** Whether the renderer originally requested packaging. */
   packageRequested?: boolean;
 }
 
+/** Coordinates the new-project chooser, conflict prompts, and Engine requests without blocking the renderer. @param choosePath Opens the native destination chooser, optionally seeded with a prior path. @param send Sends a project request and returns its request id. @param requestPrompt Opens a renderer prompt and returns its id. @param notify Displays workflow success or error notifications. @param reveal Optional callback to reveal a created working directory. @returns Event handlers and start action for the workflow. All Engine and prompt responses arrive asynchronously. */
 export function createProjectWorkflow(
   choosePath: (previousPath?: string) => void,
   send: (path: string, choice: number) => string,
@@ -41,10 +57,12 @@ export function createProjectWorkflow(
   const requests = new Set<string>();
   const prompts = new Map<string, { path: string; both: boolean; stage: 'conflict' | 'source' }>();
 
+  /** Displays a project-creation error notification. @param error Error text to show. */
   function reportError(error: string): void {
     notify({ type: 'error', title: 'Could not create or open project', description: error });
   }
 
+  /** Opens a prompt and associates its returned id with the continuation state. @param options Prompt displayed to the user. @param state Workflow stage resumed when the user responds. @sideEffects Stores a pending prompt id; catches and reports UI request errors. */
   function prompt(options: ProjectPrompt, state: { path: string; both: boolean; stage: 'conflict' | 'source' }): void {
     try {
       prompts.set(requestPrompt(options), state);
@@ -53,6 +71,7 @@ export function createProjectWorkflow(
     }
   }
 
+  /** Sends a create/open choice to the Engine and tracks the request id. @param path Selected project path. @param choice Protocol choice enum. @sideEffects Sends asynchronously and reports synchronous transport errors. */
   function sendRequest(path: string, choice: number): void {
     try {
       requests.add(send(path, choice));
@@ -61,6 +80,7 @@ export function createProjectWorkflow(
     }
   }
 
+  /** Consumes a matching Engine result and advances the project-creation workflow. @param id Request id returned by the Engine. @param result Normalized Engine result. @returns True if this workflow owned the request; false for an unknown id. @sideEffects May open a prompt or display a notification; does not wait for user input. */
   function handleResult(id: string, result: ProjectCreateReply): boolean {
     if (!requests.delete(id)) return false;
     const { path, status, error } = result;
@@ -92,6 +112,7 @@ export function createProjectWorkflow(
     return true;
   }
 
+  /** Opens the new-project path chooser. @param previousPath Optional path suggested after resolving a name conflict. @sideEffects Calls the bridge callback without waiting for selection. */
   function choose(previousPath?: string): void {
     try {
       choosePath(previousPath);
@@ -100,11 +121,13 @@ export function createProjectWorkflow(
     }
   }
 
+  /** Handles the new-project chooser result and submits a create request when a path was selected. @param result Native chooser result. @sideEffects Sends the Engine request asynchronously or reports chooser errors. */
   function onPath(result: ProjectPathResult<string>): void {
     if (result.error) reportError(result.error);
     else if (result.selection !== null) sendRequest(result.selection, ProjectCreateChoice.PROJECT_CREATE_NEW);
   }
 
+  /** Resumes the creation workflow after its conflict/source prompt responds. @param id Prompt request id. @param value Chosen button value, or null on dismissal. @param error Prompt failure, if any. @returns True if the prompt belonged to this workflow. @sideEffects May open another prompt, choose a replacement path, or send an Engine request; none are awaited. */
   function onPromptResult(id: string, value: string | null, error?: string): boolean {
     const pending = prompts.get(id);
     if (!pending) return false;
@@ -134,6 +157,7 @@ export function createProjectWorkflow(
   return { start: () => choose(), onResult: handleResult, onPath, onPromptResult };
 }
 
+/** Coordinates archive/folder selection, conflict resolution, and Engine open requests. @param choosePath Opens the native chooser for requested source kinds. @param send Sends a project request and returns its request id. @param requestPrompt Opens a prompt and returns its id. @param notify Displays workflow results. @param platform Host platform, used to select the platform-appropriate picker. @param reveal Optional callback to reveal the opened working directory. @returns Start and response handlers; file selection and Engine results are asynchronous. */
 export function createOpenProjectWorkflow(
   choosePath: (kind: 'archive' | 'folder' | 'both') => void,
   send: (path: string, choice: number) => string,
@@ -144,15 +168,20 @@ export function createOpenProjectWorkflow(
 ): { start: () => void; onResult: (id: string, result: ProjectCreateReply) => boolean;
      onPath: (result: ProjectPathResult<ProjectSelection>) => void;
      onPromptResult: (id: string, value: string | null, error?: string) => boolean } {
+  /** Engine request ids mapped to the source selection and conflict-retry context. */
   const requests = new Map<string, { path: string; choice: number; kind: 'archive' | 'folder'; resolveConflict: boolean }>();
+  /** Continuation state for picker, conflict, and invalid-folder prompts. */
   type PromptState = { stage: 'picker' } | { stage: 'conflict'; path: string } |
     { stage: 'invalid'; path: string; resolveConflict: boolean };
+  /** Pending prompt request ids and their continuations. */
   const prompts = new Map<string, PromptState>();
 
+  /** Displays a project-open error notification. @param error Error text to show. */
   function reportError(error: string): void {
     notify({ type: 'error', title: 'Could not open project', description: error });
   }
 
+  /** Opens a prompt and records its continuation by returned id. @param options Prompt content. @param state Continuation to resume after response. @sideEffects Stores prompt state and reports synchronous prompt errors. */
   function prompt(options: ProjectPrompt, state: PromptState): void {
     try {
       prompts.set(requestPrompt(options), state);
@@ -161,6 +190,7 @@ export function createOpenProjectWorkflow(
     }
   }
 
+  /** Sends an archive/folder request and remembers its result context. @param path Selected path. @param choice Protocol choice enum. @param kind Source kind for interpreting the result. @param resolveConflict Whether this request is resolving a source conflict. @sideEffects Sends asynchronously and stores the request id. */
   function request(path: string, choice: number, kind: 'archive' | 'folder', resolveConflict = false): void {
     try {
       requests.set(send(path, choice), { path, choice, kind, resolveConflict });
@@ -169,6 +199,7 @@ export function createOpenProjectWorkflow(
     }
   }
 
+  /** Consumes a matching Engine response and prompts or notifies as needed. @param id Engine request id. @param result Normalized Engine result. @returns True when this workflow owned the request. @sideEffects May open a prompt or show a notification; does not wait for either. */
   function onResult(id: string, result: ProjectCreateReply): boolean {
     const pending = requests.get(id);
     if (!pending) return false;
@@ -211,6 +242,7 @@ export function createOpenProjectWorkflow(
     return true;
   }
 
+  /** Opens the native project chooser for one or more source types. @param kind Source kinds the user may select. @sideEffects Starts native selection and returns immediately. */
   function choose(kind: 'archive' | 'folder' | 'both'): void {
     try {
       choosePath(kind);
@@ -219,6 +251,7 @@ export function createOpenProjectWorkflow(
     }
   }
 
+  /** Submits the selected archive or folder to the Engine. @param result Native chooser response. @sideEffects Sends an asynchronous open request, or reports an error. */
   function onPath(result: ProjectPathResult<ProjectSelection>): void {
     if (result.error) reportError(result.error);
     else if (result.selection) {
@@ -228,6 +261,7 @@ export function createOpenProjectWorkflow(
     }
   }
 
+  /** Starts platform-specific project selection, using a prompt on non-macOS platforms. @sideEffects Opens a chooser or prompt without waiting for a selection. */
   function start(): void {
     if (platform === 'darwin') choose('both');
     else {
@@ -242,6 +276,7 @@ export function createOpenProjectWorkflow(
     }
   }
 
+  /** Resumes the open workflow after its picker, conflict, or invalid-folder prompt responds. @param id Prompt request id. @param value Chosen button value, or null on dismissal. @param error Prompt failure, if any. @returns True if the prompt belonged to this workflow. @sideEffects May open the native chooser or send an Engine request asynchronously. */
   function onPromptResult(id: string, value: string | null, error?: string): boolean {
     const pending = prompts.get(id);
     if (!pending) return false;
@@ -265,6 +300,7 @@ export function createOpenProjectWorkflow(
   return { start, onResult, onPath, onPromptResult };
 }
 
+/** Builds renderer-side protocol actions and dispatches incoming Engine/main messages. @param send Transfers encoded frames to the IPC router. @param setStatus Reports user-visible protocol/transport errors. @param showPrompt Optional UI callback for incoming prompt requests. @returns Message actions and event handlers used by renderer components. Runs on the renderer thread; outbound sends and Engine responses are asynchronous, and no process waits for another. */
 export function createMessageHandler(
   send: (frame: Uint8Array) => void,
   setStatus: (status: string) => void,
@@ -284,26 +320,36 @@ export function createMessageHandler(
   cancelPending: (reason: string) => void;
   bindProjectActions: (bridge: FrayBridge, platform: string, notify: (options: NotificationOptions) => void) => () => void;
 } {
+  /** Creates sequenced frames for renderer-originated messages. */
   const frames = createFrameBuilder(SELF, 1, buildFrame, processName);
+  /** Request id to path mappings used to validate Engine project results. */
   const projectRequests = new Map<string, string>();
+  /** Request id to requested package mode, retained until close response arrives. */
   const projectCloseModes = new Map<string, boolean>();
+  /** Prompt requests and their asynchronously arriving results. */
   const promptRequests = new Map<string, {
     options: Omit<PromptOptions, 'onResponse'>;
     result?: PromptResult;
   }>();
+  /** Workflow callback installed while native project actions are bound. */
   let onProjectCreateResult: ((id: string, result: ProjectCreateReply) => void) | undefined;
+  /** Close-result notification callback installed by bindProjectActions. */
   let onProjectCloseResult: ((result: ProjectCloseReply) => void) | undefined;
+  /** Prompt continuation dispatcher installed by bindProjectActions. */
   let onProjectPromptResult: ((id: string, value: string | null, error?: string) => boolean) | undefined;
 
+  /** Announces this renderer ready and requests readiness announcements from peers. @sideEffects Sends two broadcast frames asynchronously. */
   function announceReady(): void {
-    send(frames.build({ command: Command.COMMAND_READY, destination: ProcessKind.PROCESS_KIND_BROADCAST }));
-    send(frames.build({ command: Command.COMMAND_REQUEST_READY, destination: ProcessKind.PROCESS_KIND_BROADCAST }));
+    send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+      destination: ProcessKind.PROCESS_KIND_BROADCAST }));
+    send(frames.build({ operation: Command.COMMAND_REQUEST_READY, destination: ProcessKind.PROCESS_KIND_BROADCAST }));
   }
 
+  /** Sends an Engine close/package request and tracks its packaging mode by message id. @param packageProject Whether to package before closing. @param targetProject Optional target project identity. @sideEffects Encodes and sends a frame; rolls back tracking if synchronous send fails, but does not await Engine completion. */
   function closeProject(packageProject: boolean, targetProject?: string): void {
     const payload = ProjectCloseRequest.encode(ProjectCloseRequest.fromObject({ package: packageProject })).finish();
     const frame = frames.build({
-      destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_CLOSE_PROJECT,
+      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_CLOSE_PROJECT,
       targetProject, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
       messageType: MessageType.MESSAGE_TYPE_PROJECT_CLOSE_REQUEST,
     });
@@ -317,10 +363,11 @@ export function createMessageHandler(
     }
   }
 
+  /** Sends a project create/open choice and returns its protocol request id. @param path Filesystem path selected by the user. @param choice Project create/open protocol choice. @returns Message id correlated with the eventual Engine result. @sideEffects Sends an asynchronous Engine request and removes tracking if send throws. */
   function createProject(path: string, choice: number): string {
     const payload = ProjectCreateRequest.encode(ProjectCreateRequest.fromObject({ path, choice })).finish();
     const frame = frames.build({
-      destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_CREATE_PROJECT,
+      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_CREATE_PROJECT,
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
       messageType: MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST,
     });
@@ -335,13 +382,14 @@ export function createMessageHandler(
     return id;
   }
 
+  /** Sends a validated renderer-local prompt request and returns its id. @param options Prompt text, buttons, and dismissal policy. @returns Id for retrieving the eventual response. @throws If prompt fields are invalid or transport send fails. @sideEffects Sends asynchronously; it never waits for the response. */
   function requestPrompt(options: ProjectPrompt): string {
     if (!options.title.trim() || !options.buttons.length || options.buttons.some((button) => !button.label.trim()))
       throw new Error('Prompt requires a title and labeled buttons.');
     const request = { ...options, description: options.description ?? '' };
     const payload = PromptRequest.encode(PromptRequest.fromObject(request)).finish();
     const frame = frames.build({
-      destination: SELF, command: Command.COMMAND_PROMPT_REQUEST,
+      destination: SELF, operation: Command.COMMAND_PROMPT_REQUEST,
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_PROMPT_REQUEST,
     });
     const id = parseFrame(frame).header.messageId;
@@ -356,21 +404,27 @@ export function createMessageHandler(
   }
 
   return {
+    /** Cancels tracked requests and records an error result for unresolved prompts. @param reason Cancellation reason shown to prompt consumers. @sideEffects Clears request tracking; prompt retrieval remains non-blocking. */
     cancelPending(reason) {
       projectRequests.clear();
       projectCloseModes.clear();
       for (const prompt of promptRequests.values())
         if (!prompt.result) prompt.result = { value: null, error: reason };
     },
+    /** Sends a close/package request through the Engine. @param packageProject Whether packaging is requested. @param targetProject Optional project identity. */
     closeProject,
+    /** Sends a prompt request and returns its correlation id. @param options Prompt options without a local callback. @returns Prompt request id. */
     requestPrompt,
+    /** Consumes a prompt result if it has arrived. @param requestId Prompt request id. @returns Result once complete, otherwise undefined; does not wait. */
     takePromptResult(requestId) {
       const request = promptRequests.get(requestId);
       if (!request?.result) return undefined;
       promptRequests.delete(requestId);
       return request.result;
     },
+    /** Sends a project create/open request. @param path Selected filesystem path. @param choice Project operation enum. @returns Correlation id for the Engine result. */
     createProject,
+    /** Connects native project actions to workflows and returns their unsubscriber. @param bridge Electron bridge for chooser, reveal, and event subscriptions. @param platform Host platform name. @param notify Notification callback. @returns Cleanup function that unregisters actions and clears workflow callbacks. @sideEffects Installs bridge listeners; requests/responses remain asynchronous. */
     bindProjectActions(bridge, platform, notify) {
       if (!showPrompt) throw new Error('Prompt UI is unavailable.');
       const creation = createProjectWorkflow((path) => bridge.chooseNewProjectPath(path), createProject, requestPrompt, notify,
@@ -378,12 +432,15 @@ export function createMessageHandler(
       const opening = createOpenProjectWorkflow((kind) => bridge.chooseOpenProjectPath(kind),
         createProject, requestPrompt, notify, platform,
         (path) => bridge.revealPath(path));
+      /** Routes a prompt response to whichever project workflow owns it. */
       onProjectPromptResult = (id, value, error) =>
         creation.onPromptResult(id, value, error) || opening.onPromptResult(id, value, error);
+      /** Routes an Engine project result to its owning workflow and logs unclaimed ids. */
       onProjectCreateResult = (id, result) => {
         if (!creation.onResult(id, result) && !opening.onResult(id, result))
           log.electronError(`Unknown project workflow request: ${id}`);
       };
+      /** Shows a success or error notification for an Engine close/package response. @param result Normalized close result. */
       onProjectCloseResult = (result) => {
         if (!result.success) notify({
           type: 'error', title: result.packageRequested ? 'Could not package project' : 'Could not close project',
@@ -394,6 +451,7 @@ export function createMessageHandler(
           onDescriptionClick: result.path ? () => bridge.revealPath(result.path!) : undefined,
         });
       };
+      /** Unsubscribe callbacks retained so bind cleanup removes every native action listener. */
       const removeNewProject = bridge.onNewProject(creation.start);
       const removeNewProjectPath = bridge.onNewProjectPath(creation.onPath);
       const removeOpenProject = bridge.onOpenProject(opening.start);
@@ -408,6 +466,7 @@ export function createMessageHandler(
           });
         }
       });
+      /** Unsubscribes every bridge action listener and clears response dispatchers. @returns Cleanup callback executed by the caller. */
       return () => {
         removeNewProject();
         removeNewProjectPath();
@@ -419,11 +478,12 @@ export function createMessageHandler(
         onProjectPromptResult = undefined;
       };
     },
+    /** Sends a serialized runtime layout to the Engine for persistence/history. @param project Stable project id. @param revision Layout revision. @param layout Serialized workspace document. @sideEffects Sends asynchronously; logs and surfaces synchronous encoding/transport errors. */
     sendLayout(project, revision, layout) {
       try {
         const payload = LayoutChanged.encode(LayoutChanged.fromObject({ revision, layout })).finish();
         send(frames.build({
-          destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LAYOUT_CHANGED,
+          destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LAYOUT_CHANGED,
           targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
           messageType: MessageType.MESSAGE_TYPE_LAYOUT_CHANGED,
         }));
@@ -433,6 +493,7 @@ export function createMessageHandler(
         setStatus(status);
       }
     },
+    /** Requests an Engine-authoritative undo or redo operation. @param project Stable project id. @param direction Undo or redo. @param fromRevision Current UI revision used to reject stale restores. @sideEffects Sends asynchronously; does not wait for restoration. */
     sendHistoryStep(project, direction, fromRevision) {
       try {
         const payload = HistoryStep.encode(HistoryStep.fromObject({
@@ -440,7 +501,7 @@ export function createMessageHandler(
           fromRevision,
         })).finish();
         send(frames.build({
-          destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_HISTORY_STEP,
+          destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_HISTORY_STEP,
           targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
           messageType: MessageType.MESSAGE_TYPE_HISTORY_STEP,
         }));
@@ -450,31 +511,71 @@ export function createMessageHandler(
         setStatus(status);
       }
     },
+    /** Sends a renderer log entry to the Engine for persistence and distribution. @param level Severity label. @param text Log message. @sideEffects Sends an expiring asynchronous log frame. */
     sendLog(level, text) {
       send(frames.build({
-        destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LOG_ENTRY,
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LOG_ENTRY,
         payload: LogEntry.encode(LogEntry.fromObject({ level, text })).finish(),
         payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_ENTRY, ttlMs: 5000,
       }));
     },
-    sendLogPage({ requestId, beforeUs, limit }) {
+    /** Requests an older page of Engine-persisted log entries. @param requestId Correlation id. @param beforeUs Exclusive arrival-time cursor in microseconds. @param limit Maximum entries requested. @param project Optional project filter. @sideEffects Sends asynchronously; page response arrives through onMessage. */
+    sendLogPage({ requestId, beforeUs, limit, project }) {
       send(frames.build({
-        destination: ProcessKind.PROCESS_KIND_ENGINE, command: Command.COMMAND_LOG_PAGE_REQUEST,
-        payload: LogPageRequest.encode(LogPageRequest.fromObject({ requestId, beforeUs: beforeUs.toString(), limit })).finish(),
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LOG_PAGE_REQUEST,
+        payload: LogPageRequest.encode(LogPageRequest.fromObject({ requestId, beforeUs: beforeUs.toString(), limit, project })).finish(),
         payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST,
       }));
     },
+    /** Validates and dispatches one decoded incoming renderer message. @param prefix Routing metadata. @param header Decoded protocol header. @param payload Message body bytes. @sideEffects Updates hubs/workflows, may show UI, and sends replies; processing is synchronous on the renderer thread but never waits for other processes or user input. */
     onMessage({ prefix, header, payload }) {
+      if (prefix.category === MessageCategory.MESSAGE_CATEGORY_MESSAGE) {
+        if (prefix.operationId !== MessageNotice.MSG_READY)
+          log.electronWarn(`Cannot handle protocol message: unknown id=${prefix.operationId}.`);
+        else
+          log.electronInfo(`Renderer received frame: operation=${prefix.operationId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName} category=${prefix.category}.`);
+        return;
+      }
       if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE &&
-          (prefix.commandId === Command.COMMAND_LOG_ENTRY || prefix.commandId === Command.COMMAND_LOG_PAGE)) {
+          prefix.operationId === Command.COMMAND_PROJECT_CLOSING_STATUSES) {
+        try {
+          if (prefix.destinationKind !== SELF || prefix.senderId !== 0 ||
+              header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_CLOSING_STATUSES)
+            throw new Error('Unexpected project closing status format.');
+          const statuses = ProjectClosingStatuses.decode(payload);
+          if (statuses.projects.some((project) => !project.id || !project.name || !project.path))
+            throw new Error('Missing closing project identity.');
+          projectClosingHub.update(BigInt(statuses.revision.toString()), statuses.projects);
+        } catch (error) {
+          log.electronError(`Invalid project closing status: ${(error as Error).message}`);
+        }
+        return;
+      }
+      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE && prefix.operationId === Command.COMMAND_LOG_PROJECT_RESOLVED) {
+        try {
+          const found = LogProjectResolved.decode(payload);
+          logHub.resolveProject(found.openingTag, found.project);
+        } catch (error) {
+          log.electronError(`Invalid log message: ${(error as Error).message}`);
+        }
+        return;
+      }
+      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE &&
+          (prefix.operationId === Command.COMMAND_LOG_ENTRY || prefix.operationId === Command.COMMAND_LOG_PAGE)) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF)
             throw new Error('Unexpected log message format.');
-          const toLine = (entry: ReturnType<typeof LogEntry.decode>) => ({
-            arrivedUs: BigInt(entry.arrivedUs.toString()), process: entry.process, level: entry.level,
-            thread: entry.thread, project: entry.project, text: entry.text,
-          });
-          if (prefix.commandId === Command.COMMAND_LOG_ENTRY) {
+          /** Converts a protobuf log entry into the renderer cache representation. @param entry Decoded log entry. @returns Log line with arrival time represented as bigint. */
+          const toLine = (entry: ReturnType<typeof LogEntry.decode>) => {
+            if (!/^[0-9a-f]{32}$/.test(entry.uid) || /^0{32}$/.test(entry.uid))
+              throw new Error('Invalid log entry UID.');
+            return {
+              uid: entry.uid, arrivedUs: BigInt(entry.arrivedUs.toString()), process: entry.process, level: entry.level,
+              thread: entry.thread, project: entry.project, text: entry.text,
+            };
+          };
+          if (prefix.operationId === Command.COMMAND_LOG_ENTRY) {
             logHub.add(toLine(LogEntry.decode(payload)));
           } else {
             const page = LogPage.decode(payload);
@@ -486,16 +587,17 @@ export function createMessageHandler(
         return;
       }
       // Log traffic is not logged, or every line would produce another.
-      if (prefix.commandId !== Command.COMMAND_PING && prefix.commandId !== Command.COMMAND_PONG &&
-          prefix.commandId !== Command.COMMAND_LOG_ENTRY && prefix.commandId !== Command.COMMAND_LOG_PAGE)
-        log.electronInfo(`Renderer received frame: command=${prefix.commandId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName}.`);
-      if (prefix.commandId === Command.COMMAND_PROMPT_REQUEST) {
+      if (prefix.operationId !== Command.COMMAND_PING && prefix.operationId !== Command.COMMAND_PONG &&
+          prefix.operationId !== Command.COMMAND_LOG_ENTRY && prefix.operationId !== Command.COMMAND_LOG_PAGE)
+        log.electronInfo(`Renderer received frame: operation=${prefix.operationId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName} category=${prefix.category}.`);
+      if (prefix.operationId === Command.COMMAND_PROMPT_REQUEST) {
+        /** Replies to the prompt sender with a selected value, dismissal, or error. @param value Selected value, or null for dismissal. @param error Optional failure text. @sideEffects Sends an asynchronous prompt-response frame. */
         const reply = (value: string | null, error = '') => {
           const response = PromptResponse.encode(PromptResponse.fromObject({
             requestId: header.messageId, dismissed: value === null, value: value ?? '', error,
           })).finish();
           send(frames.build({
-            destination: prefix.senderKind, destinationId: prefix.senderId, command: Command.COMMAND_PROMPT_RESPONSE,
+            destination: prefix.senderKind, destinationId: prefix.senderId, operation: Command.COMMAND_PROMPT_RESPONSE,
             payload: response, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: MessageType.MESSAGE_TYPE_PROMPT_RESPONSE,
           }));
@@ -526,7 +628,7 @@ export function createMessageHandler(
               prefix.senderKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN || prefix.senderKind === SELF) reply(null, message);
         }
       }
-      if (prefix.commandId === Command.COMMAND_PROMPT_RESPONSE && prefix.senderKind === SELF) {
+      if (prefix.operationId === Command.COMMAND_PROMPT_RESPONSE && prefix.senderKind === SELF) {
         try {
           if (prefix.destinationKind !== SELF || prefix.senderId !== 0 ||
               header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
@@ -549,7 +651,7 @@ export function createMessageHandler(
           log.electronError(`Cannot handle prompt response: ${(error as Error).message}`);
         }
       }
-      if (prefix.commandId === Command.COMMAND_PROJECT_CREATE_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+      if (prefix.operationId === Command.COMMAND_PROJECT_CREATE_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_CREATE_RESULT)
@@ -572,7 +674,7 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if (prefix.commandId === Command.COMMAND_PROJECT_CLOSE_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+      if (prefix.operationId === Command.COMMAND_PROJECT_CLOSE_RESULT && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_CLOSE_RESULT)
@@ -590,7 +692,7 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if (prefix.commandId === Command.COMMAND_ACTIVE_PROJECT_CHANGED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+      if (prefix.operationId === Command.COMMAND_ACTIVE_PROJECT_CHANGED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED)
@@ -608,10 +710,10 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if ((prefix.commandId === Command.COMMAND_HISTORY_RESTORED || prefix.commandId === Command.COMMAND_HISTORY_REQUESTED) &&
+      if ((prefix.operationId === Command.COMMAND_HISTORY_RESTORED || prefix.operationId === Command.COMMAND_HISTORY_REQUESTED) &&
           prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
-          const restoring = prefix.commandId === Command.COMMAND_HISTORY_RESTORED;
+          const restoring = prefix.operationId === Command.COMMAND_HISTORY_RESTORED;
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF || header.messageType !== (restoring
             ? MessageType.MESSAGE_TYPE_HISTORY_RESTORED : MessageType.MESSAGE_TYPE_HISTORY_REQUESTED))
             throw new Error('Unexpected history message format.');
@@ -635,7 +737,7 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if (prefix.commandId === Command.COMMAND_PROJECT_RENAMED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+      if (prefix.operationId === Command.COMMAND_PROJECT_RENAMED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_RENAMED)
@@ -650,17 +752,23 @@ export function createMessageHandler(
         }
       }
       const sender = prefix.senderKind;
-      if (prefix.commandId === Command.COMMAND_REQUEST_READY && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST)
-        send(frames.build({ command: Command.COMMAND_READY,
+      if (prefix.operationId === Command.COMMAND_REQUEST_READY && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST)
+        send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE,
           destination: sender === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? ProcessKind.PROCESS_KIND_BROADCAST : sender,
           destinationId: sender === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? 0 : prefix.senderId }));
     },
+    /** Announces renderer readiness after the IPC router worker starts. @sideEffects Sends broadcast readiness/control frames without waiting for peers. */
     onReady() {
       announceReady();
     },
+    /** Logs and acknowledges readiness of a peer reported by the router worker. @param kind Ready process kind. @sideEffects Sends a readiness frame to that peer. */
     onPeerReady(kind) {
       log.electronInfo(`${processName(kind)} is ready.`);
-      send(frames.build({ command: Command.COMMAND_READY, destination: kind }));
+      send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
+      if (kind === ProcessKind.PROCESS_KIND_ENGINE) {
+        projectClosingHub.reset();
+        send(frames.build({ operation: Command.COMMAND_PROJECT_CLOSING_REQUEST, destination: kind, ttlMs: 5000 }));
+      }
     },
   };
 }

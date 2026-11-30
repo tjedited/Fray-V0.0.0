@@ -89,6 +89,55 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command.startsWith('await-console ')) {
+        try {
+            const text = Buffer.from(command.slice('await-console '.length), 'base64').toString('utf8');
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const check = () => {
+                    if ([...document.querySelectorAll('.console-line')].some((line) => line.textContent.includes(${JSON.stringify(text)}))) {
+                        observer.disconnect();
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                };
+                const observer = new MutationObserver(check);
+                const timer = setTimeout(() => {
+                    observer.disconnect();
+                    reject(new Error('Console log timed out.'));
+                }, 15000);
+                observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+                check();
+            })`);
+            console.log('CONSOLE_LOG_FOUND');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('await-closing ')) {
+        try {
+            const { name, present, token } = JSON.parse(Buffer.from(command.slice('await-closing '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const check = () => {
+                    const section = document.querySelector('.console-closing');
+                    if (Boolean(section && section.textContent.includes(${JSON.stringify(name)})) === ${JSON.stringify(present)}) {
+                        observer.disconnect();
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                };
+                const observer = new MutationObserver(check);
+                const timer = setTimeout(() => {
+                    observer.disconnect();
+                    reject(new Error('Closing status timed out.'));
+                }, 15000);
+                observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+                check();
+            })`);
+            console.log(`CLOSING_STATUS:${token}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command.startsWith('await-ui ')) {
         try {
             const { text, token } = JSON.parse(Buffer.from(command.slice('await-ui '.length), 'base64').toString('utf8'));
@@ -126,7 +175,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const handler = createMessageHandler((frame) => window.frayBridge.sendFrame(frame), () => {});
                 const remove = window.frayBridge.onFrame((frame) => {
                     const incoming = parseFrame(frame);
-                    if (incoming.prefix.commandId !== Command.COMMAND_PROJECT_CLOSE_RESULT) return;
+                    if (incoming.prefix.operationId !== Command.COMMAND_PROJECT_CLOSE_RESULT) return;
                     clearTimeout(timer);
                     remove();
                     const result = ProjectCloseResult.decode(incoming.payload);
@@ -170,7 +219,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                     '.panel-preview .panel, .panel-preview .panel-control { pointer-events: none !important; }';
                 document.head.appendChild(blockNativeHover);
                 await wait();
-                const panel = document.querySelector('.panel');
+                const panel = document.querySelector('[data-panel-id="Panel 2"] .panel');
                 const handle = panel?.querySelector('.panel-handle');
                 const circle = handle?.querySelector('.panel-circle');
                 const flash = circle?.querySelector('.panel-circle-flash');
@@ -482,6 +531,45 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             if (!near(result.after.width, result.before.width) || result.restored.some((v) => v !== 'visible'))
                 throw new Error('Layout was not restored: ' + JSON.stringify(result));
             console.log('FULLSCREEN_TEST:PASS ' + JSON.stringify(result.widths));
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'console-workspace-test') {
+        try {
+            /** Waits for renderer state and native menu updates. @param ms Delay in milliseconds. @returns A timer promise. */
+            const wait = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
+            /** Looks up a numbered native panel menu item. @param n Panel number. @returns The corresponding menu item. */
+            const item = (n) => Menu.getApplicationMenu().getMenuItemById(`panel-${n}`);
+            /** Checks whether the console terminal and its search header are present. @returns A promise for visibility. */
+            const visible = () => contents.executeJavaScript(
+                `!!document.querySelector('[data-console-side="terminal"]:not([hidden])') &&
+                 !!document.querySelector('.panel-header-slot [aria-label="Search console"]')`);
+            await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) => layoutHub.announceActive(null))`);
+            await wait();
+            if (!await visible() || !item(1).enabled || !item(1).checked || item(2).enabled)
+                throw new Error('Projectless console or native menu state is incorrect.');
+            item(1).click();
+            await wait(400);
+            if (await visible() || item(1).checked) throw new Error('Projectless console did not close.');
+            item(1).click();
+            await wait(400);
+            if (!await visible() || !item(1).checked) throw new Error('Projectless console did not reopen.');
+            await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) =>
+                layoutHub.announceActive({ id: 'saved-test', path: '/saved-test', name: 'Saved',
+                    layout: JSON.stringify({ version: 2, mode: 'fixed', fixed: { version: 1, root: null }, canvas: null }),
+                    headRevision: 0, latestRevision: 0 }))`);
+            await wait();
+            if (await visible()) throw new Error('A saved layout without a console was changed.');
+            await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) => layoutHub.announceActive(null))`);
+            await wait();
+            if (!await visible()) throw new Error('Projectless console was not restored after closing the project.');
+            await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) =>
+                layoutHub.announceActive({ id: 'new-test', path: '/new-test', name: 'New',
+                    layout: null, headRevision: 0, latestRevision: 0 }))`);
+            await wait();
+            if (!await visible()) throw new Error('A new project did not open the console by default.');
+            console.log('CONSOLE_WORKSPACE_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -832,9 +920,17 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const view = document.querySelector('.workspace-viewport');
                 const wheel = (init) => view.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true,
                     clientX: 300, clientY: 300, ...init }));
+                check(panel(1).querySelector('.panel-header-slot [aria-label="Search console"]'),
+                    'Console search is not in the panel header.');
+                check(panel(1).querySelector('[aria-label="Filter logs"]') &&
+                    panel(1).querySelector('[aria-label="Session calendar (coming later)"]') &&
+                    !panel(1).querySelector('[aria-label="Panel menu (preview)"]'),
+                    'Console header controls are missing or contain the panel menu.');
                 document.querySelector('[aria-label="Canvas workspace"]').click();
                 await wait(3200);
-                check(!panel(1).querySelector('[aria-label="Show editor"]'), 'Canvas panels still offer the flip icon.');
+                check(!panel(1).querySelector('[aria-label="Show activity monitor"]') &&
+                    panel(1).querySelector('[data-console-side="terminal"]').offsetParent !== null,
+                    'Canvas did not retain the console terminal with flipping disabled.');
                 const before = box(panel(1));
                 const handle = panel(1).querySelector('.panel-handle');
                 const h = box(handle);
@@ -1342,7 +1438,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 window.frayBridge.sendFrame(buildFrame({
                     destinationKind: ProcessKind.PROCESS_KIND_ENGINE,
                     senderKind: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
-                    commandId: 77,
+                    operationId: 77,
                 }, { messageId: '18446744073709551615', senderName: 'Renderer' },
                 new Uint8Array([0, 1, 128, 255])));
             })`);

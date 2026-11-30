@@ -10,15 +10,30 @@ import { NotificationProvider, useNotifications } from './notifications';
 import { PromptProvider, usePrompts } from './prompts';
 import { PromptMessagesContext, type PromptMessages } from './prompt_messages';
 
+/**
+ * Connects renderer IPC, prompt requests, layout and log hubs to the bridge; binds project actions and cleans up on unmount.
+ * @param children Descendants that can request prompt messages.
+ * @returns The prompt messaging provider around its children.
+ */
 function RendererMessaging({ children }: { children: React.ReactNode }): React.JSX.Element {
   const showPrompt = usePrompts();
   const notify = useNotifications();
   const requester = useRef<PromptMessages | null>(null);
   const promptMessages = useMemo<PromptMessages>(() => ({
+    /**
+     * Sends a prompt request through the active message handler.
+     * @param options Prompt request options.
+     * @returns The handler’s request result; throws if messaging is unavailable.
+     */
     requestPrompt(options) {
       if (!requester.current) throw new Error('Prompt messaging is unavailable.');
       return requester.current.requestPrompt(options);
     },
+    /**
+     * Takes a prompt result from the active message handler.
+     * @param requestId Identifier of the prompt request.
+     * @returns The handler’s result; throws if messaging is unavailable.
+     */
     takePromptResult(requestId) {
       if (!requester.current) throw new Error('Prompt messaging is unavailable.');
       return requester.current.takePromptResult(requestId);
