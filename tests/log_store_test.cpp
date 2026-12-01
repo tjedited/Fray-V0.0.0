@@ -45,6 +45,18 @@ int main()
         assert(page.entries.size() == 1 && page.entries[0].uid == prepared->uid);
         assert(page.entries[0].arrivedUs == prepared->arrivedUs);
 
+        // Command and receipt rows keep what the Console needs to show them again.
+        auto command = entry(1, "INF", "", "Command");
+        command.kind = 2;
+        command.destination = 4;
+        command.operation = 7;
+        command.refUid = "00112233445566778899aabbccddeeff";
+        store.persist(*store.prepare(std::move(command)));
+        const auto kinds = store.page(Query());
+        assert(kinds.entries.size() == 2 && kinds.entries[0].kind == 0 && kinds.entries[0].refUid.empty());
+        assert(kinds.entries[1].kind == 2 && kinds.entries[1].destination == 4 && kinds.entries[1].operation == 7 &&
+               kinds.entries[1].refUid == "00112233445566778899aabbccddeeff");
+
         std::vector<std::vector<std::uint64_t>> stamps(4);
         std::vector<std::thread> writers;
         for (auto& values : stamps)
@@ -243,6 +255,28 @@ int main()
     // With the store gone, the application folder has no -wal or -shm files left either.
     for (const auto& item : std::filesystem::directory_iterator(root / "logs"))
         assert(item.path().extension() == ".sqlite");
+
+    // A session that never closed cleanly keeps its rows in a -wal file; they must still be readable.
+    {
+        const auto folder = root / "crashed" / "logs";
+        std::filesystem::create_directories(folder);
+        const auto live = root / "crashed" / "live.sqlite";
+        sqlite3* db = nullptr;
+        assert(sqlite3_open(live.string().c_str(), &db) == SQLITE_OK);
+        assert(sqlite3_exec(db, "PRAGMA journal_mode=WAL;"
+            "CREATE TABLE log(arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
+            "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
+            "destination INTEGER NOT NULL DEFAULT 0, operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '');"
+            "INSERT INTO log VALUES(1,'u',0,'INF',0,'','left in the wal',0,0,0,'');", nullptr, nullptr, nullptr) == SQLITE_OK);
+        // Copy while the connection is open, as a killed process would leave it.
+        std::filesystem::copy_file(live, folder / "session-1.sqlite");
+        std::filesystem::copy_file(live.string() + "-wal", (folder / "session-1.sqlite").string() + "-wal");
+        sqlite3_close(db);
+        LogStore store;
+        store.setApplicationFolder(folder);
+        const auto page = store.page(Query());
+        assert(page.entries.size() == 1 && page.entries[0].text == "left in the wal");
+    }
 
     // The log sink sees every printed line with the thread's project tag.
     {

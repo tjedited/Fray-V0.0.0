@@ -134,6 +134,21 @@ const frayBridge: FrayBridge = {
    * @returns Nothing; Main asks the operating system to reveal the path asynchronously.
    */
   revealPath: (path) => ipcRenderer.send('fray:reveal-path', path),
+  /** Ask Main to pop up the native Console entry menu.
+   * @param text Text that the menu's Copy item places on the clipboard; empty disables Copy.
+   * @returns Nothing; Main shows the menu and copies on its own.
+   */
+  showEntryMenu: (text) => ipcRenderer.send('fray:entry-menu', text),
+  /** Subscribe to the Console menu's Select All request.
+   * @param handler Called when the user chooses Select All.
+   * @returns A function that removes this IPC listener.
+   */
+  onConsoleSelectAll: (handler) => {
+    /** Notify the registered callback. */
+    const listener = () => handler();
+    ipcRenderer.on('fray:console-select-all', listener);
+    return () => ipcRenderer.removeListener('fray:console-select-all', listener);
+  },
   /** Subscribe to a request to close the current project, optionally packaging it.
    * @param handler Receives whether packaging was requested.
    * @returns A function that removes this IPC listener.

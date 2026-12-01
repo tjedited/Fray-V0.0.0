@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { setConsoleRevealer } from './notification_bridge';
 import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import Panel from './panel';
@@ -937,6 +938,12 @@ export default function Workspace(): React.JSX.Element {
       }
       state.document = loaded;
       state.latest = Math.max(state.latest, next.latestRevision);
+      // A project with no saved layout starts from the default one. Recording it as the first revision gives the first edit something to undo to.
+      if (!next.layout && state.latest === 0) {
+        const json = JSON.stringify(loaded);
+        const revision = recordRevision(state, loaded, json);
+        if (next.id !== previewProject) layoutHub.sendLayout(next.path, revision, json);
+      }
       project.current = state;
     } else project.current = null;
     nextId.current = nextSplitNumber(loaded.fixed);
@@ -960,7 +967,10 @@ export default function Workspace(): React.JSX.Element {
     const state = projects.current.get(restored.id);
     if (!state) return;
     try {
+      const answersCurrent = state.revision === restored.fromRevision;
       const loaded = applyRestored(state, restored, (json) => parseWorkspace(JSON.parse(json)));
+      if (!loaded && !restored.changed && answersCurrent && project.current === state)
+        notify({ type: 'error', title: `Nothing left to ${state.direction}` });
       if (!loaded || project.current !== state) return;
       nextId.current = nextSplitNumber(loaded.fixed);
       // A change of mode, or of the canvas, plays as the panels gliding to the restored arrangement.
@@ -995,6 +1005,7 @@ export default function Workspace(): React.JSX.Element {
     const active = project.current;
     if (!active || active.id === previewProject || active.pending || drag.current || resize.current) return;
     active.pending = true;
+    active.direction = direction;
     window.setTimeout(() => { active.pending = false; }, historyTimeoutMs);
     layoutHub.sendStep(active.path, direction, active.revision);
   };
@@ -1010,6 +1021,16 @@ export default function Workspace(): React.JSX.Element {
   }), []);
 
   useEffect(() => window.frayBridge?.onTogglePanel((number) => toggleRef.current(number)), []);
+
+  useEffect(() => {
+    setConsoleRevealer(() => {
+      const open = modeRef.current === 'canvas' && boardRef.current
+        ? boardRef.current.panels.some((item) => item.id === 'Panel 1')
+        : layoutPanelIds(layoutRef.current).includes('Panel 1');
+      if (!open) toggleRef.current(1);
+    });
+    return () => setConsoleRevealer(undefined);
+  }, []);
 
   useEffect(() => {
     const visible = (mode === 'canvas' && canvas ? canvas.panels.map((item) => item.id) : layoutPanelIds(layout)).map((id) => /^Panel (\d+)$/.exec(id))
@@ -1468,7 +1489,7 @@ export default function Workspace(): React.JSX.Element {
               onPointerDownCapture={() => raisePanel(rect.id)}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
               <Panel title={panelKindOf(panelTypes.get(rect.id)).title(rect.id)}
-                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas'} fullscreen={fullscreenId === rect.id}
+                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas'} canFullscreen={mode === 'canvas' || panelRects.length > 1} fullscreen={fullscreenId === rect.id}
                 onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />

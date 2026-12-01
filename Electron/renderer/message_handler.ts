@@ -1,18 +1,33 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
-  ProjectCreateStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice } from './message_schema';
+  ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
 import { projectClosingHub } from './project_closing_hub';
+import { consoleHub } from './console_hub';
 import * as log from './log_manager';
 import { createFrameBuilder } from '../shared/frame_builder';
+import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG } from '../shared/receipt';
 import type { FrayBridge, IncomingMessage, ProjectPathResult, ProjectSelection, PromptResult } from '../shared/types';
 import type { PromptOptions } from './prompts';
 import type { NotificationOptions } from './notifications';
+import type { NotificationReport } from './notification_bridge';
 
 /** Renderer process identity used by all frames built in this module. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+/** Flags for messages that stay inside this process and are neither logged nor shown in the Console. */
+const SILENT_FLAGS = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
+/**
+ * Names a NotificationSeverity value for the Console.
+ * @param severity NotificationSeverity enum value.
+ * @returns info, success, warning or error; info for anything unknown.
+ */
+function severityName(severity: number | undefined): 'info' | 'success' | 'warning' | 'error' {
+  return severity === NotificationSeverity.NOTIFICATION_SEVERITY_ERROR ? 'error'
+    : severity === NotificationSeverity.NOTIFICATION_SEVERITY_WARNING ? 'warning'
+      : severity === NotificationSeverity.NOTIFICATION_SEVERITY_SUCCESS ? 'success' : 'info';
+}
 /** Prompt fields sent over IPC, excluding the renderer-local response callback. */
 type ProjectPrompt = Omit<PromptOptions, 'onResponse'>;
 
@@ -42,6 +57,8 @@ export interface ProjectCloseReply {
   path?: string;
   /** Whether the renderer originally requested packaging. */
   packageRequested?: boolean;
+  /** True when the Engine closed the project on exit and already recorded the notification. */
+  engineReported?: boolean;
 }
 
 /** Coordinates the new-project chooser, conflict prompts, and Engine requests without blocking the renderer. @param choosePath Opens the native destination chooser, optionally seeded with a prior path. @param send Sends a project request and returns its request id. @param requestPrompt Opens a renderer prompt and returns its id. @param notify Displays workflow success or error notifications. @param reveal Optional callback to reveal a created working directory. @returns Event handlers and start action for the workflow. All Engine and prompt responses arrive asynchronously. */
@@ -314,6 +331,7 @@ export function createMessageHandler(
   sendHistoryStep: (project: string, direction: 'undo' | 'redo', fromRevision: number) => void;
   sendLog: (level: string, text: string) => void;
   sendLogPage: (request: PageRequest) => void;
+  sendNotification: (report: NotificationReport) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
   onPeerReady: (kind: number) => void;
@@ -391,6 +409,7 @@ export function createMessageHandler(
     const frame = frames.build({
       destination: SELF, operation: Command.COMMAND_PROMPT_REQUEST,
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_PROMPT_REQUEST,
+      flags: SILENT_FLAGS, // a renderer-local prompt stays in this process; it opts out of the Engine's log and Console
     });
     const id = parseFrame(frame).header.messageId;
     promptRequests.set(id, { options });
@@ -444,11 +463,12 @@ export function createMessageHandler(
       onProjectCloseResult = (result) => {
         if (!result.success) notify({
           type: 'error', title: result.packageRequested ? 'Could not package project' : 'Could not close project',
-          description: result.error || 'The Engine could not close the project.',
+          description: result.error || 'The Engine could not close the project.', engineReported: result.engineReported,
         });
         else notify({
           type: 'success', title: result.packaged ? 'Project packaged' : 'Project closed', description: result.name,
           onDescriptionClick: result.path ? () => bridge.revealPath(result.path!) : undefined,
+          engineReported: result.engineReported,
         });
       };
       /** Unsubscribe callbacks retained so bind cleanup removes every native action listener. */
@@ -478,14 +498,14 @@ export function createMessageHandler(
         onProjectPromptResult = undefined;
       };
     },
-    /** Sends a serialized runtime layout to the Engine for persistence/history. @param project Stable project id. @param revision Layout revision. @param layout Serialized workspace document. @sideEffects Sends asynchronously; logs and surfaces synchronous encoding/transport errors. */
+    /** Sends a serialized runtime layout to the Engine for persistence/history without a Console entry. @param project Project path. @param revision Layout revision. @param layout Serialized workspace document. @sideEffects Sends asynchronously; logs and surfaces synchronous encoding/transport errors. */
     sendLayout(project, revision, layout) {
       try {
         const payload = LayoutChanged.encode(LayoutChanged.fromObject({ revision, layout })).finish();
         send(frames.build({
           destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LAYOUT_CHANGED,
           targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
-          messageType: MessageType.MESSAGE_TYPE_LAYOUT_CHANGED,
+          messageType: MessageType.MESSAGE_TYPE_LAYOUT_CHANGED, flags: MESSAGE_FLAG_NO_CONSOLE,
         }));
       } catch (error) {
         const status = `Could not send layout: ${(error as Error).message}`;
@@ -519,6 +539,17 @@ export function createMessageHandler(
         payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_ENTRY, ttlMs: 5000,
       }));
     },
+    /** Tells the Engine about a notification so it is logged and shown in the Console. @param report Severity, title and optional description. @sideEffects Sends an asynchronous frame; the card is already on screen and nothing waits. */
+    sendNotification({ type, title, description }) {
+      const severity = type === 'error' ? NotificationSeverity.NOTIFICATION_SEVERITY_ERROR
+        : type === 'warning' ? NotificationSeverity.NOTIFICATION_SEVERITY_WARNING
+          : type === 'success' ? NotificationSeverity.NOTIFICATION_SEVERITY_SUCCESS : NotificationSeverity.NOTIFICATION_SEVERITY_INFO;
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_NOTIFY,
+        payload: Notification.encode(Notification.fromObject({ severity, title, description })).finish(),
+        payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_NOTIFICATION,
+      }));
+    },
     /** Requests an older page of Engine-persisted log entries. @param requestId Correlation id. @param beforeUs Exclusive arrival-time cursor in microseconds. @param limit Maximum entries requested. @param project Optional project filter. @sideEffects Sends asynchronously; page response arrives through onMessage. */
     sendLogPage({ requestId, beforeUs, limit, project }) {
       send(frames.build({
@@ -532,8 +563,6 @@ export function createMessageHandler(
       if (prefix.category === MessageCategory.MESSAGE_CATEGORY_MESSAGE) {
         if (prefix.operationId !== MessageNotice.MSG_READY)
           log.electronWarn(`Cannot handle protocol message: unknown id=${prefix.operationId}.`);
-        else
-          log.electronInfo(`Renderer received frame: operation=${prefix.operationId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName} category=${prefix.category}.`);
         return;
       }
       if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE &&
@@ -552,10 +581,32 @@ export function createMessageHandler(
         }
         return;
       }
+      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE &&
+          (prefix.operationId === Command.COMMAND_CONSOLE_ADD || prefix.operationId === Command.COMMAND_CONSOLE_UPDATE)) {
+        try {
+          if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_CONSOLE_ENTRY)
+            throw new Error('Unexpected Console entry format.');
+          const entry = ConsoleEntry.decode(payload);
+          if (!/^[0-9a-f]{32}$/.test(entry.uid) || /^0{32}$/.test(entry.uid))
+            throw new Error('Invalid Console entry UID.');
+          consoleHub.apply({
+            uid: entry.uid, timestampUs: Number(entry.timestampUs.toString()), sender: entry.sender,
+            destination: entry.destination, project: entry.project, title: entry.title, detail: entry.detail,
+            status: entry.status === ConsoleCommandStatus.CONSOLE_COMMAND_STATUS_RECEIVED ? 'received' : 'pending',
+            revision: BigInt(entry.revision.toString()),
+            ...(entry.kind === ConsoleEntryKind.CONSOLE_ENTRY_KIND_NOTIFICATION ? { notification: severityName(entry.severity) } : {}),
+          });
+        } catch (error) {
+          log.electronError(`Invalid Console entry: ${(error as Error).message}`);
+        }
+        return;
+      }
       if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE && prefix.operationId === Command.COMMAND_LOG_PROJECT_RESOLVED) {
         try {
           const found = LogProjectResolved.decode(payload);
           logHub.resolveProject(found.openingTag, found.project);
+          consoleHub.reopenProject(found.openingTag, found.project);
         } catch (error) {
           log.electronError(`Invalid log message: ${(error as Error).message}`);
         }
@@ -573,23 +624,52 @@ export function createMessageHandler(
             return {
               uid: entry.uid, arrivedUs: BigInt(entry.arrivedUs.toString()), process: entry.process, level: entry.level,
               thread: entry.thread, project: entry.project, text: entry.text,
+              kind: entry.kind === LogEntryKind.LOG_ENTRY_KIND_COMMAND ? 'command' as const
+                : entry.kind === LogEntryKind.LOG_ENTRY_KIND_RECEIPT ? 'receipt' as const
+                  : entry.kind === LogEntryKind.LOG_ENTRY_KIND_NOTIFICATION ? 'notification' as const
+                    : entry.kind === LogEntryKind.LOG_ENTRY_KIND_SESSION ? 'session' as const : 'line' as const,
+              destination: entry.destination, operation: Number(entry.operation.toString()), refUid: entry.refUid,
             };
           };
+          /** Shows persisted commands and receipts as Console entries, the way they looked when they were live. @param lines Lines just received. @sideEffects Seeds the Console entry store. */
+          const seedConsole = (lines: ReturnType<typeof toLine>[]) => {
+            for (const line of lines) {
+              if (line.kind === 'receipt') consoleHub.seedReceipt(line.refUid);
+              else if (line.kind === 'notification') {
+                const [title, ...rest] = line.text.split('\n');
+                consoleHub.seed({
+                  uid: line.uid, timestampUs: Number(line.arrivedUs), sender: line.process,
+                  destination: line.destination, project: line.project, title, detail: rest.join('\n'),
+                  status: 'received', revision: 0n, notification: severityName(line.operation),
+                });
+              } else if (line.kind === 'command') {
+                if (line.operation === Command.COMMAND_LAYOUT_CHANGED) continue;
+                const name = Object.keys(Command).find((key) => Command[key] === line.operation && Number.isNaN(Number(key)));
+                consoleHub.seed({
+                  uid: line.uid, timestampUs: Number(line.arrivedUs), sender: line.process,
+                  destination: line.destination, project: line.project, title: name ?? `COMMAND_${line.operation}`,
+                  detail: `From ${processName(line.process)} to ${processName(line.destination)}.`,
+                  // The Engine writes no receipt for commands sent to itself; live, they are added as already received.
+                  status: line.destination === ProcessKind.PROCESS_KIND_ENGINE ? 'received' : 'pending', revision: 0n,
+                });
+              }
+            }
+          };
           if (prefix.operationId === Command.COMMAND_LOG_ENTRY) {
-            logHub.add(toLine(LogEntry.decode(payload)));
+            const line = toLine(LogEntry.decode(payload));
+            logHub.add(line);
+            seedConsole([line]);
           } else {
             const page = LogPage.decode(payload);
-            logHub.addPage(Number(page.requestId.toString()), page.entries.map(toLine), page.exhausted);
+            const lines = page.entries.map(toLine);
+            logHub.addPage(Number(page.requestId.toString()), lines, page.exhausted);
+            seedConsole(lines);
           }
         } catch (error) {
           log.electronError(`Invalid log message: ${(error as Error).message}`);
         }
         return;
       }
-      // Log traffic is not logged, or every line would produce another.
-      if (prefix.operationId !== Command.COMMAND_PING && prefix.operationId !== Command.COMMAND_PONG &&
-          prefix.operationId !== Command.COMMAND_LOG_ENTRY && prefix.operationId !== Command.COMMAND_LOG_PAGE)
-        log.electronInfo(`Renderer received frame: operation=${prefix.operationId} message_id=${header.messageId} payload_bytes=${payload.length} sender=${header.senderName} category=${prefix.category}.`);
       if (prefix.operationId === Command.COMMAND_PROMPT_REQUEST) {
         /** Replies to the prompt sender with a selected value, dismissal, or error. @param value Selected value, or null for dismissal. @param error Optional failure text. @sideEffects Sends an asynchronous prompt-response frame. */
         const reply = (value: string | null, error = '') => {
@@ -600,6 +680,7 @@ export function createMessageHandler(
             destination: prefix.senderKind, destinationId: prefix.senderId, operation: Command.COMMAND_PROMPT_RESPONSE,
             payload: response, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: MessageType.MESSAGE_TYPE_PROMPT_RESPONSE,
+            flags: prefix.senderKind === SELF ? SILENT_FLAGS : 0,
           }));
         };
         try {
@@ -684,8 +765,13 @@ export function createMessageHandler(
           const packageRequested = projectCloseModes.get(id);
           projectCloseModes.delete(id);
           if (!onProjectCloseResult) throw new Error('Project close result handler is unavailable.');
+          if (result.success && result.id) {
+            logHub.removeProject(result.id);
+            consoleHub.removeProject(result.id);
+          }
           onProjectCloseResult({ name: result.name, success: result.success, packaged: result.packaged,
-            error: result.error, path: result.path, packageRequested });
+            error: result.error, path: result.path, packageRequested,
+            engineReported: String(result.requestId) === '0' });
         } catch (error) {
           const status = `Invalid project close result: ${(error as Error).message}`;
           log.electronError(status);
@@ -761,13 +847,14 @@ export function createMessageHandler(
     onReady() {
       announceReady();
     },
-    /** Logs and acknowledges readiness of a peer reported by the router worker. @param kind Ready process kind. @sideEffects Sends a readiness frame to that peer. */
+    /** Acknowledges readiness of a peer reported by the router worker; logs which peer connected to the Renderer. @param kind Ready process kind. @sideEffects Sends a readiness frame to that peer. */
     onPeerReady(kind) {
-      log.electronInfo(`${processName(kind)} is ready.`);
+      log.electronInfo(`${processName(kind)} is connected to Electron Renderer.`);
       send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
       if (kind === ProcessKind.PROCESS_KIND_ENGINE) {
         projectClosingHub.reset();
-        send(frames.build({ operation: Command.COMMAND_PROJECT_CLOSING_REQUEST, destination: kind, ttlMs: 5000 }));
+        send(frames.build({ operation: Command.COMMAND_PROJECT_CLOSING_REQUEST, destination: kind, ttlMs: 5000,
+          flags: SILENT_FLAGS })); // state sync, not something the user asked for
       }
     },
   };

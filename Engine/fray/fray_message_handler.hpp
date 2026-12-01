@@ -6,6 +6,7 @@
 #include "project_message_handler.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 
 namespace fray
@@ -154,6 +155,11 @@ namespace fray
             handleLogMessage(incoming, ipc);
             return;
         }
+        if (prefix.operationId == COMMAND_NOTIFY)
+        {
+            handleNotification(incoming, ipc);
+            return;
+        }
         if (prefix.operationId == COMMAND_PROJECT_CLOSING_REQUEST)
         {
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
@@ -172,6 +178,7 @@ namespace fray
                     options.payloadType = PAYLOAD_TYPE_PROTOBUF;
                     options.messageType = MESSAGE_TYPE_PROJECT_CLOSING_STATUSES;
                     options.ttlMs = 5000;
+                    options.flags = message::SILENT_FLAGS; // state sync for the Console panel, not an entry of its own
                     ipc.sendBuilt(options);
                 }))
                     std::fprintf(stderr, "Cannot queue project closing statuses: Console worker is shutting down.\n");
@@ -287,6 +294,8 @@ namespace fray
                               request.choice() == PROJECT_SELECT_ARCHIVE || request.choice() == PROJECT_SELECT_FOLDER
                                   ? files::OpenMode::OpenSelected : files::OpenMode::OpenExisting;
             const OpeningOrigin origin{prefix.senderKind, prefix.senderId, incoming.header.message_id(), creating};
+            // Registered before the project opens so its opening log tag resolves on the first open too.
+            watchRenames(ipc);
             setOpeningNotifier([this, &ipc](const OpeningStatus& status)
             {
                 if (!status.origin || !status.result)
@@ -307,6 +316,214 @@ namespace fray
             }
             return;
         }
+    }
+
+    /** Definition of FrayManager::describeCommand. */
+    inline ConsoleEntry FrayManager::describeCommand(
+        const message::InData& incoming)
+    {
+        const auto& prefix = incoming.prefix;
+        ConsoleEntry entry;
+        entry.set_uid(identity::hex(prefix.uid));
+        entry.set_timestamp_us(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count()));
+        entry.set_kind(CONSOLE_ENTRY_KIND_COMMAND);
+        entry.set_sender(prefix.senderKind);
+        entry.set_destination(prefix.destinationKind);
+        if (incoming.header.has_target_project())
+            entry.set_project(logProjectIdentity(incoming.header.target_project()));
+        const std::string& name = Command_Name(static_cast<int>(prefix.operationId));
+        entry.set_title(name.empty() ? "COMMAND_" + std::to_string(prefix.operationId) : name);
+        entry.set_detail(std::string("From ") + message::processName(prefix.senderKind) + " to " +
+                         message::processName(prefix.destinationKind) + ".");
+        entry.set_status(CONSOLE_COMMAND_STATUS_PENDING);
+        return entry;
+    }
+
+    /** Definition of FrayManager::sendConsoleEntry. */
+    inline void FrayManager::sendConsoleEntry(
+        Command operation,
+        const ConsoleEntry& entry,
+        ipc::IPCManager& ipc)
+    {
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, static_cast<F_ulong>(operation)};
+        options.payload = entry.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_CONSOLE_ENTRY;
+        options.ttlMs = 5000;
+        ipc.sendBuilt(options);
+    }
+
+    /** Definition of FrayManager::recordCommand. */
+    inline void FrayManager::recordCommand(
+        const message::InData& incoming,
+        ipc::IPCManager& ipc,
+        bool received)
+    {
+        ConsoleEntry entry = describeCommand(incoming);
+        if (entry.uid().empty())
+            return;
+        const std::uint32_t flags = incoming.header.flags();
+        if (message::wantsLog(flags))
+        {
+            logs::Entry stored;
+            stored.uid = entry.uid();
+            stored.process = static_cast<int>(incoming.prefix.senderKind);
+            stored.level = "INF";
+            stored.project = entry.project();
+            stored.kind = LOG_ENTRY_KIND_COMMAND;
+            stored.destination = static_cast<int>(incoming.prefix.destinationKind);
+            stored.operation = incoming.prefix.operationId;
+            stored.text = "Command " + entry.title() + " from " + message::processName(incoming.prefix.senderKind) + " to " +
+                          message::processName(incoming.prefix.destinationKind) + ": message_id=" +
+                          std::to_string(incoming.header.message_id()) + " payload_bytes=" +
+                          std::to_string(incoming.payloadSize()) + ".";
+            if (auto prepared = _logs.prepare(std::move(stored)))
+            {
+                // The entry shares its log row's arrival time, so it sorts exactly where the row was written.
+                entry.set_timestamp_us(prepared->arrivedUs);
+                persistLogEntry(*prepared);
+            }
+        }
+        if (!message::wantsConsole(flags) || _consoleStopping.load())
+            return;
+        if (received)
+            entry.set_status(CONSOLE_COMMAND_STATUS_RECEIVED);
+        if (!_consoleQueue->post([this, entry = std::move(entry), &ipc]
+        {
+            sendConsoleEntry(COMMAND_CONSOLE_ADD, _consoleEntries.add(entry), ipc);
+        }))
+            std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
+    }
+
+    /** Definition of FrayManager::handleNotification. */
+    inline void FrayManager::handleNotification(
+        const message::InData& incoming,
+        ipc::IPCManager& ipc)
+    {
+        Notification notification;
+        if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+            incoming.header.message_type() != MESSAGE_TYPE_NOTIFICATION ||
+            !notification.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+            notification.title().empty())
+        {
+            log::engineError("Invalid notification from %s.", message::processName(incoming.prefix.senderKind));
+            return;
+        }
+        addNotification(
+            static_cast<ProcessKind>(incoming.prefix.senderKind),
+            notification.severity(),
+            notification.title(),
+            notification.description(),
+            incoming.header.has_target_project() ? logProjectIdentity(incoming.header.target_project()) : std::string(),
+            incoming.header.flags(),
+            ipc,
+            identity::hex(incoming.prefix.uid),
+            static_cast<ProcessKind>(incoming.prefix.destinationKind));
+    }
+
+    /** Definition of FrayManager::addNotification. */
+    inline void FrayManager::addNotification(
+        ProcessKind sender,
+        NotificationSeverity severity,
+        const std::string& title,
+        const std::string& description,
+        const std::string& project,
+        std::uint32_t flags,
+        ipc::IPCManager& ipc,
+        const std::string& uid,
+        ProcessKind destination)
+    {
+        ConsoleEntry entry;
+        entry.set_uid(uid.empty() ? identity::hex(identity::generate()) : uid);
+        entry.set_timestamp_us(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count()));
+        entry.set_kind(CONSOLE_ENTRY_KIND_NOTIFICATION);
+        entry.set_sender(sender);
+        entry.set_destination(destination);
+        entry.set_project(project);
+        entry.set_title(title);
+        entry.set_detail(description);
+        entry.set_severity(severity);
+        if (message::wantsLog(flags))
+        {
+            logs::Entry stored;
+            stored.uid = entry.uid();
+            stored.process = static_cast<int>(sender);
+            stored.level = severity == NOTIFICATION_SEVERITY_ERROR ? "ERR"
+                         : severity == NOTIFICATION_SEVERITY_WARNING ? "WRN" : "INF";
+            stored.project = entry.project();
+            stored.kind = LOG_ENTRY_KIND_NOTIFICATION;
+            stored.operation = static_cast<std::uint64_t>(severity);
+            stored.text = title + (description.empty() ? "" : "\n" + description);
+            if (auto prepared = _logs.prepare(std::move(stored)))
+            {
+                entry.set_timestamp_us(prepared->arrivedUs);
+                persistLogEntry(*prepared);
+            }
+        }
+        if (!message::wantsConsole(flags) || _consoleStopping.load())
+            return;
+        if (!_consoleQueue->post([this, entry = std::move(entry), &ipc]
+        {
+            sendConsoleEntry(COMMAND_CONSOLE_ADD, _consoleEntries.add(entry), ipc);
+        }))
+            std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
+    }
+
+    /** Definition of FrayManager::handleReceipt. */
+    inline void FrayManager::handleReceipt(
+        const message::InData& incoming,
+        ipc::IPCManager& ipc)
+    {
+        Receipt receipt;
+        if (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+            incoming.header.message_type() != MESSAGE_TYPE_RECEIPT ||
+            !receipt.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+            receipt.uid().empty())
+        {
+            log::engineError("Invalid receipt from %s.", message::processName(incoming.prefix.senderKind));
+            return;
+        }
+        const std::string project = incoming.header.has_target_project()
+            ? logProjectIdentity(incoming.header.target_project()) : std::string();
+        if (message::wantsLog(receipt.flags()))
+        {
+            logs::Entry stored;
+            stored.uid = identity::hex(incoming.prefix.uid);
+            stored.process = static_cast<int>(incoming.prefix.senderKind);
+            stored.level = "INF";
+            stored.project = project;
+            stored.kind = LOG_ENTRY_KIND_RECEIPT;
+            stored.destination = static_cast<int>(receipt.destination());
+            stored.operation = receipt.operation();
+            stored.refUid = receipt.uid();
+            stored.text = std::string(message::processName(incoming.prefix.senderKind)) + " received message " +
+                          receipt.uid() + ".";
+            if (auto prepared = _logs.prepare(std::move(stored)))
+                persistLogEntry(*prepared);
+        }
+        if (!message::wantsConsole(receipt.flags()) || _consoleStopping.load())
+            return;
+        // Used only when the Engine no longer holds an entry for this UID: the receipt carries enough to show it anyway.
+        ConsoleEntry fallback;
+        fallback.set_uid(receipt.uid());
+        fallback.set_timestamp_us(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count()));
+        fallback.set_kind(CONSOLE_ENTRY_KIND_COMMAND);
+        fallback.set_sender(receipt.sender());
+        fallback.set_destination(receipt.destination());
+        fallback.set_project(project);
+        const std::string& name = Command_Name(static_cast<int>(receipt.operation()));
+        fallback.set_title(name.empty() ? "COMMAND_" + std::to_string(receipt.operation()) : name);
+        fallback.set_detail(std::string("From ") + message::processName(receipt.sender()) + " to " +
+                            message::processName(receipt.destination()) + ".");
+        if (!_consoleQueue->post([this, fallback = std::move(fallback), &ipc]
+        {
+            if (auto changed = _consoleEntries.confirm(fallback))
+                sendConsoleEntry(changed->added ? COMMAND_CONSOLE_ADD : COMMAND_CONSOLE_UPDATE, changed->entry, ipc);
+        }))
+            std::fprintf(stderr, "Cannot queue Console update: Console worker is shutting down.\n");
     }
 
     /**

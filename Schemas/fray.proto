@@ -37,6 +37,18 @@ enum MessageNotice {
   MESSAGE_NOTICE_UNSPECIFIED = 0;
   // "I can receive messages now."
   MSG_READY = 3;
+  // "I received the message with this UID." The payload is a Receipt, sent to the Engine.
+  MSG_RECEIPT = 4;
+}
+
+// Bits of Header.flags. A sender sets them to opt a message out of the Engine's default handling.
+// Setting both makes the message invisible to the log and the Console; it is only forwarded.
+enum MessageFlag {
+  MESSAGE_FLAG_NONE = 0;
+  // Do not write the message (or its receipt) to the disk log.
+  MESSAGE_FLAG_NO_LOG = 1;
+  // Do not show the message (or its receipt) in the Console.
+  MESSAGE_FLAG_NO_CONSOLE = 2;
 }
 
 // Which schema to decode the payload with. Never reuse a number.
@@ -60,6 +72,9 @@ enum MessageType {
   MESSAGE_TYPE_LOG_PAGE = 18;
   MESSAGE_TYPE_LOG_PROJECT_RESOLVED = 19;
   MESSAGE_TYPE_PROJECT_CLOSING_STATUSES = 20;
+  MESSAGE_TYPE_CONSOLE_ENTRY = 21;
+  MESSAGE_TYPE_RECEIPT = 22;
+  MESSAGE_TYPE_NOTIFICATION = 23;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -104,6 +119,15 @@ enum Command {
   // Renderer requests the current pending-close snapshot; Engine also sends updates when it changes.
   COMMAND_PROJECT_CLOSING_REQUEST = 25;
   COMMAND_PROJECT_CLOSING_STATUSES = 26;
+  // A new Console entry, sent to the Renderer. The Engine sends one for every logged message; any process may send its own
+  // (a plug-in progress bar, say). The uid is the uid of the message it describes. Nothing waits for it.
+  COMMAND_CONSOLE_ADD = 27;
+  // The entry changed, sent to the Renderer. The Engine sends one when a MSG_RECEIPT arrives; any process may send its own.
+  // Carries the whole entry, so the Renderer can add it if the add was dropped.
+  COMMAND_CONSOLE_UPDATE = 28;
+  // Any process to Engine: a notification the user was shown. The Engine logs it and adds it to the Console as a
+  // notification entry, so it can still be read after its card is gone. It is never receipted or shown as a command.
+  COMMAND_NOTIFY = 29;
 }
 
 // The complete layout document, never a delta. The revision counts layout changes within one project and
@@ -144,6 +168,8 @@ message ProjectCloseResult {
   string error = 5;
   // Where the project can be found: the .fry file when packaged, otherwise the working folder.
   string path = 6;
+  // The project's stable id, so the Console can drop the project's entries. Empty when no project was closed.
+  string id = 7;
 }
 
 message ProjectClosingStatus {
@@ -217,7 +243,7 @@ message Header {
   uint32 protocol_version = 1;
   uint64 message_id = 2;        // Unique per sender
   uint64 timestamp = 3;         // Sender clock, milliseconds since the Unix epoch
-  uint32 flags = 4;             // Reserved bits
+  uint32 flags = 4;             // MessageFlag bits
   string sender_name = 5;       // For logs and name-to-ID mapping
   string destination_name = 6;  // For logs and name-to-ID mapping
   optional string target_project = 7;
@@ -226,6 +252,20 @@ message Header {
   // How long, in milliseconds, a router may hold this message in its outgoing queue waiting for the
   // destination to be ready. The countdown starts when each router queues it. 0 = never expires.
   uint32 ttl_ms = 10;
+}
+
+// Sent by a destination process to the Engine as soon as it receives a stamped message addressed to it.
+// The Engine logs it and tells the Console the original message arrived.
+message Receipt {
+  // UID of the message that was received, as 32 hexadecimal characters.
+  string uid = 1;
+  // The original message's Header.flags, so the Engine does not have to look the message up.
+  uint32 flags = 2;
+  // Who sent the original, who it was addressed to, and which command it was, so the Engine can still show it
+  // in the Console if it no longer holds an entry for the UID.
+  ProcessKind sender = 3;
+  ProcessKind destination = 4;
+  uint64 operation = 5;
 }
 
 message QueueHealth {
@@ -276,6 +316,21 @@ message HistoryRequested {
 // One log line. Senders fill in level, thread, project and text; the Engine adds who sent it and when it arrived.
 // arrived_us is microseconds since the Unix epoch and is used for order and paging.
 // uid is the entry's 128-bit identity as 32 lowercase hexadecimal characters.
+// What a log row records. Commands and receipts keep the fields the Console needs to show them again from history.
+enum LogEntryKind {
+  LOG_ENTRY_KIND_LINE = 0;
+  // A command was sent. The process is the sender and the uid is the command's.
+  LOG_ENTRY_KIND_COMMAND = 1;
+  // A destination confirmed a command. The process is the receiver and ref_uid is the command's uid.
+  LOG_ENTRY_KIND_RECEIPT = 2;
+  // A notification. The text is the title, then a newline and the description when there is one; operation is the
+  // NotificationSeverity.
+  LOG_ENTRY_KIND_NOTIFICATION = 3;
+  // The first row of every session file. The text is the session's name: "Fray" for the application, or the project's name.
+  // The arrival time is when the session began. The Console shows it as a divider.
+  LOG_ENTRY_KIND_SESSION = 4;
+}
+
 message LogEntry {
   uint64 arrived_us = 1;
   ProcessKind process = 2;
@@ -285,6 +340,11 @@ message LogEntry {
   string project = 5;
   string text = 6;
   string uid = 7;
+  // The remaining fields are set only for commands and receipts.
+  LogEntryKind kind = 8;
+  ProcessKind destination = 9;
+  uint64 operation = 10;
+  string ref_uid = 11;
 }
 
 // A page of log lines older than before_us, across every session the Engine can reach. Every filter that is set
@@ -312,4 +372,53 @@ message LogPage {
   uint64 request_id = 1;
   repeated LogEntry entries = 2;
   bool exhausted = 3;
+}
+
+// What a Console entry shows. Log lines still travel as LogEntry.
+enum ConsoleEntryKind {
+  CONSOLE_ENTRY_KIND_UNSPECIFIED = 0;
+  CONSOLE_ENTRY_KIND_COMMAND = 1;
+  // Shown with a severity icon, using title, detail and severity.
+  CONSOLE_ENTRY_KIND_NOTIFICATION = 2;
+}
+
+enum NotificationSeverity {
+  NOTIFICATION_SEVERITY_UNSPECIFIED = 0;
+  NOTIFICATION_SEVERITY_INFO = 1;
+  NOTIFICATION_SEVERITY_SUCCESS = 2;
+  NOTIFICATION_SEVERITY_WARNING = 3;
+  NOTIFICATION_SEVERITY_ERROR = 4;
+}
+
+// The payload of COMMAND_NOTIFY.
+message Notification {
+  NotificationSeverity severity = 1;
+  string title = 2;
+  string description = 3;
+}
+
+// What is known about a command. PENDING means no receipt was observed, not that none happened.
+enum ConsoleCommandStatus {
+  CONSOLE_COMMAND_STATUS_UNSPECIFIED = 0;
+  CONSOLE_COMMAND_STATUS_PENDING = 1;
+  CONSOLE_COMMAND_STATUS_RECEIVED = 2;
+}
+
+// One entry in the list the Engine owns and the Renderer shows. The uid is shared with the disk log and the message.
+// The revision counts changes to this entry, starting at 1, so a late add can never undo a newer state.
+message ConsoleEntry {
+  string uid = 1;
+  // Microseconds since the Unix epoch, on the same clock as log rows, so entries and log lines interleave exactly.
+  uint64 timestamp_us = 2;
+  ConsoleEntryKind kind = 3;
+  ProcessKind sender = 4;
+  ProcessKind destination = 5;
+  // The id of the project the entry belongs to. Empty means the application.
+  string project = 6;
+  string title = 7;
+  string detail = 8;
+  ConsoleCommandStatus status = 9;
+  uint64 revision = 10;
+  // Set only for notification entries.
+  NotificationSeverity severity = 11;
 }

@@ -6,6 +6,7 @@ import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
 import { parseHealthReport } from '../shared/health';
 import { createFrameBuilder } from '../shared/frame_builder';
+import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG, isUnstamped, needsEngine, receiptDue, type ReceiptDue } from '../shared/receipt';
 import type { DecodedHeader, Prefix } from '../shared/types';
 
 /** Protocol identifiers used by this routing worker. */
@@ -60,8 +61,44 @@ function control(kind: number, operationId: number, destinationId = 0, payload: 
             ? message.PayloadType.PAYLOAD_TYPE_PROTOBUF : message.PayloadType.PAYLOAD_TYPE_NONE,
         messageType: operationId === Command.COMMAND_PONG
             ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE,
+        flags: MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE,
     }));
     routeFrame(bytes.buffer, 'local');
+}
+
+/** Confirm to the Engine that a stamped message addressed to this process arrived.
+ * The Engine logs the receipt and tells the Console; this process does not wait for either.
+ * @param due UID, flags and project of the message that was received.
+ * @returns Nothing; the receipt is queued for the Engine like any other frame.
+ */
+function sendReceipt(due: ReceiptDue): void {
+    const payload = message.Receipt.encode(message.Receipt.fromObject({
+        uid: due.uid, flags: due.flags, sender: due.sender, destination: due.destination, operation: due.operation,
+    })).finish();
+    const bytes = Uint8Array.from(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.MessageNotice.MSG_RECEIPT,
+        category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, payload,
+        payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_RECEIPT,
+        targetProject: due.targetProject, ttlMs: 5000,
+    }));
+    routeFrame(bytes.buffer, 'local');
+}
+
+/** Decide whether an unstamped message must reach the Engine before its destination.
+ * The Engine stamps it, logs it, shows it in the Console, and relays it on. Only messages this process
+ * originates or the Renderer sends are redirected; anything already stamped, or arriving from the Engine, goes straight on.
+ * @param frame Complete frame bytes.
+ * @param prefix Decoded routing prefix of the frame.
+ * @param source Where the frame entered this router.
+ * @returns True when the frame should go to the Engine instead of its addressed process.
+ */
+function redirectsToEngine(frame: Buffer, prefix: Prefix, source: Source): boolean {
+    if (source === 'network' || !isUnstamped(prefix)) return false;
+    try {
+        return needsEngine(prefix, message.parseFrame(frame).header.flags, message.isControl(prefix), message.TRACKING);
+    } catch {
+        return false;
+    }
 }
 
 /** Sweep expired queued frames and encode this router's current health report.
@@ -198,7 +235,14 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
         return;
     }
     // Frames from the network came from the Engine, so none of them can be sent back to it.
-    const targets = routeMessage(prefix).filter((target) => !(target === 'engine' && source === 'network'));
+    let targets = routeMessage(prefix).filter((target) => !(target === 'engine' && source === 'network'));
+    // A self-addressed message is filtered out above, but it still goes to the Engine to be stamped and logged.
+    const addressable = prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ||
+        prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    // Likewise the Engine hands a stamped self-addressed message back to its sender.
+    if (targets.length === 0 && source === 'network' && addressable && prefix.destinationId === 0)
+        targets = [prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? 'electron-main' : 'electron-renderer'];
+    if ((targets.length > 0 || addressable) && redirectsToEngine(frame, prefix, source)) targets = ['engine'];
     if (targets.length === 0) {
         parent.postMessage({
             type: 'error',
@@ -226,6 +270,10 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
     if (!message.isControl(prefix)) {
         processedCount++;
         lastProgress = performance.now();
+    }
+    if (incoming && source !== 'local') {
+        const due = receiptDue(prefix, incoming.header, SELF, false, message.TRACKING);
+        if (due) sendReceipt(due);
     }
     if (source !== 'local') {
         if (incoming && message.isCommand(prefix, Command.COMMAND_PONG)) {

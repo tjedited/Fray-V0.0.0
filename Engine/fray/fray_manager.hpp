@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "console_list.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
 #include "thread_manager.hpp"
@@ -85,6 +86,8 @@ namespace fray
                 threads::ThreadManager::Id thread = 0;
                 /** @brief True once the project session is being closed. */
                 bool closing = false;
+                /** @brief Opening tag or stable ID, guarded by _projectLogsMutex. */
+                std::string identity;
                 /** @brief Result of the queued log-close operation. */
                 std::atomic<bool> closeReady{false};
                 /** @brief Holds log entries until the project log session is ready; worker thread only. */
@@ -162,6 +165,8 @@ namespace fray
             threads::ThreadManager::Id _consoleThread = 0;
             /** @brief Queue of Console deliveries; it does not wait for log persistence. */
             std::shared_ptr<threads::TaskQueue> _consoleQueue = std::make_shared<threads::TaskQueue>();
+            /** @brief Console entries the Engine owns; only the Console worker changes them. */
+            console::EntryList _consoleEntries;
             /** @brief Whether new Console deliveries are disabled during final local teardown. */
             std::atomic<bool> _consoleStopping{false};
             /** @brief Worker for application log writes and history reads. */
@@ -172,6 +177,8 @@ namespace fray
             std::mutex _projectLogsMutex;
             /** @brief Routes project IDs and temporary opening tags to their dedicated workers. */
             std::unordered_map<std::string, std::shared_ptr<ProjectLogWorker>> _projectLogRoutes;
+            /** @brief Resolves registered project paths to log workers; guarded by _projectLogsMutex. */
+            std::unordered_map<std::string, std::shared_ptr<ProjectLogWorker>> _projectLogPaths;
             /**
              * @brief Whether shutdown has progressed past application queue termination; guarded by _mutex.
              */
@@ -193,6 +200,11 @@ namespace fray
              * @brief Callback mapping an opening log tag to a project ID; guarded by _mutex.
              */
             std::function<void(const std::string& openingTag, const std::string& id)> _logResolvedNotifier;
+            /**
+             * @brief Callback reporting a project closed by shutdown: name, ID, result, whether it was packaged, and resulting path; guarded by _mutex.
+             */
+            std::function<void(const std::string& name, const std::string& id, F_err result, bool packaged,
+                               const std::string& path)> _shutdownCloseNotifier;
             /**
              * @brief Registry mapping canonical project path keys to owned project entries.
              */
@@ -338,6 +350,63 @@ namespace fray
                 if (resolved.extension() == ".fry")
                     resolved.replace_extension();
                 return resolved.string();
+            }
+
+            /**
+             * @brief Resolves a message's project target to its log identity without changing dispatch.
+             * @param target Project path, unique name, stable ID, or opening tag.
+             * @return Stable ID or opening tag when registered; otherwise the original target.
+             */
+            std::string logProjectIdentity(
+                const std::string& target)
+            {
+                if (target.empty())
+                    return target;
+                {
+                    std::lock_guard<std::mutex> lock(_projectLogsMutex);
+                    if (_projectLogRoutes.count(target))
+                        return target;
+                    const auto path = _projectLogPaths.find(target);
+                    if (path != _projectLogPaths.end())
+                        return path->second->identity;
+                }
+
+                const std::filesystem::path input(target);
+                std::string key;
+                if (input.is_absolute() || input.has_parent_path())
+                {
+                    std::error_code error;
+                    key = projectKey(target, error);
+                    if (error)
+                    {
+                        std::fprintf(stderr, "Cannot resolve project log target %s: %s.\n",
+                                     target.c_str(), error.message().c_str());
+                        return target;
+                    }
+                }
+
+                std::string identity;
+                bool ambiguous = false;
+                {
+                    std::lock_guard<std::mutex> lock(_projectLogsMutex);
+                    for (const auto& item : _projectLogPaths)
+                    {
+                        if ((!key.empty() && item.first != key) ||
+                            (key.empty() && std::filesystem::path(item.first).filename() != input))
+                            continue;
+                        if (!identity.empty())
+                        {
+                            ambiguous = true;
+                            break;
+                        }
+                        identity = item.second->identity;
+                    }
+                }
+                if (!identity.empty() && !ambiguous)
+                    return identity;
+                std::fprintf(stderr, "Cannot resolve project log target %s%s; using the application log.\n",
+                             target.c_str(), ambiguous ? " (ambiguous)" : "");
+                return target;
             }
 
             /**
@@ -526,6 +595,11 @@ namespace fray
                         for (auto it = _projectLogRoutes.begin(); it != _projectLogRoutes.end();)
                             if (it->second == entry.logWorker)
                                 it = _projectLogRoutes.erase(it);
+                            else
+                                ++it;
+                        for (auto it = _projectLogPaths.begin(); it != _projectLogPaths.end();)
+                            if (it->second == entry.logWorker)
+                                it = _projectLogPaths.erase(it);
                             else
                                 ++it;
                     }
@@ -776,6 +850,7 @@ namespace fray
                             throw std::runtime_error("Cannot queue project log opening: project log worker is shutting down.");
                         }
                         _logIds[project] = id;
+                        worker->identity = id;
                         _projectLogRoutes[id] = worker;
                         resolved = _logResolvedNotifier;
                     }
@@ -875,6 +950,11 @@ namespace fray
                         _projects.erase(collision);
                     }
                     auto node = _projects.extract(found);
+                    {
+                        std::lock_guard<std::mutex> logLock(_projectLogsMutex);
+                        _projectLogPaths.erase(node.key());
+                        _projectLogPaths[key] = node.mapped().logWorker;
+                    }
                     node.key() = key;
                     node.mapped().path = key;
                     _projects.insert(std::move(node));
@@ -954,6 +1034,87 @@ namespace fray
                 if (!_consoleQueue->post([this, entry, &ipc] { forwardLogEntry(entry, ipc); }))
                     std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
             }
+
+            /**
+             * @brief Splits a stamped command into its disk log record and its Console entry, honoring the message's flags.
+             * The record is written under the command's UID unless MESSAGE_FLAG_NO_LOG is set; the Console is sent a COMMAND_CONSOLE_ADD
+             * unless MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once; neither waits for the other or for delivery.
+             * @param incoming Command stamped with its UID.
+             * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             * @param received True when the Engine itself is the destination, so the entry is added as already received;
+             *                 false when a receipt from the destination is still to come.
+             */
+            void recordCommand(
+                const message::InData& incoming,
+                ipc::IPCManager& ipc,
+                bool received);
+
+            /**
+             * @brief Handles a MSG_RECEIPT: logs it under its own UID and tells the Console the original command arrived.
+             * The log record is skipped when the original had MESSAGE_FLAG_NO_LOG, and the Console message when it had
+             * MESSAGE_FLAG_NO_CONSOLE. A known entry gets a COMMAND_CONSOLE_UPDATE; if the Engine no longer holds the UID, a
+             * COMMAND_CONSOLE_ADD is sent instead, as already received, built from what the receipt carries.
+             * This is the only place a receipt becomes a Console message. Invalid receipts are logged and ignored.
+             * @param incoming Receipt from the destination process, carrying a Receipt payload.
+             * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             */
+            void handleReceipt(
+                const message::InData& incoming,
+                ipc::IPCManager& ipc);
+
+            /**
+             * @brief Handles COMMAND_NOTIFY: logs the notification and adds it to the Console as a notification entry.
+             * The log record is skipped when MESSAGE_FLAG_NO_LOG is set and the Console message when MESSAGE_FLAG_NO_CONSOLE is set.
+             * Both go onto their own queues and return at once. Invalid payloads are logged and ignored.
+             * @param incoming Notification stamped with its UID.
+             * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             */
+            void handleNotification(
+                const message::InData& incoming,
+                ipc::IPCManager& ipc);
+
+            /**
+             * @brief Logs a notification and adds it to the Console, as handleNotification does for received ones.
+             * Safe from any thread; both go onto their own queues and return at once.
+             * @param sender Process the notification is attributed to.
+             * @param severity Notification severity.
+             * @param title Nonempty title.
+             * @param description Optional detail text.
+             * @param project Stable project ID, or empty for the application.
+             * @param flags Message flags selecting whether it is logged and shown in the Console.
+             * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             * @param uid Entry UID; empty generates a new one.
+             * @param destination Process the notification was addressed to.
+             */
+            void addNotification(
+                ProcessKind sender,
+                NotificationSeverity severity,
+                const std::string& title,
+                const std::string& description,
+                const std::string& project,
+                std::uint32_t flags,
+                ipc::IPCManager& ipc,
+                const std::string& uid = "",
+                ProcessKind destination = PROCESS_KIND_ENGINE);
+
+            /**
+             * @brief Describes a command as a Console entry.
+             * @param incoming Command stamped with its UID.
+             * @return A pending command entry with the arrival time in milliseconds.
+             */
+            ConsoleEntry describeCommand(
+                const message::InData& incoming);
+
+            /**
+             * @brief Sends a Console entry to the Renderer without waiting; a dropped send is not retried.
+             * @param operation COMMAND_CONSOLE_ADD or COMMAND_CONSOLE_UPDATE.
+             * @param entry Entry to send.
+             * @param ipc IPC manager used to send the frame.
+             */
+            static void sendConsoleEntry(
+                Command operation,
+                const ConsoleEntry& entry,
+                ipc::IPCManager& ipc);
 
             /**
              * @brief Stops and drains Console delivery before its IPC manager is destroyed.
@@ -1054,6 +1215,8 @@ namespace fray
                 entry.thread = static_cast<std::uint32_t>(thread);
                 entry.project = project;
                 entry.text = text;
+                if (std::string(level) == "SES")
+                    entry.kind = LOG_ENTRY_KIND_SESSION;
                 recordLogEntry(std::move(entry), ipc);
             }
 
@@ -1206,7 +1369,21 @@ namespace fray
                                     [this, path = entry.path](ProjectManager& target, const std::shared_ptr<threads::TaskQueue>& queue)
                                     {
                                         CloseTaskGuard guard{*this, target, queue, true};
-                                        const F_err result = target.closeNow();
+                                        // Closing clears the paths, so note them first.
+                                        const std::string projectName = target.name();
+                                        const std::string projectId = target.id();
+                                        const std::string workingPath = target.fileManager().workingDirectory().string();
+                                        const std::string archivePath = target.fileManager().archivePath().string();
+                                        bool packaged = false;
+                                        const F_err result = target.closeNow(false, &packaged);
+                                        std::function<void(const std::string&, const std::string&, F_err, bool, const std::string&)> notify;
+                                        {
+                                            std::lock_guard<std::mutex> notifyLock(_mutex);
+                                            notify = _shutdownCloseNotifier;
+                                        }
+                                        // Reported before the close counts as finished, so Console delivery cannot stop first.
+                                        if (notify)
+                                            notify(projectName, projectId, result, packaged, packaged ? archivePath : workingPath);
                                         guard.finish(result);
                                         if (result != errors::NONE)
                                             log::engineError("Shutdown close failed for %s (error %lld); retry shutdown after resolving it.",
@@ -1282,6 +1459,7 @@ namespace fray
                     std::lock_guard<std::mutex> lock(_mutex);
                     _renameNotifier = nullptr;
                     _logResolvedNotifier = nullptr;
+                    _shutdownCloseNotifier = nullptr;
                     _closingNotifier = nullptr;
                     _openingNotifier = nullptr;
                 }
@@ -1357,6 +1535,7 @@ namespace fray
                 {
                     std::lock_guard<std::mutex> lock(_projectLogsMutex);
                     _projectLogRoutes.clear();
+                    _projectLogPaths.clear();
                 }
                 _projects.clear();
                 _shutdownEntries.clear();
@@ -1552,7 +1731,14 @@ namespace fray
                         _logs.beginOpening(tag);
                         {
                             std::lock_guard<std::mutex> logLock(_projectLogsMutex);
+                            entry.logWorker->identity = tag;
                             _projectLogRoutes.emplace(tag, entry.logWorker);
+                            _projectLogPaths[key] = entry.logWorker;
+                        }
+                        {
+                            // First line under the tag, so the Console shows the session divider before any entry for this project.
+                            log::ProjectScope scope(tag);
+                            log::engineSession(std::filesystem::path(key).stem().string());
                         }
                         project->setCloseDispatcher([this, project](bool package)
                         {
@@ -1652,6 +1838,7 @@ namespace fray
                             {
                                 std::lock_guard<std::mutex> logLock(_projectLogsMutex);
                                 _projectLogRoutes.erase(tag);
+                                _projectLogPaths.erase(key);
                             }
                             _logs.discardOpening(tag);
                             entry.queue->shutdown();
@@ -2186,6 +2373,10 @@ namespace fray
                 out.set_thread(entry.thread);
                 out.set_project(entry.project);
                 out.set_text(entry.text);
+                out.set_kind(static_cast<LogEntryKind>(entry.kind));
+                out.set_destination(static_cast<ProcessKind>(entry.destination));
+                out.set_operation(entry.operation);
+                out.set_ref_uid(entry.refUid);
             }
 
             /**
@@ -2238,6 +2429,19 @@ namespace fray
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (!_shutdown)
                     _renameNotifier = std::move(notifier);
+            }
+
+            /**
+             * @brief Installs the callback reporting projects closed by shutdown, under _mutex unless the manager is marked shut down.
+             * @param notifier Callback receiving name, ID, result, packaged flag and path; empty clears it. It runs on a project worker and must only queue work.
+             */
+            void setShutdownCloseNotifier(
+                std::function<void(const std::string& name, const std::string& id, F_err result, bool packaged,
+                                   const std::string& path)> notifier)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (!_shutdown)
+                    _shutdownCloseNotifier = std::move(notifier);
             }
 
             /**

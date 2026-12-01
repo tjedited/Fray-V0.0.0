@@ -72,6 +72,7 @@ declare module 'virtual:fray-schema' {
     packaged: boolean;
     error: string;
     path: string;
+    id: string;
   }
   interface ProjectCloseResultStatic {
     decode(bytes: Uint8Array): ProjectCloseResultMessage;
@@ -143,6 +144,10 @@ declare module 'virtual:fray-schema' {
     thread: number;
     project: string;
     text: string;
+    kind: number;
+    destination: number;
+    operation: number | { toString(): string };
+    refUid: string;
   }
   interface LogEntryStatic {
     fromObject(object: { level: string; text: string; thread?: number; project?: string }): object;
@@ -173,8 +178,40 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): LogProjectResolvedMessage;
   }
 
+  interface ConsoleEntryMessage {
+    uid: string;
+    timestampUs: number | { toString(): string };
+    kind: number;
+    sender: number;
+    destination: number;
+    project: string;
+    title: string;
+    detail: string;
+    status: number;
+    revision: number | { toString(): string };
+    severity: number;
+  }
+  interface NotificationStatic {
+    fromObject(object: { severity: number; title: string; description?: string }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+  interface ConsoleEntryStatic {
+    decode(bytes: Uint8Array): ConsoleEntryMessage;
+  }
+
+  interface ReceiptStatic {
+    encode(message: { uid: string; flags: number; sender: number; destination: number; operation: number }): { finish(): Uint8Array };
+  }
+
   export namespace fray {
+    const Receipt: ReceiptStatic;
+    const ConsoleEntry: ConsoleEntryStatic;
+    const ConsoleEntryKind: EnumValues;
+    const NotificationSeverity: EnumValues;
+    const Notification: NotificationStatic;
+    const ConsoleCommandStatus: EnumValues;
     const LogEntry: LogEntryStatic;
+    const LogEntryKind: EnumValues;
     const LogProjectResolved: LogProjectResolvedStatic;
     const MessageCategory: EnumValues;
     const MessageNotice: EnumValues;

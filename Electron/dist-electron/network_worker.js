@@ -50,7 +50,6 @@ parent.on("message", (event) => {
   if (event.type === "send" || event.type === "shutdown") {
     if (event.frame) {
       if (client.connected) client.send(Buffer.from(event.frame));
-      else parent.postMessage({ type: "error", message: "Cannot send: TCP client is not connected." });
     }
     if (event.type === "shutdown") {
       stopping = true;

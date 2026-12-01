@@ -7,6 +7,8 @@ import CheckBoxIcon from '@mui/icons-material/CheckBox';
 import InfoIcon from '@mui/icons-material/Info';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CloseIcon from '@mui/icons-material/Close';
+import { reportNotification, revealConsole } from './notification_bridge';
+import { consoleScroll } from './console_scroll';
 import { gsap } from 'gsap';
 
 /** Severity and default icon category for a notification. */
@@ -26,6 +28,8 @@ export interface NotificationOptions {
   icon?: React.ReactNode;
   /** Auto-dismiss delay in milliseconds; undefined defaults to 4000, null disables the timer. */
   timeoutMs?: number | null;
+  /** True when the Engine already recorded this notification, so the renderer must not report it again. */
+  engineReported?: boolean;
 }
 
 /** Queued notification with an assigned id and normalized timeout. */
@@ -235,6 +239,13 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
               ) : notification.description}
             </div>
           )}
+          <button type="button" className="notification-show-console" onClick={() => {
+            revealConsole();
+            consoleScroll.toNotification({ type: notification.type, title: notification.title, description: notification.description });
+            setExiting(true);
+          }}>
+            Show in Console
+          </button>
           {copyFailed && <div className="notification-copy-error" role="alert">Could not copy notification.</div>}
         </div>
       </div>
@@ -350,6 +361,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       throw new RangeError('Notification timeout must be a positive finite number or null.');
     if (!options.title.trim()) throw new Error('Notification title must not be empty.');
     const notification: Notification = { ...options, timeoutMs, id: ++nextId.current };
+    if (!options.engineReported)
+      reportNotification({ type: options.type, title: options.title, description: options.description });
     capturePositions();
     setState((current) => fillVisible({ ...current, pending: [...current.pending, notification] }));
   }, [capturePositions]);

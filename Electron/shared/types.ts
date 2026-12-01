@@ -97,5 +97,9 @@ export interface FrayBridge {
   onHistoryStep(handler: (direction: 'undo' | 'redo') => void): () => void;
   /** Shows the file or folder in Finder or Explorer. */
   revealPath(path: string): void;
+  /** Pops up the native context menu for selected Console entries; choosing Copy puts the text on the clipboard. */
+  showEntryMenu(text: string): void;
+  /** Called when the user chooses Select All in the Console entry menu. */
+  onConsoleSelectAll(handler: () => void): () => void;
 }
 export type PromptResult = { value: string | null; error?: string };

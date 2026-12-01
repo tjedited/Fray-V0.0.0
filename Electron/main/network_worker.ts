@@ -70,8 +70,9 @@ routerPort.on('message', (event: { type: string }) => {
 parent.on('message', (event: { type: string; frame?: ArrayBuffer }) => {
     if (event.type === 'send' || event.type === 'shutdown') {
         if (event.frame) {
+            // A frame can still arrive after the socket closed, before the router learns the Engine is gone (a log line about the
+            // disconnect, for instance). Dropping it is fine: the router reports the Engine's state and nothing waits for delivery.
             if (client.connected) client.send(Buffer.from(event.frame));
-            else parent.postMessage({ type: 'error', message: 'Cannot send: TCP client is not connected.' });
         }
         if (event.type === 'shutdown') {
             stopping = true;

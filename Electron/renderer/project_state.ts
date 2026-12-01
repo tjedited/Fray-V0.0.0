@@ -19,11 +19,13 @@ export interface ProjectState {
   saved: Map<number, string>;
   /** An undo or redo has been sent and not yet answered. */
   pending: boolean;
+  /** Direction of the most recent undo or redo request, so an answer with no change can say what ran out. */
+  direction: 'undo' | 'redo';
 }
 
 /** Creates the initial in-memory workspace state for an opened project. @param id Stable project id. @param path Current project path. @returns Fresh state with empty layout, revision zero, and no pending history request. */
 export function newProjectState(id: string, path: string): ProjectState {
-  return { id, path, document: emptyWorkspace(), revision: 0, latest: 0, saved: new Map(), pending: false };
+  return { id, path, document: emptyWorkspace(), revision: 0, latest: 0, saved: new Map(), pending: false, direction: 'undo' };
 }
 
 /** Records a completed workspace edit as the next never-reused revision. @param state Project state to update. @param document New runtime workspace document. @param json Serialized document retained for Engine history reconstruction. @returns Assigned revision number. @sideEffects Mutates state synchronously; does not wait for Engine persistence. */

@@ -1,10 +1,11 @@
-import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, isCommand, isNotice, isControl } from './message';
+import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, isCommand, isNotice, isControl, TRACKING } from './message';
 import { routeMessage } from './message_router';
-import { Command, HealthReport, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind } from './message_schema';
+import { Command, HealthReport, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind, Receipt } from './message_schema';
 import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
 import { parseHealthReport } from '../shared/health';
 import { createFrameBuilder } from '../shared/frame_builder';
+import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG, needsEngine, receiptDue, type ReceiptDue } from '../shared/receipt';
 import type { Prefix } from '../shared/types';
 
 /** Worker-global messaging surface narrowed to APIs used by this router worker. */
@@ -35,8 +36,18 @@ function control(kind: number, operationId: number, destinationId = 0, payload: 
   const frame = frames.build({ destination: kind, destinationId, operation: operationId, payload,
       payloadType: operationId === Command.COMMAND_PONG ? PayloadType.PAYLOAD_TYPE_PROTOBUF : PayloadType.PAYLOAD_TYPE_NONE,
       messageType: operationId === Command.COMMAND_PONG
-        ? MessageType.MESSAGE_TYPE_HEALTH_REPORT : MessageType.MESSAGE_TYPE_NONE });
+        ? MessageType.MESSAGE_TYPE_HEALTH_REPORT : MessageType.MESSAGE_TYPE_NONE,
+      flags: MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE });
   worker.postMessage({ type: 'outgoing', frame: frame.buffer }, [frame.buffer]);
+}
+
+/** Confirms to the Engine that a stamped message addressed to this renderer arrived. @param due UID, flags and project of the received message. @sideEffects Queues a MSG_RECEIPT for the Engine like any other frame; the Engine logs it and tells the Console, and nothing waits for either. */
+function sendReceipt(due: ReceiptDue): void {
+  const frame = frames.build({ destination: ProcessKind.PROCESS_KIND_ENGINE, operation: MessageNotice.MSG_RECEIPT,
+    category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    payload: Receipt.encode({ uid: due.uid, flags: due.flags, sender: due.sender, destination: due.destination, operation: due.operation }).finish(), messageType: MessageType.MESSAGE_TYPE_RECEIPT,
+    targetProject: due.targetProject, ttlMs: 5000 });
+  send(frame.buffer as ArrayBuffer);
 }
 
 /** Builds a health report after sweeping expired outgoing messages. @returns Encoded health-report protobuf payload. @sideEffects Updates router queues via sweep; runs on the router worker thread. */
@@ -92,6 +103,8 @@ function receive(buffer: ArrayBuffer): void {
   const sender = prefix.senderKind;
   const { header, payload } = parseFrame(frame);
   noteProgress(prefix);
+  const due = receiptDue(prefix, header, SELF, isControl(prefix), TRACKING);
+  if (due) sendReceipt(due);
   if (isCommand(prefix, Command.COMMAND_PONG)) {
     if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
         header.messageType !== MessageType.MESSAGE_TYPE_HEALTH_REPORT)
@@ -109,15 +122,20 @@ function receive(buffer: ArrayBuffer): void {
   worker.postMessage({ type: 'message', prefix, header, frame: buffer }, [buffer]);
 }
 
-/** Routes a frame from the UI thread, bypassing readiness queues for control traffic. @param buffer Transferred frame bytes. @sideEffects Sends immediately or queues by destination and ttl; runs on the router worker and does not wait for delivery. */
+/** Routes a frame from the UI thread, bypassing readiness queues for control traffic.
+ * Mirrors Main's router: an unstamped, tracked, non-control message goes to the Engine first, even when it is addressed to this
+ * renderer, because only the Engine stamps, logs and announces messages. The Engine relays it on once it has done so.
+ * @param buffer Transferred frame bytes.
+ * @sideEffects Sends immediately or queues by destination and ttl; runs on the router worker and does not wait for delivery.
+ */
 function send(buffer: ArrayBuffer): void {
   const { frame, prefix } = readFrame(buffer);
-  const kind = prefix.destinationKind;
+  const { header } = parseFrame(frame);
+  const kind = needsEngine(prefix, header.flags, isControl(prefix), TRACKING) ? ProcessKind.PROCESS_KIND_ENGINE : prefix.destinationKind;
   if (kind === SELF) {
     if (prefix.category !== MessageCategory.MESSAGE_CATEGORY_COMMAND || prefix.senderKind !== SELF || prefix.destinationId !== 0 ||
         (prefix.operationId !== Command.COMMAND_PROMPT_REQUEST && prefix.operationId !== Command.COMMAND_PROMPT_RESPONSE))
       throw new Error('Cannot send this message to the renderer itself.');
-    const { header } = parseFrame(frame);
     noteProgress(prefix);
     worker.postMessage({ type: 'message', prefix, header, frame: buffer }, [buffer]);
     return;
@@ -127,7 +145,6 @@ function send(buffer: ArrayBuffer): void {
     worker.postMessage({ type: 'outgoing', frame: buffer }, [buffer]);
     return;
   }
-  const { header } = parseFrame(frame);
   // A log line about a log line would never end.
   if (!outgoing.send(kind, buffer, header.ttlMs) && !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
 }

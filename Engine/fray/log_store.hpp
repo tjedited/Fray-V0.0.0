@@ -60,6 +60,14 @@ namespace fray
              * @brief Log message text.
              */
             std::string text;
+            /** @brief What the row records: 0 line, 1 command, 2 receipt, 3 notification, 4 session start (LogEntryKind). */
+            int kind = 0;
+            /** @brief Destination process of a command or receipt; zero for lines. */
+            int destination = 0;
+            /** @brief Command id of a command or receipt; zero for lines. */
+            std::uint64_t operation = 0;
+            /** @brief For a receipt, the UID of the command it confirms; empty otherwise. */
+            std::string refUid;
         };
 
         /**
@@ -251,7 +259,9 @@ namespace fray
                     const char* schema =
                         "CREATE TABLE IF NOT EXISTS log("
                         "arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
-                        "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL);";
+                        "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL,"
+                        "kind INTEGER NOT NULL DEFAULT 0, destination INTEGER NOT NULL DEFAULT 0,"
+                        "operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '');";
                     if (sqlite3_exec(database->db, schema, nullptr, nullptr, nullptr) != SQLITE_OK)
                         return nullptr;
                     return database;
@@ -292,7 +302,8 @@ namespace fray
                     }
                     sqlite3_stmt* statement = nullptr;
                     if (sqlite3_prepare_v2(database.db,
-                            "INSERT INTO log(arrived_us,uid,process,level,thread,project,text) VALUES(?,?,?,?,?,?,?);",
+                            "INSERT INTO log(arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid) "
+                            "VALUES(?,?,?,?,?,?,?,?,?,?,?);",
                             -1, &statement, nullptr) != SQLITE_OK)
                     {
                         std::fprintf(stderr, "Cannot prepare log entry: %s\n", sqlite3_errmsg(database.db));
@@ -305,6 +316,10 @@ namespace fray
                     sqlite3_bind_int64(statement, 5, entry.thread);
                     sqlite3_bind_text(statement, 6, entry.project.c_str(), -1, SQLITE_TRANSIENT);
                     sqlite3_bind_text(statement, 7, entry.text.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int(statement, 8, entry.kind);
+                    sqlite3_bind_int(statement, 9, entry.destination);
+                    sqlite3_bind_int64(statement, 10, static_cast<sqlite3_int64>(entry.operation));
+                    sqlite3_bind_text(statement, 11, entry.refUid.c_str(), -1, SQLITE_TRANSIENT);
                     if (sqlite3_step(statement) != SQLITE_DONE)
                         std::fprintf(stderr, "Cannot write log entry: %s\n", sqlite3_errmsg(database.db));
                     sqlite3_finalize(statement);
@@ -342,7 +357,7 @@ namespace fray
                     std::size_t count,
                     std::vector<Entry>& out)
                 {
-                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text FROM log WHERE 1=1";
+                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid FROM log WHERE 1=1";
                     if (query.beforeUs)
                         sql += " AND arrived_us < ?";
                     if (!query.processes.empty())
@@ -397,6 +412,10 @@ namespace fray
                         entry.thread = static_cast<std::uint32_t>(sqlite3_column_int64(statement, 4));
                         entry.project = reinterpret_cast<const char*>(sqlite3_column_text(statement, 5));
                         entry.text = reinterpret_cast<const char*>(sqlite3_column_text(statement, 6));
+                        entry.kind = sqlite3_column_int(statement, 7);
+                        entry.destination = sqlite3_column_int(statement, 8);
+                        entry.operation = static_cast<std::uint64_t>(sqlite3_column_int64(statement, 9));
+                        entry.refUid = reinterpret_cast<const char*>(sqlite3_column_text(statement, 10));
                         out.push_back(std::move(entry));
                     }
                     if (result != SQLITE_DONE)
@@ -436,7 +455,18 @@ namespace fray
                                 continue;
                             }
                         }
-                        // A closed session is never written again, so open it immutable: no -wal or -shm is needed or created.
+                        // A session that ended without a clean close (crash, kill) still has its rows in a -wal file,
+                        // which an immutable open would ignore. Open those normally so SQLite recovers and checkpoints them.
+                        std::error_code walError;
+                        const auto walSize = std::filesystem::file_size(path.string() + "-wal", walError);
+                        if (!walError && walSize > 0)
+                        {
+                            Database recovered;
+                            if (sqlite3_open_v2(path.string().c_str(), &recovered.db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK)
+                                select(recovered.db, query, count, out);
+                            continue;
+                        }
+                        // A cleanly closed session is never written again, so open it immutable: no -wal or -shm is needed or created.
                         std::string uri = "file:";
                         for (const unsigned char c : path.string())
                         {

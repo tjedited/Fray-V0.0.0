@@ -35,14 +35,16 @@ F_err main(
     F_char *argv[])
 {
     fray::log::EngineLogSink logSink;
+    fray::log::engineSession("Fray");
     bool launchUI = true;
-    fray::log::engineInfo("Receieved the following arguments:");
+    std::string arguments;
     for (F_long i = 0; i < argc; i++)
     {
-        fray::log::engineInfo("%s", argv[i]);
+        arguments += (i ? "\n" : "") + std::string(argv[i]);
         if (std::string(argv[i]) == "--no-ui")
             launchUI = false;
     }
+    fray::log::engineInfo("Received the following arguments:\n%s", arguments.c_str());
 
     fray::log::engineInfo("Starting Engine.");
 

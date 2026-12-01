@@ -15,6 +15,14 @@ export interface LogLine {
   /** The project's id. Empty means the application. */
   project: string;
   text: string;
+  /** What the row records. Missing means an ordinary line; commands and receipts are shown as Console entries instead. */
+  kind?: 'line' | 'command' | 'receipt' | 'notification' | 'session';
+  /** Destination ProcessKind of a command or receipt. */
+  destination?: number;
+  /** Command id of a command or receipt. */
+  operation?: number;
+  /** For a receipt, the uid of the command it confirms. */
+  refUid?: string;
 }
 
 /** Request for an older page of Engine-persisted log entries. */
@@ -55,6 +63,8 @@ let pending: { id: number; sentAt: number } | null = null;
 let olderBefore = 0n;
 /** Project history requests being paged back to the previously loaded global history. */
 const backfills = new Map<string, { id: number; sentAt: number; beforeUs: bigint; boundary: bigint; loaded: number }>();
+/** Ids of closed projects; late lines for them are dropped until the project opens again. */
+const closed = new Set<string>();
 /** Installed asynchronous sender for Engine log-page requests. */
 let sender: PageSender | null = null;
 /** Snapshot identity consumed by external-store subscribers. */
@@ -81,6 +91,7 @@ function relabel(line: LogLine): LogLine {
 function merge(incoming: LogLine[]): void {
   const known = new Set(lines.map((line) => line.uid));
   const fresh = incoming.map(relabel).filter((line) => {
+    if (closed.has(line.project)) return false;
     if (known.has(line.uid)) return false;
     known.add(line.uid);
     return true;
@@ -109,6 +120,13 @@ export const logHub = {
       this.requestOlder();
     }
   },
+  /** Drops a closed project's lines, including its session dividers, from the cache; they stay on disk. @param project Stable project id. @sideEffects Removes cached lines, ignores later lines for the project until it opens again, cancels its history backfill, and notifies listeners. */
+  removeProject(project: string): void {
+    closed.add(project);
+    backfills.delete(project);
+    lines = lines.filter((line) => line.project !== project);
+    notify();
+  },
   /** Adds one live Engine line and notifies subscribers. @param line Newly received log entry. @sideEffects Updates cache and synchronously notifies renderer listeners. */
   add(line: LogLine): void {
     merge([line]);
@@ -117,6 +135,7 @@ export const logHub = {
   /** Associates opening lines with their project and loads its history into the existing timeline. @param openingTag Temporary tag supplied during project opening. @param project Stable project id returned by the Engine. @sideEffects Relabels lines, resets global exhaustion and requests project history asynchronously. */
   resolveProject(openingTag: string, project: string): void {
     resolved.set(openingTag, project);
+    closed.delete(project);
     if (lines.some((line) => line.project === openingTag)) lines = lines.map(relabel);
     const hadPending = pending !== null;
     pending = null;
@@ -177,6 +196,7 @@ export const logHub = {
     pending = null;
     olderBefore = 0n;
     backfills.clear();
+    closed.clear();
     sender = null;
     nextRequest = 1;
     listeners.clear();

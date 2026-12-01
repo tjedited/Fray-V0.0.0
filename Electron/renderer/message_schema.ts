@@ -37,6 +37,24 @@ export const HistoryDirection = fray.HistoryDirection;
 export const ProjectCreateChoice = fray.ProjectCreateChoice;
 /** Generated protobuf binding for ProjectCreateStatus: Protocol enum describing create/open success, conflict, or failure. */
 export const ProjectCreateStatus = fray.ProjectCreateStatus;
+/** Generated protobuf binding for ConsoleEntryKind: whether an entry is a command or a notification. */
+export const ConsoleEntryKind = fray.ConsoleEntryKind;
+
+/** Generated protobuf binding for NotificationSeverity: info, success, warning or error. */
+export const NotificationSeverity = fray.NotificationSeverity;
+
+/** Generated protobuf binding for Notification: the payload that tells the Engine about a notification. */
+export const Notification = fray.Notification;
+
+/** Generated protobuf binding for ConsoleEntry: Engine-owned Console list entry, such as a command and its lifecycle status. */
+export const ConsoleEntry = fray.ConsoleEntry;
+/** Generated protobuf binding for ConsoleCommandStatus: Whether a command's receipt has been observed. */
+export const ConsoleCommandStatus = fray.ConsoleCommandStatus;
+/** Generated protobuf binding for Receipt: Confirmation sent to the Engine that a stamped message arrived. */
+export const Receipt = fray.Receipt;
+/** Generated protobuf binding for LogEntryKind: what a log row records (line, command or receipt). */
+export const LogEntryKind = fray.LogEntryKind;
+
 /** Generated protobuf binding for LogEntry: Engine-stamped log entry transported to renderer consumers. */
 export const LogEntry = fray.LogEntry;
 /** Generated protobuf binding for LogPageRequest: Request for an older page of persisted Engine log entries. */

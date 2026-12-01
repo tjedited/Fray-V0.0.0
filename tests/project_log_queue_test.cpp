@@ -121,6 +121,30 @@ static bool contains(
     return found;
 }
 
+/**
+ * @brief Records a project-targeted layout command without sending a Console entry.
+ * @param app Engine manager receiving the command.
+ * @param ipc IPC manager passed to the command recorder.
+ * @param target Project path in the message header.
+ * @param messageId Sender-local ID used to distinguish the log row.
+ */
+static void recordLayoutCommand(
+    fray::FrayManager& app,
+    fray::ipc::IPCManager& ipc,
+    const std::string& target,
+    std::uint64_t messageId)
+{
+    fray::message::InData incoming;
+    incoming.prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+    incoming.prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+    incoming.prefix.operationId = fray::COMMAND_LAYOUT_CHANGED;
+    incoming.prefix.uid = fray::identity::generate();
+    incoming.header.set_target_project(target);
+    incoming.header.set_message_id(messageId);
+    incoming.header.set_flags(fray::MESSAGE_FLAG_NO_CONSOLE);
+    app.recordCommand(incoming, ipc, true);
+}
+
 /** @brief Tests independent project logging and the archive close barrier. */
 int main(
     int argc,
@@ -139,6 +163,7 @@ int main(
     }
     {
         fray::FrayManager app;
+        fray::ipc::IPCManager ipc(app);
         std::mutex statusMutex;
         fray::ProjectClosingStatuses currentStatus;
         app.setClosingNotifier([&](const fray::ProjectClosingStatuses& status)
@@ -201,6 +226,38 @@ int main(
         extractLog(root / "AfterRename.fry", root / "renamed-log.sqlite");
         assert(contains(root / "renamed-log.sqlite", "before project rename"));
         assert(contains(root / "renamed-log.sqlite", "after project rename"));
+
+        assert(openProjectForTest(app, (root / "CommandBefore").string()) == fray::errors::NONE);
+        auto& commandProject = app.project("CommandBefore");
+        recordLayoutCommand(app, ipc, (root / "CommandBefore").string(), 101);
+        assert(commandProject.rename("CommandAfter") == fray::errors::NONE);
+        assert(projectRenameResultForTest(commandProject) == fray::errors::NONE);
+        recordLayoutCommand(app, ipc, (root / "CommandAfter").string(), 102);
+        assert(closeProjectForTest(commandProject, true) == fray::errors::NONE);
+        extractLog(root / "CommandAfter.fry", root / "command-rename-log.sqlite");
+        assert(contains(root / "command-rename-log.sqlite",
+            "Command COMMAND_LAYOUT_CHANGED from Electron Renderer to Engine: message_id=101 payload_bytes=0."));
+        assert(contains(root / "command-rename-log.sqlite",
+            "Command COMMAND_LAYOUT_CHANGED from Electron Renderer to Engine: message_id=102 payload_bytes=0."));
+
+        fs::create_directories(root / "FirstParent");
+        fs::create_directories(root / "SecondParent");
+        const auto firstPath = root / "FirstParent" / "SameName";
+        const auto secondPath = root / "SecondParent" / "SameName";
+        assert(openProjectForTest(app, firstPath.string()) == fray::errors::NONE);
+        assert(openProjectForTest(app, secondPath.string()) == fray::errors::NONE);
+        recordLayoutCommand(app, ipc, firstPath.string(), 104);
+        recordLayoutCommand(app, ipc, secondPath.string(), 105);
+        assert(closeProjectForTest(app.project(firstPath.string()), true) == fray::errors::NONE);
+        assert(closeProjectForTest(app.project(secondPath.string()), true) == fray::errors::NONE);
+        extractLog(root / "FirstParent" / "SameName.fry", root / "first-command-log.sqlite");
+        extractLog(root / "SecondParent" / "SameName.fry", root / "second-command-log.sqlite");
+        const std::string firstCommand = "Command COMMAND_LAYOUT_CHANGED from Electron Renderer to Engine: message_id=104 payload_bytes=0.";
+        const std::string secondCommand = "Command COMMAND_LAYOUT_CHANGED from Electron Renderer to Engine: message_id=105 payload_bytes=0.";
+        assert(contains(root / "first-command-log.sqlite", firstCommand));
+        assert(!contains(root / "first-command-log.sqlite", secondCommand));
+        assert(contains(root / "second-command-log.sqlite", secondCommand));
+        assert(!contains(root / "second-command-log.sqlite", firstCommand));
 
         assert(openProjectForTest(app, (root / "RenameStalled").string()) == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "RenameIndependent").string()) == fray::errors::NONE);
@@ -329,6 +386,7 @@ int main(
             assert(pendingOpen && !pendingOpen->result);
             const auto openingId = app.project("LogOpening").id();
             app.recordEngineLog("INF", 0, openingId, "during log opening", nullptr);
+            recordLayoutCommand(app, ipc, logOpeningFolder.string(), 103);
             app.requestCloseProject("LogOpening", true, {});
             const auto pendingLogOpeningClose = app.closeStatus("LogOpening");
             assert(pendingLogOpeningClose && pendingLogOpeningClose->closing && !pendingLogOpeningClose->result);
@@ -341,6 +399,8 @@ int main(
         assert(managedCloseResultForTest(app, "LogOpening") == fray::errors::NONE);
         extractLog(root / "LogOpening.fry", root / "log-opening.sqlite");
         assert(contains(root / "log-opening.sqlite", "during log opening"));
+        assert(contains(root / "log-opening.sqlite",
+            "Command COMMAND_LAYOUT_CHANGED from Electron Renderer to Engine: message_id=103 payload_bytes=0."));
 
         const auto choiceFolder = root / "Choice";
         fs::create_directories(choiceFolder);

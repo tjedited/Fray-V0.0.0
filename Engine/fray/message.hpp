@@ -105,6 +105,57 @@ namespace fray
         }
 
         /**
+         * @brief Identifies commands the Console shows as entries.
+         * Control traffic and the Console's own log and entry traffic are left out, or every line would produce another entry.
+         * @param prefix Decoded routing prefix.
+         * @return True for commands that get a Console entry and a disk log record under their UID.
+         */
+        inline bool isConsoleCommand(
+            const Prefix& prefix)
+        {
+            return prefix.category == MESSAGE_CATEGORY_COMMAND && !isControl(prefix) &&
+                   prefix.operationId != COMMAND_LOG_ENTRY && prefix.operationId != COMMAND_LOG_PAGE_REQUEST &&
+                   prefix.operationId != COMMAND_LOG_PAGE &&
+                   prefix.operationId != COMMAND_CONSOLE_ADD && prefix.operationId != COMMAND_CONSOLE_UPDATE &&
+                   prefix.operationId != COMMAND_NOTIFY;
+        }
+
+        /**
+         * @brief Tests whether a message's header flags leave it in the disk log.
+         * @param flags Header flags (MessageFlag bits).
+         * @return False when MESSAGE_FLAG_NO_LOG is set.
+         */
+        inline bool wantsLog(
+            std::uint32_t flags)
+        {
+            return (flags & MESSAGE_FLAG_NO_LOG) == 0;
+        }
+
+        /**
+         * @brief Tests whether a message's header flags leave it in the Console.
+         * @param flags Header flags (MessageFlag bits).
+         * @return False when MESSAGE_FLAG_NO_CONSOLE is set.
+         */
+        inline bool wantsConsole(
+            std::uint32_t flags)
+        {
+            return (flags & MESSAGE_FLAG_NO_CONSOLE) == 0;
+        }
+
+        /**
+         * @brief Identifies messages the Engine router logs, shows in the Console, or both.
+         * @param prefix Decoded routing prefix.
+         * @param flags Header flags (MessageFlag bits).
+         * @return True for console commands that have not opted out of both the log and the Console.
+         */
+        inline bool isTracked(
+            const Prefix& prefix,
+            std::uint32_t flags)
+        {
+            return isConsoleCommand(prefix) && (wantsLog(flags) || wantsConsole(flags));
+        }
+
+        /**
          * @brief A parsed incoming message.
          * The payload is a view into the frame, which this keeps alive via shared ownership.
          */
@@ -308,6 +359,9 @@ namespace fray
             return next.fetch_add(1);
         }
 
+        /** Flags for frames that are neither logged nor shown in the Console: readiness and health traffic, and the shutdown command. */
+        constexpr std::uint32_t SILENT_FLAGS = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
+
         /**
          * @brief Everything FrameBuilder needs to build one outgoing Engine message.
          */
@@ -331,6 +385,11 @@ namespace fray
             uint32_t ttlMs = 0;
             /** Namespace of the operation identifier. */
             MessageCategory category = MESSAGE_CATEGORY_COMMAND;
+            /**
+             * Header flags (MessageFlag bits). 0 logs the message and shows it in the Console, like any other process's message;
+             * set MESSAGE_FLAG_NO_LOG or MESSAGE_FLAG_NO_CONSOLE to opt out of one, or both to send it silently.
+             */
+            std::uint32_t flags = 0;
         };
 
         /**
@@ -370,6 +429,7 @@ namespace fray
                 header.set_message_type(options.messageType);
                 if (options.targetProject) header.set_target_project(*options.targetProject);
                 header.set_ttl_ms(options.ttlMs);
+                header.set_flags(options.flags);
                 auto frame = std::make_shared<std::vector<F_uchar>>();
                 const F_err err = buildFrame(prefix, header, reinterpret_cast<const F_uchar *>(options.payload.data()),
                                              options.payload.size(), *frame);

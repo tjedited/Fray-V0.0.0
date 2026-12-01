@@ -234,10 +234,11 @@ export function createMessageHandler(
       send(frames.build({ operation: message.Command.COMMAND_REQUEST_READY, destination: message.ProcessKind.PROCESS_KIND_BROADCAST }));
     },
     /** Reply READY to a newly-ready peer to complete the readiness exchange.
+     * Logs which peer connected to Main; each process logs the links it receives, worded from its own side.
      * @param kind ProcessKind reported by the router worker.
      */
     onPeerReady(kind) {
-      log.electronInfo('%s is ready.', message.processName(kind));
+      log.electronInfo('%s is connected to Electron Main.', message.processName(kind));
       send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
     },
     /** Handle prompt replies, emit frame diagnostics, and answer readiness requests.
@@ -267,11 +268,6 @@ export function createMessageHandler(
           return;
         }
       }
-      if (!message.isCommand(prefix, message.Command.COMMAND_PING) && !message.isCommand(prefix, message.Command.COMMAND_PONG))
-        log.electronInfo('Received frame: operation=%d sender=%s destination=%s protocol=%d message_id=%s timestamp=%s flags=%d payload_type=%d message_type=%d payload_bytes=%d frame_bytes=%d category=%d.',
-          prefix.operationId, header.senderName, header.destinationName, header.protocolVersion, header.messageId,
-          header.timestamp, header.flags, header.payloadType, header.messageType, payload.length,
-          message.PREFIX_SIZE + prefix.length, prefix.category);
       if (prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE) {
         if (!message.isNotice(prefix, message.MessageNotice.MSG_READY))
           log.electronWarn('Cannot handle protocol message: unknown id=%d.', prefix.operationId);

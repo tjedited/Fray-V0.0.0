@@ -13,7 +13,7 @@ const line = {
 };
 
 test('searches stored fields and readable process names without regard to case', () => {
-  for (const search of ['connection', 'ELECTRON MAIN', 'wrn', 'project-123', '7', '1795979535656000']) {
+  for (const search of ['connection', 'FRAY MAIN', 'wrn', 'project-123', '7', '1795979535656000']) {
     assert.equal(matchesConsoleLine(line, search, new Set(), new Set()), true, search);
   }
   assert.equal(matchesConsoleLine(line, 'missing', new Set(), new Set()), false);

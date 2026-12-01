@@ -17,8 +17,8 @@ const message = require(path.join(mainDirectory, 'message'));
 const { createFrameBuilder } = require(path.join(mainDirectory, 'shared/frame_builder'));
 const log = require(path.join(mainDirectory, 'log_manager'));
 
-/** Builds a test frame, selecting the message category for readiness. @param operationId Operation identifier. @param payload Frame body. @param id Sender-local message ID. @param destination Destination process kind. @returns Encoded frame. */
-function frame(operationId, payload = Buffer.alloc(0), id = 1, destination = message.ProcessKind.PROCESS_KIND_ENGINE) {
+/** Builds a test frame, selecting the message category for readiness. @param operationId Operation identifier. @param payload Frame body. @param id Sender-local message ID. @param destination Destination process kind. @param flags Header flags; 3 keeps the frame out of the log and Console, so Main delivers it without sending it through the Engine. @returns Encoded frame. */
+function frame(operationId, payload = Buffer.alloc(0), id = 1, destination = message.ProcessKind.PROCESS_KIND_ENGINE, flags = 0) {
     return message.buildFrame({
         destinationKind: destination,
         senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
@@ -31,6 +31,7 @@ function frame(operationId, payload = Buffer.alloc(0), id = 1, destination = mes
         timestamp: 12345,
         senderName: 'Electron Main',
         destinationName: 'Engine',
+        flags,
         payloadType: operationId === message.Command.COMMAND_QUIT
             ? message.PayloadType.PAYLOAD_TYPE_NONE : message.PayloadType.PAYLOAD_TYPE_CUSTOM,
     }, payload);
@@ -296,13 +297,14 @@ test('Main and Renderer keep routing and retain Engine messages across reconnect
             senderKind: renderer, destinationKind: main, operationId,
             category: operationId === message.MessageNotice.MSG_READY
                 ? message.MessageCategory.MESSAGE_CATEGORY_MESSAGE : message.MessageCategory.MESSAGE_CATEGORY_COMMAND,
-        }, { messageId: 1 });
+        // Flags 3 keep these out of the log and Console, so Main delivers them itself instead of sending them through the Engine.
+        }, { messageId: 1, flags: 3 });
         const ready = once(client, 'peer-ready');
         client.routeRendererFrame(rendererFrame(message.MessageNotice.MSG_READY));
         assert.equal((await ready)[0], renderer);
 
         const receivedByRenderer = once(client, 'renderer-frame');
-        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('to renderer'), 2, renderer));
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('to renderer'), 2, renderer, 3));
         const [rendererBytes] = await receivedByRenderer;
         assert.equal(message.parseFrame(Buffer.from(rendererBytes)).payload.toString(), 'to renderer');
 
@@ -489,6 +491,80 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             f.prefix.operationId === message.Command.COMMAND_PROJECT_CLOSING_STATUSES);
         await waitUntil(() => statusFrames().length > 0, 'initial project closing snapshot');
         assert.deepEqual(closingStatuses.decode(statusFrames()[0].payload).projects, []);
+        // A command to the Engine is added to the Console as already received: nothing else can confirm it.
+        const consoleEntry = schema.lookupType('fray.ConsoleEntry');
+        const receiptType = schema.lookupType('fray.Receipt');
+        const main = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_TEST,
+        }, { messageId: 66, payloadType: message.PayloadType.PAYLOAD_TYPE_CUSTOM }, Buffer.from('console')));
+        const consoleFrames = (operation) => engineFrames.filter((f) => f.prefix.operationId === operation);
+        const entriesOf = (operation) => consoleFrames(operation).map((f) => consoleEntry.decode(f.payload));
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) => e.title === 'COMMAND_TEST'),
+            'the Console add');
+        const direct = entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((e) => e.title === 'COMMAND_TEST');
+        assert.match(direct.uid, /^[0-9a-f]{32}$/);
+        assert.equal(direct.status, 2);
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_UPDATE).some((e) => e.uid === direct.uid), false);
+
+        // A command for another process is added as pending and relayed with its UID; the destination's MSG_RECEIPT is what
+        // makes the Engine tell the Console it arrived. Flags opt a message out of the Console.
+        const relayed = (id) => engineFrames.find((f) => f.header.messageId.toString() === String(id) &&
+            f.prefix.destinationKind === main);
+        const receipt = (uid, flags, id) => client.client.write(message.buildFrame({
+            senderKind: main, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.MessageNotice.MSG_RECEIPT, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        }, { messageId: id, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_RECEIPT },
+        receiptType.encode(receiptType.fromObject({ uid, flags, sender: renderer, destination: main,
+            operation: message.Command.COMMAND_TEST })).finish()));
+        const toMain = (id, flags) => client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: main, operationId: message.Command.COMMAND_TEST,
+        }, { messageId: id, flags }));
+        toMain(71, 2);
+        toMain(72, 0);
+        await waitUntil(() => relayed(71) && relayed(72), 'relayed commands');
+        assert.match(relayed(72).prefix.uid, /^[0-9a-f]{32}$/);
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) => e.uid === relayed(72).prefix.uid),
+            'the pending Console add');
+        const pending = entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((e) => e.uid === relayed(72).prefix.uid);
+        assert.equal(pending.status, 1);
+        assert.equal(pending.destination, main);
+        receipt(relayed(71).prefix.uid, 2, 73);
+        receipt(relayed(72).prefix.uid, 0, 75);
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_UPDATE).some((e) => e.uid === pending.uid),
+            'the Console update');
+        const updated = entriesOf(message.Command.COMMAND_CONSOLE_UPDATE).find((e) => e.uid === pending.uid);
+        assert.equal(updated.status, 2);
+        assert.ok(Number(updated.revision) > Number(pending.revision));
+        const quiet = relayed(71).prefix.uid;
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) => e.uid === quiet), false);
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_UPDATE).some((e) => e.uid === quiet), false);
+        // A receipt for a UID the Engine does not hold is added to the Console as already received, not dropped.
+        const unknown = 'cd'.repeat(16);
+        receipt(unknown, 0, 76);
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) => e.uid === unknown),
+            'the Console add for an unknown receipt');
+        const late = entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((e) => e.uid === unknown);
+        assert.equal(late.status, 2);
+        assert.equal(late.title, 'COMMAND_TEST');
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_UPDATE).some((e) => e.uid === unknown), false);
+        // A notification is logged and added to the Console as a notification entry, not as a command.
+        const notificationType = schema.lookupType('fray.Notification');
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_NOTIFY,
+        }, { messageId: 77, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_NOTIFICATION },
+        Buffer.from(notificationType.encode(notificationType.fromObject({ severity: 4, title: 'Nothing left to undo',
+            description: 'Start of history.' })).finish())));
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) => e.title === 'Nothing left to undo'),
+            'the Console add for a notification');
+        const notice = entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((e) => e.title === 'Nothing left to undo');
+        assert.equal(notice.kind, 2);
+        assert.equal(notice.severity, 4);
+        assert.equal(notice.detail, 'Start of history.');
         closingRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fray-closing-status-'));
         const projectPath = path.join(closingRoot, 'ClosingProject');
         const createRequest = schema.lookupType('fray.ProjectCreateRequest');
@@ -504,6 +580,96 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             engineFrames.find((f) => f.prefix.operationId === message.Command.COMMAND_PROJECT_CREATE_RESULT).payload);
         assert.equal(createResult.status, 1);
         assert.equal(createResult.requestId.toString(), '67');
+        const activeProject = schema.lookupType('fray.ActiveProjectChanged');
+        const activeProjects = () => engineFrames
+            .filter((f) => f.prefix.operationId === message.Command.COMMAND_ACTIVE_PROJECT_CHANGED)
+            .map((f) => activeProject.decode(f.payload));
+        await waitUntil(() => activeProjects().some((project) => project.path === fs.realpathSync(projectPath) && project.id),
+            'active project identity');
+        const projectId = activeProjects().find((project) => project.path === fs.realpathSync(projectPath)).id;
+        const layoutUid = 'a1'.repeat(16);
+        const receiptUid = 'a2'.repeat(16);
+        const notificationUid = 'a3'.repeat(16);
+        const archiveTargetUid = 'a4'.repeat(16);
+        const silentLayoutUid = 'a5'.repeat(16);
+        const layout = schema.lookupType('fray.LayoutChanged');
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: layoutUid,
+        }, { messageId: 801, targetProject: projectPath, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
+        layout.encode(layout.fromObject({ revision: 1, layout: '{}' })).finish()));
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === layoutUid),
+            'project layout Console entry');
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === layoutUid).project,
+            projectId);
+
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: archiveTargetUid,
+        }, { messageId: 805, targetProject: `${projectPath}.fry`, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
+        layout.encode(layout.fromObject({ revision: 2, layout: '{}' })).finish()));
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === archiveTargetUid),
+            'archive-targeted layout Console entry');
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === archiveTargetUid).project,
+            projectId);
+
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: silentLayoutUid,
+        }, { messageId: 806, targetProject: projectPath, flags: schema.lookupEnum('fray.MessageFlag').values.MESSAGE_FLAG_NO_CONSOLE,
+            payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
+        layout.encode(layout.fromObject({ revision: 3, layout: '{}' })).finish()));
+
+        client.client.write(message.buildFrame({
+            senderKind: main, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.MessageNotice.MSG_RECEIPT, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+            uid: receiptUid,
+        }, { messageId: 802, targetProject: 'ClosingProject', payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_RECEIPT },
+        receiptType.encode(receiptType.fromObject({ uid: layoutUid, sender: renderer, destination: main,
+            operation: message.Command.COMMAND_TEST })).finish()));
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_NOTIFY, uid: notificationUid,
+        }, { messageId: 803, targetProject: projectId, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_NOTIFICATION },
+        notificationType.encode(notificationType.fromObject({ severity: 1, title: 'Project notification' })).finish()));
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === notificationUid),
+            'project notification Console entry');
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === notificationUid).project,
+            projectId);
+
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_LOG_PAGE_REQUEST,
+        }, { messageId: 804, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST },
+        logPageRequest.encode(logPageRequest.fromObject({ requestId: 804, project: projectId, limit: 1000 })).finish()));
+        await waitUntil(() => engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
+            logPage.decode(f.payload).requestId.toString() === '804'), 'project log page');
+        const projectPage = logPage.decode(engineFrames.find((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
+            logPage.decode(f.payload).requestId.toString() === '804').payload);
+        for (const uid of [layoutUid, archiveTargetUid, silentLayoutUid, receiptUid, notificationUid])
+            assert.equal(projectPage.entries.find((entry) => entry.uid === uid)?.project, projectId);
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === silentLayoutUid), false);
+        const { DatabaseSync } = require('node:sqlite');
+        const logFolder = path.join(projectPath, 'logs');
+        const logFiles = fs.readdirSync(logFolder).filter((file) => file.endsWith('.sqlite'));
+        assert.ok(logFiles.length > 0, 'project log session must exist');
+        const database = new DatabaseSync(path.join(logFolder, logFiles[0]), { readOnly: true });
+        try {
+            const lookup = database.prepare('SELECT project FROM log WHERE uid = ?');
+            for (const uid of [layoutUid, archiveTargetUid, silentLayoutUid, receiptUid, notificationUid])
+                assert.equal(lookup.get(uid)?.project, projectId, 'entry must be stored in the project log');
+        } finally {
+            database.close();
+        }
+        // The Engine's own commands are stamped, logged and shown like anyone's, pending until the destination confirms.
+        await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((e) =>
+            e.title === 'COMMAND_PROJECT_CREATE_RESULT' && e.sender === message.ProcessKind.PROCESS_KIND_ENGINE && e.status === 1),
+        'the Console add for an Engine command');
         client.client.write(message.buildFrame({
             senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
@@ -566,14 +732,20 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         }, { messageId: 63, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST },
         logPageRequest.encode(logPageRequest.fromObject({ requestId: 123, limit: 1000 })).finish()));
-        await waitUntil(() => engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE),
+        await waitUntil(() => engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
+            logPage.decode(f.payload).requestId.toString() === '123'),
             'identified log history');
-        const history = logPage.decode(engineFrames.find((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE).payload);
+        const history = logPage.decode(engineFrames.find((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
+            logPage.decode(f.payload).requestId.toString() === '123').payload);
         assert.equal(history.entries.find((entry) => entry.text === preservedText).uid, logUid);
         assert.equal(history.entries.find((entry) => entry.text === generatedText).uid, generated.uid);
-        const startup = history.entries.find((entry) => entry.text === startupArgument);
+        const startup = history.entries.find((entry) => entry.text.includes(startupArgument));
         assert.ok(startup, 'startup arguments must be persisted');
         assert.match(startup.uid, /^[0-9a-f]{32}$/);
+        // The application session opens with its divider row, ahead of every other line.
+        const sessionStart = history.entries.find((entry) => entry.kind === 4);
+        assert.equal(sessionStart.text, 'Fray');
+        assert.ok(BigInt(sessionStart.arrivedUs.toString()) < BigInt(startup.arrivedUs.toString()));
         assert.ok(history.entries.some((entry) => entry.text === 'Starting Engine.' &&
             BigInt(entry.arrivedUs.toString()) > BigInt(startup.arrivedUs.toString())));
 
@@ -601,6 +773,29 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         await waitUntil(() => closeResults().some((result) => result.requestId.toString() === '72'),
             'failed package result');
         assert.equal(closeResults().find((result) => result.requestId.toString() === '72').success, false);
+        const plainPath = path.join(closingRoot, 'ClosedWithId');
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_CREATE_PROJECT,
+        }, { messageId: 73, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
+        createRequest.encode(createRequest.fromObject({ path: plainPath })).finish()));
+        await waitUntil(() => createResults().some((result) => result.requestId.toString() === '73'),
+            'second project creation');
+        client.client.write(message.buildFrame({
+            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_CLOSE_PROJECT,
+        }, { messageId: 74, targetProject: plainPath, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CLOSE_REQUEST },
+        closeRequest.encode(closeRequest.fromObject({ package: false })).finish()));
+        await waitUntil(() => closeResults().some((result) => result.requestId.toString() === '74'),
+            'successful close result');
+        const closed = closeResults().find((result) => result.requestId.toString() === '74');
+        assert.equal(closed.success, true);
+        assert.match(closed.id, /^[0-9a-f-]+$/, 'a successful close must report the project id');
+        const resolvedType = schema.lookupType('fray.LogProjectResolved');
+        assert.ok(engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PROJECT_RESOLVED &&
+            resolvedType.decode(f.payload).project === closed.id), 'the opening tag must resolve to the project id');
 
         const testFrame = frame(message.Command.COMMAND_TEST, Buffer.alloc(65536, 0x7f), 55);
         client.client.write(testFrame.subarray(0, 5));
@@ -652,18 +847,18 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             f.prefix.destinationKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN &&
             f.header.payloadType === message.PayloadType.PAYLOAD_TYPE_NONE && f.payload.length === 0),
         'Engine must send Main its independent close command before stopping IPC');
-        assert.match(output, /message_id=55 .*payload_bytes=65536 /);
-        assert.match(output, /message_id=56 .*payload_bytes=6 /);
-        assert.doesNotMatch(output, /message_id=57 .*payload_bytes=0 /);
+        // The split and combined frames (55, 56) were each received once; the one for another process (57) was not.
+        const engineTests = engineFrames.filter((f) => f.prefix.operationId === message.Command.COMMAND_CONSOLE_ADD)
+            .map((f) => schema.lookupType('fray.ConsoleEntry').decode(f.payload))
+            .filter((e) => e.title === 'COMMAND_TEST' && e.destination === message.ProcessKind.PROCESS_KIND_ENGINE);
+        assert.equal(engineTests.length, 3);
         assert.match(output, /Cannot route message: unsupported destination kind=2 id=42/);
-        assert.match(output, /message_id=58 .*payload_bytes=0 /);
-        assert.match(output, /message_id=59 .*payload_bytes=0 /);
         assert.match(output, /Cannot handle protocol message: unknown id=2/);
         assert.match(output, /Invalid message prefix/);
         assert.match(output, /Message processing failed/);
         assert.equal((output.match(/Message processing failed/g) || []).length, 1);
         assert.match(output, /Quit requested by the UI/);
-        assert.match(output, /Electron Main is ready\./);
+        assert.match(output, /Electron Main is connected to the Engine\./);
     } finally {
         if (client) client.client.destroy();
         if (engine.exitCode === null && engine.signalCode === null) engine.kill();
@@ -751,14 +946,15 @@ test('Electron workers exchange frames with the Engine and shut down', { timeout
         const readyPeers = [];
         client.on('peer-ready', (kind) => readyPeers.push(kind));
         // The router holds this message because the Engine has not said it is ready, and tells nobody.
-        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('worker test'), 78));
+        client.send(frame(message.Command.COMMAND_TEST, Buffer.from('worker test'), 78, message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN));
         await new Promise((resolve) => setTimeout(resolve, 100));
-        assert.doesNotMatch(output, /message_id=78 /);
+        assert.equal(received.some((m) => m.prefix.operationId === message.Command.COMMAND_TEST), false);
         client.send(frame(message.MessageNotice.MSG_READY, Buffer.alloc(0), 77));
         await waitUntil(() => readyPeers.includes(message.ProcessKind.PROCESS_KIND_ENGINE), 'the Engine readiness reply');
-        assert.equal(received.some((m) => m.prefix.operationId === message.Command.COMMAND_TEST), false);
         // The Engine answers a newly ready neighbor with its own READY, so the held message is delivered without a request.
-        await waitUntil(() => /message_id=78 .*payload_bytes=11 /.test(output), 'the queued message to reach the Engine');
+        // It is addressed to Main, so it goes to the Engine first, which stamps it and sends it back.
+        await waitUntil(() => received.some((m) => m.prefix.operationId === message.Command.COMMAND_TEST &&
+            !/^0+$/.test(m.prefix.uid)), 'the queued message to reach the Engine and come back stamped');
         client.send(frame(message.Command.COMMAND_REQUEST_READY, Buffer.alloc(0), 80));
         await new Promise((resolve) => setTimeout(resolve, 100));
         assert.deepEqual(readyPeers, [message.ProcessKind.PROCESS_KIND_ENGINE]);
@@ -772,13 +968,13 @@ test('Electron workers exchange frames with the Engine and shut down', { timeout
             { defaults: true, longs: String });
         assert.ok(BigInt(health.heartbeat) > 0n);
         assert.doesNotMatch(output, /Sending PING|Received frame: operation=(?:5|6) |Sending health report|Health report from|Health queue /);
-        assert.match(output, /Electron Main is ready\./);
+        assert.match(output, /Electron Main is connected to the Engine\./);
         const closeStarted = Date.now();
         await client.close(frame(message.Command.COMMAND_QUIT, Buffer.alloc(0), 79));
         const [code] = await exited;
         assert.ok(Date.now() - closeStarted < 5000, 'monitoring timers must not delay shutdown');
         assert.equal(code, 0, output);
-        assert.match(output, /message_id=79 .*payload_bytes=0 /);
+        assert.match(output, /Quit requested/);
         assert.deepEqual(threads.runningNames(), []);
     } finally {
         if (client) await client.close();
@@ -933,13 +1129,6 @@ for (const rendererResponds of [true, false]) test(
     }
     const originalLoad = Module._load;
     const originalPort = process.env.FRAY_ENGINE_PORT;
-    const originalInfo = log.electronInfo;
-    let resolveIncoming;
-    const incomingLogged = new Promise((resolve) => { resolveIncoming = resolve; });
-    log.electronInfo = (format, ...args) => {
-        if (format.startsWith('Received frame:') && args[4] === '99') resolveIncoming(args);
-        originalInfo(format, ...args);
-    };
     process.env.FRAY_ENGINE_PORT = String(server.address().port);
     Module._load = function (request, ...args) {
         if (request === 'electron') return {
@@ -1021,11 +1210,12 @@ for (const rendererResponds of [true, false]) test(
         const fromEngine = message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            operationId: message.Command.COMMAND_TEST,
+            operationId: message.Command.COMMAND_TEST, uid: 'ab'.repeat(16),
         }, { senderName: 'Engine', messageId: 99 }, Buffer.from('hi'));
         socket.write(fromEngine);
-        const logged = await incomingLogged;
-        assert.equal(logged[1], 'Engine');
+        // A stamped message addressed to Main is confirmed to the Engine with a receipt carrying its UID.
+        await waitUntil(() => frames.some((f) => f.prefix.operationId === message.MessageNotice.MSG_RECEIPT &&
+            message.Receipt.decode(f.payload).uid === 'ab'.repeat(16)), 'the receipt for the Engine message');
         app.emit('before-quit', { preventDefault() {} });
         await complete;
         assert.equal(frames.at(-1).prefix.operationId, message.Command.COMMAND_QUIT);
@@ -1057,7 +1247,6 @@ for (const rendererResponds of [true, false]) test(
         await quitFinished;
         assert.equal(win.isDestroyed(), !rendererResponds);
     } finally {
-        log.electronInfo = originalInfo;
         socket.destroy();
         await new Promise((resolve) => server.close(resolve));
     }

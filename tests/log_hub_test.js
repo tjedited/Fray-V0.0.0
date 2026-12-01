@@ -92,3 +92,18 @@ test('opening a project invalidates an in-flight global page and ignores stale r
   logHub.addPage(requests[2].requestId, [line(1)], true);
   assert.deepEqual(logHub.snapshot().lines.map((l) => l.arrivedUs), [1n, 2n]);
 });
+
+test('closing a project drops its lines and ignores late ones until it opens again', () => {
+  logHub.reset();
+  const requests = [];
+  logHub.setSender((request) => requests.push(request));
+  logHub.add({ ...line(1), project: 'p1' });
+  logHub.add(line(2));
+  logHub.removeProject('p1');
+  assert.deepEqual(logHub.snapshot().lines.map((l) => l.arrivedUs), [2n]);
+  logHub.add({ ...line(3), project: 'p1' });
+  assert.equal(logHub.snapshot().lines.length, 1);
+  logHub.resolveProject('opening:2', 'p1');
+  logHub.add({ ...line(4), project: 'p1' });
+  assert.equal(logHub.snapshot().lines.length, 2);
+});

@@ -1,12 +1,13 @@
 import type { LogLine } from './log_hub';
+import type { ConsoleCommand } from './console_hub';
 
 const processNames: Record<number, string> = {
   0: 'Unspecified',
-  1: 'Engine',
-  2: 'Engine plug-in',
-  3: 'Electron Main',
-  4: 'Electron Renderer',
-  5: 'Electron plug-in',
+  1: 'Fray Engine',
+  2: 'Engine Plug-in',
+  3: 'Fray Main',
+  4: 'Fray Render',
+  5: 'UI Plug-in',
   6: 'Everyone',
 };
 
@@ -33,5 +34,22 @@ export function matchesConsoleLine(line: LogLine, search: string, processes: Rea
   const timestamp = new Date(Number(line.arrivedUs / 1000n));
   const fields = [line.text, line.level, line.project, line.thread, line.process, processName(line.process),
     line.arrivedUs, timestamp.toLocaleString()];
+  return fields.some((field) => String(field).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+}
+
+/**
+ * Checks a command entry against the search and selected source filters.
+ * Commands have no severity, so any selected severity hides them.
+ * @param entry Engine-owned command entry.
+ * @param search Case-insensitive search text.
+ * @param processes Selected source process kinds, or an empty set for all.
+ * @param levels Selected severity labels, or an empty set for all.
+ * @returns Whether the entry matches every active filter.
+ */
+export function matchesConsoleCommand(entry: ConsoleCommand, search: string, processes: ReadonlySet<number>, levels: ReadonlySet<string>): boolean {
+  if (levels.size) return false;
+  if (processes.size && !processes.has(entry.sender)) return false;
+  const fields = [entry.title, entry.detail, entry.project, processName(entry.sender), processName(entry.destination),
+    Math.floor(entry.timestampUs / 1000), new Date(entry.timestampUs / 1000).toLocaleString()];
   return fields.some((field) => String(field).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 }

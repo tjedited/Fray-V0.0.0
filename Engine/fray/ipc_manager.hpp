@@ -238,7 +238,9 @@ namespace fray
                     const F_ulong id = command == routing::MonitorCommand::probe ? COMMAND_REQUEST_READY : COMMAND_PING;
                     if (command == routing::MonitorCommand::probe)
                         fray::log::engineInfo("Sending readiness probe to %s.", message::processName(neighbor));
-                    sendBuilt({neighbor, id});
+                    message::FrameOptions options{neighbor, id};
+                    options.flags = message::SILENT_FLAGS;
+                    sendBuilt(options);
                 },
                 [this](ProcessKind neighbor) { return _outgoing.state(neighbor); },
                 [this](ProcessKind neighbor, routing::NeighborState state)
@@ -481,8 +483,10 @@ namespace fray
                 if (!_messages.post([this]
                 {
                     Frame frame;
-                    const F_err result = message::FrameBuilder{}.build(
-                        {PROCESS_KIND_ELECTRON_MAIN, COMMAND_QUIT}, frame);
+                    // Silent, because the Engine is gone by the time Main could confirm it.
+                    message::FrameOptions quit{PROCESS_KIND_ELECTRON_MAIN, COMMAND_QUIT};
+                    quit.flags = message::SILENT_FLAGS;
+                    const F_err result = message::FrameBuilder{}.build(quit, frame);
                     if (result != errors::NONE)
                     {
                         _shutdownCommandSent = false;
@@ -603,6 +607,7 @@ namespace fray
             {
                 message::FrameOptions options{destination, MSG_READY, destinationId};
                 options.category = MESSAGE_CATEGORY_MESSAGE;
+                options.flags = message::SILENT_FLAGS;
                 sendBuilt(options);
             }
 
@@ -651,7 +656,14 @@ namespace fray
                     return;
                 }
                 const Frame identified = identify(frame, outgoing.prefix);
+                outgoing.frame = identified;
                 const auto &prefix = outgoing.prefix;
+                // The Engine's own commands for Main or the Renderer get the same log record and Console entry as anyone's.
+                // Relayed frames were recorded when they arrived, so only the Engine's own are recorded here.
+                if (prefix.senderKind == PROCESS_KIND_ENGINE &&
+                    (prefix.destinationKind == PROCESS_KIND_ELECTRON_MAIN || prefix.destinationKind == PROCESS_KIND_ELECTRON_RENDERER) &&
+                    message::isTracked(prefix, outgoing.header.flags()))
+                    _application.recordCommand(outgoing, *this, false);
                 if (!message::isControl(prefix))
                 {
                     ++_processedCount;
@@ -702,7 +714,7 @@ namespace fray
                         _outgoing.markReady(prefix.senderKind);
                     if (!wasReady && _outgoing.isReady(prefix.senderKind))
                     {
-                        fray::log::engineInfo("%s is ready.", message::processName(prefix.senderKind));
+                        fray::log::engineInfo("%s is connected to the Engine.", message::processName(prefix.senderKind));
                         sendReady(prefix.senderKind, prefix.senderId);
                     }
                 }
@@ -728,6 +740,7 @@ namespace fray
                     options.payload = report.SerializeAsString();
                     options.payloadType = PAYLOAD_TYPE_PROTOBUF;
                     options.messageType = MESSAGE_TYPE_HEALTH_REPORT;
+                    options.flags = message::SILENT_FLAGS;
                     sendBuilt(options);
                 }
                 else if (message::isCommand(prefix, COMMAND_PONG))
@@ -754,8 +767,10 @@ namespace fray
 
             /**
              * @brief Called by the network thread: queues a received message for the engine message thread.
-             * On the message thread the frame is validated and routed; engine-bound messages are logged, readiness is handled, and
-             * non-readiness commands are passed to FrayManager::handleApplicationMessage. Assigns a UID when needed. Errors are logged.
+             * On the message thread the frame is validated and routed. Messages for the Engine are logged, readiness is handled,
+             * commands go to FrayManager::handleApplicationMessage and receipts to FrayManager::handleReceipt. Messages for Electron Main
+             * or Renderer are recorded (disk log and Console) unless their flags opt out, then relayed with their UID.
+             * Assigns a UID when needed. Errors are logged.
              * @param frame Complete received frame.
              */
             F_void queueMessage(
@@ -770,7 +785,9 @@ namespace fray
                         fray::log::engineError("Message processing failed: %s", fray::errors::description(err));
                         return;
                     }
-                    if (routing::routeMessage(prefix) != routing::Destination::engine)
+                    const routing::Destination destination = routing::routeMessage(prefix);
+                    if (destination == routing::Destination::unsupported ||
+                        (destination == routing::Destination::relay && message::isControl(prefix)))
                         return;
                     message::InData incoming;
                     err = message::parseFrame(frame, incoming);
@@ -784,10 +801,23 @@ namespace fray
                             ++_processedCount;
                             _lastProgress = std::chrono::steady_clock::now();
                         }
-                        routing::handleEngineMessage(incoming);
+                        const bool tracked = message::isTracked(incoming.prefix, incoming.header.flags());
+                        if (destination == routing::Destination::relay)
+                        {
+                            // The router only splits the stream: log it, tell the Console, then pass the stamped original on.
+                            if (tracked)
+                                _application.recordCommand(incoming, *this, false);
+                            send(incoming.frame);
+                            return;
+                        }
                         handleReadiness(incoming);
+                        // The Engine is the destination, so nothing else can confirm it; its entry is added as already received.
+                        if (tracked)
+                            _application.recordCommand(incoming, *this, true);
                         if (prefix.category == MESSAGE_CATEGORY_COMMAND && !message::isControl(prefix))
                             _application.handleApplicationMessage(incoming, *this);
+                        else if (message::isNotice(prefix, MSG_RECEIPT))
+                            _application.handleReceipt(incoming, *this);
                         else if (prefix.category == MESSAGE_CATEGORY_MESSAGE && !message::isNotice(prefix, MSG_READY))
                             fray::log::engineWarn("Cannot handle protocol message: unknown id=%u.", prefix.operationId);
                     } }))

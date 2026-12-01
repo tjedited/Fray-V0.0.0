@@ -165,6 +165,21 @@ electron.ipcMain.on("fray:reveal-path", (event, target) => {
   }
   electron.shell.showItemInFolder(target);
 });
+const maxEntryMenuText = 1e6;
+electron.ipcMain.on("fray:entry-menu", (event, text) => {
+  if (!window || event.sender !== window.webContents) {
+    log_manager.electronError("Rejected entry menu request from an unknown renderer.");
+    return;
+  }
+  if (typeof text !== "string" || text.length > maxEntryMenuText) {
+    log_manager.electronError("Rejected entry menu request: expected text of a sane length.");
+    return;
+  }
+  electron.Menu.buildFromTemplate([
+    { label: "Copy", enabled: text.length > 0, click: () => electron.clipboard.writeText(text) },
+    { label: "Select All", click: () => window?.webContents.send("fray:console-select-all") }
+  ]).popup({ window });
+});
 const panelCount = 5;
 electron.ipcMain.on("fray:panel-menu", (event, report) => {
   if (!window || event.sender !== window.webContents) {
@@ -231,15 +246,7 @@ const createWindow = () => {
   };
   win.once("ready-to-show", showWindow);
   win.webContents.on("console-message", (event) => {
-    const own = /^\[RND\] \[(\w+)\] /.exec(event.message);
-    if (own) {
-      const text = event.message.slice(own[0].length);
-      return log_manager.withoutSink(() => {
-        if (own[1] === "ERR" || own[1] === "FTL") log_manager.electronError("Renderer: %s", text);
-        else if (own[1] === "WRN") log_manager.electronWarn("Renderer: %s", text);
-        else log_manager.electronInfo("Renderer: %s", text);
-      });
-    }
+    if (/^\[RND\] \[(\w+)\] /.test(event.message)) return;
     if (event.level === "error") log_manager.electronError("Renderer: %s", event.message);
     else if (event.level === "warning") log_manager.electronWarn("Renderer: %s", event.message);
   });

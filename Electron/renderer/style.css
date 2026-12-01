@@ -92,6 +92,10 @@ body,
   scrollbar-width: none;
 }
 
+.workspace-viewport:focus {
+  outline: none;
+}
+
 .workspace-viewport::-webkit-scrollbar {
   display: none;
 }
@@ -217,10 +221,10 @@ body,
   position: absolute;
   z-index: 2;
   top: 8px;
-  left: 14px;
+  left: 8px;
   right: 40px;
   min-width: 0;
-  height: 36px;
+  height: 34px;
 }
 
 .panel-header-slot:not(:empty) + .panel-title {
@@ -229,7 +233,7 @@ body,
 
 .panel-side {
   position: absolute;
-  inset: 46px 0 0;
+  inset: 50px 0 0;
   overflow: hidden;
   border-radius: 0 0 7px 7px;
 }
@@ -274,11 +278,19 @@ body,
   min-width: 0;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid rgb(255 255 255 / 40%);
-  border-radius: 6px;
+  /* A default entry's outline: 22% white dimmed to .55 by its filter. */
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
+  transition: border-color .1s ease;
+}
+
+.console-header > input:focus,
+.console-footer > input:focus {
+  outline: none;
+  border-color: #fff;
 }
 
 .console-footer button {
@@ -294,9 +306,13 @@ body,
   cursor: pointer;
 }
 
-.console-footer button:disabled,
-.console-footer input:disabled {
+.console-footer button:disabled {
   opacity: .4;
+  cursor: not-allowed;
+}
+
+.console-footer input:disabled {
+  color: rgb(255 255 255 / 40%);
   cursor: not-allowed;
 }
 
@@ -349,94 +365,346 @@ body,
   color: #e7c77b;
 }
 
+.console-list {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.console-scroll-down {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translate(-50%, 16px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s ease, transform .25s cubic-bezier(.1, .9, .2, 1);
+}
+
+.console-scroll-down[data-visible="true"] {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .console-entries {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 10px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  gap: 8px;
+  padding: 0 8px 8px;
+  container-type: inline-size;
+  scrollbar-width: none;
+}
+
+.console-entries::-webkit-scrollbar {
+  display: none;
+}
+
+/* A short list sits at the bottom like a terminal, so new entries push the older ones up. */
+.console-entries > * {
+  flex: none;
+}
+
+.console-entries > :first-child {
+  margin-top: auto;
 }
 
 .console-older {
   display: block;
-  margin: 0 auto 10px;
+  margin: 0 auto;
   padding: 5px 12px;
-  border: 0;
+  border: 1px solid rgb(255 255 255 / 55%);
   border-radius: 5px;
-  background: #004ea9;
-  color: #fff;
+  background: #000;
+  color: rgb(255 255 255 / 55%);
   cursor: pointer;
+  transition: color .1s ease, border-color .1s ease, opacity .15s ease;
 }
 
-.console-line {
-  display: flex;
-  gap: 8px;
-  padding: 3px 0;
+.console-older.console-scroll-down {
+  transition: color .1s ease, border-color .1s ease, opacity .15s ease, transform .25s cubic-bezier(.1, .9, .2, 1);
 }
 
-.console-line-level,
-.console-line time {
-  flex: none;
+.console-older:hover {
+  border-color: #fff;
+  color: #fff;
 }
 
-.console-line-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.console-line time {
-  color: #aaa;
-  font-size: 11px;
+.console-older[data-hidden="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .console-command {
-  --command-color: #e17000;
-  display: flex;
-  gap: 10px;
-  margin: 8px 0;
-  padding: 12px;
-  border: 1px solid var(--command-color);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--command-color) 25%, #111);
+  --entry-inset: 8px;
+  --entry-time-overhang: calc(var(--entry-inset) + 4px);
+  --entry-title-line-height: calc(12px * 1.35);
+  --entry-color: #1f6fd1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px var(--entry-inset);
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 8px;
+  user-select: none;
+  background: color-mix(in srgb, color-mix(in srgb, var(--entry-color) 55%, #111) var(--command-fill), transparent);
+  animation: console-command-flash 3s ease-out;
+  filter: opacity(var(--command-opacity));
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
+  /* Leaving an entry fades it out slowly; the faster hover transition below brings it up. */
+  transition: --command-fill .25s ease, filter 3s ease, border-color 3s ease, box-shadow 3s ease;
 }
 
-.console-command[data-destination="1"] { --command-color: #004ea9; }
-.console-command[data-destination="2"] { --command-color: #4bc3f0; }
-.console-command[data-destination="3"] { --command-color: #e10043; }
-.console-command[data-destination="4"] { --command-color: #f291b5; }
-.console-command[data-destination="5"] { --command-color: #f2b705; }
-.console-command[data-destination="6"] { --command-color: #e17000; }
+.console-command:hover {
+  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
+  filter: opacity(1);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
+  border-color: var(--entry-border, rgb(255 255 255 / 22%));
+}
+
+@property --command-fill {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --command-opacity {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: .55;
+}
+
+/* New entries and the entry shown from a notification flash toward their type color at full brightness, then go clear and dim again. */
+@keyframes console-command-flash {
+  from { --command-fill: 75%; --command-opacity: 1; }
+  6% { --command-fill: 100%; --command-opacity: 1; }
+  to { --command-fill: 0%; --command-opacity: .55; }
+}
+
+.console-command[data-severity="command"],
+.console-command[data-severity="info"] { --entry-color: #fff; }
+.console-command[data-severity="success"] { --entry-color: #2fa05a; --entry-border: #2fa05a; }
+.console-command[data-severity="warning"] { --entry-color: #d9a21b; --entry-border: #d9a21b; }
+.console-command[data-severity="error"] { --entry-color: #d63232; --entry-border: #d63232; }
+
+.console-command[data-severity="success"] .console-command-type,
+.console-command[data-severity="warning"] .console-command-type,
+.console-command[data-severity="error"] .console-command-type {
+  color: var(--entry-border);
+}
+
+/* A selected entry stays bright, with a lightened background and a white outline. */
+.console-command[data-selected="true"],
+.console-command[data-selected="true"]:hover {
+  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
+  filter: opacity(1);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
+  border-color: #fff;
+}
+
+/* While a selection exists, entries leaving it drop out quickly instead of on the 3s fade. */
+.console-entries:has([data-selected="true"]) .console-command {
+  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
+}
+
+.console-entries .console-command.console-command-deselecting {
+  transition: --command-fill .25s ease, filter 0s, border-color 0s, box-shadow 0s;
+}
+
+.console-list:focus {
+  outline: none;
+}
+
+.console-command-type {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.console-command-meta {
+  position: relative;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+  width: calc(var(--meta-available-width, var(--console-meta-width)) + var(--entry-time-overhang));
+  max-width: calc(100% + var(--entry-time-overhang));
+  margin-right: calc(var(--status-offset, 0px) - var(--entry-time-overhang));
+  min-width: 0;
+  min-height: var(--entry-title-line-height);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--entry-time-overhang) - var(--edge-fade, 0px)), transparent calc(100% - var(--entry-time-overhang)));
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--entry-time-overhang) - var(--edge-fade, 0px)), transparent calc(100% - var(--entry-time-overhang)));
+}
+
+.console-command-clock {
+  position: absolute;
+  top: 0;
+  right: var(--entry-time-overhang);
+  width: var(--console-time-width);
+}
+
+.console-command-time-mask {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 100%;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--time-fade, 0px)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--time-fade, 0px)), transparent 100%);
+}
+
+.console-command-source {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 12px;
+  margin-top: calc((var(--entry-title-line-height) - 12px) / 2);
+  display: flex;
+  flex-direction: row;
+  gap: 1px;
+}
+
+.console-command-source-bar {
+  flex: 1;
+  min-width: 0;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: .2;
+}
+
+.console-command-source-bar[data-active="true"] {
+  opacity: 1;
+}
+
+.console-command .console-command-type {
+  align-self: start;
+  align-items: center;
+  height: var(--entry-title-line-height);
+  min-height: var(--entry-title-line-height);
+}
 
 .console-command .console-command-icon {
   flex: none;
-  font-size: 20px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .console-command-body {
-  flex: 1;
+  grid-column: 2;
+  grid-row: 1;
+  box-sizing: border-box;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.console-command-meta {
+.console-command-title {
+  box-sizing: border-box;
+  padding-right: var(--console-meta-width);
+  font-size: 12px;
+  line-height: var(--entry-title-line-height);
+}
+
+.console-command-detail {
+  height: 0;
+  overflow: hidden;
+  padding-top: 4px;
+  box-sizing: content-box;
+  font-size: 12px;
+  opacity: 0;
+}
+
+.console-command time {
+  display: block;
+  width: max-content;
+  margin-left: auto;
+  font-size: 12px;
+  line-height: var(--entry-title-line-height);
+  white-space: nowrap;
+  opacity: 0;
+}
+
+.console-command-state {
+  position: relative;
+  z-index: 1;
+  grid-column: 3;
+  grid-row: 1;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  font-size: 11px;
+  align-items: center;
+  min-height: var(--entry-title-line-height);
+  justify-content: flex-end;
+}
+
+.console-command-status-label {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  font-size: 12px;
+  line-height: var(--entry-title-line-height);
+  white-space: nowrap;
+}
+
+.console-command-status-label::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
 }
 
 .console-command-status {
-  width: 10px;
-  height: 10px;
-  border: 1px solid #fff;
+  /* Matches the visible circle of the panel handle: a radius of 6 in a 24 unit icon drawn at 19px. */
+  width: 9.5px;
+  height: 9.5px;
   border-radius: 50%;
   background: #fff;
 }
 
 .console-command-status[data-status="pending"] {
   opacity: .3;
+}
+
+.notification-show-console {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 400 12px/16px system-ui, sans-serif;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: .75;
+}
+
+.notification-show-console:hover { opacity: 1; }
+
+.console-session-divider {
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: #999;
+  font-size: 11px;
+}
+
+.console-session-divider::before,
+.console-session-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid #444;
 }
 
 .console-empty {
@@ -531,9 +799,15 @@ body,
   padding: 14px 12px 16px 16px;
   border: 1px solid #333;
   border-radius: 6px;
-  background: #1a1a1a;
+  background: #000;
   color: #e6e6e6;
   box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+  transition: background-color .1s ease;
+}
+
+/* Matches the tint a hovered Console entry gets: 8% white over black. */
+.notification.MuiPaper-root:hover {
+  background: #141414;
 }
 
 .notification[data-notification-type="error"] { --notification-color: #f20505; }

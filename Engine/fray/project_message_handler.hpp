@@ -62,6 +62,7 @@ namespace fray
      * @param result Close status; non-NONE values produce an error message.
      * @param packaged Whether an archive was produced.
      * @param path Resulting archive or working path, if known.
+     * @param id Stable id of the project that was closed, if known.
      * @return Serialized close-result frame options.
      */
     inline message::FrameOptions projectCloseResult(
@@ -69,9 +70,11 @@ namespace fray
         const std::string& name,
         F_err result,
         bool packaged,
-        const std::string& path = "")
+        const std::string& path = "",
+        const std::string& id = "")
     {
         ProjectCloseResult payload;
+        payload.set_id(id);
         payload.set_request_id(incoming.header.message_id());
         payload.set_name(name);
         payload.set_success(result == errors::NONE);
@@ -206,13 +209,14 @@ namespace fray
                 return {errors::INVALID_MESSAGE, projectCloseResult(incoming, name(), errors::INVALID_MESSAGE, false)};
             }
             const std::string projectName = name();
+            const std::string projectId = id();
             // Closing clears the paths, so note both before it happens.
             const std::string workingPath = fileManager().workingDirectory().string();
             const std::string archivePath = fileManager().archivePath().string();
             bool packaged = false;
             const F_err result = closeNow(request.package(), &packaged);
             return {result, projectCloseResult(incoming, projectName, result, packaged,
-                packaged ? archivePath : workingPath)};
+                packaged ? archivePath : workingPath, projectId)};
         }
         if (incoming.prefix.operationId == COMMAND_LAYOUT_CHANGED)
         {
@@ -299,6 +303,31 @@ namespace fray
             options.messageType = MESSAGE_TYPE_LOG_PROJECT_RESOLVED;
             options.ttlMs = 5000;
             ipc.sendBuilt(options);
+        });
+        // Projects closed by quitting have no requester, so the renderer is told directly.
+        setShutdownCloseNotifier([this, &ipc](const std::string& name, const std::string& id, F_err result, bool packaged,
+                                        const std::string& path)
+        {
+            ProjectCloseResult payload;
+            payload.set_id(id);
+            payload.set_request_id(0);
+            payload.set_name(name);
+            payload.set_success(result == errors::NONE);
+            payload.set_packaged(packaged);
+            payload.set_path(path);
+            if (result != errors::NONE)
+                payload.set_error("Could not close the project. See the Engine log for details.");
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSE_RESULT};
+            options.payload = payload.SerializeAsString();
+            options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+            options.messageType = MESSAGE_TYPE_PROJECT_CLOSE_RESULT;
+            ipc.sendBuilt(options);
+            // The Renderer may already be closing, so the Engine records the notification itself.
+            const std::string title = result != errors::NONE ? (packaged ? "Could not package project" : "Could not close project")
+                                    : packaged ? "Project packaged" : "Project closed";
+            addNotification(PROCESS_KIND_ENGINE,
+                result == errors::NONE ? NOTIFICATION_SEVERITY_SUCCESS : NOTIFICATION_SEVERITY_ERROR,
+                title, result == errors::NONE ? name : payload.error(), id, 0, ipc);
         });
     }
 

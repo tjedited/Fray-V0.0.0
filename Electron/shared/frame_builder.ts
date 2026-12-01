@@ -13,6 +13,8 @@ export interface FrameOptions {
   messageType?: number;
   targetProject?: string;
   ttlMs?: number;
+  /** Header flags (MessageFlag bits); 0 leaves the message logged and shown in the Console. */
+  flags?: number;
 }
 
 const nextMessageIds = new Map<string, number>();
@@ -30,13 +32,14 @@ export function createFrameBuilder<T extends Uint8Array>(
     /** Validates and builds a sender-stamped frame. @param options Destination, operation, and payload. @returns Encoded frame. @throws If any field is invalid or the payload lacks an encoding. */
     build(options) {
       const { destination, operation, category = 0, destinationId = 0, payload = new Uint8Array(),
-        payloadType = 0, messageType = 0, targetProject, ttlMs = 0 } = options;
+        payloadType = 0, messageType = 0, targetProject, ttlMs = 0, flags = 0 } = options;
       for (const [name, value, max] of [
         ['destination', destination, 255],
         ['operation', operation, 0xffffffff],
         ['category', category, 1],
         ['destinationId', destinationId, 0xffffffff],
         ['ttlMs', ttlMs, 0xffffffff],
+        ['flags', flags, 0xffffffff],
         ['payloadType', payloadType, 0x7fffffff],
         ['messageType', messageType, 0x7fffffff],
       ] as const) {
@@ -53,7 +56,7 @@ export function createFrameBuilder<T extends Uint8Array>(
         { destinationKind: destination, destinationId, senderKind: sender, operationId: operation, category },
         { protocolVersion: 0, messageId: nextMessageId, timestamp: Date.now(),
           senderName: processName(sender), destinationName: processName(destination),
-          payloadType, messageType, targetProject, ttlMs },
+          payloadType, messageType, targetProject, ttlMs, flags },
         payload,
       );
       nextMessageIds.set(sequence, nextMessageId + 2);

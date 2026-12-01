@@ -30,6 +30,7 @@ export const PanelHeaderContext = createContext<{
  * @param showIcons Whether to show the control icons; the drag handle remains.
  * @param showMenu Whether the panel menu control is shown.
  * @param canFlip Whether to allow flipping to the back side.
+ * @param canFullscreen Whether to show the fullscreen control; false when the panel already fills the workspace.
  * @param fullscreen Whether the panel is currently fullscreen.
  * @param onToggleFullscreen Called when the fullscreen control is clicked.
  * @param front Initially visible panel content.
@@ -43,7 +44,7 @@ export const PanelHeaderContext = createContext<{
  * @param onHandleLostPointerCapture Handles lost handle pointer capture.
  * @returns The panel and its controls.
  */
-export default function Panel({ title, showTitle = true, showIcons = true, showMenu = true, canFlip = true, fullscreen = false, onToggleFullscreen, front, back, flipLabels, flipIcons, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
+export default function Panel({ title, showTitle = true, showIcons = true, showMenu = true, canFlip = true, canFullscreen = true, fullscreen = false, onToggleFullscreen, front, back, flipLabels, flipIcons, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
   onHandlePointerCancel, onHandleLostPointerCapture }: {
   /** Panel title and accessible label. */
   title: string;
@@ -55,6 +56,8 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
   showMenu?: boolean;
   /** Whether the panel can flip to its back side. */
   canFlip?: boolean;
+  /** Whether to show the fullscreen control; false when the panel already fills the workspace. */
+  canFullscreen?: boolean;
   /** Whether the panel is fullscreen. */
   fullscreen?: boolean;
   /** Called when the fullscreen control is clicked. */
@@ -112,8 +115,8 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
     gsap.set(circleRef.current, { autoAlpha: panelHovered || expanded ? 1 : 0 });
     const extraControls = Array.from(controlsSlot?.querySelectorAll<HTMLButtonElement>('.panel-extra-control') ?? []).reverse();
     const icons = (showMenu
-      ? [codeRef.current, ...extraControls, fullscreenRef.current, menuRef.current]
-      : [fullscreenRef.current, codeRef.current, ...extraControls]).filter(Boolean);
+      ? [codeRef.current, ...extraControls, canFullscreen ? fullscreenRef.current : null, menuRef.current]
+      : [canFullscreen ? fullscreenRef.current : null, codeRef.current, ...extraControls]).filter(Boolean);
     gsap.set(icons, { autoAlpha: 0 });
     // The indicator only becomes the drag icon when dragging is possible, which it is not in fullscreen.
     const dots = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
@@ -131,7 +134,7 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
     });
     if (headerSlot && showIcons) {
       gsap.set(headerSlot, { right: 40 });
-      timeline.to(headerSlot, { right: 4 + 28 * (2 + headerControlCount + (canFlip ? 1 : 0) + (showMenu ? 1 : 0)) }, 0);
+      timeline.to(headerSlot, { right: 12 + 28 * (1 + (canFullscreen ? 1 : 0) + headerControlCount + (canFlip ? 1 : 0) + (showMenu ? 1 : 0)) }, 0);
     }
     animation.current = timeline;
     return () => {
@@ -140,7 +143,7 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
       timeline.kill();
       dots.kill();
     };
-  }, [canFlip, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
+  }, [canFlip, canFullscreen, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
 
   // A panel that can no longer flip shows its front side, even if a flip was in progress.
   useEffect(() => {
@@ -154,7 +157,7 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
   useEffect(() => {
     if (expanded) animation.current?.play();
     else animation.current?.reverse();
-  }, [expanded, canFlip, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
+  }, [expanded, canFlip, canFullscreen, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
 
   useEffect(() => {
     if (expanded && !fullscreen) dotsAnimation.current?.play();
@@ -383,21 +386,23 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
             <MenuIcon />
           </IconButton>
         )}
-        <IconButton
-          ref={fullscreenRef}
-          className="panel-control"
-          aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-          aria-hidden={!expanded}
-          tabIndex={expanded ? 0 : -1}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => {
-            onToggleFullscreen?.();
-            recheckHover(event.clientX, event.clientY);
-          }}
-          disableRipple
-        >
-          {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
-        </IconButton>
+        {canFullscreen && (
+          <IconButton
+            ref={fullscreenRef}
+            className="panel-control"
+            aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-hidden={!expanded}
+            tabIndex={expanded ? 0 : -1}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              onToggleFullscreen?.();
+              recheckHover(event.clientX, event.clientY);
+            }}
+            disableRipple
+          >
+            {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
+          </IconButton>
+        )}
         {canFlip && (
           <IconButton
             ref={codeRef}

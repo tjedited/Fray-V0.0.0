@@ -20,6 +20,8 @@ function printf(level: string, message: string): void {
     inSink = true;
     try {
       sink(level, message);
+    } catch {
+      // The renderer's IPC may be closing; the line was already printed locally.
     } finally {
       inSink = false;
     }

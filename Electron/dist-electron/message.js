@@ -28,6 +28,7 @@ const root = protobuf__namespace.loadSync(path__namespace.join(__dirname, "..", 
 const Header = root.lookupType("fray.Header");
 const HealthReport = root.lookupType("fray.HealthReport");
 const LogEntry = root.lookupType("fray.LogEntry");
+const Receipt = root.lookupType("fray.Receipt");
 const PromptRequest = root.lookupType("fray.PromptRequest");
 const PromptResponse = root.lookupType("fray.PromptResponse");
 const ProcessKind = root.lookupEnum("fray.ProcessKind").values;
@@ -45,6 +46,19 @@ function isNotice(prefix, id) {
 function isControl(prefix) {
   return isNotice(prefix, MessageNotice.MSG_READY) || isCommand(prefix, Command.COMMAND_REQUEST_READY) || isCommand(prefix, Command.COMMAND_PING) || isCommand(prefix, Command.COMMAND_PONG);
 }
+const TRACKING = {
+  commandCategory: MessageCategory.MESSAGE_CATEGORY_COMMAND,
+  untracked: [
+    Command.COMMAND_LOG_ENTRY,
+    Command.COMMAND_LOG_PAGE_REQUEST,
+    Command.COMMAND_LOG_PAGE,
+    Command.COMMAND_CONSOLE_ADD,
+    Command.COMMAND_CONSOLE_UPDATE,
+    Command.COMMAND_NOTIFY
+  ],
+  engineKind: ProcessKind.PROCESS_KIND_ENGINE,
+  broadcastKind: ProcessKind.PROCESS_KIND_BROADCAST
+};
 const PROCESS_NAMES = {
   [ProcessKind.PROCESS_KIND_ENGINE]: "Engine",
   [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN]: "Engine Plugin",
@@ -137,6 +151,8 @@ exports.PayloadType = PayloadType;
 exports.ProcessKind = ProcessKind;
 exports.PromptRequest = PromptRequest;
 exports.PromptResponse = PromptResponse;
+exports.Receipt = Receipt;
+exports.TRACKING = TRACKING;
 exports.buildFrame = buildFrame;
 exports.decodePrefix = decodePrefix;
 exports.encodePrefix = encodePrefix;

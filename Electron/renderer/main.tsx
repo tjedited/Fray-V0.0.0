@@ -5,6 +5,7 @@ import { IPCManager } from './ipc_manager';
 import { layoutHub } from './layout_hub';
 import { logHub } from './log_hub';
 import * as log from './log_manager';
+import { setNotificationReporter } from './notification_bridge';
 import { createMessageHandler } from './message_handler';
 import { NotificationProvider, useNotifications } from './notifications';
 import { PromptProvider, usePrompts } from './prompts';
@@ -57,6 +58,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     layoutHub.setStepSender(messages.sendHistoryStep);
     logHub.setSender(messages.sendLogPage);
     log.setSink(messages.sendLog);
+    setNotificationReporter(messages.sendNotification);
     const removeProjectActions = messages.bindProjectActions(bridge, window.platform, notify);
     const removeShutdown = bridge.onShutdown(() => messages.cancelPending('Application is shutting down.'));
     return () => {
@@ -67,6 +69,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       layoutHub.setStepSender(null);
       logHub.setSender(null);
       log.setSink(undefined);
+      setNotificationReporter(undefined);
       messages.cancelPending('Renderer messaging stopped.');
       ipc.close().catch((error) => console.error(`Failed to stop renderer IPC: ${(error as Error).message}`));
     };

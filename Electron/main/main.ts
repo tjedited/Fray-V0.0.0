@@ -1,5 +1,5 @@
 /* main.js */
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as log from './log_manager';
@@ -237,6 +237,28 @@ ipcMain.on('fray:reveal-path', (event, target: unknown) => {
     return;
   }
   shell.showItemInFolder(target);
+});
+
+/** Longest text Main will place on the clipboard for a Console copy, in characters. */
+const maxEntryMenuText = 1_000_000;
+
+/** Pop up the native context menu for selected Console entries; Copy writes the text without any reply to the Renderer.
+ * @param event Electron IPC event used to verify the sender window.
+ * @param text Untrusted text of the selected entries.
+ */
+ipcMain.on('fray:entry-menu', (event, text: unknown) => {
+  if (!window || event.sender !== window.webContents) {
+    log.electronError('Rejected entry menu request from an unknown renderer.');
+    return;
+  }
+  if (typeof text !== 'string' || text.length > maxEntryMenuText) {
+    log.electronError('Rejected entry menu request: expected text of a sane length.');
+    return;
+  }
+  Menu.buildFromTemplate([
+    { label: 'Copy', enabled: text.length > 0, click: () => clipboard.writeText(text) },
+    { label: 'Select All', click: () => window?.webContents.send('fray:console-select-all') },
+  ]).popup({ window });
 });
 
 /** Number of numbered panels exposed in the application menu. */

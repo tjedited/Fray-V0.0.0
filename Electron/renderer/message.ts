@@ -1,6 +1,7 @@
 import { Header, ProcessKind, PayloadType, MessageType, Command, MessageCategory, MessageNotice } from './message_schema';
 
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';
+import type { TrackingIds } from '../shared/receipt';
 
 export { ProcessKind, PayloadType, MessageType, Command };
 /** Wire version for the fixed-size renderer routing prefix. */
@@ -27,6 +28,15 @@ export function isControl(prefix: Prefix): boolean {
   return isNotice(prefix, MessageNotice.MSG_READY) || isCommand(prefix, Command.COMMAND_REQUEST_READY) ||
     isCommand(prefix, Command.COMMAND_PING) || isCommand(prefix, Command.COMMAND_PONG);
 }
+
+/** Command category and the commands the Engine never logs or shows as entries, as the receipt rule needs them. */
+export const TRACKING: TrackingIds = {
+  commandCategory: MessageCategory.MESSAGE_CATEGORY_COMMAND,
+  untracked: [Command.COMMAND_LOG_ENTRY, Command.COMMAND_LOG_PAGE_REQUEST, Command.COMMAND_LOG_PAGE, Command.COMMAND_CONSOLE_ADD,
+    Command.COMMAND_CONSOLE_UPDATE, Command.COMMAND_NOTIFY],
+  engineKind: ProcessKind.PROCESS_KIND_ENGINE,
+  broadcastKind: ProcessKind.PROCESS_KIND_BROADCAST,
+};
 
 /** Display labels used for process kinds in diagnostics and message headers. */
 const PROCESS_NAMES: Record<number, string> = {

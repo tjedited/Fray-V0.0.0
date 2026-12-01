@@ -641,9 +641,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.ok((await fs.stat(database)).isFile());
         assert.match(electronOutput, /STATE:{"state":"stopped","threads":\[\]}/);
         assert.match(engineOutput, /Quit requested by the UI/);
-        assert.match(engineOutput, /Electron Main is ready\./);
-        assert.match(engineOutput, /Electron Renderer is ready\./);
-        assert.match(electronOutput, /Renderer: Engine is ready\./);
+        assert.match(engineOutput, /Electron Main is connected to the Engine\./);
+        assert.match(engineOutput, /Electron Renderer is connected to the Engine\./);
+        assert.match(electronOutput, /Renderer: Engine is connected to Electron Renderer\./);
     } finally {
         if (electron && electron.exitCode === null && electron.signalCode === null) electron.kill();
         if (engine && engine.exitCode === null && engine.signalCode === null) engine.kill();

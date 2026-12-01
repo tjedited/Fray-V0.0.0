@@ -6,6 +6,7 @@ const outgoing_router = require("./outgoing_router.js");
 const neighbor_monitor = require("./shared/neighbor_monitor.js");
 const health = require("./shared/health.js");
 const frame_builder = require("./shared/frame_builder.js");
+const receipt = require("./shared/receipt.js");
 const { ProcessKind, Command } = message;
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 const parent = node_worker_threads.parentPort;
@@ -28,9 +29,38 @@ function control(kind, operationId, destinationId = 0, payload = new Uint8Array(
     operation: operationId,
     payload,
     payloadType: operationId === Command.COMMAND_PONG ? message.PayloadType.PAYLOAD_TYPE_PROTOBUF : message.PayloadType.PAYLOAD_TYPE_NONE,
-    messageType: operationId === Command.COMMAND_PONG ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE
+    messageType: operationId === Command.COMMAND_PONG ? message.MessageType.MESSAGE_TYPE_HEALTH_REPORT : message.MessageType.MESSAGE_TYPE_NONE,
+    flags: receipt.MESSAGE_FLAG_NO_LOG | receipt.MESSAGE_FLAG_NO_CONSOLE
   }));
   routeFrame(bytes.buffer, "local");
+}
+function sendReceipt(due) {
+  const payload = message.Receipt.encode(message.Receipt.fromObject({
+    uid: due.uid,
+    flags: due.flags,
+    sender: due.sender,
+    destination: due.destination,
+    operation: due.operation
+  })).finish();
+  const bytes = Uint8Array.from(frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE,
+    operation: message.MessageNotice.MSG_RECEIPT,
+    category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+    payload,
+    payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_RECEIPT,
+    targetProject: due.targetProject,
+    ttlMs: 5e3
+  }));
+  routeFrame(bytes.buffer, "local");
+}
+function redirectsToEngine(frame, prefix, source) {
+  if (source === "network" || !receipt.isUnstamped(prefix)) return false;
+  try {
+    return receipt.needsEngine(prefix, message.parseFrame(frame).header.flags, message.isControl(prefix), message.TRACKING);
+  } catch {
+    return false;
+  }
 }
 function healthPayload() {
   outgoing.sweep();
@@ -124,7 +154,11 @@ function routeFrame(bytes, source) {
     }
     return;
   }
-  const targets = message_router.routeMessage(prefix).filter((target) => !(target === "engine" && source === "network"));
+  let targets = message_router.routeMessage(prefix).filter((target) => !(target === "engine" && source === "network"));
+  const addressable = prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN || prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+  if (targets.length === 0 && source === "network" && addressable && prefix.destinationId === 0)
+    targets = [prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? "electron-main" : "electron-renderer"];
+  if ((targets.length > 0 || addressable) && redirectsToEngine(frame, prefix, source)) targets = ["engine"];
   if (targets.length === 0) {
     parent.postMessage({
       type: "error",
@@ -150,6 +184,10 @@ function routeFrame(bytes, source) {
   if (!message.isControl(prefix)) {
     processedCount++;
     lastProgress = performance.now();
+  }
+  if (incoming && source !== "local") {
+    const due = receipt.receiptDue(prefix, incoming.header, SELF, false, message.TRACKING);
+    if (due) sendReceipt(due);
   }
   if (source !== "local") {
     if (incoming && message.isCommand(prefix, Command.COMMAND_PONG)) {

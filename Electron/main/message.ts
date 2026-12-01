@@ -2,6 +2,7 @@
 import * as path from 'node:path';
 import * as protobuf from 'protobufjs';
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';
+import type { TrackingIds } from '../shared/receipt';
 
 // A frame is three separate sections:
 //   [routing prefix: fixed binary] [Header: protobuf] [payload: opaque bytes]
@@ -25,6 +26,8 @@ const Header = root.lookupType('fray.Header');
 export const HealthReport = root.lookupType('fray.HealthReport');
 /** Protobuf definition for structured log entries. */
 export const LogEntry = root.lookupType('fray.LogEntry');
+/** Protobuf definition for receipts that confirm a stamped message arrived. */
+export const Receipt = root.lookupType('fray.Receipt');
 /** Protobuf definition for interactive prompt requests. */
 export const PromptRequest = root.lookupType('fray.PromptRequest');
 /** Protobuf definition for interactive prompt responses. */
@@ -59,6 +62,15 @@ export function isControl(prefix: Prefix): boolean {
     return isNotice(prefix, MessageNotice.MSG_READY) || isCommand(prefix, Command.COMMAND_REQUEST_READY) ||
         isCommand(prefix, Command.COMMAND_PING) || isCommand(prefix, Command.COMMAND_PONG);
 }
+
+/** Command category and the commands the Engine never logs or shows as entries, as the receipt and redirect rules need them. */
+export const TRACKING: TrackingIds = {
+    commandCategory: MessageCategory.MESSAGE_CATEGORY_COMMAND,
+    untracked: [Command.COMMAND_LOG_ENTRY, Command.COMMAND_LOG_PAGE_REQUEST, Command.COMMAND_LOG_PAGE, Command.COMMAND_CONSOLE_ADD,
+        Command.COMMAND_CONSOLE_UPDATE, Command.COMMAND_NOTIFY],
+    engineKind: ProcessKind.PROCESS_KIND_ENGINE,
+    broadcastKind: ProcessKind.PROCESS_KIND_BROADCAST,
+};
 
 /** Human-readable names for known process kinds. */
 const PROCESS_NAMES: Record<number, string> = {

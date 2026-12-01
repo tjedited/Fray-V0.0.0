@@ -327,6 +327,43 @@ namespace fray
         };
 
         /**
+         * @brief Whether the calling thread's printed lines skip the sink, so they reach stdout only.
+         * @return Mutable thread-local flag.
+         */
+        inline bool &sinkSuppressed()
+        {
+            thread_local bool suppressed = false;
+            return suppressed;
+        }
+
+        /**
+         * @brief Keeps the calling thread's printed lines out of the sink while it lives, then restores the previous setting.
+         * Used for lines that are recorded elsewhere under their own identity. Construct and destroy on the same thread.
+         */
+        class SinkSuppression
+        {
+            private:
+                /** @brief Setting to restore when this scope ends. */
+                bool _previous;
+
+            public:
+                /** @brief Suppresses the sink on the calling thread. */
+                SinkSuppression()
+                    : _previous(sinkSuppressed())
+                {
+                    sinkSuppressed() = true;
+                }
+                /** @brief Disallow copying a suppression scope. */
+                SinkSuppression(
+                    const SinkSuppression &) = delete;
+                /** @brief Disallow copy assignment of a suppression scope. */
+                SinkSuppression &operator=(
+                    const SinkSuppression &) = delete;
+                /** @brief Restores the previous setting on the calling thread. */
+                ~SinkSuppression() { sinkSuppressed() = _previous; }
+        };
+
+        /**
          * @brief Print a formatted log line with PID, level and colors.
          * Serializes and flushes stdout, then invokes a snapshot of the sink on the calling thread
          * without holding either mutex. The sink must not log and may run concurrently.
@@ -374,7 +411,7 @@ namespace fray
                 std::lock_guard<std::mutex> sinkLock(sinkMutex());
                 sink = sinkSlot();
             }
-            if (sink)
+            if (sink && !sinkSuppressed())
                 (*sink)(PID, level, threadId(), threadProject(), message);
         }
 
@@ -473,6 +510,17 @@ namespace fray
             va_start(args, fmt);
             vprintf_helper("ENG", ANSI_FG_BLUE, "INF", ANSI_BG_WHITE, fmt, args);
             va_end(args);
+        }
+
+        /**
+         * @brief Marks the start of a log session under the calling thread's project tag.
+         * The Engine records it as a session row, which the Console shows as a divider before the session's entries.
+         * @param name "Fray" for the application, or the project's name.
+         */
+        inline F_void engineSession(
+            const std::string& name)
+        {
+            printf("ENG", ANSI_FG_BLUE, "SES", ANSI_BG_WHITE, name.c_str());
         }
 
         /**
