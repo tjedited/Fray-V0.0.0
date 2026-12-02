@@ -28,6 +28,8 @@ export const HealthReport = root.lookupType('fray.HealthReport');
 export const LogEntry = root.lookupType('fray.LogEntry');
 /** Protobuf definition for receipts that confirm a stamped message arrived. */
 export const Receipt = root.lookupType('fray.Receipt');
+/** Protobuf definition identifying a window for an Engine window command. */
+export const WindowTarget = root.lookupType('fray.WindowTarget');
 /** Protobuf definition for interactive prompt requests. */
 export const PromptRequest = root.lookupType('fray.PromptRequest');
 /** Protobuf definition for interactive prompt responses. */
@@ -80,6 +82,7 @@ const PROCESS_NAMES: Record<number, string> = {
     [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER]: 'Electron Renderer',
     [ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN]: 'Electron Plugin',
     [ProcessKind.PROCESS_KIND_BROADCAST]: 'Everyone',
+    [ProcessKind.PROCESS_KIND_MULTICAST]: 'Multiple recipients',
 };
 
 /** Return the display name for a process kind, or `Unknown` if it is unmapped.

@@ -4,8 +4,10 @@ import * as message from './message';
 import { routeMessage, type Target } from './message_router';
 import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
-import { parseHealthReport } from '../shared/health';
+import { encodeQueueHealth, parseHealthReport } from '../shared/health';
+import { neighborIdentity, neighborKey } from '../shared/neighbor_key';
 import { createFrameBuilder } from '../shared/frame_builder';
+import { validateRecipients } from '../shared/multicast';
 import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG, isUnstamped, needsEngine, receiptDue, type ReceiptDue } from '../shared/receipt';
 import type { DecodedHeader, Prefix } from '../shared/types';
 
@@ -45,8 +47,11 @@ const TARGET_KINDS: Record<string, number> = {
 /** Router-thread-owned readiness table and per-neighbor outgoing queues.
  * The callback transfers ready frames to Main for asynchronous forwarding.
  */
-const outgoing = new OutgoingRouter<ArrayBuffer>((kind, bytes) => forward(kind === ProcessKind.PROCESS_KIND_ENGINE
-    ? 'engine' : 'electron-renderer', bytes, false));
+const outgoing = new OutgoingRouter<ArrayBuffer>((neighbor, bytes) => {
+    const { kind, id } = neighborIdentity(neighbor);
+    forward(kind === ProcessKind.PROCESS_KIND_ENGINE ? 'engine' : 'electron-renderer', bytes, false,
+        kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? id : undefined);
+});
 
 /** Build and route an immediate protocol-control frame from this worker.
  * @param kind Destination process kind.
@@ -108,7 +113,7 @@ function healthPayload(): Uint8Array {
     outgoing.sweep();
     return message.HealthReport.encode(message.HealthReport.fromObject({
         processedCount, heartbeat, progressAgeMs: Math.floor(performance.now() - lastProgress),
-        queues: outgoing.queueHealth(),
+        queues: encodeQueueHealth(outgoing.queueHealth()),
     })).finish();
 }
 
@@ -118,9 +123,10 @@ const monitor = new NeighborMonitor(
      * @param kind Neighbor process kind to probe.
      * @param command Monitor control action to send.
      */
-    (kind, command) => {
+    (neighbor, command) => {
+        const { kind, id } = neighborIdentity(neighbor);
         if (command === 'probe') log('info', `Sending readiness probe to ${message.processName(kind)}.`);
-        control(kind, command === 'probe' ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING);
+        control(kind, command === 'probe' ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING, id);
     },
     /** Read this router's current readiness state for a neighbor.
      * @param kind Neighbor process kind.
@@ -131,20 +137,20 @@ const monitor = new NeighborMonitor(
      * @param kind Neighbor process kind.
      * @param state New monitor state for that neighbor.
      */
-    (kind, state) => {
+    (neighbor, state) => {
+        const { kind, id } = neighborIdentity(neighbor);
         if (state === 'ready') {
-            if (outgoing.markReady(kind)) parent.postMessage({ type: 'peer-ready', kind });
+            if (outgoing.markReady(neighbor)) parent.postMessage({ type: 'peer-ready', kind, id });
         } else {
-            outgoing.setState(kind, state);
+            outgoing.setState(neighbor, state);
             if (state === 'down' || state === 'unreachable') {
-                if (kind !== ProcessKind.PROCESS_KIND_ENGINE) outgoing.discardQueue(kind);
-                parent.postMessage({ type: 'peer-unavailable', kind });
+                if (kind !== ProcessKind.PROCESS_KIND_ENGINE) outgoing.discardQueue(neighbor);
+                parent.postMessage({ type: 'peer-unavailable', kind, id });
             }
             if (state !== 'probing') log('warn', `${message.processName(kind)} is ${state.toUpperCase()}.`);
         }
     },
 );
-monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
 /** Periodic task that expires queued frames and advances peer-health monitoring. */
 /** Periodic task that expires queued frames and advances peer-health monitoring.
  * @returns Nothing; timer work runs on this worker's event loop without blocking Main.
@@ -171,10 +177,58 @@ function networkEnded(): void {
  * @param destination Local delivery target selected by the router.
  * @param bytes Frame bytes transferred to the parent process.
  * @param broadcast Whether a Renderer delivery may be skipped when unavailable.
+ * @param id Renderer instance selected by the router, if applicable.
  * @returns Nothing; transfers bytes to Main without waiting for delivery.
  */
-function forward(destination: Target, bytes: ArrayBuffer, broadcast: boolean): void {
-    parent.postMessage({ type: 'forward', destination, frame: bytes, broadcast }, [bytes]);
+function forward(destination: Target, bytes: ArrayBuffer, broadcast: boolean, id?: number): void {
+    parent.postMessage({ type: 'forward', destination, frame: bytes, broadcast, id }, [bytes]);
+}
+
+/** Route a multicast frame through the Engine or fan it out to local recipients.
+ * @param bytes Complete frame bytes.
+ * @param frame Buffer view of the frame.
+ * @param prefix Decoded routing fields.
+ * @param source Where the frame entered this router.
+ * @returns Nothing; deliveries are queued independently without waiting.
+ */
+function routeMulticast(bytes: ArrayBuffer, frame: Buffer, prefix: Prefix, source: Source): void {
+    let incoming: ReturnType<typeof message.parseFrame>;
+    try {
+        incoming = message.parseFrame(frame);
+        validateRecipients(incoming.header.recipients);
+        if (prefix.destinationId !== 0 || message.isControl(prefix))
+            throw new Error('Invalid multicast routing or control operation.');
+        for (const recipient of incoming.header.recipients)
+            if ((recipient.kind !== ProcessKind.PROCESS_KIND_ENGINE &&
+                 recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_MAIN &&
+                 recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) ||
+                (recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && recipient.id !== 0))
+                throw new Error(`Unsupported multicast recipient ${recipient.kind}:${recipient.id}.`);
+    } catch (error) {
+        parent.postMessage({ type: 'error', message: `Invalid multicast: ${(error as Error).message}` });
+        return;
+    }
+    processedCount++;
+    lastProgress = performance.now();
+    if (source !== 'network') {
+        if (!outgoing.send(neighborKey(ProcessKind.PROCESS_KIND_ENGINE, 0), bytes, incoming.header.ttlMs) &&
+            !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
+            log('info', 'Engine is not ready; the message is waiting.');
+        return;
+    }
+    for (const recipient of incoming.header.recipients) {
+        if (recipient.kind === SELF) {
+            const due = receiptDue(prefix, incoming.header, SELF, false, message.TRACKING);
+            if (due) sendReceipt(due);
+            const copy = bytes.slice(0);
+            parent.postMessage({ type: 'message', prefix, header: incoming.header, frame: copy }, [copy]);
+        } else if (recipient.kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) {
+            const copy = bytes.slice(0);
+            if (!outgoing.send(neighborKey(recipient.kind, recipient.id), copy, incoming.header.ttlMs) &&
+                !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
+                log('info', `Renderer ${recipient.id} is not ready; the message is waiting.`);
+        }
+    }
 }
 
 /** Send a router diagnostic to Main for local printing.
@@ -207,10 +261,11 @@ function timeToLive(frame: Buffer): number {
  */
 function noteReadiness(prefix: Prefix, source: Source): void {
     const sender = prefix.senderKind;
+    const neighbor = neighborKey(sender, prefix.senderId);
     if (source === 'local' || !message.isNotice(prefix, message.MessageNotice.MSG_READY) ||
         sender === SELF || sender === ProcessKind.PROCESS_KIND_BROADCAST) return;
-    if (outgoing.state(sender) !== 'degraded' && outgoing.markReady(sender))
-        parent.postMessage({ type: 'peer-ready', kind: sender });
+    if (outgoing.state(neighbor) !== 'degraded' && outgoing.markReady(neighbor))
+        parent.postMessage({ type: 'peer-ready', kind: sender, id: prefix.senderId });
 }
 
 /** Validate, inspect, queue, and dispatch one frame in the router worker.
@@ -234,13 +289,18 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
         }
         return;
     }
+    if (prefix.destinationKind === ProcessKind.PROCESS_KIND_MULTICAST) {
+        routeMulticast(bytes, frame, prefix, source);
+        return;
+    }
     // Frames from the network came from the Engine, so none of them can be sent back to it.
     let targets = routeMessage(prefix).filter((target) => !(target === 'engine' && source === 'network'));
     // A self-addressed message is filtered out above, but it still goes to the Engine to be stamped and logged.
     const addressable = prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ||
         prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
     // Likewise the Engine hands a stamped self-addressed message back to its sender.
-    if (targets.length === 0 && source === 'network' && addressable && prefix.destinationId === 0)
+    if (targets.length === 0 && source === 'network' && addressable &&
+        (prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || prefix.destinationId === 0))
         targets = [prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? 'electron-main' : 'electron-renderer'];
     if ((targets.length > 0 || addressable) && redirectsToEngine(frame, prefix, source)) targets = ['engine'];
     if (targets.length === 0) {
@@ -282,14 +342,14 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
                     incoming.header.messageType !== message.MessageType.MESSAGE_TYPE_HEALTH_REPORT)
                     throw new Error('Unexpected health report type.');
                 const decoded = message.HealthReport.decode(incoming.payload);
-                monitor.report(prefix.senderKind, parseHealthReport(message.HealthReport.toObject(decoded,
+                monitor.report(neighborKey(prefix.senderKind, prefix.senderId), parseHealthReport(message.HealthReport.toObject(decoded,
                     { defaults: true, longs: String })));
             } catch (error) {
                 parent.postMessage({ type: 'error', message: `Invalid health report: ${(error as Error).message}` });
             }
         }
         if (incoming || message.isNotice(prefix, message.MessageNotice.MSG_READY))
-            monitor.observe(prefix.senderKind, message.isNotice(prefix, message.MessageNotice.MSG_READY));
+            monitor.observe(neighborKey(prefix.senderKind, prefix.senderId), message.isNotice(prefix, message.MessageNotice.MSG_READY));
         noteReadiness(prefix, source);
         if (incoming && message.isCommand(prefix, Command.COMMAND_PING))
             control(prefix.senderKind, Command.COMMAND_PONG, prefix.senderId, healthPayload());
@@ -306,7 +366,9 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
             }, [bytesToSend]);
         } else if (queued) {
             // A log line about a log line would never end.
-            if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) &&
+            const kind = TARGET_KINDS[target];
+            const id = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? prefix.destinationId : 0;
+            if (!outgoing.send(neighborKey(kind, id), bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) &&
                 !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
                 log('info', `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
         } else {
@@ -338,15 +400,20 @@ networkPort.on('message', (event: { type: string; frame: ArrayBuffer }) => {
  * @param event Command fields posted by Main over the worker parent port.
  * @returns Nothing; responses and routing are posted asynchronously over worker ports.
  */
-parent.on('message', (event: { type: string; frame: ArrayBuffer; source?: Source; kind: number; heartbeat: number }) => {
+parent.on('message', (event: { type: string; frame: ArrayBuffer; source?: Source; kind: number; id?: number; heartbeat: number }) => {
     if (event.type === 'frame') {
         routeFrame(event.frame, event.source ?? 'renderer');
     } else if (event.type === 'heartbeat') {
         heartbeat = event.heartbeat;
     } else if (event.type === 'not-ready') {
-        outgoing.markNotReady(event.kind);
+        outgoing.markNotReady(neighborKey(event.kind, event.id ?? 0));
         if (event.kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
-            monitor.start(event.kind);
+            monitor.start(neighborKey(event.kind, event.id ?? 0));
+    } else if (event.type === 'forget-neighbor') {
+        const neighbor = neighborKey(event.kind, event.id ?? 0);
+        monitor.stop(neighbor);
+        outgoing.markNotReady(neighbor);
+        outgoing.discardQueue(neighbor);
     } else if (event.type === 'network-ended') {
         networkEnded();
     } else if (event.type === 'shutdown') {

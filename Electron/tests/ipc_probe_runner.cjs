@@ -7,13 +7,36 @@ if (process.env.FRAY_TEST_REDUCED_MOTION === '1') {
 if (process.env.FRAY_TEST_RENDERER_URL) {
     const loadURL = BrowserWindow.prototype.loadURL;
     BrowserWindow.prototype.loadURL = function (_url, ...args) {
-        return loadURL.call(this, process.env.FRAY_TEST_RENDERER_URL, ...args);
+        const url = _url.endsWith('/loading.html')
+            ? new URL('loading.html', process.env.FRAY_TEST_RENDERER_URL).href : process.env.FRAY_TEST_RENDERER_URL;
+        return loadURL.call(this, url, ...args);
     };
 }
 
 let contents;
+let loadingShownAt;
 app.on('browser-window-created', (_event, win) => {
-    win.once('show', () => console.log(`SHOWN:${win.getOpacity()}:SHOWN_END`));
+    if (win.getSize()[0] === 576) {
+        win.once('show', () => { loadingShownAt = Date.now(); console.log('LOADING_SHOWN'); });
+        win.once('closed', () => console.log('LOADING_CLOSED'));
+        win.webContents.once('did-finish-load', async () => {
+            try {
+                const content = await win.webContents.executeJavaScript(`(() => {
+                    const logo = document.querySelector('.logo');
+                    const bounds = logo.getBoundingClientRect();
+                    const logs = document.querySelector('.startup-logs');
+                    const infoBounds = logs.getBoundingClientRect();
+                    return { text: logo.textContent, background: getComputedStyle(document.body).backgroundColor,
+                        left: bounds.left, bottom: infoBounds.bottom, height: innerHeight, startupLog: logs.textContent };
+                })()`);
+                console.log(`LOADING_CONTENT:${JSON.stringify(content)}:LOADING_CONTENT_END`);
+            } catch (error) {
+                console.error(`LOADING_CONTENT_ERROR:${error.message}`);
+            }
+        });
+    } else if (win.getSize()[0] === 1280) {
+        win.once('show', () => console.log(`SHOWN:${win.getOpacity()}:SHOWN_END:${Date.now() - loadingShownAt}`));
+    }
 });
 app.on('web-contents-created', (_event, webContents) => {
     contents = webContents;
@@ -26,7 +49,53 @@ ipcMain.on('fray:renderer-state', (_event, state) => {
 });
 
 require('node:readline').createInterface({ input: process.stdin }).on('line', async (command) => {
-    if (command.startsWith('new-project ')) {
+    if (command.startsWith('loading-build-check ')) {
+        try {
+            const expected = JSON.parse(Buffer.from(command.slice('loading-build-check '.length), 'base64').toString('utf8'));
+            const loading = BrowserWindow.getAllWindows().find((win) => win.getSize()[0] === 576);
+            if (!loading) throw new Error('Loading window not found.');
+            const result = await loading.webContents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 3000;
+                let result;
+                do {
+                    const name = document.getElementById('build-name');
+                    const version = document.getElementById('build-version');
+                    result = { name: name.textContent, version: version.textContent,
+                        color: getComputedStyle(name).color, versionColor: getComputedStyle(version).color,
+                        latestLog: document.querySelector('.startup-logs').textContent };
+                    if (result.name === ${JSON.stringify(expected.name)} && result.version === ${JSON.stringify(expected.version)})
+                        return result;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                } while (Date.now() < deadline);
+                throw new Error('Loading build information did not match: ' + JSON.stringify(result));
+            })()`);
+            console.log(`LOADING_BUILD:${JSON.stringify(result)}:LOADING_BUILD_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('loading-log-check ')) {
+        try {
+            const text = Buffer.from(command.slice('loading-log-check '.length), 'base64').toString('utf8');
+            const loading = BrowserWindow.getAllWindows().find((win) => win.getSize()[0] === 576);
+            if (!loading) throw new Error('Loading window not found.');
+            const result = await loading.webContents.executeJavaScript(`(async () => {
+                const logs = document.querySelector('.startup-logs');
+                const progress = document.querySelector('.startup-progress');
+                const deadline = Date.now() + 3000;
+                while (!logs.textContent.endsWith(${JSON.stringify(text)}) && Date.now() < deadline)
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                return { text: logs.textContent, below: logs.getBoundingClientRect().top >= progress.getBoundingClientRect().bottom,
+                    whiteSpace: getComputedStyle(logs).whiteSpace, children: logs.childElementCount };
+            })()`);
+            if (result.text !== `[Engine] [INF] ${text}` || !result.below || result.whiteSpace !== 'nowrap' || result.children !== 0)
+                throw new Error(`Startup log not displayed on one line below progress: ${JSON.stringify(result)}`);
+            console.log('LOADING_LOG_FOUND');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('new-project ')) {
         try {
             const paths = JSON.parse(Buffer.from(command.slice('new-project '.length), 'base64').toString('utf8'));
             dialog.showSaveDialog = async (_window, options) => {
@@ -89,12 +158,32 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command.startsWith('startup-log-check ')) {
+        try {
+            const text = Buffer.from(command.slice('startup-log-check '.length), 'base64').toString('utf8');
+            const windows = BrowserWindow.getAllWindows().filter((win) => [576, 1280].includes(win.getSize()[0]));
+            if (windows.length !== 2) throw new Error('Both renderer windows are required.');
+            const deadline = Date.now() + 8000;
+            let entries;
+            do {
+                entries = await Promise.all(windows.map((win) => win.webContents.executeJavaScript(`import('/log_hub.ts')
+                    .then(({ logHub }) => logHub.snapshot().lines.filter((line) => line.text.includes(${JSON.stringify(text)}))
+                        .map((line) => line.uid))`)));
+                if (entries.every((uids) => uids.length > 0)) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            } while (Date.now() < deadline);
+            if (!entries.every((uids) => uids.length > 0)) throw new Error('Startup log missing from a renderer.');
+            console.log(`STARTUP_LOG_UIDS:${JSON.stringify(entries)}:STARTUP_LOG_UIDS_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command.startsWith('await-console ')) {
         try {
             const text = Buffer.from(command.slice('await-console '.length), 'base64').toString('utf8');
             await contents.executeJavaScript(`new Promise((resolve, reject) => {
                 const check = () => {
-                    if ([...document.querySelectorAll('.console-line')].some((line) => line.textContent.includes(${JSON.stringify(text)}))) {
+                    if ([...document.querySelectorAll('.console-command')].some((line) => line.textContent.includes(${JSON.stringify(text)}))) {
                         observer.disconnect();
                         clearTimeout(timer);
                         resolve();
@@ -172,7 +261,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 import('/message_handler.ts'), import('/message.ts'), import('/message_schema.ts')
             ]).then(([{ createMessageHandler }, { parseFrame, Command }, { ProjectCloseResult }]) => new Promise((resolve, reject) => {
                 const timer = setTimeout(() => { remove(); reject(new Error('Project close result timed out')); }, 8000);
-                const handler = createMessageHandler((frame) => window.frayBridge.sendFrame(frame), () => {});
+                const handler = createMessageHandler((frame) => window.frayBridge.sendFrame(frame), () => {},
+                    undefined, window.frayBridge.windowId);
                 const remove = window.frayBridge.onFrame((frame) => {
                     const incoming = parseFrame(frame);
                     if (incoming.prefix.operationId !== Command.COMMAND_PROJECT_CLOSE_RESULT) return;
@@ -184,6 +274,22 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 handler.closeProject(false, ${JSON.stringify(target)});
             }))`);
             console.log(`CLOSE_TARGET_RESULT:${JSON.stringify({ target, ...result })}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('expect-frame ')) {
+        try {
+            const encoded = command.slice('expect-frame '.length);
+            await contents.executeJavaScript(`(() => {
+                const expected = Uint8Array.from(atob(${JSON.stringify(encoded)}), (value) => value.charCodeAt(0));
+                const remove = window.frayBridge.onFrame((frame) => {
+                    if (frame.length !== expected.length || !frame.every((byte, index) => byte === expected[index])) return;
+                    remove();
+                    console.log('EXPECTED_FRAME_RECEIVED');
+                });
+            })()`);
+            console.log('EXPECT_FRAME_READY');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -201,6 +307,53 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 requestAnimationFrame(() => resolve({ initial, afterShortcuts: counts() }));
             })`);
             console.log(`NO_PREVIEW:${JSON.stringify(result)}:NO_PREVIEW_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'panel-keyboard-test') {
+        try {
+            BrowserWindow.fromWebContents(contents).focus();
+            contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 40 });
+            await contents.executeJavaScript(`(async () => {
+                const blockNativeHover = document.createElement('style');
+                blockNativeHover.id = 'panel-keyboard-block-native-hover';
+                blockNativeHover.textContent = '.panel-preview .panel, .panel-preview .panel-control { pointer-events: none !important; }';
+                document.head.appendChild(blockNativeHover);
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                const panel = document.querySelector('[data-panel-id="Panel 2"] .panel');
+                const handle = panel.querySelector('.panel-handle');
+                if (handle.getAttribute('aria-expanded') !== 'false') throw new Error('Panel controls were already open.');
+                const keyboardStart = document.createElement('button');
+                keyboardStart.id = 'panel-test-keyboard-start';
+                panel.querySelector('.panel-controls').before(keyboardStart);
+                keyboardStart.focus();
+                if (document.activeElement !== keyboardStart) throw new Error('Could not establish keyboard focus.');
+            })()`);
+            contents.focus();
+            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+            await contents.executeJavaScript(`(async () => {
+                const panel = document.querySelector('[data-panel-id="Panel 2"] .panel');
+                const handle = panel.querySelector('.panel-handle');
+                const tune = panel.querySelector('[aria-label="Show editor"]');
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                if (document.activeElement !== handle || !handle.matches(':focus-visible') ||
+                    handle.getAttribute('aria-expanded') !== 'true' || tune.tabIndex !== 0)
+                    throw new Error('Keyboard focus did not reveal panel controls: ' + JSON.stringify({
+                        active: document.activeElement?.outerHTML.slice(0, 300),
+                        focusVisible: handle.matches(':focus-visible'),
+                        documentFocused: document.hasFocus(),
+                        expanded: handle.getAttribute('aria-expanded'),
+                        tabIndex: tune.tabIndex,
+                    }));
+                handle.blur();
+                await new Promise((resolve) => setTimeout(resolve, 400));
+                if (handle.getAttribute('aria-expanded') !== 'false') throw new Error('Panel controls remained open after blur.');
+                document.getElementById('panel-test-keyboard-start').remove();
+                document.getElementById('panel-keyboard-block-native-hover').remove();
+            })()`);
+            console.log('PANEL_KEYBOARD_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -307,18 +460,17 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 }
                 await wait();
                 check(getComputedStyle(circle).visibility === 'visible' &&
-                    getComputedStyle(tune).visibility === 'hidden' && isCircle(), 'Panel controls did not collapse.');
+                    getComputedStyle(tune).visibility === 'hidden' && isCircle(),
+                    'Panel controls did not collapse: ' + JSON.stringify({
+                        circleVisibility: getComputedStyle(circle).visibility,
+                        tuneVisibility: getComputedStyle(tune).visibility,
+                        shape: shape(),
+                        expanded: handle.getAttribute('aria-expanded'),
+                        active: document.activeElement?.outerHTML.slice(0, 300),
+                    }));
                 panel.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
                 await wait();
                 check(getComputedStyle(circle).visibility === 'hidden', 'Circle did not disappear outside the panel.');
-                handle.focus();
-                await wait();
-                check(handle.getAttribute('aria-expanded') === 'true' && tune.tabIndex === 0,
-                    'Keyboard focus did not reveal panel controls.');
-                handle.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
-                handle.blur();
-                await wait();
-                check(handle.getAttribute('aria-expanded') === 'false', 'Panel controls remained open after blur.');
                 blockNativeHover.remove();
             })()`);
             console.log('PANEL_TEST:PASS');
@@ -339,6 +491,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                     viewport: rect(document.querySelector('.workspace-viewport')),
                     panels: [1, 2, 3].map((id) => rect(document.querySelector('[data-panel-id="Panel ' + id + '"]'))),
                     handles: [1, 2, 3].map((id) => rect(document.querySelector('[data-panel-id="Panel ' + id + '"] .panel-handle'))),
+                    documentFocused: document.hasFocus(),
+                    dragging: document.querySelector('.workspace-panel-dragging')?.getAttribute('data-panel-id') ?? null,
                 };
             })()`);
             let down = false;
@@ -386,7 +540,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             await wait(350);
             let current = await snapshot();
             check(current.panels[0].y > current.panels[1].y && current.panels[0].y < current.panels[2].y,
-                'The panel did not snap between both sides of the divider: ' + JSON.stringify(current.panels));
+                'The panel did not snap between both sides of the divider: ' + JSON.stringify(current));
             const snapped = current.panels[0];
             for (const delta of [-15, 15, -10, 10]) {
                 mouse('mouseMove', x, y + delta);
@@ -397,12 +551,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 Math.abs(current.panels[0].y - snapped.y) < 1 &&
                 Math.abs(current.panels[0].width - snapped.width) < 1 &&
                 Math.abs(current.panels[0].height - snapped.height) < 1,
-                'Wiggling across the shared divider changed the snapped layout.');
+                'Wiggling across the shared divider changed the snapped layout: ' + JSON.stringify({ snapped, current }));
             mouse('mouseMove', three.x + three.width * 0.85, y + 55);
             await wait(350);
             current = await snapshot();
             check(current.panels[0].x > current.panels[2].x + 50,
-                'Dragging beyond the divider threshold did not target the individual panel.');
+                'Dragging beyond the divider threshold did not target the individual panel: ' + JSON.stringify(current));
             await cancel();
 
             let state = await snapshot();
@@ -448,11 +602,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const source = result.panels[1];
                 const others = [result.panels[0], result.panels[2]];
                 if (side === 'left' || side === 'right') {
-                    check(Math.abs(source.height - view.height) < 1, side + ' edge did not create a full column.');
+                    check(Math.abs(source.height - view.height) < 1, side + ' edge did not create a full column: ' + JSON.stringify(result));
                     check(others.every((r) => side === 'left' ? source.x < r.x : source.x > r.x),
                         side + ' edge placed the column on the wrong side.');
                 } else {
-                    check(Math.abs(source.width - view.width) < 1, side + ' edge did not create a full row.');
+                    check(Math.abs(source.width - view.width) < 1, side + ' edge did not create a full row: ' + JSON.stringify(result));
                     check(others.every((r) => side === 'top' ? source.y < r.y : source.y > r.y),
                         side + ' edge placed the row on the wrong side.');
                 }
@@ -471,6 +625,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 type, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1, modifiers,
             });
             BrowserWindow.fromWebContents(contents).focus();
+            contents.focus();
             const handle = await contents.executeJavaScript(`(() => {
                 const r = document.querySelector('[data-panel-id="Panel 1"] .panel-handle').getBoundingClientRect();
                 return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -479,7 +634,15 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 '[data-panel-id="Panel 1"] .panel-handle').getAttribute('aria-expanded')`);
             mouse('mouseMove', handle.x, handle.y);
             await wait();
-            if (await expanded() !== 'true') throw new Error('Hovering the handle did not expand the controls.');
+            if (await expanded() !== 'true') {
+                const details = await contents.executeJavaScript(`(() => {
+                    const target = document.elementFromPoint(${Math.round(handle.x)}, ${Math.round(handle.y)});
+                    const handle = document.querySelector('[data-panel-id="Panel 1"] .panel-handle');
+                    return { documentFocused: document.hasFocus(), handleHovered: handle.matches(':hover'),
+                        target: target?.outerHTML.slice(0, 300) };
+                })()`);
+                throw new Error('Hovering the handle did not expand the controls: ' + JSON.stringify(details));
+            }
             mouse('mouseDown', handle.x, handle.y);
             mouse('mouseMove', handle.x - 5, handle.y + 30, ['leftButtonDown']);
             await wait();
@@ -655,6 +818,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 await fire('pointerup', 4, after.handle.y);
                 await wait(400);
             }
+            await contents.executeJavaScript(`(() => {
+                for (const element of document.querySelectorAll('.panel-handle'))
+                    delete element.setPointerCapture;
+            })()`);
             console.log('WORKSPACE_OVERDRAG_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
@@ -680,6 +847,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             });
             BrowserWindow.fromWebContents(contents).focus();
             let current = await state();
+            const initialState = current;
             const handleX = current.handle.x + current.handle.width / 2;
             const handleY = current.handle.y + current.handle.height / 2;
             const targetX = current.panels[1].x + current.panels[1].width / 2;
@@ -691,6 +859,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             mouse('mouseUp', targetX, targetY, ['leftButtonDown']);
             await wait(100);
             current = await state();
+            if (!(current.panels[0].y < current.panels[1].y && current.panels[1].y < current.panels[2].y))
+                throw new Error('Option-drag setup did not stack the panels: ' +
+                    JSON.stringify({ initial: initialState, current, documentFocused: await contents.executeJavaScript('document.hasFocus()') }));
             const before = current.panels.map((panel) => panel.height);
             const x = current.divider.x + current.divider.width / 2;
             const y = current.divider.y + current.divider.height / 2;
@@ -704,7 +875,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             if (Math.abs(changed[0] - before[0]) >= 1 ||
                 Math.abs(changed[1] - before[1] - 20) >= 1 ||
                 Math.abs(changed[2] - before[2] + 20) >= 1)
-                throw new Error('Real Option-drag did not isolate the adjacent panels.');
+                throw new Error('Real Option-drag did not isolate the adjacent panels: ' +
+                    JSON.stringify({ before, changed, divider: current.divider, panels: current.panels }));
             contents.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
             mouse('mouseMove', x, y + 40, ['leftButtonDown']);
             await wait();
@@ -984,6 +1156,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const after2 = box(panel(2));
                 check(Math.abs(after2.x - before2.x) < 1 && Math.abs(after2.width - before2.width) < 1, 'Leaving canvas fullscreen did not restore the panel.');
                 check(!document.querySelector('[aria-label="Fixed workspace"]').className.includes('title-bar-mode-hidden'), 'The mode icon did not return.');
+                delete handle.setPointerCapture;
+                delete grip.setPointerCapture;
+                delete wrapper.querySelector('.panel').setPointerCapture;
+                document.querySelector('[aria-label="Fixed workspace"]').click();
+                await wait(3200);
+                check(document.querySelector('[aria-label="Fixed workspace"]').getAttribute('aria-pressed') === 'true',
+                    'Fixed workspace was not restored after the canvas test.');
             })()`);
             console.log('WORKSPACE_CANVAS_TEST:PASS');
         } catch (error) {
@@ -1019,6 +1198,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 };
                 const dragDivider = async (id, delta) => {
                     const divider = document.querySelector('[data-split-id="' + id + '"]');
+                    if (!divider) throw new Error('Workspace divider is missing: ' + id +
+                        '; available: ' + [...document.querySelectorAll('[data-split-id]')].map((item) => item.dataset.splitId).join(', '));
                     divider.setPointerCapture = () => {};
                     const r = rect(divider);
                     const x = r.x + r.width / 2;
@@ -1050,17 +1231,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 check(rect(panel(1)).width > after[0] + 9 && rect(panel(3)).width < after[2] - 9,
                     'Keyboard resize did not borrow from Panel 3.');
 
+                // Regrouping the same row is a no-op, so first move Panel 2 out of the row.
+                await dragTwoTo(3, 0.5, 0.15);
                 await dragTwoTo(3, 0.15, 0.5);
                 await dragDivider('preview-split-1', 1000);
                 const reverseBefore = [1, 2, 3].map((id) => rect(panel(id)).width);
-                await dragDivider('preview-split-4', -60);
+                await dragDivider('preview-split-5', -60);
                 const reverseAfter = [1, 2, 3].map((id) => rect(panel(id)).width);
                 check(Math.abs(reverseBefore[0] - reverseAfter[0] - 60) < 1 &&
                     Math.abs(reverseAfter[1] - 200) < 1 &&
                     Math.abs(reverseAfter[2] - reverseBefore[2] - 60) < 1,
                     'Divider did not borrow from Panel 1 while its parent moved.');
                 await dragTwoTo(3, 0.5, 0.15);
-                check(document.querySelector('[data-split-id="preview-split-5"]'),
+                check(document.querySelector('[data-split-id="preview-split-6"]'),
                     'Preview arrangement was not restored.');
                 for (const element of document.querySelectorAll('.workspace-divider, .panel-handle'))
                     delete element.setPointerCapture;
@@ -1183,9 +1366,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 'The panel moved before reaching a valid position.');
             await pointer(handle, 'pointermove', targetX, targetY);
             await wait(80);
-            const panelTransform = await contents.executeJavaScript(`getComputedStyle(
-                document.querySelector('[data-panel-id="Panel 1"] .panel')).transform`);
-            check(panelTransform === 'none', 'The panel grew during its snap animation.');
+            const panelTransform = await contents.executeJavaScript(`(() => {
+                const transform = getComputedStyle(document.querySelector('[data-panel-id="Panel 1"] .panel')).transform;
+                return { transform, identity: transform === 'none' || new DOMMatrix(transform).isIdentity };
+            })()`);
+            check(panelTransform.identity, 'The panel grew during its snap animation: ' + panelTransform.transform);
             await wait(270);
             after = await snapshot();
             check(after.one.y > after.three.y && Math.abs(after.one.x - after.three.x) < 1 && !after.preview,
@@ -1197,11 +1382,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             after = await snapshot();
             check(Math.abs(after.one.x - snapped.x) < 1 && Math.abs(after.one.y - snapped.y) < 1,
                 'The panel moved when the cursor entered a divider gap.');
-            await pointer(handle, 'pointerup', 4, 40);
+            await pointer(handle, 'pointercancel', 4, 40);
             await wait(350);
             after = await snapshot();
             check(after.count === 3 && Math.abs(after.one.x - before.one.x) < 1 &&
-                Math.abs(after.one.y - before.one.y) < 1, 'Dropping outside changed the layout.');
+                Math.abs(after.one.y - before.one.y) < 1, 'Canceling the drag did not restore the layout.');
 
             await pointer(handle, 'pointerdown', startX, startY);
             await wait();
@@ -1353,7 +1538,28 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 for (const element of document.querySelectorAll('.workspace-divider, .panel-handle'))
                     delete element.setPointerCapture;
             })()`);
+            await new Promise((resolve) => {
+                contents.once('did-finish-load', resolve);
+                contents.reload();
+            });
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const check = () => {
+                    if (document.querySelector('[data-split-id="preview-split-1"]')) resolve();
+                    else setTimeout(check, 20);
+                };
+                setTimeout(() => reject(new Error('Workspace did not reload.')), 5000);
+                check();
+            })`);
             console.log('WORKSPACE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-resize-observer-test') {
+        try {
+            const modulePath = `/@fs${require('node:path').join(__dirname, 'workspace_resize_probe.tsx')}`;
+            await contents.executeJavaScript(`import(${JSON.stringify(modulePath)}).then((module) => module.testWorkspaceResize())`);
+            console.log('WORKSPACE_RESIZE_OBSERVER_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -1438,10 +1644,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 window.frayBridge.sendFrame(buildFrame({
                     destinationKind: ProcessKind.PROCESS_KIND_ENGINE,
                     senderKind: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+                    senderId: window.frayBridge.windowId,
                     operationId: 77,
                 }, { messageId: '18446744073709551615', senderName: 'Renderer' },
                 new Uint8Array([0, 1, 128, 255])));
             })`);
+            console.log('SEND_FRAME:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -1450,6 +1658,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
         try {
             const bytes = [...Buffer.from(command.slice(8), 'hex')];
             await contents.executeJavaScript(`window.frayBridge.sendFrame(new Uint8Array(${JSON.stringify(bytes)}))`);
+            console.log('SEND_FRAME:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

@@ -29,6 +29,7 @@ const Header = root.lookupType("fray.Header");
 const HealthReport = root.lookupType("fray.HealthReport");
 const LogEntry = root.lookupType("fray.LogEntry");
 const Receipt = root.lookupType("fray.Receipt");
+const WindowTarget = root.lookupType("fray.WindowTarget");
 const PromptRequest = root.lookupType("fray.PromptRequest");
 const PromptResponse = root.lookupType("fray.PromptResponse");
 const ProcessKind = root.lookupEnum("fray.ProcessKind").values;
@@ -65,7 +66,8 @@ const PROCESS_NAMES = {
   [ProcessKind.PROCESS_KIND_ELECTRON_MAIN]: "Electron Main",
   [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER]: "Electron Renderer",
   [ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN]: "Electron Plugin",
-  [ProcessKind.PROCESS_KIND_BROADCAST]: "Everyone"
+  [ProcessKind.PROCESS_KIND_BROADCAST]: "Everyone",
+  [ProcessKind.PROCESS_KIND_MULTICAST]: "Multiple recipients"
 };
 function processName(kind) {
   return PROCESS_NAMES[kind] || "Unknown";
@@ -153,6 +155,7 @@ exports.PromptRequest = PromptRequest;
 exports.PromptResponse = PromptResponse;
 exports.Receipt = Receipt;
 exports.TRACKING = TRACKING;
+exports.WindowTarget = WindowTarget;
 exports.buildFrame = buildFrame;
 exports.decodePrefix = decodePrefix;
 exports.encodePrefix = encodePrefix;

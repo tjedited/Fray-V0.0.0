@@ -51,7 +51,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       console.info(status);
       if (status.startsWith('Invalid project creation result:') || status.startsWith('Invalid project close result:'))
         notify({ type: 'error', title: 'Project request failed', description: status });
-    }, showPrompt);
+    }, showPrompt, bridge.windowId);
     ipc = new IPCManager(bridge, messages.onMessage, messages.onReady, messages.onPeerReady);
     requester.current = messages;
     layoutHub.setSender(messages.sendLayout);

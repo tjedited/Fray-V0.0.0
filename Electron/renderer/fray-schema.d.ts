@@ -24,6 +24,13 @@ declare module 'virtual:fray-schema' {
     toObject(message: HealthMessage, options?: { defaults?: boolean; longs?: StringConstructor }): object;
   }
 
+  interface BuildInfoMessage {
+    name: string;
+    version: string;
+  }
+  interface BuildInfoStatic {
+    decode(bytes: Uint8Array): BuildInfoMessage;
+  }
 
   interface PromptRequestMessage {
     title: string;
@@ -190,6 +197,8 @@ declare module 'virtual:fray-schema' {
     status: number;
     revision: number | { toString(): string };
     severity: number;
+    recipients: { kind: number; id: number }[];
+    receivedCount: number;
   }
   interface NotificationStatic {
     fromObject(object: { severity: number; title: string; description?: string }): object;
@@ -219,6 +228,7 @@ declare module 'virtual:fray-schema' {
     const LogPage: LogPageStatic;
     const Header: HeaderStatic;
     const HealthReport: HealthStatic;
+    const BuildInfo: BuildInfoStatic;
     const PromptRequest: PromptRequestStatic;
     const PromptResponse: PromptResponseStatic;
     const ProjectCreateRequest: ProjectCreateRequestStatic;

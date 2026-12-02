@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { FrayBridge, RendererState } from '../shared/types';
 
+/** Window identity supplied through BrowserWindow's additionalArguments. */
+const windowArgument = process.argv.find((argument) => argument.startsWith('--fray-window-id='));
+if (!windowArgument || !/^--fray-window-id=(0|[1-9]\d*)$/.test(windowArgument))
+  throw new Error('Renderer window ID is missing or invalid.');
+const windowId = Number(windowArgument.slice('--fray-window-id='.length));
+if (!Number.isSafeInteger(windowId) || windowId > 0xffffffff)
+  throw new Error('Renderer window ID is out of range.');
+
 /** Expose the host-operating-system platform string to the renderer. */
 contextBridge.exposeInMainWorld('platform', process.platform);
 
@@ -22,6 +30,7 @@ contextBridge.exposeInMainWorld('versions', {
 
 /** Narrow IPC facade exposed to the renderer through context isolation. */
 const frayBridge: FrayBridge = {
+  windowId,
   /** Send a frame from Renderer to Main without waiting for routing.
    * @param frame Complete frame bytes to transfer over IPC.
    * @returns Nothing; IPC delivery is asynchronous.

@@ -1,9 +1,13 @@
 const assert = require('node:assert/strict');
-const { isTracked, isUnstamped, needsEngine, receiptDue } = require('../Electron/shared/receipt.ts');
+const path = require('node:path');
+const receiptModule = process.env.FRAY_TEST_ELECTRON_MAIN
+    ? path.join(path.dirname(process.env.FRAY_TEST_ELECTRON_MAIN), 'shared/receipt')
+    : '../Electron/shared/receipt.ts';
+const { isTracked, isUnstamped, needsEngine, receiptDue } = require(receiptModule);
 
 const ids = { commandCategory: 0, untracked: [10, 11], engineKind: 1, broadcastKind: 4 };
 const uid = 'ab'.repeat(16);
-const prefix = (fields) => ({ category: 0, operationId: 1, senderKind: 2, destinationKind: 3, uid, ...fields });
+const prefix = (fields) => ({ category: 0, operationId: 1, senderKind: 2, destinationKind: 3, destinationId: 0, uid, ...fields });
 const header = (flags = 0, targetProject) => ({ flags, targetProject });
 
 assert.equal(isTracked(prefix(), 0, false, ids), true);

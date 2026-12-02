@@ -1,6 +1,7 @@
 /* receipt.ts */
 
 import type { DecodedHeader, Prefix } from './types';
+import { MULTICAST_KIND } from './multicast.ts';
 
 /** Header flag: leave the message out of the disk log. Mirrors MessageFlag in fray.proto. */
 export const MESSAGE_FLAG_NO_LOG = 1;
@@ -74,7 +75,8 @@ export interface ReceiptDue {
  * @param self Process kind of the receiving process; broadcasts are not confirmed.
  * @param control Whether the frame is readiness or health control traffic.
  * @param ids Command category and the commands that are never tracked.
- * @returns The receipt to send, or null when the message is untracked, unstamped, or not addressed to this process alone.
+ * @param selfId Instance ID of the receiving process.
+ * @returns The receipt to send, or null when the message is untracked, unstamped, or not addressed to this instance.
  */
 export function receiptDue(
   prefix: Prefix,
@@ -82,8 +84,12 @@ export function receiptDue(
   self: number,
   control: boolean,
   ids: TrackingIds,
+  selfId = 0,
 ): ReceiptDue | null {
-  if (prefix.destinationKind !== self || isUnstamped(prefix) || !isTracked(prefix, header.flags, control, ids)) return null;
+  const addressed = prefix.destinationKind === self && prefix.destinationId === selfId ||
+    prefix.destinationKind === MULTICAST_KIND && header.recipients.some((recipient) =>
+      recipient.kind === self && recipient.id === selfId);
+  if (!addressed || isUnstamped(prefix) || !isTracked(prefix, header.flags, control, ids)) return null;
   return {
     uid: prefix.uid, flags: header.flags, targetProject: header.targetProject || undefined,
     sender: prefix.senderKind, destination: prefix.destinationKind, operation: prefix.operationId,

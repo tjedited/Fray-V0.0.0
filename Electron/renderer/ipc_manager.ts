@@ -26,7 +26,7 @@ export class IPCManager {
     private readonly bridge: FrayBridge,
     onMessage: (message: IncomingMessage<Uint8Array>) => void,
     onReady: () => void = () => {},
-    onPeerReady: (kind: number) => void = () => {},
+    onPeerReady: (kind: number, id: number) => void = () => {},
   ) {
     this.threads = new ThreadManager((names) => bridge.reportState(
       this.closing ? 'stopping' : this.ready ? 'ready' : 'starting', names));
@@ -38,6 +38,7 @@ export class IPCManager {
       throw error;
     }
     this.worker = this.threads.spawn('renderer-messages', worker);
+    this.worker.postMessage({ type: 'initialize', windowId: bridge.windowId });
     let heartbeat = 0;
     /** Sends the latest renderer-thread heartbeat to the router worker. */
     const beat = () => this.worker.postMessage({ type: 'heartbeat', heartbeat: ++heartbeat });
@@ -57,7 +58,7 @@ export class IPCManager {
       } else if (data.type === 'outgoing') {
         if (!this.closing) bridge.sendFrame(new Uint8Array(data.frame));
       } else if (data.type === 'peer-ready') {
-        onPeerReady(data.kind);
+        onPeerReady(data.kind, data.id ?? 0);
       } else if (data.type === 'error') {
         console.error(`Message thread: ${data.message}`);
       }

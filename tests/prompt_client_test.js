@@ -25,12 +25,13 @@ test('Main correlates prompt responses and rejects invalid choices', () => {
     const first = client.request({ title: 'Choose', buttons: [{ label: 'Yes', value: 'yes' }], dismissible: false });
     const request = message.parseFrame(sent[0]);
     assert.equal(request.prefix.operationId, message.Command.COMMAND_PROMPT_REQUEST);
+    assert.equal(request.prefix.destinationId, 1);
     const response = (value, dismissed = false, senderKind = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) => {
         const payload = message.PromptResponse.encode(message.PromptResponse.fromObject({
             requestId: request.header.messageId, value, dismissed,
         })).finish();
         return message.parseFrame(message.buildFrame({
-            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN, senderKind,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN, senderKind, senderId: 1,
             operationId: message.Command.COMMAND_PROMPT_RESPONSE,
         }, { messageId: 7, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload));
@@ -52,7 +53,7 @@ test('Main correlates prompt responses and rejects invalid choices', () => {
         })).finish();
         return message.parseFrame(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
-            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1,
             operationId: message.Command.COMMAND_PROMPT_RESPONSE,
         }, { messageId: 8, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload));

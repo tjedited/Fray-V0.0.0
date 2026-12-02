@@ -47,7 +47,314 @@ async function warmUp(server) {
     await server.waitForRequestsIdle();
 }
 
-for (const mode of ['development', 'production']) test(`real ${mode} renderer exchanges framed messages and stops its worker`, { timeout: 45000 }, async () => {
+/** Sends an Engine window operation for one window instance.
+ * @param {import('node:net').Socket} socket Main's connection to the simulated Engine.
+ * @param {number} operationId Window command.
+ * @param {number} windowId Target instance.
+ */
+function sendWindowCommand(socket, operationId, windowId) {
+    socket.write(message.buildFrame({
+        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+        destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+        operationId,
+    }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+    message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId })).finish()));
+}
+
+/** Announces simulated Engine readiness to a specific Renderer.
+ * @param {import('node:net').Socket} socket Main's connection to the simulated Engine.
+ * @param {number} windowId Renderer instance.
+ */
+function announceEngineReady(socket, windowId) {
+    socket.write(message.buildFrame({
+        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+        destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+        destinationId: windowId,
+        category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        operationId: message.MessageNotice.MSG_READY,
+    }, { messageId: 2 }));
+}
+
+/** Sends the application build information to the loading Renderer.
+ * @param {import('node:net').Socket} socket Connection to Main or Engine.
+ */
+function sendInitialBuildInfo(socket) {
+    const schema = require('../Electron/node_modules/protobufjs').loadSync(path.join(__dirname, '../Schemas/fray.proto'));
+    const build = schema.lookupType('fray.BuildInfo');
+    socket.write(message.buildFrame({
+        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+        destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+        destinationId: 0,
+        operationId: message.Command.COMMAND_LOADING_BUILD_INFO,
+    }, { messageId: 3, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: message.MessageType.MESSAGE_TYPE_BUILD_INFO },
+    build.encode({ name: 'Alpha Stage', version: '0.0.0' }).finish()));
+}
+
+/** Sends the two independent Engine startup commands after the simulated Engine's local delay.
+ * @param {import('node:net').Socket} socket Main's connection to the simulated Engine.
+ */
+function scheduleStartupTransition(socket) {
+    setTimeout(() => {
+        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_CLOSE, 0);
+        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 1);
+    }, 4000);
+}
+
+/** Simulates Engine startup without waiting for any process.
+ * @param {import('node:net').Socket} socket Main's connection to the simulated Engine.
+ */
+function simulateStartup(socket) {
+    let pending = Buffer.alloc(0);
+    let started = false;
+    const announcedRenderers = new Set();
+    socket.on('data', (chunk) => {
+        pending = Buffer.concat([pending, chunk]);
+        while (pending.length >= message.PREFIX_SIZE) {
+            const prefix = message.decodePrefix(pending);
+            const length = message.PREFIX_SIZE + prefix.length;
+            if (pending.length < length) break;
+            if (!announcedRenderers.has(prefix.senderId) && prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+                prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE &&
+                prefix.operationId === message.MessageNotice.MSG_READY) {
+                announcedRenderers.add(prefix.senderId);
+                announceEngineReady(socket, prefix.senderId);
+            }
+            if (!started && prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+                prefix.senderId === 0 && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                prefix.operationId === message.Command.COMMAND_LOADING_READY_TO_SHOW) {
+                started = true;
+                sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 0);
+                sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+                scheduleStartupTransition(socket);
+            }
+            pending = pending.subarray(length);
+        }
+    });
+    sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 0);
+    socket.write(message.buildFrame({
+        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+        destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
+        category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        operationId: message.MessageNotice.MSG_READY,
+    }, { messageId: 2 }));
+    sendInitialBuildInfo(socket);
+}
+
+for (const mode of ['development', 'production']) test(`${mode} loading window precedes the background-loaded main window`, { timeout: 30000 }, async () => {
+    const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
+    const configFile = path.join(__dirname, '../Electron/vite.config.ts');
+    const tcp = net.createServer();
+    let server;
+    let outputDirectory;
+    let child;
+    let socket;
+    try {
+        if (mode === 'development') {
+            server = await vite.createServer({ configFile, logLevel: 'silent', server: { host: '127.0.0.1', port: 0 } });
+            await server.listen();
+            await warmUp(server);
+        } else {
+            outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'fray-loading-ipc-'));
+            await vite.build({ configFile, logLevel: 'silent', build: { outDir: outputDirectory, emptyOutDir: true } });
+            server = await vite.preview({ configFile, logLevel: 'silent', build: { outDir: outputDirectory },
+                preview: { host: '127.0.0.1', port: 0 } });
+        }
+        tcp.listen(0, '127.0.0.1');
+        await once(tcp, 'listening');
+        const connection = once(tcp, 'connection');
+        const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port),
+            FRAY_TEST_RENDERER_URL: server.resolvedUrls.local[0] };
+        delete env.ELECTRON_RUN_AS_NODE;
+        child = spawn(require('../Electron/node_modules/electron'),
+            [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        let output = '';
+        const waiters = [];
+        const waitFor = (text, count = 1) => {
+            if (output.split(text).length > count) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 5000);
+                waiters.push({ text, count, resolve: () => { clearTimeout(timer); resolve(); } });
+            });
+        };
+        const shown = new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error(`Main window was not shown:\n${output}`)), 12000);
+            for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => {
+                output += data.toString();
+                for (const waiter of waiters) if (output.split(waiter.text).length > waiter.count) waiter.resolve();
+                if (/SHOWN:1:SHOWN_END:\d+/.test(output)) {
+                    clearTimeout(timeout);
+                    resolve();
+                }
+            });
+            child.once('exit', () => { clearTimeout(timeout); reject(new Error(`Electron exited early:\n${output}`)); });
+        });
+        shown.catch(() => {});
+        [socket] = await connection;
+        const readyRenderers = new Set();
+        const repliedRenderers = new Set();
+        const multicastReceipts = new Set();
+        const multicastUid = 'cd'.repeat(16);
+        const announcedRenderers = new Set();
+        let probesSent = false;
+        let resolveReplies;
+        const replies = new Promise((resolve) => { resolveReplies = resolve; });
+        let resolveReceipts;
+        const receipts = new Promise((resolve) => { resolveReceipts = resolve; });
+        let resolveLoadingReady;
+        const loadingReady = new Promise((resolve) => { resolveLoadingReady = resolve; });
+        let resolveShowIntent;
+        const showIntent = new Promise((resolve) => { resolveShowIntent = resolve; });
+        let pending = Buffer.alloc(0);
+        socket.on('data', (chunk) => {
+            pending = Buffer.concat([pending, chunk]);
+            while (pending.length >= message.PREFIX_SIZE) {
+                const prefix = message.decodePrefix(pending);
+                const length = message.PREFIX_SIZE + prefix.length;
+                if (pending.length < length) break;
+                if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+                    prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE &&
+                    prefix.operationId === message.MessageNotice.MSG_READY)
+                {
+                    if (probesSent && prefix.destinationKind === message.ProcessKind.PROCESS_KIND_ENGINE)
+                        repliedRenderers.add(prefix.senderId);
+                    readyRenderers.add(prefix.senderId);
+                    if (!announcedRenderers.has(prefix.senderId)) {
+                        announcedRenderers.add(prefix.senderId);
+                        announceEngineReady(socket, prefix.senderId);
+                    }
+                    if (prefix.senderId === 0) {
+                        resolveLoadingReady();
+                    }
+                }
+                if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+                    prefix.senderId === 0 && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                    prefix.operationId === message.Command.COMMAND_LOADING_READY_TO_SHOW) resolveShowIntent();
+                if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
+                    prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE &&
+                    prefix.operationId === message.MessageNotice.MSG_RECEIPT) {
+                    const receipt = message.Receipt.decode(message.parseFrame(pending.subarray(0, length)).payload);
+                    if (receipt.uid === multicastUid) multicastReceipts.add(prefix.senderId);
+                }
+                pending = pending.subarray(length);
+            }
+            if (!probesSent && readyRenderers.has(0) && readyRenderers.has(1)) {
+                probesSent = true;
+                for (const id of [0, 1]) socket.write(message.buildFrame({
+                    senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+                    destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+                    destinationId: id,
+                    operationId: message.Command.COMMAND_REQUEST_READY,
+                }, { messageId: id + 1 }));
+            }
+            if (repliedRenderers.has(0) && repliedRenderers.has(1)) resolveReplies();
+            if (multicastReceipts.has(0) && multicastReceipts.has(1)) resolveReceipts();
+        });
+        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 0);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
+            operationId: message.MessageNotice.MSG_READY,
+            category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        }, { messageId: 3 }));
+        await Promise.race([loadingReady, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Loading Renderer was not ready:\n${output}`)), 5000))]);
+        const buildInfo = require('../Electron/node_modules/protobufjs')
+            .loadSync(path.join(__dirname, '../Schemas/fray.proto')).lookupType('fray.BuildInfo');
+        const sendBuildInfo = (info, messageType = message.MessageType.MESSAGE_TYPE_BUILD_INFO, senderId = 0) => socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderId,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationId: 0,
+            operationId: message.Command.COMMAND_LOADING_BUILD_INFO,
+        }, { messageId: 5, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType },
+        buildInfo.encode(info).finish()));
+        sendBuildInfo({ name: 'Invalid' });
+        await waitFor('Build name or version is empty.');
+        sendBuildInfo({ name: 'Invalid', version: '1' }, message.MessageType.MESSAGE_TYPE_HEALTH_REPORT);
+        await waitFor('Unexpected build information format or sender.');
+        sendBuildInfo({ name: 'Invalid', version: '1' }, message.MessageType.MESSAGE_TYPE_BUILD_INFO, 7);
+        await waitFor('Unexpected build information format or sender.', 2);
+        const checkBuildInfo = (name, version) => child.stdin.write(`loading-build-check ${
+            Buffer.from(JSON.stringify({ name, version })).toString('base64')}\n`);
+        checkBuildInfo('', '');
+        await waitFor('LOADING_BUILD:{"name":"","version":""');
+        assert.doesNotMatch(output, /LOADING_SHOWN/);
+        sendBuildInfo({ name: 'Alpha Stage', version: '0.0.0' });
+        checkBuildInfo('Alpha Stage', 'version 0.0.0');
+        await waitFor('LOADING_BUILD:{"name":"Alpha Stage","version":"version 0.0.0"');
+        await Promise.race([showIntent, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Loading show intent was missing:\n${output}`)), 5000))]);
+        const build = JSON.parse([...output.matchAll(/LOADING_BUILD:(.+?):LOADING_BUILD_END/g)].at(-1)[1]);
+        assert.equal(build.color, 'rgba(255, 255, 255, 0.55)');
+        assert.equal(build.versionColor, build.color);
+        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 0);
+        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        await Promise.race([replies, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Renderer probes were not answered:\n${output}`)), 5000))]);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+            operationId: message.Command.COMMAND_TEST,
+            uid: multicastUid,
+        }, { messageId: 4, recipients: [
+            { kind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, id: 0 },
+            { kind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, id: 1 },
+        ] }));
+        await Promise.race([receipts, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Multicast receipts were missing:\n${output}`)), 5000))]);
+        const sendStartupLog = (text, uid) => socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+            operationId: message.Command.COMMAND_LOG_ENTRY,
+        }, { messageId: 6, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY, recipients: [
+                { kind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, id: 0 },
+                { kind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, id: 1 },
+            ] }, message.LogEntry.encode(message.LogEntry.fromObject({
+                uid, process: message.ProcessKind.PROCESS_KIND_ENGINE,
+                level: 'INF', text,
+            })).finish()));
+        const logText = 'Engine startup log <safe>';
+        sendStartupLog(logText, '12'.repeat(16));
+        await waitFor('LOADING_SHOWN');
+        child.stdin.write(`loading-log-check ${Buffer.from(logText).toString('base64')}\n`);
+        await waitFor('LOADING_LOG_FOUND');
+        const newerLog = 'Newer startup log';
+        sendStartupLog('Newer startup\nlog', '34'.repeat(16));
+        child.stdin.write(`loading-log-check ${Buffer.from(newerLog).toString('base64')}\n`);
+        await waitFor('LOADING_LOG_FOUND', 2);
+        scheduleStartupTransition(socket);
+        await shown;
+        assert.deepEqual([...readyRenderers].sort(), [0, 1], `Renderer readiness was missing:\n${output}`);
+        assert.ok(output.indexOf('LOADING_SHOWN') >= 0);
+        assert.ok(output.indexOf('LOADING_CLOSED') > output.indexOf('LOADING_SHOWN'));
+        assert.ok(output.indexOf('SHOWN:1:SHOWN_END') > output.indexOf('LOADING_CLOSED'));
+        const duration = Number(output.match(/SHOWN:1:SHOWN_END:(\d+)/)?.[1]);
+        assert.ok(duration >= 3900, `Loading window was visible for ${duration}ms`);
+        const content = JSON.parse(output.match(/LOADING_CONTENT:(.+):LOADING_CONTENT_END/)[1]);
+        assert.equal(content.text, 'FRAY');
+        assert.equal(content.background, 'rgb(0, 0, 0)');
+        assert.equal(content.startupLog, 'Application starting.');
+        assert.ok(content.left > 0 && content.left < 50);
+        assert.ok(content.height - content.bottom > 0 && content.height - content.bottom < 50);
+    } finally {
+        if (child && child.exitCode === null && child.signalCode === null) {
+            const exited = once(child, 'exit');
+            child.kill('SIGKILL');
+            await exited;
+        }
+        if (socket) socket.destroy();
+        if (tcp.listening) await new Promise((resolve) => tcp.close(resolve));
+        if (server && mode === 'development') await server.close();
+        if (server && mode === 'production')
+            await new Promise((resolve, reject) => server.httpServer.close((err) => err ? reject(err) : resolve()));
+        if (outputDirectory) await fs.rm(outputDirectory, { recursive: true, force: true });
+    }
+});
+
+for (const mode of ['development', 'production']) test(`real ${mode} renderer exchanges framed messages and stops its worker`, { timeout: 180000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const configFile = path.join(__dirname, '../Electron/vite.config.ts');
     const port = Number(process.env.FRAY_TEST_VITE_PORT || 5173);
@@ -61,8 +368,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
     function waitFor(text) {
         if (output.includes(text)) return Promise.resolve();
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 12000);
-            waiters.push({ text, resolve: () => { clearTimeout(timer); resolve(); } });
+            const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 20000);
+            waiters.push({ text, timer, resolve: () => { clearTimeout(timer); resolve(); } });
         });
     }
     try {
@@ -98,7 +405,10 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
             connection,
             exited.then(() => { throw new Error(`Electron exited before connecting: ${output}`); }),
         ]);
+        simulateStartup(socket);
         const received = [];
+        let engineReady = false;
+        let engineHeartbeat = 0;
         let pending = Buffer.alloc(0);
         socket.on('data', (chunk) => {
             pending = Buffer.concat([pending, chunk]);
@@ -106,16 +416,96 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
                 const prefix = message.decodePrefix(pending);
                 const length = message.PREFIX_SIZE + prefix.length;
                 if (pending.length < length) break;
-                received.push(message.parseFrame(pending.subarray(0, length)));
+                const frame = message.parseFrame(pending.subarray(0, length));
+                received.push(frame);
+                if (engineReady && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                    prefix.operationId === message.Command.COMMAND_REQUEST_READY &&
+                    (prefix.destinationKind === message.ProcessKind.PROCESS_KIND_ENGINE ||
+                     prefix.destinationKind === message.ProcessKind.PROCESS_KIND_BROADCAST)) {
+                    socket.write(message.buildFrame({
+                        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+                        destinationKind: prefix.senderKind,
+                        destinationId: prefix.senderId,
+                        operationId: message.MessageNotice.MSG_READY,
+                        category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+                    }, { senderName: 'Engine', messageId: ++engineHeartbeat, flags: 3 }));
+                } else if (engineReady && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                    prefix.operationId === message.Command.COMMAND_PING &&
+                    prefix.destinationKind === message.ProcessKind.PROCESS_KIND_ENGINE) {
+                    const health = message.HealthReport.encode(message.HealthReport.fromObject({
+                        heartbeat: ++engineHeartbeat, processedCount: 0, progressAgeMs: 0, queues: [],
+                    })).finish();
+                    socket.write(message.buildFrame({
+                        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+                        destinationKind: prefix.senderKind,
+                        destinationId: prefix.senderId,
+                        operationId: message.Command.COMMAND_PONG,
+                    }, { senderName: 'Engine', messageId: engineHeartbeat,
+                        payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+                        messageType: message.MessageType.MESSAGE_TYPE_HEALTH_REPORT, flags: 3 }, health));
+                }
                 pending = pending.subarray(length);
             }
         });
         const failOnExit = exited.then(() => { throw new Error(`Electron exited early: ${output}`); });
         await Promise.race([waitFor('STATE:{"state":"ready"'), failOnExit]);
-        await Promise.race([waitFor('Renderer received frame: operation=3 message_id='), failOnExit]);
-        await Promise.race([waitFor('sender=Electron Renderer'), failOnExit]);
+        await Promise.race([waitFor('Electron Main is connected to Electron Renderer.'), failOnExit]);
+        await Promise.race([waitFor('Electron Renderer is connected to Electron Main.'), failOnExit]);
         await Promise.race([waitFor(':SHOWN_END'), failOnExit]);
         assert.match(output, /SHOWN:1:SHOWN_END/);
+        assert.ok(output.indexOf('LOADING_SHOWN') >= 0);
+        assert.ok(output.indexOf('LOADING_CLOSED') > output.indexOf('LOADING_SHOWN'));
+        assert.ok(output.indexOf('SHOWN:1:SHOWN_END') > output.indexOf('LOADING_CLOSED'));
+        const loadingDuration = Number(output.match(/SHOWN:1:SHOWN_END:(\d+)/)?.[1]);
+        assert.ok(loadingDuration >= 3900, `Loading window was visible for ${loadingDuration}ms`);
+
+        const readyFrom = (kind) => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
+            && frame.prefix.senderKind === kind && frame.prefix.destinationKind === message.ProcessKind.PROCESS_KIND_BROADCAST);
+        for (let attempt = 0; attempt < 100 && !readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER); attempt++)
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN), output);
+        assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER), output);
+        assert.equal(received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_TEST), false);
+        assert.doesNotMatch(output, /Renderer received frame: operation=1 message_id=/);
+        if (mode === 'development') child.stdin.write('send\n');
+        else {
+            const frame = message.buildFrame({ destinationKind: 1, senderKind: 4, senderId: 1, operationId: 77 },
+                { messageId: { low: -1, high: -1, unsigned: true }, senderName: 'Renderer' },
+                Buffer.from([0, 1, 128, 255]));
+            child.stdin.write(`sendhex ${frame.toString('hex')}\n`);
+        }
+        // Verify the Engine-unready queue before making the simulated Engine healthy for the longer UI sequence.
+        await Promise.race([waitFor('SEND_FRAME:PASS'), failOnExit]);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        assert.equal(received.some((frame) => frame.prefix.operationId === 77), false, output);
+        engineReady = true;
+        socket.write(message.buildFrame({
+            destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.MessageNotice.MSG_READY,
+            category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        }, { senderName: 'Engine', messageId: 3 }));
+        for (let attempt = 0; attempt < 100 && !received.some((frame) => frame.prefix.operationId === 77); attempt++)
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        const outgoing = received.find((frame) => frame.prefix.operationId === 77);
+        assert.ok(outgoing, output);
+        assert.equal(outgoing.prefix.senderKind, message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+        assert.equal(outgoing.header.messageId, '18446744073709551615');
+        assert.deepEqual(outgoing.payload, Buffer.from([0, 1, 128, 255]));
+
+        const malformed = Buffer.concat([
+            message.encodePrefix({ destinationKind: 4, destinationId: 1, senderKind: 1, length: 1, headerLength: 1 }),
+            Buffer.from([0x80]),
+        ]);
+        const toRenderer = message.buildFrame({
+            destinationKind: 4, destinationId: 1, senderKind: 1, operationId: 42,
+        }, { messageId: { low: -1, high: -1, unsigned: true } }, Buffer.alloc(65536, 0x7f));
+        child.stdin.write(`expect-frame ${toRenderer.toString('base64')}\n`);
+        await Promise.race([waitFor('EXPECT_FRAME_READY'), failOnExit]);
+        socket.write(Buffer.concat([malformed, toRenderer]));
+        await Promise.race([waitFor('RENDERER:Message thread:'), failOnExit]);
+        await Promise.race([waitFor('EXPECTED_FRAME_RECEIVED'), failOnExit]);
+
         child.stdin.write('no-preview-test\n');
         await Promise.race([waitFor(':NO_PREVIEW_END'), failOnExit]);
         const preview = JSON.parse(output.match(/NO_PREVIEW:(.+):NO_PREVIEW_END/)[1]);
@@ -136,6 +526,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.deepEqual(window.barPixel, [26, 26, 26]);
         assert.deepEqual(window.bodyPixel, [0, 0, 0]);
         assert.deepEqual(window.bounds, window.contentBounds);
+        child.stdin.write('panel-keyboard-test\n');
+        await Promise.race([waitFor('PANEL_KEYBOARD_TEST:PASS'), failOnExit]);
         child.stdin.write('panel-test\n');
         await Promise.race([waitFor('PANEL_TEST:PASS'), failOnExit]);
         child.stdin.write('workspace-snap-target-test\n');
@@ -161,6 +553,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         child.stdin.write('panel-menu-test\n');
         await Promise.race([waitFor('PANEL_MENU_TEST:PASS'), failOnExit]);
         if (mode === 'development') {
+            child.stdin.write('workspace-resize-observer-test\n');
+            await Promise.race([waitFor('WORKSPACE_RESIZE_OBSERVER_TEST:PASS'), failOnExit]);
             child.stdin.write('console-workspace-test\n');
             await Promise.race([waitFor('CONSOLE_WORKSPACE_TEST:PASS'), failOnExit]);
             child.stdin.write('notifications-test\n');
@@ -192,50 +586,6 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
             assert.match(menu[0].submenu[0].label, /^Quit/);
             assert.equal(menu[0].submenu[0].enabled, true);
         }
-        // Main announced itself and asked for readiness, and the renderer's own announcement reached the Engine.
-        const readyFrom = (kind) => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
-            && frame.prefix.senderKind === kind && frame.prefix.destinationKind === message.ProcessKind.PROCESS_KIND_BROADCAST);
-        for (let attempt = 0; attempt < 100 && !readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER); attempt++)
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN), output);
-        assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER), output);
-        assert.equal(received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_TEST), false);
-        assert.doesNotMatch(output, /Renderer received frame: operation=1 message_id=/);
-        const malformed = Buffer.concat([
-            message.encodePrefix({ destinationKind: 4, senderKind: 1, length: 1, headerLength: 1 }),
-            Buffer.from([0x80]),
-        ]);
-        const toRenderer = message.buildFrame({
-            destinationKind: 4, senderKind: 1, operationId: 42,
-        }, { messageId: { low: -1, high: -1, unsigned: true } }, Buffer.alloc(65536, 0x7f));
-        socket.write(Buffer.concat([malformed, toRenderer]));
-        await Promise.race([waitFor('Message thread:'), failOnExit]);
-        await Promise.race([waitFor('operation=42 message_id=18446744073709551615 payload_bytes=65536'), failOnExit]);
-
-        if (mode === 'development') child.stdin.write('send\n');
-        else {
-            const frame = message.buildFrame({ destinationKind: 1, senderKind: 4, operationId: 77 },
-                { messageId: { low: -1, high: -1, unsigned: true }, senderName: 'Renderer' },
-                Buffer.from([0, 1, 128, 255]));
-            child.stdin.write(`sendhex ${frame.toString('hex')}\n`);
-        }
-        // The Engine has not said it is ready, so the routers hold the renderer's message instead of sending it.
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        assert.equal(received.some((frame) => frame.prefix.operationId === 77), false, output);
-        socket.write(message.buildFrame({
-            destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
-            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            operationId: message.MessageNotice.MSG_READY,
-            category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
-        }, { senderName: 'Engine', messageId: 3 }));
-        for (let attempt = 0; attempt < 100 && !received.some((frame) => frame.prefix.operationId === 77); attempt++)
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        const outgoing = received.find((frame) => frame.prefix.operationId === 77);
-        assert.ok(outgoing, output);
-        assert.equal(outgoing.prefix.senderKind, message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
-        assert.equal(outgoing.header.messageId, '18446744073709551615');
-        assert.deepEqual(outgoing.payload, Buffer.from([0, 1, 128, 255]));
-
         child.stdin.write('close-project\npackage-project\n');
         for (let attempt = 0; attempt < 100 && received.filter((frame) =>
             frame.prefix.operationId === message.Command.COMMAND_CLOSE_PROJECT).length < 2; attempt++)
@@ -250,6 +600,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         const promptResponse = schema.lookupType('fray.PromptResponse');
         const sendPrompt = (id, title) => socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationId: 1,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_PROMPT_REQUEST,
         }, { senderName: 'Engine', messageId: protobuf.util.Long.fromString(id),
@@ -280,6 +631,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
 
         socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationId: 1,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_PING,
         }, { senderName: 'Engine', messageId: 4 }));
@@ -302,13 +654,29 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         }
 
         child.stdin.write('quit\n');
+        for (let attempt = 0; attempt < 100 && !received.some((frame) =>
+            frame.prefix.operationId === message.Command.COMMAND_QUIT &&
+            frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN); attempt++)
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.ok(received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_QUIT &&
+            frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN), output);
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_QUIT,
+        }, { messageId: 99 }));
         const [code] = await exited;
         assert.equal(code, 0, output);
         assert.match(output, /STATE:{"state":"stopped","threads":\[\]}/);
-        assert.ok(output.indexOf('Telling the engine to quit.') < output.indexOf('STATE:{"state":"stopped"'), output);
-        assert.equal(received.at(-1).prefix.operationId, message.Command.COMMAND_QUIT);
+        const shutdownRequest = output.lastIndexOf('Requesting Engine shutdown.');
+        assert.ok(shutdownRequest >= 0 && shutdownRequest < output.lastIndexOf('STATE:{"state":"stopped"'), output);
     } finally {
-        if (child && child.exitCode === null && child.signalCode === null) child.kill();
+        for (const waiter of waiters) clearTimeout(waiter.timer);
+        if (child && child.exitCode === null && child.signalCode === null) {
+            const childExit = once(child, 'exit');
+            child.kill('SIGKILL');
+            await childExit;
+        }
         if (socket) socket.destroy();
         if (tcp.listening) await new Promise((resolve) => tcp.close(resolve));
         if (server && mode === 'development') await server.close();
@@ -347,7 +715,11 @@ test('Console displays Engine closing snapshots and clears them after completion
             [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
         const exited = once(child, 'exit');
         for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { output += data.toString(); });
-        [socket] = await connection;
+        [socket] = await Promise.race([
+            connection,
+            exited.then(() => { throw new Error(`Electron exited before connecting: ${output}`); }),
+        ]);
+        simulateStartup(socket);
         let buffer = Buffer.alloc(0);
         socket.on('data', (data) => {
             buffer = Buffer.concat([buffer, data]);
@@ -359,7 +731,7 @@ test('Console displays Engine closing snapshots and clears them after completion
             }
         });
         await waitFor(() => received.some((frame) => frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
-            frame.prefix.operationId === message.MessageNotice.MSG_READY), 'renderer readiness');
+            frame.prefix.senderId === 1 && frame.prefix.operationId === message.MessageNotice.MSG_READY), 'application renderer readiness');
         socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_BROADCAST,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
@@ -371,6 +743,7 @@ test('Console displays Engine closing snapshots and clears them after completion
         const statuses = schema.lookupType('fray.ProjectClosingStatuses');
         const send = (revision, projects) => socket.write(message.buildFrame({
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationId: 1,
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_PROJECT_CLOSING_STATUSES,
         }, { senderName: 'Engine', messageId: 81, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
@@ -386,6 +759,13 @@ test('Console displays Engine closing snapshots and clears them after completion
         check(false, 'finished');
         await waitFor(() => output.includes('CLOSING_STATUS:finished'), 'cleared Console status');
         child.stdin.write('quit\n');
+        await waitFor(() => received.some((frame) => frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN &&
+            frame.prefix.operationId === message.Command.COMMAND_QUIT), 'Engine shutdown request');
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_QUIT,
+        }, { messageId: 99 }));
         assert.equal((await exited)[0], 0, output);
     } finally {
         if (child && child.exitCode === null && child.signalCode === null) child.kill();
@@ -449,18 +829,29 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         watch(electron.stdout, (data) => { electronOutput += data; });
         watch(electron.stderr, (data) => { electronOutput += data; });
         const electronFailed = electronExit.then(([code]) => {
-            throw new Error(`Electron exited early (${code}): ${electronOutput}`);
+            throw new Error(`Electron exited early (${code}): ${electronOutput}\nEngine: ${engineOutput}`);
         });
         const failures = [engineFailed, electronFailed];
         await Promise.race([
             waitFor(() => electronOutput.includes('Connected to TCP server'), 'TCP connection'),
             ...failures,
         ]);
+        const bootstrap = net.createConnection({ host: '127.0.0.1', port: Number(port) });
+        await once(bootstrap, 'connect');
+        bootstrap.resume();
+        sendWindowCommand(bootstrap, message.Command.COMMAND_WINDOW_LAUNCH, 0);
+        sendInitialBuildInfo(bootstrap);
+        bootstrap.end();
         await Promise.race([
-            waitFor(() => /Renderer: Renderer received frame: operation=3 message_id=\d+ payload_bytes=0 sender=Engine/.test(electronOutput),
-                'Engine readiness at the renderer'),
+            waitFor(() => (electronOutput.match(/Engine is connected to Electron Renderer\./g) || []).length >= 2,
+                'Engine readiness at both renderers'),
             ...failures,
         ]);
+        electron.stdin.write(`startup-log-check ${Buffer.from(startupArgument).toString('base64')}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes(':STARTUP_LOG_UIDS_END'), 'startup log in both windows'), ...failures]);
+        const startupUids = JSON.parse(electronOutput.match(/STARTUP_LOG_UIDS:(.+):STARTUP_LOG_UIDS_END/)[1]);
+        assert.deepEqual(startupUids[0], startupUids[1]);
+        assert.equal(startupUids[0].length, 1);
         electron.stdin.write(`await-console ${Buffer.from(startupArgument).toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_LOG_FOUND'), 'startup log in Console'), ...failures]);
         electron.stdin.write(`await-console ${Buffer.from('Constructed server on port').toString('base64')}\n`);
@@ -625,8 +1016,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await closeTarget('Shared', true, '');
 
         electron.stdin.write('send\n');
+        electron.stdin.write(`await-console ${Buffer.from('COMMAND_77').toString('base64')}\n`);
         await Promise.race([
-            waitFor(() => /operation=77 category=0 sender=Renderer .*message_id=18446744073709551615 .*payload_bytes=4 /.test(engineOutput),
+            waitFor(() => (electronOutput.match(/CONSOLE_LOG_FOUND/g) || []).length === 3,
                 'renderer frame at the Engine'),
             ...failures,
         ]);
@@ -643,7 +1035,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.match(engineOutput, /Quit requested by the UI/);
         assert.match(engineOutput, /Electron Main is connected to the Engine\./);
         assert.match(engineOutput, /Electron Renderer is connected to the Engine\./);
-        assert.match(electronOutput, /Renderer: Engine is connected to Electron Renderer\./);
+        assert.match(electronOutput, /Engine is connected to Electron Renderer\./);
     } finally {
         if (electron && electron.exitCode === null && electron.signalCode === null) electron.kill();
         if (engine && engine.exitCode === null && engine.signalCode === null) engine.kill();
@@ -652,7 +1044,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
     }
 });
 
-test('renderer and Main exchange readiness before the Engine link and reannounce on connection', { timeout: 30000 }, async () => {
+test('Main creates windows only after the Engine reconnects and commands startup', { timeout: 30000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const server = await vite.createServer({
         configFile: path.join(__dirname, '../Electron/vite.config.ts'),
@@ -683,13 +1075,14 @@ test('renderer and Main exchange readiness before the Engine link and reannounce
             }
             assert.ok(condition(), `Timed out waiting for ${description}:\n${output}`);
         };
-        await until(() => output.includes('STATE:{"state":"ready"'), 'the renderer to be ready');
-        await until(() => output.includes('Renderer received frame: operation=3') &&
-            output.includes('sender=Electron Main'), 'Main readiness without an Engine connection');
+        await until(() => output.includes('Starting IPC threads.'), 'Main IPC startup');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.doesNotMatch(output, /STATE:|LOADING_SHOWN/);
         const received = [];
         let pending = Buffer.alloc(0);
         tcp.on('connection', (connection) => {
             socket = connection;
+            simulateStartup(connection);
             connection.on('data', (chunk) => {
                 pending = Buffer.concat([pending, chunk]);
                 while (pending.length >= message.PREFIX_SIZE) {
@@ -703,9 +1096,16 @@ test('renderer and Main exchange readiness before the Engine link and reannounce
         });
         tcp.listen(port, '127.0.0.1');
         await until(() => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
-            && frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER),
-        'the renderer announcement at the Engine');
+            && frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && frame.prefix.senderId === 1),
+        'the application Renderer announcement at the Engine');
         electron.stdin.write('quit\n');
+        await until(() => received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_QUIT &&
+            frame.prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN), 'the shutdown request');
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_QUIT,
+        }, { messageId: 99 }));
         const [code] = await exited;
         assert.equal(code, 0, output);
     } finally {

@@ -16,6 +16,8 @@ export interface ConsoleCommand {
   detail: string;
   /** Whether the destination's receipt has been observed. Pending does not prove the command was never received. */
   status: 'pending' | 'received';
+  /** Observed receipts and expected recipients for a multicast command, when known. */
+  receiptProgress?: { received: number; total: number };
   /** Counts changes to this entry, so an older message can never undo a newer state. */
   revision: bigint;
   /** A notification entry shows a severity icon instead of a delivery status. Missing means a command. */

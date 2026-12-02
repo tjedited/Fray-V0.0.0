@@ -2,6 +2,67 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { test } = require('node:test');
 
+test('renderer identity is used for local prompts and application-only startup', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind } = await server.ssrLoadModule('/message.ts');
+        const frames = [];
+        const main = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
+        main.requestPrompt({ title: 'Choose', buttons: [{ label: 'Yes', value: 'yes' }] });
+        assert.equal(frames[0].prefix.senderId, 1);
+        assert.equal(frames[0].prefix.destinationId, 1);
+        main.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        assert.ok(frames.some((frame) => frame.prefix.operationId === Command.COMMAND_PROJECT_CLOSING_REQUEST));
+
+        frames.length = 0;
+        const loading = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 0, false);
+        loading.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        assert.ok(frames.every((frame) => frame.prefix.senderId === 0));
+        assert.ok(frames.every((frame) => frame.prefix.operationId !== Command.COMMAND_PROJECT_CLOSING_REQUEST));
+    } finally {
+        await server.close();
+    }
+});
+
+test('multicast console updates show the observed receipt count', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ConsoleEntry, ConsoleCommandStatus } = await server.ssrLoadModule('/message_schema.ts');
+        const { consoleHub } = await server.ssrLoadModule('/console_hub.ts');
+        consoleHub.reset();
+        const handler = createMessageHandler(() => {}, () => {});
+        const recipient = (id) => ({ kind: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, id });
+        const entry = {
+            uid: 'a'.repeat(32), timestampUs: 1, sender: ProcessKind.PROCESS_KIND_ENGINE,
+            destination: ProcessKind.PROCESS_KIND_MULTICAST, title: 'COMMAND_TEST',
+            recipients: [recipient(0), recipient(1)], receivedCount: 1,
+            status: ConsoleCommandStatus.CONSOLE_COMMAND_STATUS_PENDING, revision: 1,
+        };
+        const prefix = { senderKind: ProcessKind.PROCESS_KIND_ENGINE, operationId: Command.COMMAND_CONSOLE_ADD };
+        const header = { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_CONSOLE_ENTRY };
+        handler.onMessage({ prefix, header, payload: ConsoleEntry.encode(ConsoleEntry.fromObject(entry)).finish() });
+        assert.deepEqual(consoleHub.snapshot().entries[0].receiptProgress, { received: 1, total: 2 });
+        handler.onMessage({ prefix: { ...prefix, operationId: Command.COMMAND_CONSOLE_UPDATE }, header,
+            payload: ConsoleEntry.encode(ConsoleEntry.fromObject({ ...entry, receivedCount: 2, revision: 2,
+                status: ConsoleCommandStatus.CONSOLE_COMMAND_STATUS_RECEIVED })).finish() });
+        assert.equal(consoleHub.snapshot().entries[0].status, 'received');
+        assert.deepEqual(consoleHub.snapshot().entries[0].receiptProgress, { received: 2, total: 2 });
+    } finally {
+        await server.close();
+    }
+});
+
 test('layout changes are logged without Console entries, including history replay', async () => {
     const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
     const server = await createServer({

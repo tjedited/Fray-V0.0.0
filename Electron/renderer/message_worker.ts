@@ -3,8 +3,11 @@ import { routeMessage } from './message_router';
 import { Command, HealthReport, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind, Receipt } from './message_schema';
 import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
-import { parseHealthReport } from '../shared/health';
+import { encodeQueueHealth, parseHealthReport } from '../shared/health';
 import { createFrameBuilder } from '../shared/frame_builder';
+import type { FrameOptions } from '../shared/frame_builder';
+import { neighborKey } from '../shared/neighbor_key';
+import { validateRecipients } from '../shared/multicast';
 import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG, needsEngine, receiptDue, type ReceiptDue } from '../shared/receipt';
 import type { Prefix } from '../shared/types';
 
@@ -14,11 +17,12 @@ const worker = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   close(): void;
 };
-
 /** Process-kind identity used for frames originating from this renderer. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
 /** Builds router-originated protocol frames with this worker's sender identity. */
-const frames = createFrameBuilder(SELF, 2, buildFrame, processName);
+let frames: { build(options: FrameOptions): Uint8Array };
+/** Instance identity received from the UI thread before routing starts. */
+let windowId = -1;
 /** Latest UI-thread heartbeat sequence received by this worker. */
 let heartbeat = 0;
 /** Count of meaningful frames processed since worker startup. */
@@ -55,7 +59,7 @@ function healthPayload(): Uint8Array {
   outgoing.sweep();
   return HealthReport.encode(HealthReport.fromObject({
     processedCount, heartbeat, progressAgeMs: Math.floor(performance.now() - lastProgress),
-    queues: outgoing.queueHealth(),
+    queues: encodeQueueHealth(outgoing.queueHealth()),
   })).finish();
 }
 
@@ -83,9 +87,8 @@ const monitor = new NeighborMonitor(
     }
   },
 );
-monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_MAIN);
 /** One-second worker-thread maintenance tick for outbound queues and neighbor probes. */
-const monitorTimer = setInterval(() => { outgoing.sweep(); monitor.tick(); }, 1000);
+let monitorTimer: ReturnType<typeof setInterval> | undefined;
 /** Validates the frame envelope and decodes its routing prefix. @param buffer Transferred frame buffer. @returns Byte view and decoded prefix. @throws If prefix or frame length is invalid. */
 function readFrame(buffer: ArrayBuffer): { frame: Uint8Array; prefix: Prefix } {
   const frame = new Uint8Array(buffer);
@@ -97,13 +100,17 @@ function readFrame(buffer: ArrayBuffer): { frame: Uint8Array; prefix: Prefix } {
 /** Routes a frame received from Electron Main, updating peer health and readiness as needed. @param buffer Transferred frame bytes. @sideEffects May respond to PING, deliver queued frames, and post decoded messages to the UI thread; never waits on another process. */
 function receive(buffer: ArrayBuffer): void {
   const { frame, prefix } = readFrame(buffer);
-  if (routeMessage(prefix) !== 'electron-renderer') {
+  const { header, payload } = parseFrame(frame);
+  if (prefix.destinationKind === ProcessKind.PROCESS_KIND_MULTICAST) {
+    validateRecipients(header.recipients);
+    if (prefix.destinationId !== 0 || !header.recipients.some((recipient) => recipient.kind === SELF && recipient.id === windowId))
+      throw new Error('Cannot route multicast: renderer is not an addressed recipient.');
+  } else if (routeMessage(prefix, windowId) !== 'electron-renderer') {
     throw new Error(`Cannot route message: unsupported destination kind=${prefix.destinationKind} id=${prefix.destinationId}.`);
   }
   const sender = prefix.senderKind;
-  const { header, payload } = parseFrame(frame);
   noteProgress(prefix);
-  const due = receiptDue(prefix, header, SELF, isControl(prefix), TRACKING);
+  const due = receiptDue(prefix, header, SELF, isControl(prefix), TRACKING, windowId);
   if (due) sendReceipt(due);
   if (isCommand(prefix, Command.COMMAND_PONG)) {
     if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
@@ -113,9 +120,11 @@ function receive(buffer: ArrayBuffer): void {
     monitor.report(sender, parseHealthReport(HealthReport.toObject(report, { defaults: true, longs: String })));
   }
   monitor.observe(sender, isNotice(prefix, MessageNotice.MSG_READY));
-  if (isNotice(prefix, MessageNotice.MSG_READY) && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST
-      && outgoing.state(sender) !== 'degraded' && outgoing.markReady(sender)) {
-    worker.postMessage({ type: 'peer-ready', kind: sender });
+  const senderKey = neighborKey(sender, prefix.senderId);
+  if (isNotice(prefix, MessageNotice.MSG_READY) && (sender !== SELF || prefix.senderId !== windowId) &&
+      sender !== ProcessKind.PROCESS_KIND_BROADCAST && outgoing.state(senderKey) !== 'degraded' &&
+      outgoing.markReady(senderKey)) {
+    worker.postMessage({ type: 'peer-ready', kind: sender, id: prefix.senderId });
   }
   if (isCommand(prefix, Command.COMMAND_PING))
     control(sender, Command.COMMAND_PONG, prefix.senderId, healthPayload());
@@ -131,9 +140,15 @@ function receive(buffer: ArrayBuffer): void {
 function send(buffer: ArrayBuffer): void {
   const { frame, prefix } = readFrame(buffer);
   const { header } = parseFrame(frame);
-  const kind = needsEngine(prefix, header.flags, isControl(prefix), TRACKING) ? ProcessKind.PROCESS_KIND_ENGINE : prefix.destinationKind;
-  if (kind === SELF) {
-    if (prefix.category !== MessageCategory.MESSAGE_CATEGORY_COMMAND || prefix.senderKind !== SELF || prefix.destinationId !== 0 ||
+  const multicast = prefix.destinationKind === ProcessKind.PROCESS_KIND_MULTICAST;
+  if (multicast) {
+    validateRecipients(header.recipients);
+    if (prefix.destinationId !== 0 || isControl(prefix)) throw new Error('Invalid multicast routing or control operation.');
+  }
+  const kind = multicast || needsEngine(prefix, header.flags, isControl(prefix), TRACKING)
+    ? ProcessKind.PROCESS_KIND_ENGINE : prefix.destinationKind;
+  if (kind === SELF && prefix.destinationId === windowId) {
+    if (prefix.category !== MessageCategory.MESSAGE_CATEGORY_COMMAND || prefix.senderKind !== SELF ||
         (prefix.operationId !== Command.COMMAND_PROMPT_REQUEST && prefix.operationId !== Command.COMMAND_PROMPT_RESPONSE))
       throw new Error('Cannot send this message to the renderer itself.');
     noteProgress(prefix);
@@ -146,11 +161,25 @@ function send(buffer: ArrayBuffer): void {
     return;
   }
   // A log line about a log line would never end.
-  if (!outgoing.send(kind, buffer, header.ttlMs) && !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
+  const destinationId = kind === prefix.destinationKind ? prefix.destinationId : 0;
+  if (!outgoing.send(neighborKey(kind, destinationId), buffer, header.ttlMs) &&
+      !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
 }
 
 /** Handles UI-thread control and frame-transfer messages on the router worker. @param data Worker message payload. @sideEffects Processes frames, stops the timer, or reports errors to the UI thread; does not block on peers. */
 worker.onmessage = ({ data }) => {
+  if (data.type === 'initialize') {
+    if (windowId !== -1 || !Number.isInteger(data.windowId) || data.windowId < 0 || data.windowId > 0xffffffff) {
+      worker.postMessage({ type: 'error', message: 'Invalid renderer window initialization.' });
+      return;
+    }
+    windowId = data.windowId;
+    frames = createFrameBuilder(SELF, 2, buildFrame, processName, windowId);
+    monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_MAIN);
+    monitorTimer = setInterval(() => { outgoing.sweep(); monitor.tick(); }, 1000);
+    worker.postMessage({ type: 'ready' });
+    return;
+  }
   if (data.type === 'shutdown') {
     clearInterval(monitorTimer);
     worker.postMessage({ type: 'stopped' });
@@ -162,6 +191,10 @@ worker.onmessage = ({ data }) => {
     return;
   }
   if (data.type !== 'frame' && data.type !== 'send') return;
+  if (windowId < 0) {
+    worker.postMessage({ type: 'error', message: 'Renderer worker is not initialized.' });
+    return;
+  }
   try {
     if (data.type === 'frame') receive(data.frame);
     else send(data.frame);
@@ -169,5 +202,3 @@ worker.onmessage = ({ data }) => {
     worker.postMessage({ type: 'error', message: (error as Error).message });
   }
 };
-
-worker.postMessage({ type: 'ready' });

@@ -35,6 +35,11 @@ export class NeighborMonitor {
     this.setState(neighbor, 'probing');
   }
 
+  /** Stops monitoring a removed neighbor. @param neighbor Neighbor identity to remove. @returns Nothing. */
+  stop(neighbor: number): void {
+    this.neighbors.delete(neighbor);
+  }
+
   observe(neighbor: number, ready: boolean): void {
     const entry = this.neighbors.get(neighbor);
     if (!entry) return;

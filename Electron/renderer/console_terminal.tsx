@@ -583,7 +583,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
           onClick={() => { setOlderRequestedAt(lines.length); logHub.requestOlder(); }}>Load previous</button>}
         {visible.map(({ at, line, command }) => command ? (
           <ConsoleCommandEntry key={command.uid} uid={command.uid} name={command.title} description={command.detail}
-            time={new Date(at / 1000).toLocaleTimeString()} sender={command.sender} status={command.status}
+            time={new Date(at / 1000).toLocaleTimeString()} sender={command.sender} status={command.status} receiptProgress={command.receiptProgress}
             notification={command.notification} selected={selected.has(command.uid)} columnMode={columns.mode} metadataWidth={columns.reserve}
             sourceWidth={columns.sourceWidth} timeWidth={columns.timeWidth} />
         ) : line && line.kind === 'session' ? (

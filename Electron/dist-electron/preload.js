@@ -1,5 +1,11 @@
 "use strict";
 const electron = require("electron");
+const windowArgument = process.argv.find((argument) => argument.startsWith("--fray-window-id="));
+if (!windowArgument || !/^--fray-window-id=(0|[1-9]\d*)$/.test(windowArgument))
+  throw new Error("Renderer window ID is missing or invalid.");
+const windowId = Number(windowArgument.slice("--fray-window-id=".length));
+if (!Number.isSafeInteger(windowId) || windowId > 4294967295)
+  throw new Error("Renderer window ID is out of range.");
 electron.contextBridge.exposeInMainWorld("platform", process.platform);
 electron.contextBridge.exposeInMainWorld("versions", {
   /** Return the Node.js version embedded in Electron.
@@ -16,6 +22,7 @@ electron.contextBridge.exposeInMainWorld("versions", {
   electron: () => process.versions.electron
 });
 const frayBridge = {
+  windowId,
   /** Send a frame from Renderer to Main without waiting for routing.
    * @param frame Complete frame bytes to transfer over IPC.
    * @returns Nothing; IPC delivery is asynchronous.

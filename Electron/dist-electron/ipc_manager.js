@@ -222,12 +222,12 @@ class IPCManager extends node_events.EventEmitter {
             this.network.postMessage({ type: "send", frame: Buffer.from(event.frame) });
           else if (!this.closing) log_manager.electronError("Cannot forward frame: network thread is not available.");
         } else {
-          this.emit("renderer-frame", event.frame, event.broadcast === true);
+          this.emit("renderer-frame", event.frame, event.broadcast === true, event.id);
         }
       } else if (event.type === "peer-ready") {
-        this.emit("peer-ready", event.kind);
+        this.emit("peer-ready", event.kind, event.id ?? 0);
       } else if (event.type === "peer-unavailable") {
-        this.emit("peer-unavailable", event.kind);
+        this.emit("peer-unavailable", event.kind, event.id ?? 0);
       } else if (event.type === "network-connected") {
         this.connected = true;
         this.emit("connected");
@@ -281,10 +281,15 @@ class IPCManager extends node_events.EventEmitter {
   }
   /** Tell the router that a neighbor is unavailable so later frames can be queued again.
    * @param kind ProcessKind of the neighbor whose readiness was lost.
+   * @param id Instance ID of the neighbor.
    * @returns Nothing; the state change is posted asynchronously to the router worker.
    */
-  markNotReady(kind) {
-    if (!this.closing) this.router.postMessage({ type: "not-ready", kind });
+  markNotReady(kind, id = 0) {
+    if (!this.closing) this.router.postMessage({ type: "not-ready", kind, id });
+  }
+  /** Remove a closed neighbor and discard its queued frames. @param kind Process kind. @param id Instance ID. @returns Nothing. */
+  forgetNeighbor(kind, id) {
+    if (!this.closing) this.router.postMessage({ type: "forget-neighbor", kind, id });
   }
   /** Submit a renderer-originated frame to the router worker without waiting for delivery.
    * @param frame Complete encoded frame bytes from the renderer.

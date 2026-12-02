@@ -1017,21 +1017,25 @@ namespace fray
              * @brief Sends a prepared log line to the renderer with a limited lifetime.
              * @param entry Prepared line to forward.
              * @param ipc IPC manager used to send it; must remain alive during the call.
+             * @param includeLoading Whether this line belongs in the startup window.
              */
             void forwardLogEntry(
                 const logs::Entry& entry,
-                ipc::IPCManager& ipc);
+                ipc::IPCManager& ipc,
+                bool includeLoading);
 
             /**
              * @brief Queues a prepared entry for Console delivery independently of persistence.
              * @param entry Prepared entry copied into the queue.
              * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             * @param includeLoading Whether this line belongs in the startup window.
              */
             void queueConsoleEntry(
                 const logs::Entry& entry,
-                ipc::IPCManager& ipc)
+                ipc::IPCManager& ipc,
+                bool includeLoading = true)
             {
-                if (!_consoleQueue->post([this, entry, &ipc] { forwardLogEntry(entry, ipc); }))
+                if (!_consoleQueue->post([this, entry, &ipc, includeLoading] { forwardLogEntry(entry, ipc, includeLoading); }))
                     std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
             }
 
@@ -1175,10 +1179,12 @@ namespace fray
              * Application writes are submitted before Console delivery so a subsequent history request sees them.
              * @param entry Unstamped log entry.
              * @param ipc Optional IPC manager used for Console delivery.
+             * @param includeLoading Whether this line belongs in the startup window.
              */
             void recordLogEntry(
                 logs::Entry entry,
-                ipc::IPCManager* ipc)
+                ipc::IPCManager* ipc,
+                bool includeLoading = true)
             {
                 const auto prepared = _logs.prepare(std::move(entry));
                 if (!prepared)
@@ -1186,7 +1192,7 @@ namespace fray
                 if (prepared->project.empty())
                     persistLogEntry(*prepared);
                 if (ipc && !_consoleStopping.load())
-                    queueConsoleEntry(*prepared, *ipc);
+                    queueConsoleEntry(*prepared, *ipc, includeLoading);
                 if (!prepared->project.empty())
                     persistLogEntry(*prepared);
             }

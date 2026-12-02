@@ -69,6 +69,11 @@ F_err main(
         result = launchElectron(argv[0], port);
         if (result != fray::errors::NONE)
             fray::log::engineError("%s", fray::errors::description(result));
+        else
+        {
+            ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
+                std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+        }
     }
 
     // The network and message threads do the work; main waits until the UI sends the quit command.

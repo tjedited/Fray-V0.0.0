@@ -1232,6 +1232,8 @@ namespace fray
                  * @brief Renderer layout revision from which to step.
                  */
                 std::uint64_t fromRevision = 0;
+                /** @brief Renderer instance that requested the step. */
+                std::uint32_t rendererId = 0;
             };
             /**
              * @brief Pending asynchronous history step, accessed only on the project queue.

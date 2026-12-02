@@ -14,12 +14,14 @@ export function routeMessage(prefix: Prefix): Target[] {
     const kind = prefix.destinationKind;
     let targets: Target[];
     if (kind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN) targets = ['electron-main'];
-    else if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && prefix.destinationId === 0)
+    else if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
         targets = ['electron-renderer'];
     else if (kind === ProcessKind.PROCESS_KIND_ENGINE) targets = ['engine'];
     else if (kind === ProcessKind.PROCESS_KIND_BROADCAST) targets = ['electron-main', 'electron-renderer', 'engine'];
     else return [];
-    return targets.filter((target) => target !== senderTarget(prefix.senderKind));
+    return targets.filter((target) => target !== senderTarget(prefix.senderKind) ||
+        (target === 'electron-renderer' && (kind === ProcessKind.PROCESS_KIND_BROADCAST ||
+          prefix.destinationId !== prefix.senderId)));
 }
 
 /** Map a process-kind number to its local routing target when supported.

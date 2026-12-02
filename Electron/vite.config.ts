@@ -8,6 +8,12 @@ export default defineConfig({
   build: {
     outDir: '../dist',
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./renderer/index.html', import.meta.url)),
+        loading: fileURLToPath(new URL('./renderer/loading.html', import.meta.url)),
+      },
+    },
   },
   // Declared up front so Vite does not discover them mid-load and reload the page after startup.
   optimizeDeps: {

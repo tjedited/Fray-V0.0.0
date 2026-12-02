@@ -8,6 +8,7 @@
 #include <set>
 #include <vector>
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <new>
 #include <stdexcept>
@@ -188,6 +189,14 @@ namespace fray
             boost::asio::io_context _io;
             /** Fires once a second to queue a router sweep and a neighbor-monitor tick. */
             boost::asio::steady_timer _monitorTimer{_io};
+            /** Controls the temporary Engine-owned startup transition. */
+            boost::asio::steady_timer _startupTimer{_io};
+            /** Whether startup logs still include the loading window. */
+            std::atomic<bool> _loadingWindowActive{true};
+            /** @brief Prevents duplicate loading-ready intents from restarting startup. */
+            std::atomic<bool> _startupTransitionStarted{false};
+            /** @brief Keeps the initial startup queue until Main first announces readiness. */
+            std::atomic<bool> _startupMainPending{false};
             /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
             std::vector<TCPServerSP> _servers;
             /** Queue drained in order by the engine message thread. */
@@ -224,26 +233,28 @@ namespace fray
             std::chrono::steady_clock::time_point _lastProgress = std::chrono::steady_clock::now();
             /** The application that handles engine messages; must outlive this object. */
             FrayManager &_application;
+            /** A neighbor is identified by its process kind and instance ID. */
+            using Neighbor = std::pair<ProcessKind, F_ulong>;
             // Owned by the engine message thread, which is the router: nothing else may touch it.
-            /** Readiness table and waiting-message queues per neighbor kind; delivery writes to every client via transmit(). */
-            routing::OutgoingRouter<ProcessKind, Frame> _outgoing{
-                [this](ProcessKind, const Frame &frame) { transmit(frame); }};
+            /** Readiness table and waiting-message queues per neighbor instance; delivery writes to every client via transmit(). */
+            routing::OutgoingRouter<Neighbor, Frame> _outgoing{
+                [this](Neighbor, const Frame &frame) { transmit(frame); }};
             /**
              * Health monitor for neighbors: its callbacks send probes/pings, read the router's state, and apply state changes
              * (marking ready, discarding queues of down neighbors, cancelling prompts if Electron Main is lost). Message thread only.
              */
-            routing::NeighborMonitor<ProcessKind> _monitor{
-                [this](ProcessKind neighbor, routing::MonitorCommand command)
+            routing::NeighborMonitor<Neighbor> _monitor{
+                [this](Neighbor neighbor, routing::MonitorCommand command)
                 {
                     const F_ulong id = command == routing::MonitorCommand::probe ? COMMAND_REQUEST_READY : COMMAND_PING;
                     if (command == routing::MonitorCommand::probe)
-                        fray::log::engineInfo("Sending readiness probe to %s.", message::processName(neighbor));
-                    message::FrameOptions options{neighbor, id};
+                        fray::log::engineInfo("Sending readiness probe to %s.", message::processName(neighbor.first));
+                    message::FrameOptions options{neighbor.first, id, neighbor.second};
                     options.flags = message::SILENT_FLAGS;
                     sendBuilt(options);
                 },
-                [this](ProcessKind neighbor) { return _outgoing.state(neighbor); },
-                [this](ProcessKind neighbor, routing::NeighborState state)
+                [this](Neighbor neighbor) { return _outgoing.state(neighbor); },
+                [this](Neighbor neighbor, routing::NeighborState state)
                 {
                     if (state == routing::NeighborState::ready)
                     {
@@ -251,22 +262,24 @@ namespace fray
                         if (_outgoing.markReady(neighbor) &&
                             (previous == routing::NeighborState::suspect || previous == routing::NeighborState::degraded ||
                              previous == routing::NeighborState::down))
-                            fray::log::engineInfo("%s recovered and is ready.", message::processName(neighbor));
+                            fray::log::engineInfo("%s recovered and is ready.", message::processName(neighbor.first));
                     }
                     else
                     {
                         _outgoing.setState(neighbor, state);
                         if (state == routing::NeighborState::down || state == routing::NeighborState::unreachable)
                         {
-                            _outgoing.discardQueue(neighbor);
-                            if (neighbor == PROCESS_KIND_ELECTRON_MAIN)
+                            if (!(neighbor.first == PROCESS_KIND_ELECTRON_MAIN && neighbor.second == 0 &&
+                                  _startupMainPending.load()))
+                                _outgoing.discardQueue(neighbor);
+                            if (neighbor.first == PROCESS_KIND_ELECTRON_MAIN && neighbor.second == 0)
                                 _application.cancelPrompts("Electron Main is unavailable.");
                         }
                         if (state == routing::NeighborState::probing) return;
                         const char *name = state == routing::NeighborState::suspect ? "SUSPECT" :
                             state == routing::NeighborState::degraded ? "DEGRADED" :
                             state == routing::NeighborState::down ? "DOWN" : "UNREACHABLE";
-                        fray::log::engineWarn("%s is %s.", message::processName(neighbor), name);
+                        fray::log::engineWarn("%s is %s.", message::processName(neighbor.first), name);
                     }
                 }};
             // Declared last so any threads it owns are joined before anything they use is destroyed.
@@ -372,6 +385,7 @@ namespace fray
                     fray::log::engineInfo("No servers remaining; stopping io_context.");
                     _monitorTimer.cancel();
                     _shutdownTimer.cancel();
+                    _startupTimer.cancel();
                     _io.stop();
                 }
             }
@@ -392,7 +406,7 @@ namespace fray
                 _started = true;
                 _messageThread = _threads->spawn("engine-messages", [this](threads::StopToken)
                                                 { _messages.run(); });
-                _messages.post([this] { _monitor.start(PROCESS_KIND_ELECTRON_MAIN); });
+                _messages.post([this] { _monitor.start({PROCESS_KIND_ELECTRON_MAIN, 0}); });
                 scheduleMonitor();
                 _networkThread = _threads->spawn("network", [this](threads::StopToken)
                 {
@@ -401,6 +415,112 @@ namespace fray
                     networkFinished();
                 });
             }
+
+            /**
+             * @brief Queues build information for the loading Renderer without waiting for it to start.
+             * @param name Public build name.
+             * @param version Application version string.
+             */
+            F_void sendLoadingBuildInfo(
+                const std::string &name,
+                const std::string &version)
+            {
+                BuildInfo info;
+                info.set_name(name);
+                info.set_version(version);
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOADING_BUILD_INFO,
+                    message::LOADING_WINDOW_ID};
+                options.payload = info.SerializeAsString();
+                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                options.messageType = MESSAGE_TYPE_BUILD_INFO;
+                sendBuilt(options);
+            }
+
+            /**
+             * @brief Queues a window operation for Electron Main.
+             * @param operation Window command to send.
+             * @param windowId Renderer window instance to operate on.
+             */
+            F_void sendWindowCommand(
+                F_ulong operation,
+                std::uint32_t windowId)
+            {
+                WindowTarget target;
+                target.set_window_id(windowId);
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_MAIN, operation};
+                options.payload = target.SerializeAsString();
+                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                options.messageType = MESSAGE_TYPE_WINDOW_TARGET;
+                sendBuilt(options);
+            }
+
+            /**
+             * @brief Queues the initial hidden loading window and its application information.
+             * @param name Public application build name.
+             * @param version Application version string.
+             */
+            F_void startLoading(
+                const std::string &name,
+                const std::string &version)
+            {
+                _startupMainPending.store(true);
+                sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::LOADING_WINDOW_ID);
+                sendLoadingBuildInfo(name, version);
+                if (!_messages.post([this]
+                {
+                    if (_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}))
+                        _startupMainPending.store(false);
+                }))
+                    fray::log::engineError("Cannot check startup Main readiness: message thread is stopped.");
+            }
+
+            /**
+             * @brief Starts the temporary startup transition once the loading Renderer is ready to be shown.
+             * Sends independent window commands and does not wait for Main or either Renderer.
+             */
+            F_void loadingReadyToShow()
+            {
+                bool expected = false;
+                if (!_startupTransitionStarted.compare_exchange_strong(expected, true))
+                    return;
+                if (_application.shutdownPhase() != FrayManager::ShutdownPhase::running)
+                    return;
+                sendWindowCommand(COMMAND_WINDOW_SHOW, message::LOADING_WINDOW_ID);
+                sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::MAIN_WINDOW_ID);
+                scheduleStartupTransition();
+            }
+
+            /**
+             * @brief Schedules the temporary startup transition without blocking the Engine or waiting on Main.
+             * Commands are queued separately and in order after the local four-second timer expires.
+             */
+            F_void scheduleStartupTransition()
+            {
+                boost::asio::post(_io, [this]
+                {
+                    _startupTimer.expires_after(std::chrono::seconds(4));
+                    _startupTimer.async_wait([this](const boost::system::error_code &error)
+                    {
+                        if (error == boost::asio::error::operation_aborted) return;
+                        if (error)
+                        {
+                            fray::log::engineError("Startup timer failed: %s", error.message().c_str());
+                            return;
+                        }
+                        if (!_messages.post([this]
+                        {
+                            if (_application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
+                            _loadingWindowActive.store(false);
+                            sendWindowCommand(COMMAND_WINDOW_CLOSE, message::LOADING_WINDOW_ID);
+                            sendWindowCommand(COMMAND_WINDOW_SHOW, message::MAIN_WINDOW_ID);
+                        }))
+                            fray::log::engineError("Cannot queue startup transition: message thread is stopped.");
+                    });
+                });
+            }
+
+            /** @brief Whether startup logs should include the loading window. @return True until its close command is queued. */
+            bool loadingWindowActive() const { return _loadingWindowActive.load(); }
 
             /**
              * @brief Marks the network thread as finished and wakes wait(). Takes _networkMutex briefly.
@@ -638,6 +758,86 @@ namespace fray
             }
 
             /**
+             * @brief Records one multicast command, handles the Engine recipient, and queues one frame to Main.
+             * @param incoming Parsed, UID-stamped multicast frame.
+             * @param record Whether this arrival needs its command record.
+             */
+            F_void routeMulticast(
+                const message::InData& incoming,
+                bool record)
+            {
+                const auto& prefix = incoming.prefix;
+                if (prefix.destinationId != 0 || message::isControl(prefix) ||
+                    !message::validMulticastRecipients(incoming.header))
+                {
+                    fray::log::engineError("Cannot route multicast: invalid recipient list or control operation.");
+                    return;
+                }
+                bool engine = false;
+                bool remote = false;
+                for (const auto& recipient : incoming.header.recipients())
+                {
+                    if (recipient.kind() == PROCESS_KIND_ENGINE && recipient.id() == 0)
+                        engine = true;
+                    else if ((recipient.kind() == PROCESS_KIND_ELECTRON_MAIN && recipient.id() == 0) ||
+                             recipient.kind() == PROCESS_KIND_ELECTRON_RENDERER)
+                        remote = true;
+                    else
+                    {
+                        fray::log::engineError("Cannot route multicast: unsupported recipient %d:%u.",
+                            static_cast<int>(recipient.kind()), recipient.id());
+                        return;
+                    }
+                }
+                ++_processedCount;
+                _lastProgress = std::chrono::steady_clock::now();
+                const bool tracked = message::isTracked(prefix, incoming.header.flags());
+                if (record && tracked)
+                    _application.recordCommand(incoming, *this, false);
+                if (engine)
+                {
+                    if (tracked)
+                    {
+                        Receipt receipt;
+                        receipt.set_uid(identity::hex(prefix.uid));
+                        receipt.set_flags(incoming.header.flags());
+                        receipt.set_sender(static_cast<ProcessKind>(prefix.senderKind));
+                        receipt.set_destination(PROCESS_KIND_MULTICAST);
+                        receipt.set_operation(prefix.operationId);
+                        message::FrameOptions options{PROCESS_KIND_ENGINE, MSG_RECEIPT};
+                        options.category = MESSAGE_CATEGORY_MESSAGE;
+                        options.payload = receipt.SerializeAsString();
+                        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                        options.messageType = MESSAGE_TYPE_RECEIPT;
+                        if (incoming.header.has_target_project())
+                            options.targetProject = incoming.header.target_project();
+                        Frame frame;
+                        message::InData confirmation;
+                        if (message::FrameBuilder{}.build(options, frame) != errors::NONE ||
+                            message::parseFrame(frame, confirmation) != errors::NONE)
+                            fray::log::engineError("Cannot build Engine multicast receipt.");
+                        else
+                        {
+                            confirmation.frame = identify(frame, confirmation.prefix);
+                            _application.handleReceipt(confirmation, *this);
+                        }
+                    }
+                    auto local = incoming;
+                    local.prefix.destinationKind = PROCESS_KIND_ENGINE;
+                    local.prefix.destinationId = 0;
+                    if (prefix.category == MESSAGE_CATEGORY_COMMAND)
+                        _application.handleApplicationMessage(local, *this);
+                    else if (message::isNotice(prefix, MSG_RECEIPT))
+                        _application.handleReceipt(local, *this);
+                    else
+                        fray::log::engineWarn("Cannot handle multicast protocol message: unknown id=%u.", prefix.operationId);
+                }
+                if (remote && !_outgoing.send({PROCESS_KIND_ELECTRON_MAIN, 0}, incoming.frame, incoming.header.ttl_ms()) &&
+                    !message::isCommand(prefix, COMMAND_LOG_ENTRY))
+                    fray::log::engineInfo("Electron Main is not ready; the multicast message is waiting.");
+            }
+
+            /**
              * @brief Router thread only. Delivers an outgoing frame, or queues it if its destination is not ready.
              * Readiness messages and broadcasts always go out at once, because they are how
              * readiness is learned and who is reachable is not known yet. Everything else goes through the outgoing queue.
@@ -658,6 +858,11 @@ namespace fray
                 const Frame identified = identify(frame, outgoing.prefix);
                 outgoing.frame = identified;
                 const auto &prefix = outgoing.prefix;
+                if (prefix.destinationKind == PROCESS_KIND_MULTICAST)
+                {
+                    routeMulticast(outgoing, prefix.senderKind == PROCESS_KIND_ENGINE);
+                    return;
+                }
                 // The Engine's own commands for Main or the Renderer get the same log record and Console entry as anyone's.
                 // Relayed frames were recorded when they arrived, so only the Engine's own are recorded here.
                 if (prefix.senderKind == PROCESS_KIND_ENGINE &&
@@ -671,7 +876,7 @@ namespace fray
                 }
                 if (prefix.destinationKind == PROCESS_KIND_BROADCAST || message::isControl(prefix))
                     transmit(identified);
-                else if (!_outgoing.send(prefix.destinationKind, identified, outgoing.header.ttl_ms()) &&
+                else if (!_outgoing.send({prefix.destinationKind, prefix.destinationId}, identified, outgoing.header.ttl_ms()) &&
                          !message::isCommand(prefix, COMMAND_LOG_ENTRY)) // a log line about a log line would never end
                     fray::log::engineInfo("%s is not ready; the message is waiting.", message::processName(prefix.destinationKind));
             }
@@ -704,15 +909,18 @@ namespace fray
                 const auto &prefix = incoming.prefix;
                 if (prefix.senderKind == PROCESS_KIND_ENGINE || prefix.senderKind == PROCESS_KIND_BROADCAST)
                     return;
+                const Neighbor sender{prefix.senderKind, prefix.senderId};
                 if (message::isNotice(prefix, MSG_READY))
                 {
-                    const bool wasReady = _outgoing.isReady(prefix.senderKind);
-                    _monitor.observe(prefix.senderKind, true);
+                    const bool wasReady = _outgoing.isReady(sender);
+                    _monitor.observe(sender, true);
                     // Answer a newly ready neighbor with our own READY so it need not ask. Only a change triggers it, so
                     // the exchange ends after one reply each way.
-                    if (_outgoing.state(prefix.senderKind) != routing::NeighborState::degraded)
-                        _outgoing.markReady(prefix.senderKind);
-                    if (!wasReady && _outgoing.isReady(prefix.senderKind))
+                    if (_outgoing.state(sender) != routing::NeighborState::degraded)
+                        _outgoing.markReady(sender);
+                    if (sender.first == PROCESS_KIND_ELECTRON_MAIN && sender.second == 0 && _outgoing.isReady(sender))
+                        _startupMainPending.store(false);
+                    if (!wasReady && _outgoing.isReady(sender))
                     {
                         fray::log::engineInfo("%s is connected to the Engine.", message::processName(prefix.senderKind));
                         sendReady(prefix.senderKind, prefix.senderId);
@@ -732,7 +940,8 @@ namespace fray
                     for (const auto &queue : _outgoing.queueHealth())
                     {
                         auto *item = report.add_queues();
-                        item->set_destination(queue.destination);
+                        item->set_destination(queue.destination.first);
+                        item->set_destination_id(queue.destination.second);
                         item->set_depth(queue.depth);
                         item->set_oldest_age_ms(queue.oldestAgeMs);
                     }
@@ -754,15 +963,15 @@ namespace fray
                     }
                     else
                     {
-                        routing::NeighborMonitor<ProcessKind>::HealthReport health{
+                        routing::NeighborMonitor<Neighbor>::HealthReport health{
                             report.processed_count(), report.progress_age_ms(), report.heartbeat(), {}};
                         for (const auto &queue : report.queues())
-                            health.queues.push_back({queue.destination(), queue.depth(), queue.oldest_age_ms()});
-                        _monitor.report(prefix.senderKind, std::move(health));
+                            health.queues.push_back({{queue.destination(), queue.destination_id()}, queue.depth(), queue.oldest_age_ms()});
+                        _monitor.report(sender, std::move(health));
                     }
                 }
                 if (!message::isNotice(prefix, MSG_READY))
-                    _monitor.observe(prefix.senderKind, false);
+                    _monitor.observe(sender, false);
             }
 
             /**
@@ -785,9 +994,11 @@ namespace fray
                         fray::log::engineError("Message processing failed: %s", fray::errors::description(err));
                         return;
                     }
-                    const routing::Destination destination = routing::routeMessage(prefix);
-                    if (destination == routing::Destination::unsupported ||
+                    const bool multicast = prefix.destinationKind == PROCESS_KIND_MULTICAST;
+                    const routing::Destination destination = multicast ? routing::Destination::relay : routing::routeMessage(prefix);
+                    if (!multicast && (destination == routing::Destination::unsupported ||
                         (destination == routing::Destination::relay && message::isControl(prefix)))
+                    )
                         return;
                     message::InData incoming;
                     err = message::parseFrame(frame, incoming);
@@ -796,6 +1007,11 @@ namespace fray
                     else
                     {
                         incoming.frame = identify(incoming.frame, incoming.prefix);
+                        if (multicast)
+                        {
+                            routeMulticast(incoming, true);
+                            return;
+                        }
                         if (!message::isControl(prefix))
                         {
                             ++_processedCount;

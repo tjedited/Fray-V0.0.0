@@ -5,7 +5,9 @@ const message_router = require("./message_router.js");
 const outgoing_router = require("./outgoing_router.js");
 const neighbor_monitor = require("./shared/neighbor_monitor.js");
 const health = require("./shared/health.js");
+const neighbor_key = require("./shared/neighbor_key.js");
 const frame_builder = require("./shared/frame_builder.js");
+const multicast = require("./shared/multicast.js");
 const receipt = require("./shared/receipt.js");
 const { ProcessKind, Command } = message;
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
@@ -21,7 +23,15 @@ const TARGET_KINDS = {
   engine: ProcessKind.PROCESS_KIND_ENGINE,
   "electron-renderer": ProcessKind.PROCESS_KIND_ELECTRON_RENDERER
 };
-const outgoing = new outgoing_router.OutgoingRouter((kind, bytes) => forward(kind === ProcessKind.PROCESS_KIND_ENGINE ? "engine" : "electron-renderer", bytes, false));
+const outgoing = new outgoing_router.OutgoingRouter((neighbor, bytes) => {
+  const { kind, id } = neighbor_key.neighborIdentity(neighbor);
+  forward(
+    kind === ProcessKind.PROCESS_KIND_ENGINE ? "engine" : "electron-renderer",
+    bytes,
+    false,
+    kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? id : void 0
+  );
+});
 function control(kind, operationId, destinationId = 0, payload = new Uint8Array()) {
   const bytes = Uint8Array.from(frames.build({
     destination: kind,
@@ -68,7 +78,7 @@ function healthPayload() {
     processedCount,
     heartbeat,
     progressAgeMs: Math.floor(performance.now() - lastProgress),
-    queues: outgoing.queueHealth()
+    queues: health.encodeQueueHealth(outgoing.queueHealth())
   })).finish();
 }
 const monitor = new neighbor_monitor.NeighborMonitor(
@@ -76,9 +86,10 @@ const monitor = new neighbor_monitor.NeighborMonitor(
    * @param kind Neighbor process kind to probe.
    * @param command Monitor control action to send.
    */
-  (kind, command) => {
+  (neighbor, command) => {
+    const { kind, id } = neighbor_key.neighborIdentity(neighbor);
     if (command === "probe") log("info", `Sending readiness probe to ${message.processName(kind)}.`);
-    control(kind, command === "probe" ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING);
+    control(kind, command === "probe" ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING, id);
   },
   /** Read this router's current readiness state for a neighbor.
    * @param kind Neighbor process kind.
@@ -89,20 +100,20 @@ const monitor = new neighbor_monitor.NeighborMonitor(
    * @param kind Neighbor process kind.
    * @param state New monitor state for that neighbor.
    */
-  (kind, state) => {
+  (neighbor, state) => {
+    const { kind, id } = neighbor_key.neighborIdentity(neighbor);
     if (state === "ready") {
-      if (outgoing.markReady(kind)) parent.postMessage({ type: "peer-ready", kind });
+      if (outgoing.markReady(neighbor)) parent.postMessage({ type: "peer-ready", kind, id });
     } else {
-      outgoing.setState(kind, state);
+      outgoing.setState(neighbor, state);
       if (state === "down" || state === "unreachable") {
-        if (kind !== ProcessKind.PROCESS_KIND_ENGINE) outgoing.discardQueue(kind);
-        parent.postMessage({ type: "peer-unavailable", kind });
+        if (kind !== ProcessKind.PROCESS_KIND_ENGINE) outgoing.discardQueue(neighbor);
+        parent.postMessage({ type: "peer-unavailable", kind, id });
       }
       if (state !== "probing") log("warn", `${message.processName(kind)} is ${state.toUpperCase()}.`);
     }
   }
 );
-monitor.start(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
 const monitorTimer = setInterval(() => {
   outgoing.sweep();
   monitor.tick();
@@ -119,8 +130,42 @@ function networkEnded() {
     parent.postMessage({ type: "network-disconnected" });
   }
 }
-function forward(destination, bytes, broadcast) {
-  parent.postMessage({ type: "forward", destination, frame: bytes, broadcast }, [bytes]);
+function forward(destination, bytes, broadcast, id) {
+  parent.postMessage({ type: "forward", destination, frame: bytes, broadcast, id }, [bytes]);
+}
+function routeMulticast(bytes, frame, prefix, source) {
+  let incoming;
+  try {
+    incoming = message.parseFrame(frame);
+    multicast.validateRecipients(incoming.header.recipients);
+    if (prefix.destinationId !== 0 || message.isControl(prefix))
+      throw new Error("Invalid multicast routing or control operation.");
+    for (const recipient of incoming.header.recipients)
+      if (recipient.kind !== ProcessKind.PROCESS_KIND_ENGINE && recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_MAIN && recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || recipient.kind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && recipient.id !== 0)
+        throw new Error(`Unsupported multicast recipient ${recipient.kind}:${recipient.id}.`);
+  } catch (error) {
+    parent.postMessage({ type: "error", message: `Invalid multicast: ${error.message}` });
+    return;
+  }
+  processedCount++;
+  lastProgress = performance.now();
+  if (source !== "network") {
+    if (!outgoing.send(neighbor_key.neighborKey(ProcessKind.PROCESS_KIND_ENGINE, 0), bytes, incoming.header.ttlMs) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
+      log("info", "Engine is not ready; the message is waiting.");
+    return;
+  }
+  for (const recipient of incoming.header.recipients) {
+    if (recipient.kind === SELF) {
+      const due = receipt.receiptDue(prefix, incoming.header, SELF, false, message.TRACKING);
+      if (due) sendReceipt(due);
+      const copy = bytes.slice(0);
+      parent.postMessage({ type: "message", prefix, header: incoming.header, frame: copy }, [copy]);
+    } else if (recipient.kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) {
+      const copy = bytes.slice(0);
+      if (!outgoing.send(neighbor_key.neighborKey(recipient.kind, recipient.id), copy, incoming.header.ttlMs) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
+        log("info", `Renderer ${recipient.id} is not ready; the message is waiting.`);
+    }
+  }
 }
 function log(level, text) {
   parent.postMessage({ type: "log", level, message: text });
@@ -134,9 +179,10 @@ function timeToLive(frame) {
 }
 function noteReadiness(prefix, source) {
   const sender = prefix.senderKind;
+  const neighbor = neighbor_key.neighborKey(sender, prefix.senderId);
   if (source === "local" || !message.isNotice(prefix, message.MessageNotice.MSG_READY) || sender === SELF || sender === ProcessKind.PROCESS_KIND_BROADCAST) return;
-  if (outgoing.state(sender) !== "degraded" && outgoing.markReady(sender))
-    parent.postMessage({ type: "peer-ready", kind: sender });
+  if (outgoing.state(neighbor) !== "degraded" && outgoing.markReady(neighbor))
+    parent.postMessage({ type: "peer-ready", kind: sender, id: prefix.senderId });
 }
 function routeFrame(bytes, source) {
   let frame;
@@ -154,9 +200,13 @@ function routeFrame(bytes, source) {
     }
     return;
   }
+  if (prefix.destinationKind === ProcessKind.PROCESS_KIND_MULTICAST) {
+    routeMulticast(bytes, frame, prefix, source);
+    return;
+  }
   let targets = message_router.routeMessage(prefix).filter((target) => !(target === "engine" && source === "network"));
   const addressable = prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN || prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
-  if (targets.length === 0 && source === "network" && addressable && prefix.destinationId === 0)
+  if (targets.length === 0 && source === "network" && addressable && (prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || prefix.destinationId === 0))
     targets = [prefix.destinationKind === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? "electron-main" : "electron-renderer"];
   if ((targets.length > 0 || addressable) && redirectsToEngine(frame, prefix, source)) targets = ["engine"];
   if (targets.length === 0) {
@@ -195,7 +245,7 @@ function routeFrame(bytes, source) {
         if (incoming.header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF || incoming.header.messageType !== message.MessageType.MESSAGE_TYPE_HEALTH_REPORT)
           throw new Error("Unexpected health report type.");
         const decoded = message.HealthReport.decode(incoming.payload);
-        monitor.report(prefix.senderKind, health.parseHealthReport(message.HealthReport.toObject(
+        monitor.report(neighbor_key.neighborKey(prefix.senderKind, prefix.senderId), health.parseHealthReport(message.HealthReport.toObject(
           decoded,
           { defaults: true, longs: String }
         )));
@@ -204,7 +254,7 @@ function routeFrame(bytes, source) {
       }
     }
     if (incoming || message.isNotice(prefix, message.MessageNotice.MSG_READY))
-      monitor.observe(prefix.senderKind, message.isNotice(prefix, message.MessageNotice.MSG_READY));
+      monitor.observe(neighbor_key.neighborKey(prefix.senderKind, prefix.senderId), message.isNotice(prefix, message.MessageNotice.MSG_READY));
     noteReadiness(prefix, source);
     if (incoming && message.isCommand(prefix, Command.COMMAND_PING))
       control(prefix.senderKind, Command.COMMAND_PONG, prefix.senderId, healthPayload());
@@ -219,7 +269,9 @@ function routeFrame(bytes, source) {
         frame: bytesToSend
       }, [bytesToSend]);
     } else if (queued) {
-      if (!outgoing.send(TARGET_KINDS[target], bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
+      const kind = TARGET_KINDS[target];
+      const id = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? prefix.destinationId : 0;
+      if (!outgoing.send(neighbor_key.neighborKey(kind, id), bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
         log("info", `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
     } else {
       forward(target, bytesToSend, broadcast);
@@ -246,9 +298,14 @@ parent.on("message", (event) => {
   } else if (event.type === "heartbeat") {
     heartbeat = event.heartbeat;
   } else if (event.type === "not-ready") {
-    outgoing.markNotReady(event.kind);
+    outgoing.markNotReady(neighbor_key.neighborKey(event.kind, event.id ?? 0));
     if (event.kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
-      monitor.start(event.kind);
+      monitor.start(neighbor_key.neighborKey(event.kind, event.id ?? 0));
+  } else if (event.type === "forget-neighbor") {
+    const neighbor = neighbor_key.neighborKey(event.kind, event.id ?? 0);
+    monitor.stop(neighbor);
+    outgoing.markNotReady(neighbor);
+    outgoing.discardQueue(neighbor);
   } else if (event.type === "network-ended") {
     networkEnded();
   } else if (event.type === "shutdown") {

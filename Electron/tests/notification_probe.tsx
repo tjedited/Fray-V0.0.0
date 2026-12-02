@@ -122,7 +122,7 @@ export async function testNotifications(): Promise<void> {
     check(hovered, 'Hovered notification was not found.');
     check(hovered.querySelector('.notification-description')?.textContent === 'Long description',
       'Notification description was not rendered.');
-    check(getComputedStyle(hovered).backgroundColor === 'rgb(26, 26, 26)', 'Notification background is incorrect.');
+    check(getComputedStyle(hovered).backgroundColor === 'rgb(0, 0, 0)', 'Notification background is incorrect.');
     check(getComputedStyle(hovered).color === 'rgb(230, 230, 230)', 'Notification text color is incorrect.');
     const progress = hovered.querySelector<HTMLElement>('.notification-progress');
     check(progress, 'Timed notification has no progress bar.');
@@ -135,7 +135,7 @@ export async function testNotifications(): Promise<void> {
     check(getComputedStyle(otherProgress).backgroundColor === 'rgb(13, 242, 5)', 'Success progress color is incorrect.');
     check(getComputedStyle(progress).backgroundColor === 'rgb(230, 230, 230)', 'Info progress color is incorrect.');
     check(getComputedStyle(progress).animationDuration === '1.2s', 'Custom timeout is not reflected in the progress bar.');
-    const closeDisplay = getComputedStyle(hovered.querySelector<HTMLElement>('button')!).display;
+    const closeDisplay = getComputedStyle(hovered.querySelector<HTMLElement>('[aria-label="Dismiss Hovered"]')!).display;
     check(closeDisplay === 'flex' || closeDisplay === 'inline-flex', `MUI button styles were not applied: ${closeDisplay}.`);
     await delay(700);
     hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));

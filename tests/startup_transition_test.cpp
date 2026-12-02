@@ -1,0 +1,315 @@
+#include "main.hpp"
+
+#include <boost/asio.hpp>
+#include <array>
+#include <cassert>
+#include <chrono>
+#include <thread>
+#include <vector>
+
+int main(int argc, char* argv[])
+{
+    using namespace std::chrono_literals;
+    fray::threads::ThreadManager threads;
+    fray::FrayManager app(threads);
+    fray::ipc::IPCManager ipc(threads, app);
+    const auto port = ipc.createTCPServer(0)->port();
+    ipc.start();
+    ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
+        std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+    if (argc > 1 && std::string(argv[1]) == "--slow-main")
+        std::this_thread::sleep_for(11s);
+    const auto started = std::chrono::steady_clock::now();
+
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::socket socket(io);
+    socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+    fray::message::Prefix prefix;
+    prefix.senderKind = fray::PROCESS_KIND_ELECTRON_MAIN;
+    prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+    prefix.operationId = fray::MSG_READY;
+    prefix.category = fray::MESSAGE_CATEGORY_MESSAGE;
+    fray::Header header;
+    header.set_message_id(1);
+    std::vector<F_uchar> ready;
+    assert(fray::message::buildFrame(prefix, header, nullptr, 0, ready) == fray::errors::NONE);
+    boost::asio::write(socket, boost::asio::buffer(ready));
+    auto invalidIntentPrefix = prefix;
+    invalidIntentPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+    invalidIntentPrefix.senderId = fray::message::MAIN_WINDOW_ID;
+    invalidIntentPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+    invalidIntentPrefix.operationId = fray::COMMAND_LOADING_READY_TO_SHOW;
+    std::vector<F_uchar> invalidIntent;
+    assert(fray::message::buildFrame(invalidIntentPrefix, header, nullptr, 0, invalidIntent) == fray::errors::NONE);
+    boost::asio::write(socket, boost::asio::buffer(invalidIntent));
+    ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 0});
+    ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 1});
+    fray::message::FrameOptions multicast{fray::PROCESS_KIND_MULTICAST, fray::COMMAND_TEST};
+    multicast.recipients = {{fray::PROCESS_KIND_ENGINE, 0}, {fray::PROCESS_KIND_ELECTRON_RENDERER, 0},
+                            {fray::PROCESS_KIND_ELECTRON_RENDERER, 1}};
+    ipc.sendBuilt(multicast);
+    auto rendererReadyPrefix = prefix;
+    rendererReadyPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+    std::vector<F_uchar> rendererReady;
+    assert(fray::message::buildFrame(rendererReadyPrefix, header, nullptr, 0, rendererReady) == fray::errors::NONE);
+    socket.non_blocking(true);
+
+    std::vector<F_uchar> pending;
+    std::vector<std::pair<F_ulong, std::uint32_t>> commands;
+    std::vector<F_ulong> rendererDestinations;
+    std::string multicastUid;
+    std::vector<std::uint32_t> receiptProgress;
+    std::size_t multicastFrames = 0;
+    std::size_t relayedMulticastFrames = 0;
+    bool firstReceiptSent = false;
+    bool lastReceiptSent = false;
+    bool buildInfoReceived = false;
+    bool loadingReady = false;
+    bool showIntentSent = false;
+    std::size_t startupLogs = 0;
+    const auto sendLog = [&](fray::ProcessKind sender, F_ulong senderId, const char* text)
+    {
+        fray::LogEntry entry;
+        entry.set_level("INF");
+        entry.set_text(text);
+        const auto payload = entry.SerializeAsString();
+        auto logPrefix = prefix;
+        logPrefix.senderKind = sender;
+        logPrefix.senderId = senderId;
+        logPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+        logPrefix.operationId = fray::COMMAND_LOG_ENTRY;
+        auto logHeader = header;
+        logHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        logHeader.set_message_type(fray::MESSAGE_TYPE_LOG_ENTRY);
+        std::vector<F_uchar> bytes;
+        assert(fray::message::buildFrame(logPrefix, logHeader,
+            reinterpret_cast<const F_uchar*>(payload.data()), payload.size(), bytes) == fray::errors::NONE);
+        boost::asio::write(socket, boost::asio::buffer(bytes));
+    };
+    const auto confirm = [&](fray::ProcessKind sender, F_ulong senderId)
+    {
+        fray::Receipt receipt;
+        receipt.set_uid(multicastUid);
+        receipt.set_sender(fray::PROCESS_KIND_ENGINE);
+        receipt.set_destination(fray::PROCESS_KIND_MULTICAST);
+        receipt.set_operation(fray::COMMAND_TEST);
+        const auto payload = receipt.SerializeAsString();
+        auto receiptPrefix = prefix;
+        receiptPrefix.senderKind = sender;
+        receiptPrefix.senderId = senderId;
+        receiptPrefix.operationId = fray::MSG_RECEIPT;
+        receiptPrefix.category = fray::MESSAGE_CATEGORY_MESSAGE;
+        auto receiptHeader = header;
+        receiptHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        receiptHeader.set_message_type(fray::MESSAGE_TYPE_RECEIPT);
+        std::vector<F_uchar> bytes;
+        assert(fray::message::buildFrame(receiptPrefix, receiptHeader,
+            reinterpret_cast<const F_uchar*>(payload.data()), payload.size(), bytes) == fray::errors::NONE);
+        boost::asio::write(socket, boost::asio::buffer(bytes));
+    };
+    bool secondReady = false;
+    const auto deadline = started + 8s;
+    auto nextHeartbeat = started;
+    uint64_t heartbeat = 0;
+    while ((commands.size() < 5 || rendererDestinations.size() < 2 || receiptProgress.size() < 3 ||
+            relayedMulticastFrames < 1 || !buildInfoReceived || startupLogs < 4) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        if (!loadingReady && std::chrono::steady_clock::now() - started >= 250ms)
+        {
+            assert(!buildInfoReceived);
+            boost::asio::write(socket, boost::asio::buffer(rendererReady));
+            app.recordEngineLog("INF", 0, "", "startup-engine-test", &ipc);
+            sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-main-test");
+            sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 1, "startup-renderer-test");
+            sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 0, "startup-loading-test");
+            loadingReady = true;
+        }
+        if (!secondReady && std::chrono::steady_clock::now() - started >= 1s)
+        {
+            assert((rendererDestinations == std::vector<F_ulong>{0}));
+            rendererReadyPrefix.senderId = 1;
+            rendererReady.clear();
+            assert(fray::message::buildFrame(rendererReadyPrefix, header, nullptr, 0, rendererReady) == fray::errors::NONE);
+            boost::asio::write(socket, boost::asio::buffer(rendererReady));
+            auto relayPrefix = prefix;
+            relayPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+            relayPrefix.senderId = 1;
+            relayPrefix.destinationKind = fray::PROCESS_KIND_MULTICAST;
+            relayPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+            relayPrefix.operationId = fray::COMMAND_TEST;
+            auto relayHeader = header;
+            relayHeader.set_flags(fray::message::SILENT_FLAGS);
+            auto* recipient = relayHeader.add_recipients();
+            recipient->set_kind(fray::PROCESS_KIND_ELECTRON_RENDERER);
+            recipient->set_id(0);
+            std::vector<F_uchar> relay;
+            assert(fray::message::buildFrame(relayPrefix, relayHeader, nullptr, 0, relay) == fray::errors::NONE);
+            boost::asio::write(socket, boost::asio::buffer(relay));
+            secondReady = true;
+        }
+        if (std::chrono::steady_clock::now() >= nextHeartbeat)
+        {
+            fray::HealthReport health;
+            health.set_heartbeat(++heartbeat);
+            const auto payload = health.SerializeAsString();
+            auto pongPrefix = prefix;
+            pongPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+            pongPrefix.operationId = fray::COMMAND_PONG;
+            auto pongHeader = header;
+            pongHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+            pongHeader.set_message_type(fray::MESSAGE_TYPE_HEALTH_REPORT);
+            std::vector<F_uchar> pong;
+            assert(fray::message::buildFrame(pongPrefix, pongHeader,
+                reinterpret_cast<const F_uchar *>(payload.data()), payload.size(), pong) == fray::errors::NONE);
+            boost::asio::write(socket, boost::asio::buffer(pong));
+            nextHeartbeat = std::chrono::steady_clock::now() + 1s;
+        }
+        std::array<F_uchar, 8192> data{};
+        boost::system::error_code error;
+        const auto count = socket.read_some(boost::asio::buffer(data), error);
+        assert(!error || error == boost::asio::error::would_block || error == boost::asio::error::try_again);
+        pending.insert(pending.end(), data.begin(), data.begin() + count);
+        while (pending.size() >= fray::message::PREFIX_SIZE)
+        {
+            fray::message::Prefix received;
+            assert(fray::message::decodePrefix(pending.data(), pending.size(), received) == fray::errors::NONE);
+            const auto length = fray::message::PREFIX_SIZE + received.length;
+            if (pending.size() < length) break;
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_LOADING_BUILD_INFO)
+            {
+                assert(!buildInfoReceived);
+                assert(loadingReady);
+                assert(received.senderKind == fray::PROCESS_KIND_ENGINE && received.senderId == 0);
+                assert(received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+                    received.destinationId == fray::message::LOADING_WINDOW_ID);
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                assert(data.header.payload_type() == fray::PAYLOAD_TYPE_PROTOBUF &&
+                    data.header.message_type() == fray::MESSAGE_TYPE_BUILD_INFO);
+                fray::BuildInfo info;
+                assert(info.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                assert(info.name() == BUILD_NAME);
+                assert(info.version() == std::to_string(APPLICATION_VERSION_MAJOR) + "." +
+                    std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+                buildInfoReceived = true;
+                auto intentPrefix = prefix;
+                intentPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+                intentPrefix.senderId = fray::message::LOADING_WINDOW_ID;
+                intentPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+                intentPrefix.operationId = fray::COMMAND_LOADING_READY_TO_SHOW;
+                auto intentHeader = header;
+                intentHeader.set_flags(fray::message::SILENT_FLAGS);
+                std::vector<F_uchar> intent;
+                assert(fray::message::buildFrame(intentPrefix, intentHeader, nullptr, 0, intent) == fray::errors::NONE);
+                boost::asio::write(socket, boost::asio::buffer(intent));
+                boost::asio::write(socket, boost::asio::buffer(intent));
+                showIntentSent = true;
+            }
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND &&
+                (received.operationId == fray::COMMAND_WINDOW_LAUNCH || received.operationId == fray::COMMAND_WINDOW_SHOW ||
+                 received.operationId == fray::COMMAND_WINDOW_CLOSE))
+            {
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                assert(data.header.payload_type() == fray::PAYLOAD_TYPE_PROTOBUF &&
+                    data.header.message_type() == fray::MESSAGE_TYPE_WINDOW_TARGET);
+                fray::WindowTarget target;
+                assert(target.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (!commands.empty()) assert(showIntentSent);
+                if (received.operationId == fray::COMMAND_WINDOW_CLOSE)
+                    assert(std::chrono::steady_clock::now() - started >= 3900ms);
+                commands.emplace_back(received.operationId, target.window_id());
+            }
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_LOG_ENTRY)
+            {
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                fray::LogEntry entry;
+                assert(entry.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (entry.text().find("startup-") == 0)
+                {
+                    if (entry.text() == "startup-loading-test")
+                        assert(received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+                            received.destinationId == fray::message::MAIN_WINDOW_ID);
+                    else
+                    {
+                        assert(received.destinationKind == fray::PROCESS_KIND_MULTICAST);
+                        assert(data.header.recipients_size() == 2);
+                        assert(data.header.recipients(0).id() == fray::message::LOADING_WINDOW_ID);
+                        assert(data.header.recipients(1).id() == fray::message::MAIN_WINDOW_ID);
+                    }
+                    ++startupLogs;
+                }
+            }
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_TEST &&
+                received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER)
+            {
+                assert(received.destinationId == 0 || secondReady);
+                rendererDestinations.push_back(received.destinationId);
+            }
+            if (received.destinationKind == fray::PROCESS_KIND_MULTICAST && received.operationId == fray::COMMAND_TEST)
+            {
+                if (received.senderKind == fray::PROCESS_KIND_ENGINE)
+                {
+                    ++multicastFrames;
+                    multicastUid = fray::identity::hex(received.uid);
+                    assert(multicastUid != std::string(32, '0'));
+                }
+                else if (received.senderKind == fray::PROCESS_KIND_ELECTRON_RENDERER && received.senderId == 1)
+                {
+                    ++relayedMulticastFrames;
+                    assert(fray::identity::hex(received.uid) != std::string(32, '0'));
+                }
+            }
+            if (received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+                (received.operationId == fray::COMMAND_CONSOLE_ADD || received.operationId == fray::COMMAND_CONSOLE_UPDATE))
+            {
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                fray::ConsoleEntry entry;
+                assert(entry.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (!multicastUid.empty() && entry.uid() == multicastUid && entry.received_count() > 0)
+                {
+                    if (receiptProgress.empty() || receiptProgress.back() != entry.received_count())
+                        receiptProgress.push_back(entry.received_count());
+                    assert(entry.received_count() <= 3);
+                    assert((entry.status() == fray::CONSOLE_COMMAND_STATUS_RECEIVED) == (entry.received_count() == 3));
+                }
+            }
+            pending.erase(pending.begin(), pending.begin() + length);
+        }
+        if (!firstReceiptSent && !receiptProgress.empty() && receiptProgress.back() == 1)
+        {
+            confirm(fray::PROCESS_KIND_ELECTRON_RENDERER, 0);
+            confirm(fray::PROCESS_KIND_ELECTRON_RENDERER, 0);
+            confirm(fray::PROCESS_KIND_ELECTRON_MAIN, 0);
+            firstReceiptSent = true;
+        }
+        if (!lastReceiptSent && !receiptProgress.empty() && receiptProgress.back() == 2)
+        {
+            confirm(fray::PROCESS_KIND_ELECTRON_RENDERER, 1);
+            lastReceiptSent = true;
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    assert((commands == std::vector<std::pair<F_ulong, std::uint32_t>>{
+        {fray::COMMAND_WINDOW_LAUNCH, fray::message::LOADING_WINDOW_ID},
+        {fray::COMMAND_WINDOW_SHOW, fray::message::LOADING_WINDOW_ID},
+        {fray::COMMAND_WINDOW_LAUNCH, fray::message::MAIN_WINDOW_ID},
+        {fray::COMMAND_WINDOW_CLOSE, fray::message::LOADING_WINDOW_ID},
+        {fray::COMMAND_WINDOW_SHOW, fray::message::MAIN_WINDOW_ID}}));
+    assert((rendererDestinations == std::vector<F_ulong>{0, 1}));
+    assert(multicastFrames == 1);
+    assert(buildInfoReceived);
+    assert(startupLogs == 4);
+    assert(relayedMulticastFrames == 1);
+    assert((receiptProgress == std::vector<std::uint32_t>{1, 2, 3}));
+    socket.close();
+    ipc.stop();
+    ipc.wait();
+}

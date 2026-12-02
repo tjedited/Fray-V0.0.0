@@ -10,11 +10,13 @@ function check(condition: unknown, message: string): asserts condition {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Exercises prompt UI behavior and local Renderer message routing. @returns A promise that resolves when all checks pass. */
 export async function testPrompts(): Promise<void> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   let worker: Worker | undefined;
+  let workerError: string | undefined;
   let showPrompt: ((options: PromptOptions) => void) | undefined;
   const responses: (string | null)[] = [];
   function Capture(): null {
@@ -23,7 +25,11 @@ export async function testPrompts(): Promise<void> {
   }
   const dialog = () => host.querySelector<HTMLElement>('[role="dialog"]');
   const waitFor = async (condition: () => boolean, message: string) => {
-    for (let attempt = 0; attempt < 100 && !condition(); attempt++) await delay(20);
+    for (let attempt = 0; attempt < 100 && !condition(); attempt++) {
+      check(!workerError, `Prompt worker failed: ${workerError}`);
+      await delay(20);
+    }
+    check(!workerError, `Prompt worker failed: ${workerError}`);
     check(condition(), message);
   };
   const makePrompt = (title: string, extra: Partial<PromptOptions> = {}): PromptOptions => ({
@@ -94,13 +100,21 @@ export async function testPrompts(): Promise<void> {
     check(responses[2] === null, 'Close button did not report cancellation.');
 
     worker = new Worker(new URL('../renderer/message_worker.ts', import.meta.url), { type: 'module' });
+    let workerReady = false;
+    const bridge = window.frayBridge;
+    check(bridge, 'Renderer bridge is unavailable.');
+    const windowId = bridge.windowId;
     const handler = createMessageHandler((frame) => {
       const bytes = Uint8Array.from(frame);
       worker!.postMessage({ type: 'send', frame: bytes.buffer }, [bytes.buffer]);
-    }, () => {}, showPrompt);
+    }, () => {}, showPrompt, windowId);
     worker.addEventListener('message', ({ data }) => {
       if (data.type === 'message') handler.onMessage(parseFrame(new Uint8Array(data.frame)));
+      else if (data.type === 'ready') workerReady = true;
+      else if (data.type === 'error') workerError = data.message;
     });
+    worker.postMessage({ type: 'initialize', windowId });
+    await waitFor(() => workerReady, 'Prompt worker did not initialize.');
     const requestId = handler.requestPrompt({
       title: 'Local prompt',
       buttons: [{ label: 'Local choice', value: 'local-value' }],

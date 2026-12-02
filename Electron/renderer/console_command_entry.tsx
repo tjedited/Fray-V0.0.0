@@ -22,6 +22,8 @@ export interface ConsoleCommandEntryProps {
   sender: number;
   /** Observed message status; receipt must not be inferred from sending. Complete is for entries with nothing left to deliver. */
   status: 'pending' | 'received' | 'complete';
+  /** Observed and expected receipts for a multicast command. */
+  receiptProgress?: { received: number; total: number };
   /** Set for a notification entry, which shows its severity icon and no delivery status. */
   notification?: 'info' | 'success' | 'warning' | 'error';
   /** Whether the user has selected this entry. */
@@ -49,7 +51,7 @@ let titleCanvas: HTMLCanvasElement | undefined;
  * @param props Entry text, sender, time, and observed lifecycle status.
  * @returns A command or notification entry; this component does not track or infer delivery.
  */
-export function ConsoleCommandEntry({ uid, name, description, time, sender, status, notification, selected = false,
+export function ConsoleCommandEntry({ uid, name, description, time, sender, status, receiptProgress, notification, selected = false,
   columnMode: sharedMode, metadataWidth: sharedWidth, sourceWidth, timeWidth }: ConsoleCommandEntryProps): React.JSX.Element {
   const [individualColumns, setIndividualColumns] = useState<{ mode: ConsoleColumnMode; reserve: number }>();
   const columns = consoleEntryColumns({ mode: sharedMode, reserve: sharedWidth }, individualColumns);
@@ -58,6 +60,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
   const Icon = notification ? NOTIFICATION_ICONS[notification] : CodeIcon;
   // A notification has nothing left to deliver.
   const shown = notification ? 'complete' : status;
+  const statusText = receiptProgress ? `${receiptProgress.received}/${receiptProgress.total} received` : STATUS_LABELS[shown];
   const detailRef = useRef<HTMLDivElement>(null);
   const detailContentRef = useRef<HTMLDivElement>(null);
   const detailTween = useRef<gsap.core.Tween | null>(null);
@@ -255,7 +258,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       measureTitleRef.current = () => undefined;
       updateMetadataRef.current = () => undefined;
     };
-  }, [name, description, metadataWidth, shown, sourceWidth, timeWidth]);
+  }, [name, description, metadataWidth, statusText, sourceWidth, timeWidth]);
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -427,8 +430,8 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
         </div>
       </div>
       <div className="console-command-state">
-        <span className="console-command-status-label" ref={statusLabel} aria-hidden="true">{STATUS_LABELS[shown]}</span>
-        <span className="console-command-status" ref={statusDot} data-status={shown} role="img" aria-label={STATUS_LABELS[shown]}
+        <span className="console-command-status-label" ref={statusLabel} aria-hidden="true">{statusText}</span>
+        <span className="console-command-status" ref={statusDot} data-status={shown} role="img" aria-label={statusText}
           onPointerEnter={beginStatusHover} onPointerLeave={leaveStatusHover} />
       </div>
     </article>

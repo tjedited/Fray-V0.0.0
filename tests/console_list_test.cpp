@@ -35,5 +35,27 @@ int main()
     list.add(command("c"));
     assert(list.size() == 2);
     assert(list.add(command("a")).revision() == 1);
+
+    fray::console::EntryList multicastList(1);
+    auto multicast = command("multicast");
+    multicast.set_destination(fray::PROCESS_KIND_MULTICAST);
+    auto *loading = multicast.add_recipients();
+    loading->set_kind(fray::PROCESS_KIND_ELECTRON_RENDERER);
+    loading->set_id(0);
+    auto *main = multicast.add_recipients();
+    main->set_kind(fray::PROCESS_KIND_ELECTRON_RENDERER);
+    main->set_id(1);
+    multicastList.add(multicast);
+    assert(!multicastList.confirm(multicast, fray::PROCESS_KIND_ELECTRON_MAIN, 0));
+    const auto first = multicastList.confirm(multicast, fray::PROCESS_KIND_ELECTRON_RENDERER, 0);
+    assert(first && first->entry.received_count() == 1 &&
+           first->entry.status() == fray::CONSOLE_COMMAND_STATUS_PENDING);
+    assert(!multicastList.confirm(multicast, fray::PROCESS_KIND_ELECTRON_RENDERER, 0));
+    const auto second = multicastList.confirm(multicast, fray::PROCESS_KIND_ELECTRON_RENDERER, 1);
+    assert(second && second->entry.received_count() == 2 &&
+           second->entry.status() == fray::CONSOLE_COMMAND_STATUS_RECEIVED);
+    multicastList.add(command("other"));
+    const auto forgotten = multicastList.confirm(multicast, fray::PROCESS_KIND_ELECTRON_RENDERER, 1);
+    assert(forgotten && forgotten->entry.status() == fray::CONSOLE_COMMAND_STATUS_PENDING);
     std::cout << "console list ok\n";
 }

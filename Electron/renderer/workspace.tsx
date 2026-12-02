@@ -256,7 +256,8 @@ export default function Workspace(): React.JSX.Element {
     const update = () => {
       const next = { width: element.clientWidth, height: element.clientHeight };
       const previous = previousViewport.current;
-      if (previous && (previous.width !== next.width || previous.height !== next.height)) {
+      if (previous && previous.width === next.width && previous.height === next.height) return;
+      if (previous) {
         try {
           const rebased = rebaseViewport(layoutRef.current, previous, next, gap);
           layoutRef.current = rebased;

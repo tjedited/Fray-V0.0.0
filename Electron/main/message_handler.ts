@@ -5,6 +5,7 @@ import * as log from './log_manager';
 import * as message from './message';
 import type { FrameOptions } from '../shared/frame_builder';
 import type { IncomingMessage, ProjectSelection, PromptResult } from '../shared/types';
+import { MAIN_WINDOW_ID } from '../shared/window_ids';
 
 /** Process identity attached to Electron Main's outgoing frames. */
 const SELF = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
@@ -50,6 +51,7 @@ export function createPromptClient(
       const payload = message.PromptRequest.encode(message.PromptRequest.fromObject(prompt)).finish();
       const frame = frames.build({
         destination: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+        destinationId: MAIN_WINDOW_ID,
         operation: message.Command.COMMAND_PROMPT_REQUEST,
         payload, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
         messageType: message.MessageType.MESSAGE_TYPE_PROMPT_REQUEST,
@@ -84,7 +86,7 @@ export function createPromptClient(
     onMessage({ prefix, header, payload }) {
       if (!message.isCommand(prefix, message.Command.COMMAND_PROMPT_RESPONSE)) return false;
       if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ||
-          prefix.senderId !== 0 || header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+          prefix.senderId !== MAIN_WINDOW_ID || header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
           header.messageType !== message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE)
         throw new Error('Invalid prompt response format or sender.');
       const response = message.PromptResponse.toObject(message.PromptResponse.decode(payload), { defaults: true, longs: String });
@@ -117,6 +119,9 @@ export function createPromptClient(
  * @param getWindow Returns the current BrowserWindow, if one is active.
  * @param isShuttingDown Reports whether coordinated shutdown has started.
  * @param onEngineQuit Starts Main's local teardown after an Engine command.
+ * @param onCloseLoading Closes the loading window after an Engine command.
+ * @param onShowMain Reveals the application window after an Engine command.
+ * @param onWindowCommand Applies an Engine window operation to a selected window.
  * @returns Handlers for readiness, incoming messages, prompts, and project path selection.
  */
 export function createMessageHandler(
@@ -126,9 +131,14 @@ export function createMessageHandler(
   getWindow: () => BrowserWindow | null = () => null,
   isShuttingDown: () => boolean = () => false,
   onEngineQuit: () => void = () => { log.electronError('Cannot shut down: no Engine quit handler is installed.'); },
+  onCloseLoading: () => void = () => { log.electronError('Cannot close loading window: no handler is installed.'); },
+  onShowMain: () => void = () => { log.electronError('Cannot show main window: no handler is installed.'); },
+  onWindowCommand: (operation: number, windowId: number) => void = () => {
+    log.electronError('Cannot control window: no handler is installed.');
+  },
 ): {
   announceReady: () => void;
-  onPeerReady: (kind: number) => void;
+  onPeerReady: (kind: number, id: number) => void;
   onMessage: (incoming: IncomingMessage<Buffer>) => void;
   requestPrompt: (prompt: PromptRequest) => string;
   takePromptResult: (requestId: string) => PromptResult | undefined;
@@ -237,9 +247,9 @@ export function createMessageHandler(
      * Logs which peer connected to Main; each process logs the links it receives, worded from its own side.
      * @param kind ProcessKind reported by the router worker.
      */
-    onPeerReady(kind) {
+    onPeerReady(kind, id) {
       log.electronInfo('%s is connected to Electron Main.', message.processName(kind));
-      send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
+      send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
     },
     /** Handle prompt replies, emit frame diagnostics, and answer readiness requests.
      * @param prefix Routing fields for the incoming frame.
@@ -248,16 +258,39 @@ export function createMessageHandler(
      * @returns Nothing; protocol replies are submitted asynchronously through send.
      */
     onMessage({ prefix, header, payload }) {
-      if (message.isCommand(prefix, message.Command.COMMAND_QUIT)) {
+      if ([message.Command.COMMAND_WINDOW_LAUNCH, message.Command.COMMAND_WINDOW_SHOW,
+           message.Command.COMMAND_WINDOW_HIDE, message.Command.COMMAND_WINDOW_CLOSE]
+          .some((operation) => message.isCommand(prefix, operation))) {
+        try {
+          if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ENGINE || prefix.senderId !== 0 ||
+              prefix.destinationKind !== SELF || prefix.destinationId !== 0 ||
+              header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== message.MessageType.MESSAGE_TYPE_WINDOW_TARGET ||
+              header.targetProject !== undefined)
+            throw new Error('Invalid Engine command or payload type.');
+          const target = message.WindowTarget.toObject(message.WindowTarget.decode(payload), { defaults: true });
+          if (target.windowId !== 0 && target.windowId !== MAIN_WINDOW_ID)
+            throw new Error('Unknown window ID.');
+          onWindowCommand(prefix.operationId, target.windowId);
+        } catch (error) {
+          log.electronError('Cannot handle window command: %s', error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+      if (message.isCommand(prefix, message.Command.COMMAND_QUIT) ||
+          message.isCommand(prefix, message.Command.COMMAND_CLOSE_LOADING_WINDOW) ||
+          message.isCommand(prefix, message.Command.COMMAND_SHOW_MAIN_WINDOW)) {
         if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ENGINE || prefix.senderId !== 0 ||
             prefix.destinationKind !== SELF || prefix.destinationId !== 0 ||
             header.payloadType !== message.PayloadType.PAYLOAD_TYPE_NONE ||
             header.messageType !== message.MessageType.MESSAGE_TYPE_NONE ||
             header.targetProject !== undefined || payload.length !== 0) {
-          log.electronError('Cannot shut down: invalid Engine quit command.');
+          log.electronError('Cannot handle window command: invalid Engine command.');
           return;
         }
-        onEngineQuit();
+        if (prefix.operationId === message.Command.COMMAND_QUIT) onEngineQuit();
+        else if (prefix.operationId === message.Command.COMMAND_CLOSE_LOADING_WINDOW) onCloseLoading();
+        else onShowMain();
         return;
       }
       if (prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND) {

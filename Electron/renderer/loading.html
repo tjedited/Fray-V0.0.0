@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+    <title>Fray</title>
+    <style>
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        background: #000;
+      }
+
+      body {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: flex-end;
+        padding: 24px;
+        color: #fff;
+        font-family: sans-serif;
+      }
+
+      .logo {
+        font-size: 64px;
+        font-weight: 700;
+        line-height: 1;
+      }
+
+      .build-info {
+        margin-top: 8px;
+        color: rgb(255 255 255 / 55%);
+        font: 13px/1.4 system-ui, sans-serif;
+      }
+
+      .startup-progress {
+        width: 100%;
+        height: 3px;
+        margin-top: 12px;
+        background: rgb(255 255 255 / 22%);
+      }
+
+      .startup-logs {
+        width: 100%;
+        margin-top: 8px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: rgb(255 255 255 / 55%);
+        font: 11px/1.35 system-ui, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="logo">FRAY</div>
+    <div class="build-info" aria-live="polite">
+      <div id="build-name"></div>
+      <div id="build-version"></div>
+    </div>
+    <div class="startup-progress" aria-label="Startup progress"></div>
+    <div class="startup-logs" aria-label="Startup logs" role="log">Application starting.</div>
+    <script type="module" src="./loading.ts"></script>
+  </body>
+</html>

@@ -89,7 +89,7 @@ namespace fray
             log::engineError("Cannot request prompt: title and labeled buttons are required.");
             return false;
         }
-        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROMPT_REQUEST};
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROMPT_REQUEST, message::MAIN_WINDOW_ID};
         options.payload = request.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_PROMPT_REQUEST;
@@ -155,6 +155,19 @@ namespace fray
             handleLogMessage(incoming, ipc);
             return;
         }
+        if (prefix.operationId == COMMAND_LOADING_READY_TO_SHOW)
+        {
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::LOADING_WINDOW_ID ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.header.message_type() != MESSAGE_TYPE_NONE ||
+                incoming.header.has_target_project() || incoming.payloadSize() != 0)
+            {
+                log::engineError("Cannot show loading window: invalid readiness intent.");
+                return;
+            }
+            ipc.loadingReadyToShow();
+            return;
+        }
         if (prefix.operationId == COMMAND_NOTIFY)
         {
             handleNotification(incoming, ipc);
@@ -163,7 +176,7 @@ namespace fray
         if (prefix.operationId == COMMAND_PROJECT_CLOSING_REQUEST)
         {
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
-                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
                 incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.payloadSize() != 0)
             {
                 log::engineError("Cannot request project closing statuses: invalid request.");
@@ -173,7 +186,7 @@ namespace fray
             {
                 if (!_consoleQueue->post([&ipc, statuses]
                 {
-                    message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSING_STATUSES};
+                    message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSING_STATUSES, message::MAIN_WINDOW_ID};
                     options.payload = statuses.SerializeAsString();
                     options.payloadType = PAYLOAD_TYPE_PROTOBUF;
                     options.messageType = MESSAGE_TYPE_PROJECT_CLOSING_STATUSES;
@@ -216,7 +229,7 @@ namespace fray
         {
             PromptResponse response;
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
-                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
                 incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
                 incoming.header.message_type() != MESSAGE_TYPE_PROMPT_RESPONSE ||
                 !response.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
@@ -330,6 +343,8 @@ namespace fray
         entry.set_kind(CONSOLE_ENTRY_KIND_COMMAND);
         entry.set_sender(prefix.senderKind);
         entry.set_destination(prefix.destinationKind);
+        if (prefix.destinationKind == PROCESS_KIND_MULTICAST)
+            *entry.mutable_recipients() = incoming.header.recipients();
         if (incoming.header.has_target_project())
             entry.set_project(logProjectIdentity(incoming.header.target_project()));
         const std::string& name = Command_Name(static_cast<int>(prefix.operationId));
@@ -346,7 +361,7 @@ namespace fray
         const ConsoleEntry& entry,
         ipc::IPCManager& ipc)
     {
-        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, static_cast<F_ulong>(operation)};
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, static_cast<F_ulong>(operation), message::MAIN_WINDOW_ID};
         options.payload = entry.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_CONSOLE_ENTRY;
@@ -385,13 +400,15 @@ namespace fray
                 persistLogEntry(*prepared);
             }
         }
-        if (!message::wantsConsole(flags) || _consoleStopping.load())
+        if (_consoleStopping.load())
             return;
         if (received)
             entry.set_status(CONSOLE_COMMAND_STATUS_RECEIVED);
-        if (!_consoleQueue->post([this, entry = std::move(entry), &ipc]
+        if (!_consoleQueue->post([this, entry = std::move(entry), flags, &ipc]
         {
-            sendConsoleEntry(COMMAND_CONSOLE_ADD, _consoleEntries.add(entry), ipc);
+            const auto added = _consoleEntries.add(entry);
+            if (message::wantsConsole(flags))
+                sendConsoleEntry(COMMAND_CONSOLE_ADD, added, ipc);
         }))
             std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
     }
@@ -503,7 +520,7 @@ namespace fray
             if (auto prepared = _logs.prepare(std::move(stored)))
                 persistLogEntry(*prepared);
         }
-        if (!message::wantsConsole(receipt.flags()) || _consoleStopping.load())
+        if (_consoleStopping.load())
             return;
         // Used only when the Engine no longer holds an entry for this UID: the receipt carries enough to show it anyway.
         ConsoleEntry fallback;
@@ -518,10 +535,14 @@ namespace fray
         fallback.set_title(name.empty() ? "COMMAND_" + std::to_string(receipt.operation()) : name);
         fallback.set_detail(std::string("From ") + message::processName(receipt.sender()) + " to " +
                             message::processName(receipt.destination()) + ".");
-        if (!_consoleQueue->post([this, fallback = std::move(fallback), &ipc]
+        const auto sender = incoming.prefix.senderKind;
+        const auto senderId = incoming.prefix.senderId;
+        const auto flags = receipt.flags();
+        if (!_consoleQueue->post([this, fallback = std::move(fallback), sender, senderId, flags, &ipc]
         {
-            if (auto changed = _consoleEntries.confirm(fallback))
-                sendConsoleEntry(changed->added ? COMMAND_CONSOLE_ADD : COMMAND_CONSOLE_UPDATE, changed->entry, ipc);
+            if (auto changed = _consoleEntries.confirm(fallback, sender, senderId))
+                if (message::wantsConsole(flags))
+                    sendConsoleEntry(changed->added ? COMMAND_CONSOLE_ADD : COMMAND_CONSOLE_UPDATE, changed->entry, ipc);
         }))
             std::fprintf(stderr, "Cannot queue Console update: Console worker is shutting down.\n");
     }
@@ -530,18 +551,27 @@ namespace fray
      * @brief Sends a prepared log entry to the renderer with a five-second lifetime.
      * @param entry Prepared entry to serialize.
      * @param ipc IPC manager used to send the frame.
+     * @param includeLoading Whether this line belongs in the startup window.
      */
     inline void FrayManager::forwardLogEntry(
         const logs::Entry& entry,
-        ipc::IPCManager& ipc)
+        ipc::IPCManager& ipc,
+        bool includeLoading)
     {
         LogEntry payload;
         toProto(entry, payload);
-        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_ENTRY};
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_ENTRY, message::MAIN_WINDOW_ID};
+        if (includeLoading && ipc.loadingWindowActive())
+        {
+            options.destination = PROCESS_KIND_MULTICAST;
+            options.destinationId = 0;
+            options.recipients = {{PROCESS_KIND_ELECTRON_RENDERER, 0},
+                                  {PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}};
+        }
         options.payload = payload.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_LOG_ENTRY;
-        options.ttlMs = 5000;
+        options.ttlMs = includeLoading && ipc.loadingWindowActive() ? 0 : 5000;
         ipc.sendBuilt(options);
     }
 
@@ -571,7 +601,9 @@ namespace fray
             stored.thread = entry.thread();
             stored.project = entry.project();
             stored.text = entry.text();
-            recordLogEntry(std::move(stored), &ipc);
+            const bool includeLoading = prefix.senderKind == PROCESS_KIND_ELECTRON_MAIN ||
+                (prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER && prefix.senderId == message::MAIN_WINDOW_ID);
+            recordLogEntry(std::move(stored), &ipc, includeLoading);
             return;
         }
         LogPageRequest request;
@@ -594,7 +626,7 @@ namespace fray
         reply.set_exhausted(page.exhausted);
         for (const auto& found : page.entries)
             toProto(found, *reply.add_entries());
-        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PAGE};
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PAGE, incoming.prefix.senderId};
         options.payload = reply.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_LOG_PAGE;

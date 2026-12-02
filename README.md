@@ -106,7 +106,16 @@ can ask with `COMMAND_REQUEST_READY`. Both are sent to the broadcast destination
 - The router thread in each process owns the table of which neighbors are ready
   (the Engine's message thread, and the message workers in Main and the
   renderer). Nothing else reads it. Other threads learn of a change through a
-  message, such as the renderer's UI thread hearing that Main is ready.
+  message, such as the renderer's UI thread hearing that Main is ready. The
+  loading window is renderer 0 and the first application window is renderer 1.
+  Each uses the shared renderer router and its own readiness state.
+- Multicast carries an explicit list of process-kind and instance-ID pairs in the
+  header. The Engine assigns one UID and sends one frame to Main, which queues
+  independent copies for addressed renderers. Tracked commands request a
+  receipt from each recipient; log entries do not request receipts. Until the Engine
+  commands the loading window to close, Engine, Main and application-Renderer
+  log lines address both windows; loading-Renderer logs remain in the main Console.
+  Plug-in destinations and multicast control traffic are not yet supported.
 - Sending is one call, `send()`, which hands the message to the router and
   returns at once. The router sends it now if its destination is ready and
   otherwise keeps it in that destination's outgoing queue, in order, until the
@@ -130,8 +139,8 @@ can ask with `COMMAND_REQUEST_READY`. Both are sent to the broadcast destination
   frames in order when the Engine announces readiness. The queue is in memory;
   frames already handed off to the network are not replayed. A restarted Engine
   must listen on the same port; discovery of a different port is not implemented.
-- The Engine never relays. Main delivers a broadcast to itself, the renderer and
-  the Engine, except to the sender.
+- Main delivers a broadcast to itself, the renderers and the Engine, except to
+  the sending instance. The Engine relays stamped direct and multicast messages.
 - Not yet implemented: a "stopping" announcement, and clearing the Engine's
   table immediately when a connection drops. The Engine detects silence through
   its monitoring timer; Main marks the Engine unreachable on disconnect and
@@ -151,7 +160,8 @@ not wait for a response.
 Each PONG carries a protobuf health report with the processed-message count,
 time since last progress, the main/UI-thread heartbeat, and outgoing queue
 depths and oldest-message ages. Heartbeats are posted locally to the router
-once per second. Routine PING/PONG and health report logs are suppressed;
+once per second. Queue reports identify the destination instance as well as its
+process kind. Routine PING/PONG and health report logs are suppressed;
 readiness and health warnings remain visible.
 Electron disables background throttling for the window to keep the renderer's
 heartbeat running while minimized. This can increase background resource use
@@ -179,9 +189,10 @@ the Console. Force-close is not yet implemented.
 The Engine's final command bypasses readiness holding and drains locally queued
 socket writes for at most one second; it does not acknowledge or guarantee
 delivery. If Main is disconnected, its shutdown request remains queued locally
-for recovery. Once Main starts teardown, the renderer has one second to report
-that its workers stopped; otherwise Main logs the failure and forces the window
-closed. Web Workers have no join API: the renderer terminates each worker after
+for recovery. Each open renderer has one second to report that its workers
+stopped during teardown; otherwise Main logs the failure and forces its window
+closed. The Engine's loading-window close command starts the same local worker
+shutdown without delaying its separate show-main command. Web Workers have no join API: the renderer terminates each worker after
 its shutdown acknowledgement. A failed worker, renderer crash or forced window
 destruction is reported as an unclean shutdown. Reload or navigation currently
 destroys renderer workers without coordinating shutdown and is logged;
@@ -192,10 +203,9 @@ payload bytes. The prefix contains the operation category and a 128-bit UID;
 the Engine assigns a UID to unassigned frames traversing its router. Both the
 prefix and message protocol use version 0, and unsupported versions are rejected.
 Engine and Electron must be rebuilt together when the wire format changes.
-Routing supports one renderer at destination ID 0; nonzero
-renderer IDs and other unsupported destinations are logged and dropped.
-Engine quit handling is in its application message handler; Engine forwarding, plug-in routing,
-multi-window mapping and deduplication are not yet implemented. The current transport broadcasts Engine sends to connected
+Main maps renderer destination IDs to its loading and application windows.
+Engine quit handling is in its application message handler; plug-in routing,
+and additional application windows are not yet implemented. The current transport broadcasts Engine sends to connected
 clients. Renderer-to-Main routing currently requires the Engine IPC workers to
 be running. Electron IPC and preload may copy frame data; this has not yet been
 measured.
@@ -208,8 +218,10 @@ also carry `kind`, `destination`, `operation` and `ref_uid` columns, taken strai
 from the prefix so logging never waits on plug-in detail. The Engine resolves project
 targets to stable project IDs for command, receipt, and notification logs and Console
 entries; the original target remains unchanged for dispatch. When the renderer
-loads history it rebuilds those rows as Console entries (a receipt marks its
-command received, even from another page) instead of listing the technical text. Every log session file begins with a session row (`kind` session, text "Fray" or the
+loads history it rebuilds those rows as Console entries (a receipt marks a
+direct command received, even from another page) instead of listing the technical text.
+Historical multicast recipient counts cannot yet be reconstructed; a late receipt
+alone never marks such a command fully received. Every log session file begins with a session row (`kind` session, text "Fray" or the
 project's name), written before any other line; the Console shows it as a divider
 labeled with the session's start time. A project's row is logged when it starts
 opening, so the divider precedes every entry for that project.
@@ -262,7 +274,9 @@ older log entries are replayed. Each entry has a
 revision, and an update carries the whole entry, so a dropped add is recovered by
 the update and a late add never undoes a newer state. Nothing waits for these
 messages, and control traffic, log traffic, Console traffic and receipts get no
-entries. A command whose receipt never arrives stays pending.
+entries. Multicast progress counts distinct addressed instances and becomes received
+only after all have confirmed; duplicate or unexpected receipts do not advance it.
+A command whose receipt never arrives stays pending.
 The Engine prepares each log entry once and queues its Console delivery
 independently of its disk write. Application-level writes and history reads run
 on a separate worker; each managed project has its own log worker. Project close
@@ -324,7 +338,19 @@ discovers Main and renderer settings through their `tsconfig.json` files.
 
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit uses native Undo and Redo for text editing, not project
-history. On macOS, the application menu retains Quit. The window starts
+history. On macOS, the application menu retains Quit. Engine commands Main to
+launch the black 576 × 336 loading window hidden and separately queues the
+application build name and version from `Engine/main.hpp` to its Renderer;
+Engine's process ID and separate version are defined in `Engine/fray/fray.hpp`.
+After applying that information, the loading Renderer sends a readiness intent
+to Engine, which commands Main to show it and launch the main window hidden.
+The latest startup log appears as one line beneath an empty progress-bar placeholder, starting with
+`Application starting.` until the first log arrives. Until actual
+progress is implemented, a four-second Engine timer starts on that intent,
+then Engine separately commands Main to close loading and show the main window.
+Main shows the latter once loading has closed and its first frame is ready.
+Engine window commands can launch, show, hide and close either window.
+The main window starts
 frameless and windowed, with a draggable dark title bar above a black renderer.
 On macOS, the native window buttons remain visible. A fullscreen preference is
 not yet implemented.

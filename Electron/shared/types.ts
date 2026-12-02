@@ -22,7 +22,7 @@ export interface Prefix {
 /** The routing fields a sender chooses; the lengths are filled in when the frame is built. */
 export interface PrefixFields {
   destinationKind: number;
-  /** 0 = default or broadcast. */
+  /** Destination instance ID; zero is a valid instance. */
   destinationId?: number;
   senderKind: number;
   senderId?: number;
@@ -32,6 +32,14 @@ export interface PrefixFields {
   uid?: string;
   /** Protocol category; defaults to command (0). */
   category?: number;
+}
+
+/** A process instance addressed by a multicast message. */
+export interface Recipient {
+  /** Process kind of the recipient. */
+  kind: number;
+  /** Instance ID within that kind. */
+  id: number;
 }
 
 /** Fields of fray.Header as the application sets them. */
@@ -47,6 +55,8 @@ export interface HeaderFields {
   messageType?: number;
   /** How long a router may hold the message while its destination is not ready, in milliseconds. 0 = forever. */
   ttlMs?: number;
+  /** Explicit recipients for a multicast destination. */
+  recipients?: Recipient[];
 }
 
 /** A decoded fray.Header (defaults filled in, 64-bit integers as strings). */
@@ -61,6 +71,7 @@ export interface DecodedHeader {
   payloadType: number;
   messageType: number;
   ttlMs: number;
+  recipients: Recipient[];
 }
 
 /** What a handler receives for every frame addressed to this process. */
@@ -78,6 +89,8 @@ export type ProjectPathResult<T> = { selection: T | null; error?: string };
 
 /** The API the preload script exposes to the renderer as `window.frayBridge`. */
 export interface FrayBridge {
+  /** Instance ID assigned to this renderer window by Electron Main. */
+  readonly windowId: number;
   sendFrame(frame: Uint8Array): void;
   reportState(state: RendererState, threads: string[]): void;
   /** Returns a function that removes the handler. */

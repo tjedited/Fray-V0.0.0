@@ -317,11 +317,13 @@ export function createOpenProjectWorkflow(
   return { start, onResult, onPath, onPromptResult };
 }
 
-/** Builds renderer-side protocol actions and dispatches incoming Engine/main messages. @param send Transfers encoded frames to the IPC router. @param setStatus Reports user-visible protocol/transport errors. @param showPrompt Optional UI callback for incoming prompt requests. @returns Message actions and event handlers used by renderer components. Runs on the renderer thread; outbound sends and Engine responses are asynchronous, and no process waits for another. */
+/** Builds renderer-side protocol actions and dispatches incoming Engine/main messages. @param send Transfers encoded frames to the IPC router. @param setStatus Reports user-visible protocol/transport errors. @param showPrompt Optional UI callback for incoming prompt requests. @param windowId Renderer instance ID. @param syncProjectState Whether this window requests project state. @returns Message actions and event handlers used by renderer components. */
 export function createMessageHandler(
   send: (frame: Uint8Array) => void,
   setStatus: (status: string) => void,
   showPrompt?: (options: PromptOptions) => void,
+  windowId = 0,
+  syncProjectState = true,
 ): {
   createProject: (path: string, choice: number) => string;
   closeProject: (packageProject: boolean, targetProject?: string) => void;
@@ -334,12 +336,12 @@ export function createMessageHandler(
   sendNotification: (report: NotificationReport) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
-  onPeerReady: (kind: number) => void;
+  onPeerReady: (kind: number, id: number) => void;
   cancelPending: (reason: string) => void;
   bindProjectActions: (bridge: FrayBridge, platform: string, notify: (options: NotificationOptions) => void) => () => void;
 } {
   /** Creates sequenced frames for renderer-originated messages. */
-  const frames = createFrameBuilder(SELF, 1, buildFrame, processName);
+  const frames = createFrameBuilder(SELF, 1, buildFrame, processName, windowId);
   /** Request id to path mappings used to validate Engine project results. */
   const projectRequests = new Map<string, string>();
   /** Request id to requested package mode, retained until close response arrives. */
@@ -407,7 +409,7 @@ export function createMessageHandler(
     const request = { ...options, description: options.description ?? '' };
     const payload = PromptRequest.encode(PromptRequest.fromObject(request)).finish();
     const frame = frames.build({
-      destination: SELF, operation: Command.COMMAND_PROMPT_REQUEST,
+      destination: SELF, destinationId: windowId, operation: Command.COMMAND_PROMPT_REQUEST,
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_PROMPT_REQUEST,
       flags: SILENT_FLAGS, // a renderer-local prompt stays in this process; it opts out of the Engine's log and Console
     });
@@ -590,11 +592,15 @@ export function createMessageHandler(
           const entry = ConsoleEntry.decode(payload);
           if (!/^[0-9a-f]{32}$/.test(entry.uid) || /^0{32}$/.test(entry.uid))
             throw new Error('Invalid Console entry UID.');
+          if (entry.receivedCount > entry.recipients.length)
+            throw new Error('Invalid multicast receipt count.');
           consoleHub.apply({
             uid: entry.uid, timestampUs: Number(entry.timestampUs.toString()), sender: entry.sender,
             destination: entry.destination, project: entry.project, title: entry.title, detail: entry.detail,
             status: entry.status === ConsoleCommandStatus.CONSOLE_COMMAND_STATUS_RECEIVED ? 'received' : 'pending',
             revision: BigInt(entry.revision.toString()),
+            ...(entry.destination === ProcessKind.PROCESS_KIND_MULTICAST && entry.recipients.length
+              ? { receiptProgress: { received: entry.receivedCount, total: entry.recipients.length } } : {}),
             ...(entry.kind === ConsoleEntryKind.CONSOLE_ENTRY_KIND_NOTIFICATION ? { notification: severityName(entry.severity) } : {}),
           });
         } catch (error) {
@@ -634,7 +640,8 @@ export function createMessageHandler(
           /** Shows persisted commands and receipts as Console entries, the way they looked when they were live. @param lines Lines just received. @sideEffects Seeds the Console entry store. */
           const seedConsole = (lines: ReturnType<typeof toLine>[]) => {
             for (const line of lines) {
-              if (line.kind === 'receipt') consoleHub.seedReceipt(line.refUid);
+              if (line.kind === 'receipt' && line.destination !== ProcessKind.PROCESS_KIND_MULTICAST)
+                consoleHub.seedReceipt(line.refUid);
               else if (line.kind === 'notification') {
                 const [title, ...rest] = line.text.split('\n');
                 consoleHub.seed({
@@ -711,7 +718,7 @@ export function createMessageHandler(
       }
       if (prefix.operationId === Command.COMMAND_PROMPT_RESPONSE && prefix.senderKind === SELF) {
         try {
-          if (prefix.destinationKind !== SELF || prefix.senderId !== 0 ||
+          if (prefix.destinationKind !== SELF || prefix.senderId !== windowId ||
               header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_PROMPT_RESPONSE)
             throw new Error('Invalid prompt response format or sender.');
@@ -838,7 +845,8 @@ export function createMessageHandler(
         }
       }
       const sender = prefix.senderKind;
-      if (prefix.operationId === Command.COMMAND_REQUEST_READY && sender !== SELF && sender !== ProcessKind.PROCESS_KIND_BROADCAST)
+      if (prefix.operationId === Command.COMMAND_REQUEST_READY && (sender !== SELF || prefix.senderId !== windowId) &&
+          sender !== ProcessKind.PROCESS_KIND_BROADCAST)
         send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE,
           destination: sender === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? ProcessKind.PROCESS_KIND_BROADCAST : sender,
           destinationId: sender === ProcessKind.PROCESS_KIND_ELECTRON_MAIN ? 0 : prefix.senderId }));
@@ -847,11 +855,11 @@ export function createMessageHandler(
     onReady() {
       announceReady();
     },
-    /** Acknowledges readiness of a peer reported by the router worker; logs which peer connected to the Renderer. @param kind Ready process kind. @sideEffects Sends a readiness frame to that peer. */
-    onPeerReady(kind) {
+    /** Acknowledges readiness of a peer reported by the router worker. @param kind Ready process kind. @param id Ready instance ID. @sideEffects Sends a readiness frame to that peer. */
+    onPeerReady(kind, id) {
       log.electronInfo(`${processName(kind)} is connected to Electron Renderer.`);
-      send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind }));
-      if (kind === ProcessKind.PROCESS_KIND_ENGINE) {
+      send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
+      if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
         projectClosingHub.reset();
         send(frames.build({ operation: Command.COMMAND_PROJECT_CLOSING_REQUEST, destination: kind, ttlMs: 5000,
           flags: SILENT_FLAGS })); // state sync, not something the user asked for

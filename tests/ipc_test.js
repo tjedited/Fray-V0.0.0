@@ -15,6 +15,9 @@ const { IPCManager, TCPClient } = require(path.join(mainDirectory, 'ipc_manager'
 const { ThreadManager } = require(path.join(mainDirectory, 'thread_manager'));
 const message = require(path.join(mainDirectory, 'message'));
 const { createFrameBuilder } = require(path.join(mainDirectory, 'shared/frame_builder'));
+const { encodeQueueHealth, parseHealthReport } = require(path.join(mainDirectory, 'shared/health'));
+const { neighborKey } = require(path.join(mainDirectory, 'shared/neighbor_key'));
+const { receiptDue } = require(path.join(mainDirectory, 'shared/receipt'));
 const log = require(path.join(mainDirectory, 'log_manager'));
 
 /** Builds a test frame, selecting the message category for readiness. @param operationId Operation identifier. @param payload Frame body. @param id Sender-local message ID. @param destination Destination process kind. @param flags Header flags; 3 keeps the frame out of the log and Console, so Main delivers it without sending it through the Engine. @returns Encoded frame. */
@@ -86,6 +89,135 @@ test('frame builders set metadata and keep worker and main message IDs distinct'
     assert.equal(message.parseFrame(anotherMainBuilder.build(options)).header.messageId, '5');
     assert.throws(() => main.build({ destination: 1, operation: 1, payload: Buffer.from('x') }),
         /explicit payload type/);
+});
+
+test('frame builders stamp and validate sender instance IDs', () => {
+    const sender = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    const loading = createFrameBuilder(sender, 1, message.buildFrame, message.processName, 0);
+    const main = createFrameBuilder(sender, 1, message.buildFrame, message.processName, 1);
+    const options = { destination: message.ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_TEST };
+    const loadingFrame = message.parseFrame(loading.build(options));
+    const mainFrame = message.parseFrame(main.build(options));
+    assert.equal(loadingFrame.prefix.senderId, 0);
+    assert.equal(mainFrame.prefix.senderId, 1);
+    assert.equal(loadingFrame.header.messageId, mainFrame.header.messageId);
+    assert.throws(() => createFrameBuilder(sender, 1, message.buildFrame, message.processName, -1), /senderId/);
+    assert.throws(() => createFrameBuilder(sender, 1, message.buildFrame, message.processName, 0x100000000), /senderId/);
+});
+
+test('health queue destinations retain their renderer instance IDs', () => {
+    const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    const queues = encodeQueueHealth([{ destination: neighborKey(renderer, 1), depth: 2, oldestAgeMs: 42 }]);
+    const report = message.HealthReport.fromObject({ processedCount: 0, progressAgeMs: 0, heartbeat: 1, queues });
+    const decoded = message.HealthReport.toObject(message.HealthReport.decode(message.HealthReport.encode(report).finish()),
+        { defaults: true, longs: String });
+    assert.deepEqual(parseHealthReport(decoded).queues, [{
+        destination: neighborKey(renderer, 1), depth: '2', oldestAgeMs: '42',
+    }]);
+});
+
+test('frame builders validate multicast recipients', () => {
+    const builder = createFrameBuilder(message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN, 1, message.buildFrame, message.processName);
+    const destination = message.ProcessKind.PROCESS_KIND_MULTICAST;
+    const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    const recipients = [{ kind: renderer, id: 0 }, { kind: renderer, id: 1 }];
+    const options = { destination, operation: message.Command.COMMAND_TEST, recipients };
+    assert.deepEqual(message.parseFrame(builder.build(options)).header.recipients, recipients);
+    assert.throws(() => builder.build({ ...options, recipients: [] }), /at least one/);
+    assert.throws(() => builder.build({ ...options, recipients: [recipients[0], recipients[0]] }), /Duplicate/);
+    assert.throws(() => builder.build({ ...options, destinationId: 1 }), /destination ID/);
+    assert.throws(() => builder.build({ ...options, destination: renderer }), /multicast destination/);
+});
+
+test('multicast receipts are due only for addressed tracked instances', () => {
+    const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    const incoming = message.parseFrame(message.buildFrame({
+        senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+        destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+        operationId: message.Command.COMMAND_TEST, uid: '12'.repeat(16),
+    }, { recipients: [{ kind: renderer, id: 1 }] }));
+    assert.ok(receiptDue(incoming.prefix, incoming.header, renderer, false, message.TRACKING, 1));
+    assert.equal(receiptDue(incoming.prefix, incoming.header, renderer, false, message.TRACKING, 0), null);
+    const logPrefix = { ...incoming.prefix, operationId: message.Command.COMMAND_LOG_ENTRY };
+    assert.equal(receiptDue(logPrefix, incoming.header, renderer, false, message.TRACKING, 1), null);
+    assert.equal(receiptDue(incoming.prefix, { ...incoming.header, flags: 3 }, renderer, false, message.TRACKING, 1), null);
+});
+
+test('Main fans out one multicast frame using independent renderer queues', { timeout: 10000 }, async () => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const connection = once(server, 'connection');
+    const client = new IPCManager('127.0.0.1', server.address().port, new ThreadManager());
+    const connected = once(client, 'connected');
+    const [socket] = await connection;
+    const sentToEngine = collectFrames(socket);
+    const delivered = [];
+    const local = [];
+    const uid = 'ab'.repeat(16);
+    const expiredUid = 'ef'.repeat(16);
+    let expiredDelivered = false;
+    client.on('renderer-frame', (bytes, _broadcast, id) => {
+        const frame = message.parseFrame(Buffer.from(bytes));
+        if (frame.prefix.uid === uid) delivered.push({ id, frame });
+        if (frame.prefix.uid === expiredUid) expiredDelivered = true;
+    });
+    client.on('message', (incoming) => local.push(incoming));
+    const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
+    const main = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
+    const engine = message.ProcessKind.PROCESS_KIND_ENGINE;
+    const ready = (kind, id, destination) => message.buildFrame({
+        senderKind: kind, senderId: id, destinationKind: destination,
+        operationId: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+    }, { messageId: 1 });
+    try {
+        await connected;
+        socket.write(ready(engine, 0, main));
+        await waitUntil(() => client.connected && sentToEngine.length > 0, 'Engine connection');
+        client.routeRendererFrame(ready(renderer, 0, main));
+        await waitUntil(() => local.some((item) => item.prefix.senderKind === renderer && item.prefix.senderId === 0),
+            'loading renderer readiness');
+        const recipients = [{ kind: main, id: 0 }, { kind: renderer, id: 0 }, { kind: renderer, id: 1 }];
+        const multicast = message.buildFrame({
+            senderKind: engine, destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+            operationId: message.Command.COMMAND_TEST, uid,
+        }, { messageId: 45, recipients, ttlMs: 2000 });
+        socket.write(multicast);
+        await waitUntil(() => delivered.length === 1 && local.some((item) => item.prefix.uid === uid), 'first multicast deliveries');
+        assert.equal(delivered[0].id, 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(delivered.length, 1);
+        client.routeRendererFrame(ready(renderer, 1, main));
+        await waitUntil(() => delivered.length === 2, 'second renderer multicast delivery');
+        assert.deepEqual(delivered.map((item) => item.id), [0, 1]);
+        assert.ok(delivered.every((item) => item.frame.prefix.uid === uid));
+        await waitUntil(() => sentToEngine.some((item) => item.prefix.operationId === message.MessageNotice.MSG_RECEIPT),
+            'Main multicast receipt');
+        const receipt = sentToEngine.find((item) => item.prefix.operationId === message.MessageNotice.MSG_RECEIPT);
+        assert.equal(message.Receipt.decode(receipt.payload).uid, uid);
+
+        const outgoing = message.buildFrame({
+            senderKind: main, destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+            operationId: message.Command.COMMAND_TEST,
+        }, { messageId: 46, recipients });
+        client.send(outgoing);
+        await waitUntil(() => sentToEngine.some((item) => item.header.messageId === '46'), 'outgoing multicast at Engine');
+        assert.equal(sentToEngine.filter((item) => item.header.messageId === '46').length, 1);
+        assert.equal(delivered.length, 2);
+
+        socket.write(message.buildFrame({
+            senderKind: engine, destinationKind: message.ProcessKind.PROCESS_KIND_MULTICAST,
+            operationId: message.Command.COMMAND_TEST, uid: expiredUid,
+        }, { messageId: 47, recipients: [{ kind: renderer, id: 2 }], ttlMs: 50 }));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        client.routeRendererFrame(ready(renderer, 2, main));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(expiredDelivered, false);
+    } finally {
+        await client.close();
+        socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+    }
 });
 
 test('Main preserves routing UIDs and rejects malformed UID input', () => {
@@ -307,6 +439,27 @@ test('Main and Renderer keep routing and retain Engine messages across reconnect
         client.send(frame(message.Command.COMMAND_TEST, Buffer.from('to renderer'), 2, renderer, 3));
         const [rendererBytes] = await receivedByRenderer;
         assert.equal(message.parseFrame(Buffer.from(rendererBytes)).payload.toString(), 'to renderer');
+
+        const secondWindowFrames = [];
+        const collectWindowFrame = (bytes) => secondWindowFrames.push(message.parseFrame(Buffer.from(bytes)));
+        client.on('renderer-frame', collectWindowFrame);
+        client.send(message.buildFrame({
+            senderKind: main, destinationKind: renderer, destinationId: 1,
+            operationId: message.Command.COMMAND_TEST,
+        }, { messageId: 3, flags: 3 }));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.equal(secondWindowFrames.length, 0);
+        const secondReady = once(client, 'peer-ready');
+        const secondReadyMessage = once(client, 'message');
+        client.routeRendererFrame(message.buildFrame({
+            senderKind: renderer, senderId: 1, destinationKind: main,
+            operationId: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
+        }, { messageId: 1, flags: 3 }));
+        assert.deepEqual(await secondReady, [renderer, 1]);
+        await secondReadyMessage;
+        await waitUntil(() => secondWindowFrames.length === 1, 'second renderer queue');
+        assert.equal(secondWindowFrames[0].prefix.destinationId, 1);
+        client.off('renderer-frame', collectWindowFrame);
 
         const receivedByMain = once(client, 'message');
         client.routeRendererFrame(rendererFrame(message.Command.COMMAND_TEST));
@@ -1033,6 +1186,136 @@ test('frames over the maximum size are refused when built or parsed', () => {
         length: message.MAX_FRAME_LENGTH + 1, headerLength: 1 })), /maximum/);
 });
 
+for (const scenario of ['ready early', 'ready late', 'load failure', 'shutdown']) test(
+    `Main loading window handles ${scenario}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const app = new EventEmitter();
+    app.whenReady = () => Promise.resolve();
+    app.quit = () => {};
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    let ipc;
+    class ProbeIPCManager extends EventEmitter {
+        constructor() { super(); ipc = this; }
+        send() {}
+        markNotReady() {}
+        forgetNeighbor() {}
+        close() { return Promise.resolve(); }
+    }
+    const windows = [];
+    const events = [];
+    class BrowserWindow extends EventEmitter {
+        constructor(options) {
+            super();
+            this.options = options;
+            this.webContents = new EventEmitter();
+            this.webContents.send = () => {};
+            windows.push(this);
+        }
+        isDestroyed() { return this.destroyed === true; }
+        destroy() { this.destroyed = true; events.push(this.options.width === 576 ? 'loading closed' : 'main closed'); this.emit('closed'); }
+        show() { events.push(this.options.width === 576 ? 'loading shown' : 'main shown'); }
+        hide() { events.push(this.options.width === 576 ? 'loading hidden' : 'main hidden'); }
+        setWindowButtonVisibility() {}
+        loadURL(url) { this.url = url; return Promise.resolve(); }
+        loadFile(file) { this.file = file; return Promise.resolve(); }
+    }
+    const originalLoad = Module._load;
+    const originalPort = process.env.FRAY_ENGINE_PORT;
+    const mainPath = require.resolve(path.join(mainDirectory, 'main'));
+    Module._load = function (request, ...args) {
+        if (request === 'electron') return {
+            app, BrowserWindow, ipcMain, Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
+        };
+        if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
+            return { IPCManager: ProbeIPCManager };
+        return originalLoad.call(this, request, ...args);
+    };
+    process.env.FRAY_ENGINE_PORT = '12345';
+    try {
+        delete require.cache[mainPath];
+        require(mainPath);
+        await Promise.resolve();
+        assert.equal(windows.length, 0);
+        const command = (operationId, windowId) => ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId,
+        }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId })).finish())));
+        command(message.Command.COMMAND_WINDOW_LAUNCH, 0);
+        command(message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        const [loading, main] = windows;
+        assert.equal(windows.length, 2);
+        assert.equal(loading.options.width, 576);
+        assert.equal(loading.options.height, 336);
+        assert.equal(loading.options.backgroundColor, '#000000');
+        assert.equal(loading.options.show, false);
+        assert.equal(main.options.show, false);
+        assert.equal(main.url, 'http://localhost:5173');
+        if (scenario === 'ready early') main.emit('ready-to-show');
+        if (scenario === 'load failure')
+            main.webContents.emit('did-fail-load', {}, -1, 'test failure', main.url, true);
+        if (scenario === 'shutdown') {
+            ipc.emit('message', message.parseFrame(message.buildFrame({
+                senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                operationId: message.Command.COMMAND_QUIT,
+            }, { messageId: 1 })));
+            t.mock.timers.tick(1000);
+            assert.equal(loading.isDestroyed(), true);
+            main.emit('ready-to-show');
+            t.mock.timers.tick(4000);
+            assert.equal(events.includes('main shown'), false);
+            return;
+        }
+        t.mock.timers.tick(4000);
+        assert.equal(loading.isDestroyed(), false);
+        assert.deepEqual(events, []);
+        command(message.Command.COMMAND_WINDOW_SHOW, 0);
+        command(message.Command.COMMAND_WINDOW_HIDE, 0);
+        assert.deepEqual(events, ['loading shown', 'loading hidden']);
+        events.length = 0;
+        ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_CLOSE,
+        }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 0 })).finish())));
+        assert.equal(loading.isDestroyed(), false);
+        command(message.Command.COMMAND_WINDOW_CLOSE, 99);
+        assert.equal(loading.isDestroyed(), false);
+        command(message.Command.COMMAND_WINDOW_CLOSE, 0);
+        t.mock.timers.tick(1000);
+        assert.deepEqual(events, ['loading closed']);
+        command(message.Command.COMMAND_WINDOW_SHOW, 1);
+        if (scenario === 'ready late') {
+            assert.deepEqual(events, ['loading closed']);
+            main.emit('ready-to-show');
+        }
+        assert.deepEqual(events, ['loading closed', 'main shown']);
+        command(message.Command.COMMAND_WINDOW_SHOW, 1);
+        main.emit('ready-to-show');
+        assert.deepEqual(events, ['loading closed', 'main shown']);
+        command(message.Command.COMMAND_WINDOW_HIDE, 1);
+        command(message.Command.COMMAND_WINDOW_SHOW, 1);
+        assert.deepEqual(events, ['loading closed', 'main shown', 'main hidden', 'main shown']);
+        command(message.Command.COMMAND_WINDOW_CLOSE, 1);
+        t.mock.timers.tick(1000);
+        assert.equal(main.isDestroyed(), true);
+        command(message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        assert.equal(windows.length, 3);
+        assert.equal(windows[2].options.show, false);
+    } finally {
+        delete require.cache[mainPath];
+        Module._load = originalLoad;
+        if (originalPort === undefined) delete process.env.FRAY_ENGINE_PORT;
+        else process.env.FRAY_ENGINE_PORT = originalPort;
+    }
+});
+
 test('Main prompts survive Engine disconnect and remain available afterwards', async () => {
     const app = new EventEmitter();
     app.whenReady = () => Promise.resolve();
@@ -1047,6 +1330,7 @@ test('Main prompts survive Engine disconnect and remain available afterwards', a
         constructor() { super(); this.webContents = new EventEmitter(); }
         setWindowButtonVisibility() {}
         loadURL() {}
+        loadFile() { return Promise.resolve(); }
     }
     const originalLoad = Module._load;
     const originalPort = process.env.FRAY_ENGINE_PORT;
@@ -1078,6 +1362,7 @@ test('Main prompts survive Engine disconnect and remain available afterwards', a
             ipc.emit('message', message.parseFrame(message.buildFrame({
                 destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
                 senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+                senderId: 1,
                 operationId: message.Command.COMMAND_PROMPT_RESPONSE,
             }, { messageId: 7, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
                 messageType: message.MessageType.MESSAGE_TYPE_PROMPT_RESPONSE }, payload)));
@@ -1126,6 +1411,7 @@ for (const rendererResponds of [true, false]) test(
         destroy() { this.destroyed = true; this.emit('closed'); }
         setWindowButtonVisibility() {}
         loadURL(url) { windowUrl = url; }
+        loadFile() { return Promise.resolve(); }
     }
     const originalLoad = Module._load;
     const originalPort = process.env.FRAY_ENGINE_PORT;
@@ -1148,9 +1434,6 @@ for (const rendererResponds of [true, false]) test(
     const [socket] = await connection;
     if (!process.env.FRAY_TEST_ELECTRON_MAIN)
         assert.equal(require.resolve('../Electron'), require.resolve(path.join(mainDirectory, 'main')));
-    assert.equal(windowOptions.webPreferences.preload, path.join(mainDirectory, 'preload.js'));
-    assert.equal(fs.existsSync(windowOptions.webPreferences.preload), true);
-    assert.equal(windowUrl, 'http://localhost:5173');
     let data = Buffer.alloc(0);
     const frames = [];
     let resolveFirst;
@@ -1177,11 +1460,22 @@ for (const rendererResponds of [true, false]) test(
             [message.Command.COMMAND_REQUEST_READY, BROADCAST],
         ]);
         assert.equal(frames[0].header.senderName, 'Electron Main');
+        socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_LAUNCH,
+        }, { messageId: 97, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish()));
+        await waitUntil(() => win, 'Engine-commanded application window');
+        assert.equal(windowOptions.webPreferences.preload, path.join(mainDirectory, 'preload.js'));
+        assert.equal(fs.existsSync(windowOptions.webPreferences.preload), true);
+        assert.equal(windowUrl, 'http://localhost:5173');
         ipcMain.emit('fray:renderer-state', { sender: win.webContents },
             { state: 'ready', threads: ['renderer-messages'] });
         assert.equal(win.sent.length, 0);
         const fromRenderer = (operationId, destinationKind) => new Uint8Array(message.buildFrame({
-            destinationKind, senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, operationId,
+            destinationKind, senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1, operationId,
             category: operationId === message.MessageNotice.MSG_READY
                 ? message.MessageCategory.MESSAGE_CATEGORY_MESSAGE : message.MessageCategory.MESSAGE_CATEGORY_COMMAND,
         }, { senderName: 'Electron Renderer', messageId: 5 }));

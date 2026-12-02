@@ -65,4 +65,13 @@ int main()
 
     options.payloadType = fray::PAYLOAD_TYPE_NONE;
     assert(builder.build(options, frame) == fray::errors::INVALID_MESSAGE);
+
+    fray::message::FrameOptions multicast{fray::PROCESS_KIND_MULTICAST, fray::COMMAND_TEST};
+    assert(builder.build(multicast, frame) == fray::errors::INVALID_MESSAGE);
+    multicast.recipients = {{fray::PROCESS_KIND_ELECTRON_RENDERER, 0}, {fray::PROCESS_KIND_ELECTRON_RENDERER, 1}};
+    assert(builder.build(multicast, frame) == fray::errors::NONE);
+    assert(fray::message::parseFrame(frame, decoded) == fray::errors::NONE);
+    assert(decoded.header.recipients_size() == 2 && decoded.header.recipients(1).id() == 1);
+    multicast.recipients.push_back(multicast.recipients[0]);
+    assert(builder.build(multicast, frame) == fray::errors::INVALID_MESSAGE);
 }

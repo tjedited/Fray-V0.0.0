@@ -4,9 +4,12 @@
 #define _FRAY_CONSOLE_LIST_HPP_
 
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -47,6 +50,7 @@ namespace fray
                 if (found != _entries.end())
                     return found->second;
                 entry.set_revision(1);
+                entry.set_received_count(0);
                 remember(entry);
                 return entry;
             }
@@ -62,25 +66,51 @@ namespace fray
 
             /**
              * @brief Records that a command was received.
-             * A held entry becomes received; a duplicate receipt changes nothing. If the list no longer knows the UID
-             * (the entry was forgotten, or the Engine restarted), the fallback is added as an already received entry instead.
-             * @param fallback Entry describing the command, used only when its UID is unknown; its status is set to received.
+             * A direct entry becomes received. A multicast entry becomes received only after all distinct recipients
+             * confirm it. If the UID is unknown, the fallback is received for direct messages and pending for multicast.
+             * @param fallback Entry describing the command, used only when its UID is unknown.
+             * @param sender Process kind that issued the receipt.
+             * @param senderId Instance ID that issued the receipt.
              * @return What changed, or nullopt if the entry was already received.
              */
             std::optional<Confirmation> confirm(
-                ConsoleEntry fallback)
+                ConsoleEntry fallback,
+                ProcessKind sender = PROCESS_KIND_UNSPECIFIED,
+                std::uint32_t senderId = 0)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
                 const auto found = _entries.find(fallback.uid());
                 if (found == _entries.end())
                 {
-                    fallback.set_status(CONSOLE_COMMAND_STATUS_RECEIVED);
+                    fallback.set_status(fallback.destination() == PROCESS_KIND_MULTICAST
+                        ? CONSOLE_COMMAND_STATUS_PENDING : CONSOLE_COMMAND_STATUS_RECEIVED);
                     fallback.set_revision(1);
                     remember(fallback);
                     return Confirmation{fallback, true};
                 }
                 if (found->second.status() == CONSOLE_COMMAND_STATUS_RECEIVED)
                     return std::nullopt;
+                if (found->second.destination() == PROCESS_KIND_MULTICAST)
+                {
+                    bool expected = false;
+                    for (const auto& recipient : found->second.recipients())
+                        if (recipient.kind() == sender && recipient.id() == senderId)
+                            expected = true;
+                    if (!expected)
+                    {
+                        std::fprintf(stderr, "Cannot confirm multicast message %s: unexpected recipient %d:%u.\n",
+                            fallback.uid().c_str(), static_cast<int>(sender), senderId);
+                        return std::nullopt;
+                    }
+                    if (!_receipts[fallback.uid()].emplace(sender, senderId).second)
+                        return std::nullopt;
+                    found->second.set_received_count(static_cast<std::uint32_t>(_receipts[fallback.uid()].size()));
+                    if (found->second.received_count() ==
+                        static_cast<std::uint32_t>(found->second.recipients_size()))
+                        found->second.set_status(CONSOLE_COMMAND_STATUS_RECEIVED);
+                    found->second.set_revision(found->second.revision() + 1);
+                    return Confirmation{found->second, false};
+                }
                 found->second.set_status(CONSOLE_COMMAND_STATUS_RECEIVED);
                 found->second.set_revision(found->second.revision() + 1);
                 return Confirmation{found->second, false};
@@ -106,6 +136,7 @@ namespace fray
                 while (_order.size() > _capacity)
                 {
                     _entries.erase(_order.front());
+                    _receipts.erase(_order.front());
                     _order.pop_front();
                 }
             }
@@ -116,6 +147,8 @@ namespace fray
             std::size_t _capacity;
             /** @brief Entries by UID. */
             std::unordered_map<std::string, ConsoleEntry> _entries;
+            /** Distinct multicast recipients whose receipts have been observed. */
+            std::unordered_map<std::string, std::set<std::pair<ProcessKind, std::uint32_t>>> _receipts;
             /** @brief UIDs oldest first, used to forget the oldest entry. */
             std::deque<std::string> _order;
         };

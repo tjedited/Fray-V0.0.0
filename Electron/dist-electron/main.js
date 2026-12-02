@@ -9,6 +9,7 @@ const thread_manager = require("./thread_manager.js");
 const message = require("./message.js");
 const message_handler = require("./message_handler.js");
 const frame_builder = require("./shared/frame_builder.js");
+const window_ids = require("./shared/window_ids.js");
 function _interopNamespaceDefault(e) {
   const n = Object.create(null, { [Symbol.toStringTag]: { value: "Module" } });
   if (e) {
@@ -36,20 +37,38 @@ let shuttingDown = false;
 let shutdownComplete = false;
 const frames = frame_builder.createFrameBuilder(SELF, 1, message.buildFrame, message.processName);
 let window = null;
+let loadingWindow = null;
+let loadingState = "starting";
+let loadingThreads = [];
+let loadingShutdownRequested = false;
+let loadingShutdownFinished = false;
+let loadingShutdownTimer;
+let mainShowRequested = false;
+let mainDisplayReady = false;
+let mainShown = false;
 let rendererState = "starting";
 let rendererThreads = [];
 let rendererShutdownRequested = false;
 let rendererShutdownFinished = false;
+let mainCloseRequested = false;
 let ipcShutdownFinished = false;
 let rendererShutdownTimer;
 function finishShutdown() {
-  if (!shuttingDown || !rendererShutdownFinished || !ipcShutdownFinished || shutdownComplete) return;
+  if (!shuttingDown || !rendererShutdownFinished || !loadingShutdownFinished || !ipcShutdownFinished || shutdownComplete) return;
   shutdownComplete = true;
   electron.app.quit();
 }
 function finishRendererShutdown() {
   rendererShutdownFinished = true;
   clearTimeout(rendererShutdownTimer);
+  rendererShutdownTimer = void 0;
+  if (mainCloseRequested) {
+    const win = window;
+    window = null;
+    rendererState = "gone";
+    ipc?.forgetNeighbor(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
+    if (win && !win.isDestroyed()) win.destroy();
+  }
   finishShutdown();
 }
 function send(frame) {
@@ -66,7 +85,105 @@ function send(frame) {
 const messages = message_handler.createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
   ipc.send(frame);
-}, () => window, () => shuttingDown, beginShutdown);
+}, () => window, () => shuttingDown, beginShutdown, closeLoadingWindow, requestMainWindow, handleWindowCommand);
+function finishLoadingShutdown() {
+  if (loadingShutdownFinished) return;
+  loadingShutdownFinished = true;
+  clearTimeout(loadingShutdownTimer);
+  ipc?.forgetNeighbor(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
+  const win = loadingWindow;
+  loadingWindow = null;
+  loadingState = "gone";
+  if (win && !win.isDestroyed()) win.destroy();
+  showMainWindowIfReady();
+  finishShutdown();
+}
+function requestLoadingShutdown() {
+  if (!loadingWindow || loadingWindow.isDestroyed() || loadingState === "stopped" || loadingState === "gone" || loadingState === "failed" && loadingThreads.length === 0) {
+    finishLoadingShutdown();
+    return;
+  }
+  if (!loadingShutdownRequested && (loadingState === "ready" || loadingState === "failed")) {
+    loadingShutdownRequested = true;
+    loadingWindow.webContents.send("fray:shutdown");
+  }
+}
+function closeLoadingWindow() {
+  if (loadingShutdownFinished || loadingShutdownTimer) return;
+  loadingShutdownTimer = setTimeout(() => {
+    log_manager.electronError("Loading renderer did not shut down within 1000ms; forcing the window closed.");
+    finishLoadingShutdown();
+  }, 1e3);
+  requestLoadingShutdown();
+}
+function showMainWindowIfReady() {
+  if (mainShown || shuttingDown || loadingShutdownTimer && !loadingShutdownFinished || !mainShowRequested || !mainDisplayReady || !window || window.isDestroyed()) return;
+  mainShown = true;
+  log_manager.electronInfo("Showing the window.");
+  window.show();
+}
+function requestMainWindow() {
+  if (shuttingDown) return;
+  mainShowRequested = true;
+  showMainWindowIfReady();
+}
+function closeMainWindow() {
+  if (!window || window.isDestroyed()) {
+    log_manager.electronWarn("Cannot close main window: it does not exist.");
+    return;
+  }
+  if (mainCloseRequested) return;
+  mainCloseRequested = true;
+  mainShowRequested = false;
+  mainShown = false;
+  if (rendererState === "stopped" || rendererState === "gone" || rendererState === "failed" && rendererThreads.length === 0) {
+    finishRendererShutdown();
+    return;
+  }
+  rendererShutdownTimer = setTimeout(() => {
+    log_manager.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
+    finishRendererShutdown();
+  }, 1e3);
+  requestRendererShutdown();
+}
+function handleWindowCommand(operation, windowId) {
+  if (shuttingDown) {
+    log_manager.electronWarn("Cannot control window during shutdown.");
+    return;
+  }
+  const isLoading = windowId === window_ids.LOADING_WINDOW_ID;
+  const win = isLoading ? loadingWindow : window;
+  if (operation === message.Command.COMMAND_WINDOW_LAUNCH) {
+    if (win && !win.isDestroyed()) {
+      log_manager.electronWarn("Cannot launch window %d: it already exists.", windowId);
+      return;
+    }
+    if (isLoading) createLoadingWindow();
+    else createMainWindow();
+    return;
+  }
+  if (!win || win.isDestroyed()) {
+    log_manager.electronWarn("Cannot control window %d: it does not exist.", windowId);
+    return;
+  }
+  if (isLoading && loadingShutdownTimer && !loadingShutdownFinished || !isLoading && mainCloseRequested) {
+    log_manager.electronWarn("Cannot control window %d: it is closing.", windowId);
+    return;
+  }
+  if (operation === message.Command.COMMAND_WINDOW_CLOSE) {
+    if (isLoading) closeLoadingWindow();
+    else closeMainWindow();
+  } else if (operation === message.Command.COMMAND_WINDOW_SHOW) {
+    if (isLoading) win.show();
+    else requestMainWindow();
+  } else if (operation === message.Command.COMMAND_WINDOW_HIDE) {
+    if (!isLoading) {
+      mainShowRequested = false;
+      mainShown = false;
+    }
+    win.hide();
+  }
+}
 const MAX_HELD_LOG_LINES = 200;
 const heldLogFrames = [];
 function sendHeldLogFrames() {
@@ -111,19 +228,38 @@ function connectToEngine() {
     messages.announceReady();
   });
   ipc.on("peer-ready", messages.onPeerReady);
-  ipc.on("peer-unavailable", (kind) => {
-    if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
+  ipc.on("peer-unavailable", (kind, id) => {
+    if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && id === window_ids.MAIN_WINDOW_ID)
       messages.cancelPrompts("Renderer is unavailable.");
   });
   ipc.on("message", messages.onMessage);
-  ipc.on("renderer-frame", (frame, broadcast) => sendToRenderer(frame, broadcast));
+  ipc.on("renderer-frame", (frame, broadcast, id) => sendToRenderer(frame, broadcast, id));
 }
-function sendToRenderer(frame, broadcast = false) {
-  if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-    if (!broadcast) log_manager.electronWarn("Cannot forward frame: renderer is not ready.");
+function sendToRenderer(frame, broadcast = false, destinationId) {
+  let prefix;
+  try {
+    prefix = message.decodePrefix(Buffer.from(frame instanceof ArrayBuffer ? new Uint8Array(frame) : frame));
+  } catch (error) {
+    log_manager.electronError("Cannot forward invalid renderer frame: %s", error.message);
     return;
   }
-  window.webContents.send("fray:frame", new Uint8Array(frame));
+  const targetId = destinationId ?? prefix.destinationId;
+  const candidates = [
+    { id: window_ids.LOADING_WINDOW_ID, win: loadingWindow, state: loadingState },
+    { id: window_ids.MAIN_WINDOW_ID, win: window, state: rendererState }
+  ];
+  for (const candidate of candidates) {
+    if (broadcast && prefix.senderKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && prefix.senderId === candidate.id) continue;
+    if (!broadcast && targetId !== candidate.id) continue;
+    if (candidate.id === window_ids.LOADING_WINDOW_ID && loadingShutdownTimer) continue;
+    if (!candidate.win || candidate.win.isDestroyed() || candidate.state !== "ready" || shuttingDown) {
+      if (!broadcast) log_manager.electronWarn("Cannot forward frame: renderer %d is not ready.", candidate.id);
+      continue;
+    }
+    candidate.win.webContents.send("fray:frame", new Uint8Array(frame));
+  }
+  if (!broadcast && !candidates.some((candidate) => candidate.id === targetId))
+    log_manager.electronWarn("Cannot forward frame: renderer %d does not exist.", targetId);
 }
 function requestRendererShutdown() {
   if (!window || window.isDestroyed() || rendererState === "stopped" || rendererState === "gone")
@@ -134,12 +270,21 @@ function requestRendererShutdown() {
   }
 }
 electron.ipcMain.on("fray:frame", (event, frame) => {
-  if (!window || event.sender !== window.webContents) {
+  const senderId = event.sender === loadingWindow?.webContents ? window_ids.LOADING_WINDOW_ID : event.sender === window?.webContents ? window_ids.MAIN_WINDOW_ID : void 0;
+  if (senderId === void 0) {
     log_manager.electronError("Rejected frame from an unknown renderer.");
     return;
   }
   if (!(frame instanceof Uint8Array)) {
     log_manager.electronError("Rejected renderer frame: expected bytes.");
+    return;
+  }
+  try {
+    const prefix = message.decodePrefix(Buffer.from(frame));
+    if (prefix.senderKind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId !== senderId)
+      throw new Error("sender identity does not match the window.");
+  } catch (error) {
+    log_manager.electronError("Rejected renderer frame: %s", error.message);
     return;
   }
   if (!ipc || shuttingDown) {
@@ -199,7 +344,8 @@ electron.ipcMain.on("fray:panel-menu", (event, report) => {
   }
 });
 electron.ipcMain.on("fray:renderer-state", (event, report) => {
-  if (!window || event.sender !== window.webContents) {
+  const isLoading = !!loadingWindow && event.sender === loadingWindow.webContents;
+  if (!isLoading && (!window || event.sender !== window.webContents)) {
     log_manager.electronError("Rejected state from an unknown renderer.");
     return;
   }
@@ -207,8 +353,19 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
     log_manager.electronError("Rejected invalid renderer thread state.");
     return;
   }
+  if (isLoading) {
+    loadingState = report.state;
+    loadingThreads = report.threads;
+    if (loadingState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
+    if (loadingState === "stopped" && loadingThreads.length) {
+      log_manager.electronError("Loading renderer reported stopped with threads still running: %s.", loadingThreads.join(", "));
+      loadingState = "failed";
+    }
+    if (loadingShutdownTimer) requestLoadingShutdown();
+    return;
+  }
   rendererState = report.state;
-  if (rendererState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+  if (rendererState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
   rendererThreads = report.threads;
   if (rendererState === "stopped") {
     if (rendererThreads.length) {
@@ -218,13 +375,57 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
       finishRendererShutdown();
     }
   }
-  if (rendererState === "failed" && shuttingDown && rendererThreads.length === 0) {
+  if (rendererState === "failed" && (shuttingDown || mainCloseRequested) && rendererThreads.length === 0) {
     log_manager.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
     finishRendererShutdown();
   }
-  if (shuttingDown) requestRendererShutdown();
+  if (shuttingDown || mainCloseRequested) requestRendererShutdown();
 });
-const createWindow = () => {
+function createLoadingWindow() {
+  loadingState = "starting";
+  loadingThreads = [];
+  loadingShutdownRequested = false;
+  loadingShutdownFinished = false;
+  loadingShutdownTimer = void 0;
+  ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
+  const win = new electron.BrowserWindow({
+    width: 576,
+    height: 336,
+    frame: false,
+    resizable: false,
+    closable: false,
+    show: false,
+    backgroundColor: "#000000",
+    webPreferences: {
+      preload: path__namespace.join(__dirname, "preload.js"),
+      additionalArguments: [`--fray-window-id=${window_ids.LOADING_WINDOW_ID}`],
+      backgroundThrottling: false
+    }
+  });
+  loadingWindow = win;
+  win.webContents.on("render-process-gone", (_event, details) => {
+    if (loadingWindow !== win) return;
+    log_manager.electronError("Loading renderer process exited (%s).", details.reason);
+    loadingState = "gone";
+    finishLoadingShutdown();
+  });
+  win.loadURL("http://localhost:5173/loading.html").catch((error) => {
+    if (loadingWindow !== win) return;
+    log_manager.electronError("Loading window failed to load: %s", error.message);
+    loadingState = "gone";
+    finishLoadingShutdown();
+  });
+}
+function createMainWindow() {
+  rendererState = "starting";
+  rendererThreads = [];
+  rendererShutdownRequested = false;
+  rendererShutdownFinished = false;
+  mainCloseRequested = false;
+  mainShowRequested = false;
+  mainShown = false;
+  mainDisplayReady = false;
+  ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
   const win = new electron.BrowserWindow({
     width: 1280,
     height: 720,
@@ -233,18 +434,17 @@ const createWindow = () => {
     show: false,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
+      additionalArguments: [`--fray-window-id=${window_ids.MAIN_WINDOW_ID}`],
       backgroundThrottling: false
     }
   });
   if (process.platform === "darwin") win.setWindowButtonVisibility(true);
   window = win;
-  let shown = false;
-  const showWindow = () => {
-    if (shown || shuttingDown) return;
-    shown = true;
-    win.show();
-  };
-  win.once("ready-to-show", showWindow);
+  win.once("ready-to-show", () => {
+    if (window !== win) return;
+    mainDisplayReady = true;
+    showMainWindowIfReady();
+  });
   win.webContents.on("console-message", (event) => {
     if (/^\[RND\] \[(\w+)\] /.test(event.message)) return;
     if (event.level === "error") log_manager.electronError("Renderer: %s", event.message);
@@ -257,24 +457,27 @@ const createWindow = () => {
     }
   });
   win.webContents.on("render-process-gone", (_event, details) => {
+    if (window !== win) return;
     messages.cancelPrompts("Renderer process exited.");
     log_manager.electronError("Renderer process exited (%s); its threads could not report a clean shutdown.", details.reason);
     rendererState = "gone";
-    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
     finishRendererShutdown();
   });
   win.webContents.on("did-start-navigation", (_event, _url, isSameDocument, isMainFrame) => {
+    if (window !== win) return;
     if (!isMainFrame || isSameDocument) return;
     messages.cancelPrompts("Renderer navigated.");
     if (rendererState !== "starting" && rendererState !== "stopped" && rendererState !== "gone")
       log_manager.electronWarn("Renderer navigated without a coordinated worker shutdown.");
     rendererState = "starting";
-    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
     rendererThreads = [];
     rendererShutdownRequested = false;
     rendererShutdownFinished = false;
   });
   win.on("closed", () => {
+    if (window !== win) return;
     if (rendererState !== "stopped" && rendererState !== "gone") {
       log_manager.electronError("Renderer window was destroyed before its threads reported a clean shutdown.");
       rendererState = "gone";
@@ -282,20 +485,22 @@ const createWindow = () => {
     }
   });
   win.webContents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
+    if (window !== win) return;
     if (!isMainFrame) return;
     log_manager.electronError("Renderer failed to load (%d): %s.", code, description);
-    showWindow();
+    mainDisplayReady = true;
+    showMainWindowIfReady();
     if (rendererState === "starting" && rendererThreads.length === 0) {
       rendererState = "gone";
       finishRendererShutdown();
     }
   });
   win.loadURL("http://localhost:5173");
-  connectToEngine();
-};
+}
 function beginShutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  closeLoadingWindow();
   messages.cancelPrompts();
   if (!window || window.isDestroyed() || rendererState === "stopped" || rendererState === "gone")
     finishRendererShutdown();
@@ -303,7 +508,7 @@ function beginShutdown() {
     log_manager.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
     finishRendererShutdown();
   }
-  if (!rendererShutdownFinished) {
+  if (!rendererShutdownFinished && !rendererShutdownTimer) {
     rendererShutdownTimer = setTimeout(() => {
       log_manager.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
       rendererState = "gone";
@@ -419,12 +624,10 @@ electron.app.whenReady().then(() => {
     menu.unshift({ label: electron.app.name, submenu: [{ role: "quit" }] });
   }
   electron.Menu.setApplicationMenu(electron.Menu.buildFromTemplate(menu));
-  log_manager.electronInfo("Showing the window.");
-  createWindow();
+  connectToEngine();
 });
 electron.app.on("window-all-closed", () => {
-  log_manager.electronInfo("Exiting Electron.");
-  electron.app.quit();
+  log_manager.electronInfo("All windows are closed.");
 });
 exports.requestPrompt = requestPrompt;
 exports.takePromptResult = takePromptResult;

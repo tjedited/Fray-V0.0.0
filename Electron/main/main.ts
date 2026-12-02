@@ -8,7 +8,8 @@ import { ThreadManager } from './thread_manager';
 import * as message from './message';
 import { createMessageHandler } from './message_handler';
 import { createFrameBuilder } from '../shared/frame_builder';
-import type { RendererState } from '../shared/types';
+import type { Prefix, RendererState } from '../shared/types';
+import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from '../shared/window_ids';
 
 /** Process identifiers used by Electron Main's routing and validation. */
 const { ProcessKind } = message;
@@ -33,6 +34,20 @@ let shutdownComplete = false;
 const frames = createFrameBuilder(SELF, 1, message.buildFrame, message.processName);
 /** Active application window, if created and not yet closed. */
 let window: BrowserWindow | null = null;
+/** Temporary window displayed while the application starts. */
+let loadingWindow: BrowserWindow | null = null;
+/** Loading renderer lifecycle and bounded shutdown state. */
+let loadingState: RendererState | 'gone' = 'starting';
+let loadingThreads: string[] = [];
+let loadingShutdownRequested = false;
+let loadingShutdownFinished = false;
+let loadingShutdownTimer: NodeJS.Timeout | undefined;
+/** Whether the Engine has commanded the main window to be shown. */
+let mainShowRequested = false;
+/** Whether the main window has rendered or failed its first load. */
+let mainDisplayReady = false;
+/** Whether the application window has already been shown. */
+let mainShown = false;
 /** Latest validated lifecycle state reported by the renderer process. */
 let rendererState: RendererState | 'gone' = 'starting';
 /** Worker names most recently reported by the renderer for shutdown tracking. */
@@ -41,6 +56,8 @@ let rendererThreads: string[] = [];
 let rendererShutdownRequested = false;
 /** Whether renderer workers have reported clean termination or the renderer is gone. */
 let rendererShutdownFinished = false;
+/** Whether the Engine requested destruction of the application window. */
+let mainCloseRequested = false;
 /** Whether Main's router and network workers have completed shutdown. */
 let ipcShutdownFinished = false;
 /** Deadline timer after which a renderer that has not stopped is forced closed. */
@@ -50,7 +67,7 @@ let rendererShutdownTimer: NodeJS.Timeout | undefined;
  * @returns Nothing; app.quit is called only after both completion flags are set.
  */
 function finishShutdown(): void {
-  if (!shuttingDown || !rendererShutdownFinished || !ipcShutdownFinished || shutdownComplete) return;
+  if (!shuttingDown || !rendererShutdownFinished || !loadingShutdownFinished || !ipcShutdownFinished || shutdownComplete) return;
   shutdownComplete = true;
   app.quit();
 }
@@ -61,6 +78,14 @@ function finishShutdown(): void {
 function finishRendererShutdown(): void {
   rendererShutdownFinished = true;
   clearTimeout(rendererShutdownTimer);
+  rendererShutdownTimer = undefined;
+  if (mainCloseRequested) {
+    const win = window;
+    window = null;
+    rendererState = 'gone';
+    ipc?.forgetNeighbor(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
+    if (win && !win.isDestroyed()) win.destroy();
+  }
   finishShutdown();
 }
 
@@ -84,7 +109,130 @@ function send(frame: Buffer): void {
 const messages = createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error('Cannot send prompt: IPC is not available.');
   ipc.send(frame);
-}, () => window, () => shuttingDown, beginShutdown);
+}, () => window, () => shuttingDown, beginShutdown, closeLoadingWindow, requestMainWindow, handleWindowCommand);
+
+/** Finish loading-window teardown after its workers stop or its deadline expires. @returns Nothing. */
+function finishLoadingShutdown(): void {
+  if (loadingShutdownFinished) return;
+  loadingShutdownFinished = true;
+  clearTimeout(loadingShutdownTimer);
+  ipc?.forgetNeighbor(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, LOADING_WINDOW_ID);
+  const win = loadingWindow;
+  loadingWindow = null;
+  loadingState = 'gone';
+  if (win && !win.isDestroyed()) win.destroy();
+  showMainWindowIfReady();
+  finishShutdown();
+}
+
+/** Request loading renderer shutdown without waiting for it. @returns Nothing. */
+function requestLoadingShutdown(): void {
+  if (!loadingWindow || loadingWindow.isDestroyed() || loadingState === 'stopped' || loadingState === 'gone' ||
+      (loadingState === 'failed' && loadingThreads.length === 0)) {
+    finishLoadingShutdown();
+    return;
+  }
+  if (!loadingShutdownRequested && (loadingState === 'ready' || loadingState === 'failed')) {
+    loadingShutdownRequested = true;
+    loadingWindow.webContents.send('fray:shutdown');
+  }
+}
+
+/** Close the loading window on the Engine's command after requesting its worker shutdown. @returns Nothing. */
+function closeLoadingWindow(): void {
+  if (loadingShutdownFinished || loadingShutdownTimer) return;
+  loadingShutdownTimer = setTimeout(() => {
+    log.electronError('Loading renderer did not shut down within 1000ms; forcing the window closed.');
+    finishLoadingShutdown();
+  }, 1000);
+  requestLoadingShutdown();
+}
+
+/** Show the application after loading closes, its first frame is ready, and the Engine has commanded it.
+ * @returns Nothing.
+ */
+function showMainWindowIfReady(): void {
+  if (mainShown || shuttingDown || (loadingShutdownTimer && !loadingShutdownFinished) || !mainShowRequested || !mainDisplayReady ||
+      !window || window.isDestroyed()) return;
+  mainShown = true;
+  log.electronInfo('Showing the window.');
+  window.show();
+}
+
+/** Record the Engine's show command without waiting for the renderer. */
+function requestMainWindow(): void {
+  if (shuttingDown) return;
+  mainShowRequested = true;
+  showMainWindowIfReady();
+}
+
+/** Gracefully close the application window after an Engine command.
+ * @returns Nothing; the renderer reports shutdown asynchronously or is closed after the deadline.
+ */
+function closeMainWindow(): void {
+  if (!window || window.isDestroyed()) {
+    log.electronWarn('Cannot close main window: it does not exist.');
+    return;
+  }
+  if (mainCloseRequested) return;
+  mainCloseRequested = true;
+  mainShowRequested = false;
+  mainShown = false;
+  if (rendererState === 'stopped' || rendererState === 'gone' ||
+      (rendererState === 'failed' && rendererThreads.length === 0)) {
+    finishRendererShutdown();
+    return;
+  }
+  rendererShutdownTimer = setTimeout(() => {
+    log.electronError('Renderer did not shut down within 1000ms; forcing the window closed.');
+    finishRendererShutdown();
+  }, 1000);
+  requestRendererShutdown();
+}
+
+/** Apply an Engine-issued operation to one of the known window instances.
+ * @param operation Window lifecycle command.
+ * @param windowId Loading or application window ID.
+ * @returns Nothing; window creation and teardown continue asynchronously.
+ */
+function handleWindowCommand(operation: number, windowId: number): void {
+  if (shuttingDown) {
+    log.electronWarn('Cannot control window during shutdown.');
+    return;
+  }
+  const isLoading = windowId === LOADING_WINDOW_ID;
+  const win = isLoading ? loadingWindow : window;
+  if (operation === message.Command.COMMAND_WINDOW_LAUNCH) {
+    if (win && !win.isDestroyed()) {
+      log.electronWarn('Cannot launch window %d: it already exists.', windowId);
+      return;
+    }
+    if (isLoading) createLoadingWindow();
+    else createMainWindow();
+    return;
+  }
+  if (!win || win.isDestroyed()) {
+    log.electronWarn('Cannot control window %d: it does not exist.', windowId);
+    return;
+  }
+  if ((isLoading && loadingShutdownTimer && !loadingShutdownFinished) || (!isLoading && mainCloseRequested)) {
+    log.electronWarn('Cannot control window %d: it is closing.', windowId);
+    return;
+  }
+  if (operation === message.Command.COMMAND_WINDOW_CLOSE) {
+    if (isLoading) closeLoadingWindow();
+    else closeMainWindow();
+  } else if (operation === message.Command.COMMAND_WINDOW_SHOW) {
+    if (isLoading) win.show();
+    else requestMainWindow();
+  } else if (operation === message.Command.COMMAND_WINDOW_HIDE) {
+    if (!isLoading) {
+      mainShowRequested = false;
+      mainShown = false;
+    }
+    win.hide();
+  }
+}
 
 // Every line Main prints about itself is also sent to the Engine, which stores it and shows it in the console.
 // Lines logged before IPC exists wait here and go out once it does. A line that cannot be sent, for instance during
@@ -157,8 +305,8 @@ function connectToEngine(): void {
   /** Cancel prompts when the Renderer peer becomes unavailable.
    * @param kind ProcessKind reported unavailable by the router worker.
    */
-  ipc.on('peer-unavailable', (kind) => {
-    if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER)
+  ipc.on('peer-unavailable', (kind, id) => {
+    if (kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && id === MAIN_WINDOW_ID)
       messages.cancelPrompts('Renderer is unavailable.');
   });
   ipc.on('message', messages.onMessage);
@@ -166,20 +314,40 @@ function connectToEngine(): void {
    * @param frame Complete routed frame bytes.
    * @param broadcast Whether a missing Renderer may be silently skipped.
    */
-  ipc.on('renderer-frame', (frame, broadcast) => sendToRenderer(frame, broadcast));
+  ipc.on('renderer-frame', (frame, broadcast, id) => sendToRenderer(frame, broadcast, id));
 }
 
 /** Forward a routed frame to the ready Renderer; unavailable broadcast recipients are silently skipped.
  * @param frame Complete frame bytes received from the router worker.
  * @param broadcast Whether a missing Renderer is an expected broadcast skip.
+ * @param destinationId Instance selected by the router for multicast, or undefined for direct frames.
  * @returns Nothing; sends through the window's asynchronous webContents IPC channel.
  */
-function sendToRenderer(frame: Uint8Array | ArrayBuffer, broadcast = false): void {
-  if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
-    if (!broadcast) log.electronWarn('Cannot forward frame: renderer is not ready.');
+function sendToRenderer(frame: Uint8Array | ArrayBuffer, broadcast = false, destinationId?: number): void {
+  let prefix: Prefix;
+  try {
+    prefix = message.decodePrefix(Buffer.from(frame instanceof ArrayBuffer ? new Uint8Array(frame) : frame));
+  } catch (error) {
+    log.electronError('Cannot forward invalid renderer frame: %s', (error as Error).message);
     return;
   }
-  window.webContents.send('fray:frame', new Uint8Array(frame));
+  const targetId = destinationId ?? prefix.destinationId;
+  const candidates = [
+    { id: LOADING_WINDOW_ID, win: loadingWindow, state: loadingState },
+    { id: MAIN_WINDOW_ID, win: window, state: rendererState },
+  ];
+  for (const candidate of candidates) {
+    if (broadcast && prefix.senderKind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER && prefix.senderId === candidate.id) continue;
+    if (!broadcast && targetId !== candidate.id) continue;
+    if (candidate.id === LOADING_WINDOW_ID && loadingShutdownTimer) continue;
+    if (!candidate.win || candidate.win.isDestroyed() || candidate.state !== 'ready' || shuttingDown) {
+      if (!broadcast) log.electronWarn('Cannot forward frame: renderer %d is not ready.', candidate.id);
+      continue;
+    }
+    candidate.win.webContents.send('fray:frame', new Uint8Array(frame));
+  }
+  if (!broadcast && !candidates.some((candidate) => candidate.id === targetId))
+    log.electronWarn('Cannot forward frame: renderer %d does not exist.', targetId);
 }
 
 /** Send one coordinated shutdown request to an active renderer page.
@@ -199,12 +367,22 @@ function requestRendererShutdown(): void {
  * @param frame Untrusted IPC value that must be a Uint8Array frame.
  */
 ipcMain.on('fray:frame', (event, frame: unknown) => {
-  if (!window || event.sender !== window.webContents) {
+  const senderId = event.sender === loadingWindow?.webContents ? LOADING_WINDOW_ID :
+    event.sender === window?.webContents ? MAIN_WINDOW_ID : undefined;
+  if (senderId === undefined) {
     log.electronError('Rejected frame from an unknown renderer.');
     return;
   }
   if (!(frame instanceof Uint8Array)) {
     log.electronError('Rejected renderer frame: expected bytes.');
+    return;
+  }
+  try {
+    const prefix = message.decodePrefix(Buffer.from(frame));
+    if (prefix.senderKind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId !== senderId)
+      throw new Error('sender identity does not match the window.');
+  } catch (error) {
+    log.electronError('Rejected renderer frame: %s', (error as Error).message);
     return;
   }
   if (!ipc || shuttingDown) {
@@ -292,7 +470,8 @@ ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: numbe
  * @param report Renderer state and active worker names, or null.
  */
 ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; threads: string[] } | null) => {
-  if (!window || event.sender !== window.webContents) {
+  const isLoading = !!loadingWindow && event.sender === loadingWindow.webContents;
+  if (!isLoading && (!window || event.sender !== window.webContents)) {
     log.electronError('Rejected state from an unknown renderer.');
     return;
   }
@@ -301,8 +480,19 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
     log.electronError('Rejected invalid renderer thread state.');
     return;
   }
+  if (isLoading) {
+    loadingState = report.state;
+    loadingThreads = report.threads;
+    if (loadingState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, LOADING_WINDOW_ID);
+    if (loadingState === 'stopped' && loadingThreads.length) {
+      log.electronError('Loading renderer reported stopped with threads still running: %s.', loadingThreads.join(', '));
+      loadingState = 'failed';
+    }
+    if (loadingShutdownTimer) requestLoadingShutdown();
+    return;
+  }
   rendererState = report.state;
-  if (rendererState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+  if (rendererState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
   rendererThreads = report.threads;
   if (rendererState === 'stopped') {
     if (rendererThreads.length) {
@@ -312,17 +502,65 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
       finishRendererShutdown();
     }
   }
-  if (rendererState === 'failed' && shuttingDown && rendererThreads.length === 0) {
+  if (rendererState === 'failed' && (shuttingDown || mainCloseRequested) && rendererThreads.length === 0) {
     log.electronError('Renderer threads stopped after a failure; shutdown was not clean.');
     finishRendererShutdown();
   }
-  if (shuttingDown) requestRendererShutdown();
+  if (shuttingDown || mainCloseRequested) requestRendererShutdown();
 });
 
-/** Create the application window, install renderer lifecycle/console listeners, and connect IPC.
+/** Create the loading window hidden; navigation and renderer startup proceed asynchronously.
+ * @returns Nothing.
+ */
+function createLoadingWindow(): void {
+  loadingState = 'starting';
+  loadingThreads = [];
+  loadingShutdownRequested = false;
+  loadingShutdownFinished = false;
+  loadingShutdownTimer = undefined;
+  ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, LOADING_WINDOW_ID);
+  const win = new BrowserWindow({
+    width: 576,
+    height: 336,
+    frame: false,
+    resizable: false,
+    closable: false,
+    show: false,
+    backgroundColor: '#000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--fray-window-id=${LOADING_WINDOW_ID}`],
+      backgroundThrottling: false,
+    },
+  });
+  loadingWindow = win;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (loadingWindow !== win) return;
+    log.electronError('Loading renderer process exited (%s).', details.reason);
+    loadingState = 'gone';
+    finishLoadingShutdown();
+  });
+  win.loadURL('http://localhost:5173/loading.html').catch((error: Error) => {
+    if (loadingWindow !== win) return;
+    log.electronError('Loading window failed to load: %s', error.message);
+    loadingState = 'gone';
+    finishLoadingShutdown();
+  });
+}
+
+/** Create the application window hidden and install its renderer lifecycle listeners.
  * @returns Nothing; navigation and readiness callbacks complete asynchronously.
  */
-const createWindow = (): void => {
+function createMainWindow(): void {
+  rendererState = 'starting';
+  rendererThreads = [];
+  rendererShutdownRequested = false;
+  rendererShutdownFinished = false;
+  mainCloseRequested = false;
+  mainShowRequested = false;
+  mainShown = false;
+  mainDisplayReady = false;
+  ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
   const win = new BrowserWindow({
     width: 1280,
     height: 720,
@@ -331,23 +569,18 @@ const createWindow = (): void => {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--fray-window-id=${MAIN_WINDOW_ID}`],
       backgroundThrottling: false
     }
   })
   if (process.platform === 'darwin') win.setWindowButtonVisibility(true);
   window = win;
-  /** Ensures the ready-to-show and failed-load paths do not show the window twice. */
-  let shown = false;
-  /** Reveal the window once, unless coordinated shutdown has already started.
-   * @returns Nothing; calls BrowserWindow.show synchronously when allowed.
-   */
-  const showWindow = (): void => {
-    if (shown || shuttingDown) return;
-    shown = true;
-    win.show();
-  };
-  /** Reveal the window after Electron reports its first frame is ready. */
-  win.once('ready-to-show', showWindow);
+  /** Mark the first frame ready; the Engine may not yet have commanded the window to appear. */
+  win.once('ready-to-show', () => {
+    if (window !== win) return;
+    mainDisplayReady = true;
+    showMainWindowIfReady();
+  });
   /** Mirror renderer console output locally, avoiding forwarding renderer lines twice.
    * @param event Console level and text emitted by the renderer web contents.
    */
@@ -372,10 +605,11 @@ const createWindow = (): void => {
    * @param details Chromium's reason for renderer-process termination.
    */
   win.webContents.on('render-process-gone', (_event, details) => {
+    if (window !== win) return;
     messages.cancelPrompts('Renderer process exited.');
     log.electronError('Renderer process exited (%s); its threads could not report a clean shutdown.', details.reason);
     rendererState = 'gone';
-    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
     finishRendererShutdown();
   });
   /** Reset renderer lifecycle tracking for a new main-frame navigation.
@@ -385,12 +619,13 @@ const createWindow = (): void => {
    * @param isMainFrame Whether this navigation belongs to the top-level frame.
    */
   win.webContents.on('did-start-navigation', (_event, _url, isSameDocument, isMainFrame) => {
+    if (window !== win) return;
     if (!isMainFrame || isSameDocument) return;
     messages.cancelPrompts('Renderer navigated.');
     if (rendererState !== 'starting' && rendererState !== 'stopped' && rendererState !== 'gone')
       log.electronWarn('Renderer navigated without a coordinated worker shutdown.');
     rendererState = 'starting';
-    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER);
+    ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
     rendererThreads = [];
     rendererShutdownRequested = false;
     rendererShutdownFinished = false;
@@ -399,6 +634,7 @@ const createWindow = (): void => {
    * @returns Nothing; may complete coordinated application shutdown.
    */
   win.on('closed', () => {
+    if (window !== win) return;
     if (rendererState !== 'stopped' && rendererState !== 'gone') {
       log.electronError('Renderer window was destroyed before its threads reported a clean shutdown.');
       rendererState = 'gone';
@@ -413,16 +649,17 @@ const createWindow = (): void => {
    * @param isMainFrame Whether the failed load belongs to the top-level frame.
    */
   win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (window !== win) return;
     if (!isMainFrame) return;
     log.electronError('Renderer failed to load (%d): %s.', code, description);
-    showWindow();
+    mainDisplayReady = true;
+    showMainWindowIfReady();
     if (rendererState === 'starting' && rendererThreads.length === 0) {
       rendererState = 'gone';
       finishRendererShutdown();
     }
   });
   win.loadURL('http://localhost:5173');
-  connectToEngine();
 }
 
 /** Start Main's local teardown after receiving the Engine's independent close command.
@@ -431,6 +668,7 @@ const createWindow = (): void => {
 function beginShutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
+  closeLoadingWindow();
   messages.cancelPrompts();
   if (!window || window.isDestroyed() || rendererState === 'stopped' || rendererState === 'gone')
     finishRendererShutdown();
@@ -438,7 +676,7 @@ function beginShutdown(): void {
     log.electronError('Renderer threads stopped after a failure; shutdown was not clean.');
     finishRendererShutdown();
   }
-  if (!rendererShutdownFinished) {
+  if (!rendererShutdownFinished && !rendererShutdownTimer) {
     /** Force-close the renderer after the bounded graceful-shutdown interval. */
     rendererShutdownTimer = setTimeout(() => {
       log.electronError('Renderer did not shut down within 1000ms; forcing the window closed.');
@@ -492,7 +730,7 @@ const sendHistoryStep = (direction: 'undo' | 'redo'): void => {
   window.webContents.send('fray:history-step', direction);
 };
 
-/** Build the native menus and create the application window after Electron startup.
+/** Build the native menus and connect to the Engine after Electron startup.
  * @returns Nothing from the callback; Electron invokes it after its readiness promise resolves.
  */
 app.whenReady().then(() => {
@@ -573,14 +811,12 @@ app.whenReady().then(() => {
     menu.unshift({ label: app.name, submenu: [{ role: 'quit' }] });
   }
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
-  log.electronInfo("Showing the window.");
-  createWindow()
+  connectToEngine();
 })
 
-/** Quit the app when all native windows have closed.
- * @returns Nothing; app.quit begins the coordinated before-quit path.
+/** Leave window lifecycle authority with the Engine when all native windows have closed.
+ * @returns Nothing; Main stays available for later window commands.
  */
 app.on('window-all-closed', () => {
-  log.electronInfo("Exiting Electron.");
-  app.quit();
+  log.electronInfo('All windows are closed.');
 });

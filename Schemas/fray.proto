@@ -16,6 +16,8 @@ enum ProcessKind {
   PROCESS_KIND_ELECTRON_PLUGIN = 5;
   // Destination only: every process except the sender. Never a sender.
   PROCESS_KIND_BROADCAST = 6;
+  // Destination only: the explicitly listed recipients in Header.recipients.
+  PROCESS_KIND_MULTICAST = 7;
 }
 
 // How the payload bytes are encoded. CUSTOM means Fray's utilities cannot decode it.
@@ -75,6 +77,8 @@ enum MessageType {
   MESSAGE_TYPE_CONSOLE_ENTRY = 21;
   MESSAGE_TYPE_RECEIPT = 22;
   MESSAGE_TYPE_NOTIFICATION = 23;
+  MESSAGE_TYPE_BUILD_INFO = 24;
+  MESSAGE_TYPE_WINDOW_TARGET = 25;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -128,6 +132,28 @@ enum Command {
   // Any process to Engine: a notification the user was shown. The Engine logs it and adds it to the Console as a
   // notification entry, so it can still be read after its card is gone. It is never receipted or shown as a command.
   COMMAND_NOTIFY = 29;
+  // Engine to Main: independently close the startup window and reveal the application window.
+  COMMAND_CLOSE_LOADING_WINDOW = 30;
+  COMMAND_SHOW_MAIN_WINDOW = 31;
+  // Engine to loading Renderer: build label and application version.
+  COMMAND_LOADING_BUILD_INFO = 32;
+  // Engine to Main: operate on the specified window without waiting for completion.
+  COMMAND_WINDOW_LAUNCH = 33;
+  COMMAND_WINDOW_SHOW = 34;
+  COMMAND_WINDOW_HIDE = 35;
+  COMMAND_WINDOW_CLOSE = 36;
+  // Loading Renderer to Engine: initial content is ready for presentation.
+  COMMAND_LOADING_READY_TO_SHOW = 37;
+}
+
+message WindowTarget {
+  uint32 window_id = 1;
+}
+
+// Build information displayed by the loading window.
+message BuildInfo {
+  string name = 1;
+  string version = 2;
 }
 
 // The complete layout document, never a delta. The revision counts layout changes within one project and
@@ -238,6 +264,12 @@ message PromptResponse {
   string error = 4;
 }
 
+// One process instance addressed by a multicast message.
+message Recipient {
+  ProcessKind kind = 1;
+  uint32 id = 2;
+}
+
 message Header {
   // Current message protocol version is 0.
   uint32 protocol_version = 1;
@@ -252,6 +284,8 @@ message Header {
   // How long, in milliseconds, a router may hold this message in its outgoing queue waiting for the
   // destination to be ready. The countdown starts when each router queues it. 0 = never expires.
   uint32 ttl_ms = 10;
+  // Required for multicast, empty otherwise. Each (kind, id) pair occurs at most once.
+  repeated Recipient recipients = 11;
 }
 
 // Sent by a destination process to the Engine as soon as it receives a stamped message addressed to it.
@@ -272,6 +306,7 @@ message QueueHealth {
   ProcessKind destination = 1;
   uint64 depth = 2;
   uint64 oldest_age_ms = 3;
+  uint32 destination_id = 4;
 }
 
 message HealthReport {
@@ -421,4 +456,7 @@ message ConsoleEntry {
   uint64 revision = 10;
   // Set only for notification entries.
   NotificationSeverity severity = 11;
+  // Multicast recipient snapshot and the number of distinct receipts observed.
+  repeated Recipient recipients = 12;
+  uint32 received_count = 13;
 }

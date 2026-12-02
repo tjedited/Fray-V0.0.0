@@ -46,6 +46,7 @@ const PROCESS_NAMES: Record<number, string> = {
   [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER]: 'Electron Renderer',
   [ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN]: 'Electron Plugin',
   [ProcessKind.PROCESS_KIND_BROADCAST]: 'Everyone',
+  [ProcessKind.PROCESS_KIND_MULTICAST]: 'Multiple recipients',
 };
 
 /** Converts a process-kind value to its diagnostic name. @param kind Numeric process kind from the wire protocol. @returns Human-readable label, or `Unknown` for an unmapped value. */

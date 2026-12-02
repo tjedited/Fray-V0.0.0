@@ -1,4 +1,5 @@
-import type { HeaderFields, PrefixFields } from './types';
+import type { HeaderFields, PrefixFields, Recipient } from './types';
+import { MULTICAST_KIND, validateRecipients } from './multicast';
 
 /** Routing, payload, and protocol-category fields for an outgoing frame. */
 export interface FrameOptions {
@@ -15,24 +16,29 @@ export interface FrameOptions {
   ttlMs?: number;
   /** Header flags (MessageFlag bits); 0 leaves the message logged and shown in the Console. */
   flags?: number;
+  /** Explicit recipient instances when destination is multicast. */
+  recipients?: Recipient[];
 }
 
 const nextMessageIds = new Map<string, number>();
 
-/** Creates a sender-specific frame builder with independent message IDs. @param sender Process kind originating the frames. @param firstMessageId Initial odd or even message ID. @param encode Frame encoder. @param processName Process-kind display name lookup. @returns A builder that validates and constructs outgoing frames. */
+/** Creates a sender-specific frame builder with independent message IDs. @param sender Process kind originating the frames. @param firstMessageId Initial odd or even message ID. @param encode Frame encoder. @param processName Process-kind display name lookup. @param senderId Sender instance ID, defaulting to zero. @returns A builder that validates and constructs outgoing frames. */
 export function createFrameBuilder<T extends Uint8Array>(
   sender: number,
   firstMessageId: 1 | 2,
   encode: (prefix: PrefixFields, header: HeaderFields, payload: Uint8Array) => T,
   processName: (kind: number) => string,
+  senderId = 0,
 ): { build(options: FrameOptions): T } {
-  const sequence = `${sender}:${firstMessageId}`;
+  if (!Number.isInteger(senderId) || senderId < 0 || senderId > 0xffffffff)
+    throw new RangeError(`Invalid senderId: ${senderId}.`);
+  const sequence = `${sender}:${senderId}:${firstMessageId}`;
 
   return {
     /** Validates and builds a sender-stamped frame. @param options Destination, operation, and payload. @returns Encoded frame. @throws If any field is invalid or the payload lacks an encoding. */
     build(options) {
       const { destination, operation, category = 0, destinationId = 0, payload = new Uint8Array(),
-        payloadType = 0, messageType = 0, targetProject, ttlMs = 0, flags = 0 } = options;
+        payloadType = 0, messageType = 0, targetProject, ttlMs = 0, flags = 0, recipients = [] } = options;
       for (const [name, value, max] of [
         ['destination', destination, 255],
         ['operation', operation, 0xffffffff],
@@ -48,15 +54,20 @@ export function createFrameBuilder<T extends Uint8Array>(
       }
       if (payload.length && payloadType === 0)
         throw new Error('A nonempty payload requires an explicit payload type.');
+      if (destination === MULTICAST_KIND) {
+        if (destinationId !== 0) throw new Error('Multicast destination ID must be zero.');
+        validateRecipients(recipients);
+      }
+      else if (recipients.length) throw new Error('Recipients require a multicast destination.');
       const nextMessageId = nextMessageIds.get(sequence) ?? firstMessageId;
       if (!Number.isSafeInteger(nextMessageId))
         throw new RangeError('Message ID sequence exhausted.');
 
       const frame = encode(
-        { destinationKind: destination, destinationId, senderKind: sender, operationId: operation, category },
+        { destinationKind: destination, destinationId, senderKind: sender, senderId, operationId: operation, category },
         { protocolVersion: 0, messageId: nextMessageId, timestamp: Date.now(),
           senderName: processName(sender), destinationName: processName(destination),
-          payloadType, messageType, targetProject, ttlMs, flags },
+          payloadType, messageType, targetProject, ttlMs, flags, recipients },
         payload,
       );
       nextMessageIds.set(sequence, nextMessageId + 2);

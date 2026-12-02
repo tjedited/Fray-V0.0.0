@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,7 @@
 /**
  * A frame is three separate sections:
  *   [routing prefix: fixed binary] [Header: protobuf] [payload: opaque bytes]
- * Routers read only the prefix. The header is parsed once by the receiving process.
+ * Routers inspect the header when routing a multicast; direct destinations are identified by the prefix.
  */
 namespace fray
 {
@@ -33,6 +34,10 @@ namespace fray
         constexpr F_uchar PREFIX_VERSION = 0;
         /** @brief Version written to the protobuf message header. */
         constexpr std::uint32_t PROTOCOL_VERSION = 0;
+        /** @brief Renderer instance ID assigned to the loading window. */
+        constexpr std::uint32_t LOADING_WINDOW_ID = 0;
+        /** @brief Renderer instance ID assigned to the first application window. */
+        constexpr std::uint32_t MAIN_WINDOW_ID = 1;
         /** @brief Size in bytes of the fixed binary routing prefix. */
         constexpr size_t PREFIX_SIZE = 40;
         /** @brief Largest allowed value of the prefix length field (header + payload). Checked before any buffer is allocated. */
@@ -50,7 +55,8 @@ namespace fray
             F_uchar version = PREFIX_VERSION;
             /** Kind of process the message is addressed to. */
             ProcessKind destinationKind = PROCESS_KIND_UNSPECIFIED;
-            F_ulong destinationId = 0; // 0 = default or broadcast
+            /** Destination instance ID; zero is a valid instance. */
+            F_ulong destinationId = 0;
             /** Kind of process that sent the message. */
             ProcessKind senderKind = PROCESS_KIND_UNSPECIFIED;
             /** Id of the sending process instance. */
@@ -344,6 +350,7 @@ namespace fray
             case PROCESS_KIND_ELECTRON_RENDERER: return "Electron Renderer";
             case PROCESS_KIND_ELECTRON_PLUGIN: return "Electron Plugin";
             case PROCESS_KIND_BROADCAST: return "Everyone";
+            case PROCESS_KIND_MULTICAST: return "Multiple recipients";
             default: return "Unknown";
             }
         }
@@ -371,7 +378,7 @@ namespace fray
             ProcessKind destination = PROCESS_KIND_UNSPECIFIED;
             /** Identifier written to the prefix in the selected category; 0 = none. */
             F_ulong operation = 0;
-            /** Destination instance id written to the prefix; 0 = default or broadcast. */
+            /** Destination instance id written to the prefix; zero is a valid instance. */
             F_ulong destinationId = 0;
             /** Opaque payload bytes. If non-empty, payloadType must not be PAYLOAD_TYPE_NONE. */
             std::string payload;
@@ -390,7 +397,29 @@ namespace fray
              * set MESSAGE_FLAG_NO_LOG or MESSAGE_FLAG_NO_CONSOLE to opt out of one, or both to send it silently.
              */
             std::uint32_t flags = 0;
+            /** Explicit process instances addressed by a multicast frame. */
+            std::vector<std::pair<ProcessKind, F_ulong>> recipients;
         };
+
+        /**
+         * @brief Validates the explicit destinations of a multicast header.
+         * @param header Decoded header containing the recipient list.
+         * @return True when the list is nonempty, contains valid process kinds, and has no duplicates.
+         */
+        inline bool validMulticastRecipients(
+            const Header& header)
+        {
+            if (header.recipients().empty())
+                return false;
+            std::set<std::pair<ProcessKind, F_ulong>> seen;
+            for (const auto& recipient : header.recipients())
+            {
+                if (recipient.kind() < PROCESS_KIND_ENGINE || recipient.kind() > PROCESS_KIND_ELECTRON_PLUGIN ||
+                    !seen.emplace(recipient.kind(), recipient.id()).second)
+                    return false;
+            }
+            return true;
+        }
 
         /**
          * @brief Builds outgoing frames sent by the Engine (sender is always the Engine).
@@ -430,6 +459,16 @@ namespace fray
                 if (options.targetProject) header.set_target_project(*options.targetProject);
                 header.set_ttl_ms(options.ttlMs);
                 header.set_flags(options.flags);
+                for (const auto& recipient : options.recipients)
+                {
+                    auto* target = header.add_recipients();
+                    target->set_kind(recipient.first);
+                    target->set_id(recipient.second);
+                }
+                if (options.destination == PROCESS_KIND_MULTICAST
+                    ? options.destinationId != 0 || !validMulticastRecipients(header)
+                    : !options.recipients.empty())
+                    return errors::INVALID_MESSAGE;
                 auto frame = std::make_shared<std::vector<F_uchar>>();
                 const F_err err = buildFrame(prefix, header, reinterpret_cast<const F_uchar *>(options.payload.data()),
                                              options.payload.size(), *frame);

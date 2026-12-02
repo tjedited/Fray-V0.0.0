@@ -29,11 +29,11 @@ export interface IPCManagerEvents {
     /** Delivers an incoming, decoded message addressed to Main. */
     message: [IncomingMessage<Buffer>];
     /** A frame to hand to the renderer. `broadcast` frames are sent only if the renderer can take them. */
-    'renderer-frame': [ArrayBuffer, boolean];
+    'renderer-frame': [ArrayBuffer, boolean, number | undefined];
     /** A neighbor became ready, as seen by the router thread. */
-    'peer-ready': [number];
+    'peer-ready': [number, number];
     /** A neighbor became unreachable or unavailable, as reported by the router. */
-    'peer-unavailable': [number];
+    'peer-unavailable': [number, number];
 }
 
 /** Reconstructs and sends complete Fray frames over a reconnecting TCP socket in the network worker. */
@@ -261,7 +261,7 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
         /** Translate router-worker messages into IPCManager events or network-worker sends.
          * @param event Routed message, frame, peer state, or diagnostic posted by the router.
          */
-        this.router.on('message', (event: { type: string; prefix: Prefix; header: DecodedHeader; frame: ArrayBuffer; destination?: string; broadcast?: boolean; kind?: number; level?: string; message?: string }) => {
+        this.router.on('message', (event: { type: string; prefix: Prefix; header: DecodedHeader; frame: ArrayBuffer; destination?: string; broadcast?: boolean; kind?: number; id?: number; level?: string; message?: string }) => {
             if (event.type === 'message') {
                 const frame = Buffer.from(event.frame);
                 this.emit('message', {
@@ -275,12 +275,12 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
                         this.network.postMessage({ type: 'send', frame: Buffer.from(event.frame) });
                     else if (!this.closing) log.electronError('Cannot forward frame: network thread is not available.');
                 } else {
-                    this.emit('renderer-frame', event.frame, event.broadcast === true);
+                    this.emit('renderer-frame', event.frame, event.broadcast === true, event.id);
                 }
             } else if (event.type === 'peer-ready') {
-                this.emit('peer-ready', event.kind!);
+                this.emit('peer-ready', event.kind!, event.id ?? 0);
             } else if (event.type === 'peer-unavailable') {
-                this.emit('peer-unavailable', event.kind!);
+                this.emit('peer-unavailable', event.kind!, event.id ?? 0);
             } else if (event.type === 'network-connected') {
                 this.connected = true;
                 this.emit('connected');
@@ -328,10 +328,16 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
 
     /** Tell the router that a neighbor is unavailable so later frames can be queued again.
      * @param kind ProcessKind of the neighbor whose readiness was lost.
+     * @param id Instance ID of the neighbor.
      * @returns Nothing; the state change is posted asynchronously to the router worker.
      */
-    markNotReady(kind: number): void {
-        if (!this.closing) this.router.postMessage({ type: 'not-ready', kind });
+    markNotReady(kind: number, id = 0): void {
+        if (!this.closing) this.router.postMessage({ type: 'not-ready', kind, id });
+    }
+
+    /** Remove a closed neighbor and discard its queued frames. @param kind Process kind. @param id Instance ID. @returns Nothing. */
+    forgetNeighbor(kind: number, id: number): void {
+        if (!this.closing) this.router.postMessage({ type: 'forget-neighbor', kind, id });
     }
 
     /** Submit a renderer-originated frame to the router worker without waiting for delivery.

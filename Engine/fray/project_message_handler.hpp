@@ -48,7 +48,7 @@ namespace fray
         payload.set_id(id);
         payload.set_path(path);
         payload.set_name(name);
-        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_RENAMED};
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_RENAMED, message::MAIN_WINDOW_ID};
         options.payload = payload.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_PROJECT_RENAMED;
@@ -104,9 +104,9 @@ namespace fray
         ProjectManager& project,
         const ProjectManager::PendingStep& step)
     {
-        const auto frame = [](F_ulong command, MessageType type, const google::protobuf::MessageLite& payload)
+        const auto frame = [&step](F_ulong command, MessageType type, const google::protobuf::MessageLite& payload)
         {
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, command};
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, command, step.rendererId};
             options.payload = payload.SerializeAsString();
             options.payloadType = PAYLOAD_TYPE_PROTOBUF;
             options.messageType = type;
@@ -265,6 +265,7 @@ namespace fray
             step.redo = request.direction() == HISTORY_DIRECTION_REDO;
             step.domain = request.domain();
             step.fromRevision = request.from_revision();
+            step.rendererId = incoming.prefix.senderId;
             try
             {
                 return stepHistory(*this, step);
@@ -297,7 +298,7 @@ namespace fray
             LogProjectResolved payload;
             payload.set_opening_tag(openingTag);
             payload.set_project(id);
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PROJECT_RESOLVED};
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PROJECT_RESOLVED, message::MAIN_WINDOW_ID};
             options.payload = payload.SerializeAsString();
             options.payloadType = PAYLOAD_TYPE_PROTOBUF;
             options.messageType = MESSAGE_TYPE_LOG_PROJECT_RESOLVED;
@@ -317,7 +318,7 @@ namespace fray
             payload.set_path(path);
             if (result != errors::NONE)
                 payload.set_error("Could not close the project. See the Engine log for details.");
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSE_RESULT};
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_CLOSE_RESULT, message::MAIN_WINDOW_ID};
             options.payload = payload.SerializeAsString();
             options.payloadType = PAYLOAD_TYPE_PROTOBUF;
             options.messageType = MESSAGE_TYPE_PROJECT_CLOSE_RESULT;
@@ -361,7 +362,7 @@ namespace fray
         watchRenames(ipc);
         const auto send = [&ipc](const ActiveProjectChanged& payload)
         {
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_ACTIVE_PROJECT_CHANGED};
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_ACTIVE_PROJECT_CHANGED, message::MAIN_WINDOW_ID};
             options.payload = payload.SerializeAsString();
             options.payloadType = PAYLOAD_TYPE_PROTOBUF;
             options.messageType = MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED;
