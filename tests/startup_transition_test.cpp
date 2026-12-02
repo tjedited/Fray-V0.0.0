@@ -1,22 +1,44 @@
 #include "main.hpp"
+#include "fray/engine_log_sink.hpp"
 
 #include <boost/asio.hpp>
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
 int main(int argc, char* argv[])
 {
     using namespace std::chrono_literals;
+    assert(fray::message::processInstanceName(fray::PROCESS_KIND_ELECTRON_RENDERER, 0) == "Electron Renderer 0 (Loading)");
+    assert(fray::message::processInstanceName(fray::PROCESS_KIND_ELECTRON_RENDERER, 1) == "Electron Renderer 1 (Main window)");
+    assert(fray::message::processInstanceName(fray::PROCESS_KIND_ELECTRON_RENDERER, 9) == "Electron Renderer 9");
+    assert(fray::message::processInstanceName(fray::PROCESS_KIND_ENGINE_PLUGIN, 9) == "Engine Plugin 9");
+    const bool failDuringIntro = argc > 1 && std::string(argv[1]) == "--failed-during-intro";
+    const bool failStartup = failDuringIntro || (argc > 1 && std::string(argv[1]) == "--failed");
+    const bool stallStartup = argc > 1 && std::string(argv[1]) == "--stalled";
+    const bool earlyFrame = failDuringIntro || (argc > 1 && std::string(argv[1]) == "--early-frame");
+    const bool lateLoading = argc > 1 && std::string(argv[1]) == "--late-loading";
+    const char* logFolder = std::getenv("FRAY_TEST_LOG_DIR");
+    std::unique_ptr<fray::log::EngineLogSink> sink;
+    if (logFolder) sink = std::make_unique<fray::log::EngineLogSink>();
     fray::threads::ThreadManager threads;
     fray::FrayManager app(threads);
+    if (logFolder) app.logStore().setApplicationFolder(logFolder);
     fray::ipc::IPCManager ipc(threads, app);
+    std::unique_ptr<fray::log::EngineLogSink::Attachment> attachment;
+    if (sink) attachment = std::make_unique<fray::log::EngineLogSink::Attachment>(*sink, app, ipc);
     const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
     ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
         std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+    if (argc > 1 && std::string(argv[1]) == "--serve")
+    {
+        ipc.wait();
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--slow-main")
         std::this_thread::sleep_for(11s);
     const auto started = std::chrono::steady_clock::now();
@@ -40,6 +62,10 @@ int main(int argc, char* argv[])
     invalidIntentPrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
     invalidIntentPrefix.operationId = fray::COMMAND_LOADING_READY_TO_SHOW;
     std::vector<F_uchar> invalidIntent;
+    assert(fray::message::buildFrame(invalidIntentPrefix, header, nullptr, 0, invalidIntent) == fray::errors::NONE);
+    boost::asio::write(socket, boost::asio::buffer(invalidIntent));
+    invalidIntentPrefix.operationId = fray::COMMAND_MAIN_FRAME_READY;
+    invalidIntent.clear();
     assert(fray::message::buildFrame(invalidIntentPrefix, header, nullptr, 0, invalidIntent) == fray::errors::NONE);
     boost::asio::write(socket, boost::asio::buffer(invalidIntent));
     ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 0});
@@ -66,8 +92,18 @@ int main(int argc, char* argv[])
     bool buildInfoReceived = false;
     bool loadingReady = false;
     bool showIntentSent = false;
+    bool mainFrameSent = false;
+    bool failureSent = false;
+    bool failureReported = false;
+    bool stallReported = false;
+    bool progressBeforeIntro = false;
+    bool introLogSent = false;
+    bool introLogReceived = false;
+    std::chrono::steady_clock::time_point loadingIntentAt;
+    std::chrono::steady_clock::time_point mainFrameAt;
+    std::vector<std::uint32_t> startupProgress;
     std::size_t startupLogs = 0;
-    const auto sendLog = [&](fray::ProcessKind sender, F_ulong senderId, const char* text)
+    const auto sendLog = [&](fray::ProcessKind sender, F_ulong senderId, const char* text, bool logOnly = false)
     {
         fray::LogEntry entry;
         entry.set_level("INF");
@@ -81,6 +117,7 @@ int main(int argc, char* argv[])
         auto logHeader = header;
         logHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
         logHeader.set_message_type(fray::MESSAGE_TYPE_LOG_ENTRY);
+        if (logOnly) logHeader.set_flags(fray::MESSAGE_FLAG_NO_CONSOLE);
         std::vector<F_uchar> bytes;
         assert(fray::message::buildFrame(logPrefix, logHeader,
             reinterpret_cast<const F_uchar*>(payload.data()), payload.size(), bytes) == fray::errors::NONE);
@@ -108,14 +145,21 @@ int main(int argc, char* argv[])
         boost::asio::write(socket, boost::asio::buffer(bytes));
     };
     bool secondReady = false;
-    const auto deadline = started + 8s;
+    const auto deadline = started + (failStartup ? 3s : stallStartup ? 17s : lateLoading ? 22s : 8s);
     auto nextHeartbeat = started;
     uint64_t heartbeat = 0;
-    while ((commands.size() < 5 || rendererDestinations.size() < 2 || receiptProgress.size() < 3 ||
-            relayedMulticastFrames < 1 || !buildInfoReceived || startupLogs < 4) &&
+    while ((failStartup || stallStartup || commands.size() < 5 || rendererDestinations.size() < 2 ||
+            (!lateLoading && receiptProgress.size() < 3) ||
+            relayedMulticastFrames < 1 || !buildInfoReceived || startupLogs < 4 ||
+            (earlyFrame && !introLogReceived)) &&
            std::chrono::steady_clock::now() < deadline)
     {
-        if (!loadingReady && std::chrono::steady_clock::now() - started >= 250ms)
+        if (earlyFrame && progressBeforeIntro && !introLogSent)
+        {
+            sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "intro-ipc-test");
+            introLogSent = true;
+        }
+        if (!loadingReady && std::chrono::steady_clock::now() - started >= (lateLoading ? 16s : 250ms))
         {
             assert(!buildInfoReceived);
             boost::asio::write(socket, boost::asio::buffer(rendererReady));
@@ -123,9 +167,10 @@ int main(int argc, char* argv[])
             sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-main-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 1, "startup-renderer-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 0, "startup-loading-test");
+            sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-hidden-test", true);
             loadingReady = true;
         }
-        if (!secondReady && std::chrono::steady_clock::now() - started >= 1s)
+        if (!secondReady && std::chrono::steady_clock::now() - started >= (lateLoading ? 17s : 1s))
         {
             assert((rendererDestinations == std::vector<F_ulong>{0}));
             rendererReadyPrefix.senderId = 1;
@@ -147,6 +192,42 @@ int main(int argc, char* argv[])
             assert(fray::message::buildFrame(relayPrefix, relayHeader, nullptr, 0, relay) == fray::errors::NONE);
             boost::asio::write(socket, boost::asio::buffer(relay));
             secondReady = true;
+        }
+        if (failStartup && !failureSent &&
+            std::chrono::steady_clock::now() - started >= (failDuringIntro ? 1300ms : 1500ms))
+        {
+            fray::StartupFailure failure;
+            failure.set_error("test failure");
+            const auto payload = failure.SerializeAsString();
+            auto failurePrefix = prefix;
+            failurePrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+            failurePrefix.operationId = fray::COMMAND_STARTUP_FAILED;
+            auto failureHeader = header;
+            failureHeader.set_flags(fray::message::SILENT_FLAGS);
+            failureHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+            failureHeader.set_message_type(fray::MESSAGE_TYPE_STARTUP_FAILURE);
+            std::vector<F_uchar> frame;
+            assert(fray::message::buildFrame(failurePrefix, failureHeader,
+                reinterpret_cast<const F_uchar *>(payload.data()), payload.size(), frame) == fray::errors::NONE);
+            boost::asio::write(socket, boost::asio::buffer(frame));
+            failureSent = true;
+        }
+        if (!stallStartup && !mainFrameSent &&
+            std::chrono::steady_clock::now() - started >= (earlyFrame ? 600ms : failStartup ? 2s : lateLoading ? 18s : 5s))
+        {
+            assert(commands.size() == 3);
+            assert(!startupProgress.empty() && startupProgress.back() == (earlyFrame ? 60 : 80));
+            auto framePrefix = prefix;
+            framePrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
+            framePrefix.operationId = fray::COMMAND_MAIN_FRAME_READY;
+            auto frameHeader = header;
+            frameHeader.set_flags(fray::message::SILENT_FLAGS);
+            std::vector<F_uchar> frame;
+            assert(fray::message::buildFrame(framePrefix, frameHeader, nullptr, 0, frame) == fray::errors::NONE);
+            boost::asio::write(socket, boost::asio::buffer(frame));
+            boost::asio::write(socket, boost::asio::buffer(frame));
+            mainFrameSent = true;
+            mainFrameAt = std::chrono::steady_clock::now();
         }
         if (std::chrono::steady_clock::now() >= nextHeartbeat)
         {
@@ -203,6 +284,7 @@ int main(int argc, char* argv[])
                 intentHeader.set_flags(fray::message::SILENT_FLAGS);
                 std::vector<F_uchar> intent;
                 assert(fray::message::buildFrame(intentPrefix, intentHeader, nullptr, 0, intent) == fray::errors::NONE);
+                loadingIntentAt = std::chrono::steady_clock::now();
                 boost::asio::write(socket, boost::asio::buffer(intent));
                 boost::asio::write(socket, boost::asio::buffer(intent));
                 showIntentSent = true;
@@ -220,8 +302,33 @@ int main(int argc, char* argv[])
                 assert(target.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
                 if (!commands.empty()) assert(showIntentSent);
                 if (received.operationId == fray::COMMAND_WINDOW_CLOSE)
-                    assert(std::chrono::steady_clock::now() - started >= 3900ms);
+                {
+                    assert(mainFrameSent);
+                    assert(std::chrono::steady_clock::now() - loadingIntentAt >= 1420ms);
+                    if (!earlyFrame) assert(std::chrono::steady_clock::now() - mainFrameAt < 1s);
+                }
                 commands.emplace_back(received.operationId, target.window_id());
+            }
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND &&
+                received.operationId == fray::COMMAND_STARTUP_PROGRESS)
+            {
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                assert(data.header.payload_type() == fray::PAYLOAD_TYPE_PROTOBUF &&
+                    data.header.message_type() == fray::MESSAGE_TYPE_STARTUP_PROGRESS);
+                fray::StartupProgress progress;
+                assert(progress.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (progress.status() == "Startup failed: test failure") failureReported = true;
+                if (progress.status() == "Startup is taking longer than expected.") stallReported = true;
+                assert(startupProgress.empty() || progress.percent() >= startupProgress.back());
+                if (progress.percent() == 100)
+                {
+                    assert(mainFrameSent);
+                    if (std::chrono::steady_clock::now() - loadingIntentAt < 1420ms)
+                        progressBeforeIntro = true;
+                }
+                startupProgress.push_back(progress.percent());
             }
             if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_LOG_ENTRY)
             {
@@ -230,6 +337,13 @@ int main(int argc, char* argv[])
                 assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
                 fray::LogEntry entry;
                 assert(entry.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                assert(entry.text().find("is not ready; the message is waiting.") == std::string::npos);
+                if (entry.text() == "intro-ipc-test")
+                {
+                    assert(commands.size() == 3);
+                    assert(std::chrono::steady_clock::now() - loadingIntentAt < 1420ms);
+                    introLogReceived = true;
+                }
                 if (entry.text().find("startup-") == 0)
                 {
                     if (entry.text() == "startup-loading-test")
@@ -297,18 +411,51 @@ int main(int argc, char* argv[])
         }
         std::this_thread::sleep_for(10ms);
     }
-    assert((commands == std::vector<std::pair<F_ulong, std::uint32_t>>{
+    const std::vector<std::pair<F_ulong, std::uint32_t>> startupCommands{
         {fray::COMMAND_WINDOW_LAUNCH, fray::message::LOADING_WINDOW_ID},
         {fray::COMMAND_WINDOW_SHOW, fray::message::LOADING_WINDOW_ID},
-        {fray::COMMAND_WINDOW_LAUNCH, fray::message::MAIN_WINDOW_ID},
-        {fray::COMMAND_WINDOW_CLOSE, fray::message::LOADING_WINDOW_ID},
-        {fray::COMMAND_WINDOW_SHOW, fray::message::MAIN_WINDOW_ID}}));
+        {fray::COMMAND_WINDOW_LAUNCH, fray::message::MAIN_WINDOW_ID}};
+    if (failStartup || stallStartup)
+    {
+        assert(commands == startupCommands);
+        assert(failStartup ? failureReported : stallReported);
+        assert(!startupProgress.empty() && startupProgress.back() == (failDuringIntro ? 100 : 80));
+    }
+    else
+    {
+        auto expected = startupCommands;
+        expected.emplace_back(fray::COMMAND_WINDOW_CLOSE, fray::message::LOADING_WINDOW_ID);
+        expected.emplace_back(fray::COMMAND_WINDOW_SHOW, fray::message::MAIN_WINDOW_ID);
+        assert(commands == expected);
+        assert(!startupProgress.empty() && startupProgress.back() == 100);
+    }
+    if (earlyFrame) assert(progressBeforeIntro && introLogReceived);
     assert((rendererDestinations == std::vector<F_ulong>{0, 1}));
     assert(multicastFrames == 1);
     assert(buildInfoReceived);
+    if (lateLoading) assert(stallReported);
     assert(startupLogs == 4);
+    if (logFolder)
+    {
+        fray::logs::Query hidden;
+        hidden.contains = "startup-hidden-test";
+        const auto until = std::chrono::steady_clock::now() + 1s;
+        while (app.logStore().page(hidden).entries.empty() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(10ms);
+        const auto persisted = app.logStore().page(hidden);
+        assert(persisted.entries.size() == 1 && !persisted.entries[0].consoleVisible);
+        hidden.consoleOnly = true;
+        assert(app.logStore().page(hidden).entries.empty());
+        fray::logs::Query waiting;
+        waiting.contains = "is not ready; the message is waiting.";
+        const auto diagnostics = app.logStore().page(waiting);
+        assert(!diagnostics.entries.empty());
+        for (const auto& diagnostic : diagnostics.entries) assert(!diagnostic.consoleVisible);
+        waiting.consoleOnly = true;
+        assert(app.logStore().page(waiting).entries.empty());
+    }
     assert(relayedMulticastFrames == 1);
-    assert((receiptProgress == std::vector<std::uint32_t>{1, 2, 3}));
+    if (!lateLoading) assert((receiptProgress == std::vector<std::uint32_t>{1, 2, 3}));
     socket.close();
     ipc.stop();
     ipc.wait();

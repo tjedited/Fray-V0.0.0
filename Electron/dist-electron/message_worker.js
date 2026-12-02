@@ -88,7 +88,7 @@ const monitor = new neighbor_monitor.NeighborMonitor(
    */
   (neighbor, command) => {
     const { kind, id } = neighbor_key.neighborIdentity(neighbor);
-    if (command === "probe") log("info", `Sending readiness probe to ${message.processName(kind)}.`);
+    if (command === "probe") log("info", `Sending readiness probe to ${message.processInstanceName(kind, id)}.`);
     control(kind, command === "probe" ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING, id);
   },
   /** Read this router's current readiness state for a neighbor.
@@ -151,7 +151,7 @@ function routeMulticast(bytes, frame, prefix, source) {
   lastProgress = performance.now();
   if (source !== "network") {
     if (!outgoing.send(neighbor_key.neighborKey(ProcessKind.PROCESS_KIND_ENGINE, 0), bytes, incoming.header.ttlMs) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-      log("info", "Engine is not ready; the message is waiting.");
+      log("info", "Engine is not ready; the message is waiting.", true);
     return;
   }
   for (const recipient of incoming.header.recipients) {
@@ -163,12 +163,12 @@ function routeMulticast(bytes, frame, prefix, source) {
     } else if (recipient.kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER) {
       const copy = bytes.slice(0);
       if (!outgoing.send(neighbor_key.neighborKey(recipient.kind, recipient.id), copy, incoming.header.ttlMs) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-        log("info", `Renderer ${recipient.id} is not ready; the message is waiting.`);
+        log("info", `${message.processInstanceName(recipient.kind, recipient.id)} is not ready; the message is waiting.`, true);
     }
   }
 }
-function log(level, text) {
-  parent.postMessage({ type: "log", level, message: text });
+function log(level, text, logOnly = false) {
+  parent.postMessage({ type: "log", level, message: text, logOnly });
 }
 function timeToLive(frame) {
   try {
@@ -272,7 +272,7 @@ function routeFrame(bytes, source) {
       const kind = TARGET_KINDS[target];
       const id = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? prefix.destinationId : 0;
       if (!outgoing.send(neighbor_key.neighborKey(kind, id), bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) && !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-        log("info", `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
+        log("info", `${message.processInstanceName(kind, id)} is not ready; the message is waiting.`, true);
     } else {
       forward(target, bytesToSend, broadcast);
     }

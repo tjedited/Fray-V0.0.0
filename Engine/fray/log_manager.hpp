@@ -235,9 +235,10 @@ namespace fray
          * @param thread Calling thread's logging id.
          * @param project Calling thread's project tag; empty denotes the application.
          * @param message Borrowed formatted message, valid for the call.
+         * @param consoleVisible Whether the line may be shown in the Console.
 
          */
-        using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message)>;
+        using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message, bool consoleVisible)>;
 
         /**
          * @brief Return the mutex protecting access to the shared sink slot.
@@ -363,6 +364,26 @@ namespace fray
                 ~SinkSuppression() { sinkSuppressed() = _previous; }
         };
 
+        /** @brief Whether the calling thread's log entries may be shown in the Console. */
+        inline bool &consoleVisible()
+        {
+            thread_local bool visible = true;
+            return visible;
+        }
+
+        /** @brief Keeps lines in the persistent log but out of the Console for this thread's scope. */
+        class ConsoleSuppression
+        {
+            bool _previous;
+        public:
+            /** @brief Suppresses Console delivery on the calling thread. */
+            ConsoleSuppression() : _previous(consoleVisible()) { consoleVisible() = false; }
+            /** @brief Restores the previous Console visibility. */
+            ~ConsoleSuppression() { consoleVisible() = _previous; }
+            ConsoleSuppression(const ConsoleSuppression &) = delete;
+            ConsoleSuppression &operator=(const ConsoleSuppression &) = delete;
+        };
+
         /**
          * @brief Print a formatted log line with PID, level and colors.
          * Serializes and flushes stdout, then invokes a snapshot of the sink on the calling thread
@@ -412,7 +433,7 @@ namespace fray
                 sink = sinkSlot();
             }
             if (sink && !sinkSuppressed())
-                (*sink)(PID, level, threadId(), threadProject(), message);
+                (*sink)(PID, level, threadId(), threadProject(), message, consoleVisible());
         }
 
         /**

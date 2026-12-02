@@ -1,4 +1,4 @@
-import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, ProcessKind } from './message';
+import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, processInstanceName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification } from './message_schema';
@@ -857,7 +857,7 @@ export function createMessageHandler(
     },
     /** Acknowledges readiness of a peer reported by the router worker. @param kind Ready process kind. @param id Ready instance ID. @sideEffects Sends a readiness frame to that peer. */
     onPeerReady(kind, id) {
-      log.electronInfo(`${processName(kind)} is connected to Electron Renderer.`);
+      log.electronInfo(`${processInstanceName(kind, id)} is connected to ${processInstanceName(SELF, windowId)}.`);
       send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
       if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
         projectClosingHub.reset();

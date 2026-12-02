@@ -10,7 +10,18 @@ test('renderer identity is used for local prompts and application-only startup',
     });
     try {
         const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
-        const { parseFrame, Command, ProcessKind } = await server.ssrLoadModule('/message.ts');
+        const { parseFrame, Command, ProcessKind, processInstanceName } = await server.ssrLoadModule('/message.ts');
+        assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 0), 'Electron Renderer 0 (Loading)');
+        assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 1), 'Electron Renderer 1 (Main window)');
+        assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 9), 'Electron Renderer 9');
+        assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ENGINE_PLUGIN, 9), 'Engine Plugin 9');
+        const mainMessage = require(process.env.FRAY_TEST_ELECTRON_MAIN
+            ? path.join(path.dirname(process.env.FRAY_TEST_ELECTRON_MAIN), 'message')
+            : '../Electron/dist-electron/message');
+        for (const [kind, id] of [[ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 0],
+            [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 1], [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 9],
+            [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN, 9]])
+            assert.equal(mainMessage.processInstanceName(kind, id), processInstanceName(kind, id));
         const frames = [];
         const main = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
         main.requestPrompt({ title: 'Choose', buttons: [{ label: 'Yes', value: 'yes' }] });
@@ -25,6 +36,45 @@ test('renderer identity is used for local prompts and application-only startup',
         assert.ok(frames.every((frame) => frame.prefix.senderId === 0));
         assert.ok(frames.every((frame) => frame.prefix.operationId !== Command.COMMAND_PROJECT_CLOSING_REQUEST));
     } finally {
+        await server.close();
+    }
+});
+
+test('renderer queues a log-only diagnostic when its destination is not ready', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    const previousSelf = globalThis.self;
+    const events = [];
+    const worker = { postMessage: (event) => events.push(event), close() {} };
+    globalThis.self = worker;
+    try {
+        const { buildFrame, parseFrame, Command, ProcessKind } = await server.ssrLoadModule('/message.ts');
+        const { LogEntry, MessageCategory, MessageNotice } = await server.ssrLoadModule('/message_schema.ts');
+        const { MESSAGE_FLAG_NO_CONSOLE } = await server.ssrLoadModule('/@fs/' +
+            path.join(__dirname, '../Electron/shared/receipt.ts'));
+        await server.ssrLoadModule('/message_worker.ts');
+        worker.onmessage({ data: { type: 'initialize', windowId: 1 } });
+        const outgoing = buildFrame({ senderKind: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1,
+            destinationKind: ProcessKind.PROCESS_KIND_ENGINE, operationId: Command.COMMAND_TEST }, {});
+        worker.onmessage({ data: { type: 'send', frame: outgoing.buffer } });
+        const ready = buildFrame({ senderKind: ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, destinationId: 1,
+            operationId: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE }, {});
+        worker.onmessage({ data: { type: 'frame', frame: ready.buffer } });
+        const diagnostics = events.filter((event) => event.type === 'outgoing')
+            .map((event) => parseFrame(new Uint8Array(event.frame)))
+            .filter((frame) => frame.prefix.operationId === Command.COMMAND_LOG_ENTRY);
+        assert.equal(diagnostics.length, 1);
+        assert.equal(diagnostics[0].header.flags & MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_CONSOLE);
+        assert.match(LogEntry.decode(diagnostics[0].payload).text, /Engine is not ready; the message is waiting/);
+        assert.ok(!events.some((event) => event.type === 'error'));
+    } finally {
+        worker.onmessage?.({ data: { type: 'shutdown' } });
+        if (previousSelf === undefined) delete globalThis.self;
+        else globalThis.self = previousSelf;
         await server.close();
     }
 });

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const path = require("node:path");
 const protobuf = require("protobufjs");
+const process_instance = require("./shared/process_instance.js");
 function _interopNamespaceDefault(e) {
   const n = Object.create(null, { [Symbol.toStringTag]: { value: "Module" } });
   if (e) {
@@ -30,6 +31,7 @@ const HealthReport = root.lookupType("fray.HealthReport");
 const LogEntry = root.lookupType("fray.LogEntry");
 const Receipt = root.lookupType("fray.Receipt");
 const WindowTarget = root.lookupType("fray.WindowTarget");
+const StartupFailure = root.lookupType("fray.StartupFailure");
 const PromptRequest = root.lookupType("fray.PromptRequest");
 const PromptResponse = root.lookupType("fray.PromptResponse");
 const ProcessKind = root.lookupEnum("fray.ProcessKind").values;
@@ -71,6 +73,10 @@ const PROCESS_NAMES = {
 };
 function processName(kind) {
   return PROCESS_NAMES[kind] || "Unknown";
+}
+function processInstanceName(kind, id) {
+  const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? "renderer" : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN ? "plugin" : "singleton";
+  return process_instance.formatProcessInstance(processName(kind), id, role);
 }
 function encodePrefix(p) {
   const buf = Buffer.alloc(PREFIX_SIZE);
@@ -154,6 +160,7 @@ exports.ProcessKind = ProcessKind;
 exports.PromptRequest = PromptRequest;
 exports.PromptResponse = PromptResponse;
 exports.Receipt = Receipt;
+exports.StartupFailure = StartupFailure;
 exports.TRACKING = TRACKING;
 exports.WindowTarget = WindowTarget;
 exports.buildFrame = buildFrame;
@@ -163,5 +170,6 @@ exports.isCommand = isCommand;
 exports.isControl = isControl;
 exports.isNotice = isNotice;
 exports.parseFrame = parseFrame;
+exports.processInstanceName = processInstanceName;
 exports.processName = processName;
 //# sourceMappingURL=message.js.map

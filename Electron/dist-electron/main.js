@@ -10,6 +10,7 @@ const message = require("./message.js");
 const message_handler = require("./message_handler.js");
 const frame_builder = require("./shared/frame_builder.js");
 const window_ids = require("./shared/window_ids.js");
+const receipt = require("./shared/receipt.js");
 function _interopNamespaceDefault(e) {
   const n = Object.create(null, { [Symbol.toStringTag]: { value: "Module" } });
   if (e) {
@@ -29,6 +30,7 @@ function _interopNamespaceDefault(e) {
 const path__namespace = /* @__PURE__ */ _interopNamespaceDefault(path);
 const { ProcessKind } = message;
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
+const SILENT_FLAGS = receipt.MESSAGE_FLAG_NO_LOG | receipt.MESSAGE_FLAG_NO_CONSOLE;
 log_manager.electronInfo("Starting Electron.");
 const enginePort = Number(process.env.FRAY_ENGINE_PORT);
 const threads = new thread_manager.ThreadManager();
@@ -81,6 +83,31 @@ function send(frame) {
   } catch (error) {
     log_manager.electronWarn("Cannot send: %s", error.message);
   }
+}
+function reportStartupFailure(error) {
+  if (shuttingDown || mainShown) return;
+  const payload = message.StartupFailure.encode(message.StartupFailure.fromObject({ error })).finish();
+  send(frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE,
+    operation: message.Command.COMMAND_STARTUP_FAILED,
+    payload,
+    payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_STARTUP_FAILURE,
+    flags: SILENT_FLAGS
+  }));
+}
+function reportLoadingFailure(error) {
+  if (shuttingDown || loadingShutdownTimer) return;
+  reportStartupFailure(error);
+  electron.dialog.showMessageBox({
+    type: "error",
+    title: "Fray startup failed",
+    message: error,
+    buttons: ["Quit"],
+    noLink: true
+  }).then(() => electron.app.quit()).catch((failure) => {
+    log_manager.electronError("Cannot show startup failure: %s", failure instanceof Error ? failure.message : String(failure));
+  });
 }
 const messages = message_handler.createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
@@ -158,8 +185,19 @@ function handleWindowCommand(operation, windowId) {
       log_manager.electronWarn("Cannot launch window %d: it already exists.", windowId);
       return;
     }
-    if (isLoading) createLoadingWindow();
-    else createMainWindow();
+    try {
+      if (isLoading) createLoadingWindow();
+      else createMainWindow();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      log_manager.electronError("Cannot launch window %d: %s", windowId, detail);
+      if (isLoading) {
+        reportLoadingFailure(`Loading window failed to launch: ${detail}`);
+        finishLoadingShutdown();
+      } else {
+        reportStartupFailure(`Application window failed to launch: ${detail}`);
+      }
+    }
     return;
   }
   if (!win || win.isDestroyed()) {
@@ -195,13 +233,14 @@ function sendHeldLogFrames() {
     }
   }
 }
-log_manager.setSink((level, text) => {
+log_manager.setSink((level, text, consoleVisible) => {
   const frame = frames.build({
     destination: ProcessKind.PROCESS_KIND_ENGINE,
     operation: message.Command.COMMAND_LOG_ENTRY,
     payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
     payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
     messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
+    flags: consoleVisible ? 0 : receipt.MESSAGE_FLAG_NO_CONSOLE,
     ttlMs: 5e3
   });
   if (!ipc) {
@@ -356,6 +395,12 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
   if (isLoading) {
     loadingState = report.state;
     loadingThreads = report.threads;
+    if (loadingState === "failed" && !loadingShutdownTimer && !shuttingDown) {
+      log_manager.electronError("Loading Renderer messaging failed.");
+      reportLoadingFailure("Loading window messaging failed.");
+      finishLoadingShutdown();
+      return;
+    }
     if (loadingState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
     if (loadingState === "stopped" && loadingThreads.length) {
       log_manager.electronError("Loading renderer reported stopped with threads still running: %s.", loadingThreads.join(", "));
@@ -365,6 +410,7 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
     return;
   }
   rendererState = report.state;
+  if (rendererState === "failed") reportStartupFailure("Application Renderer messaging failed.");
   if (rendererState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
   rendererThreads = report.threads;
   if (rendererState === "stopped") {
@@ -406,12 +452,14 @@ function createLoadingWindow() {
   win.webContents.on("render-process-gone", (_event, details) => {
     if (loadingWindow !== win) return;
     log_manager.electronError("Loading renderer process exited (%s).", details.reason);
+    reportLoadingFailure(`Loading window process exited (${details.reason}).`);
     loadingState = "gone";
     finishLoadingShutdown();
   });
   win.loadURL("http://localhost:5173/loading.html").catch((error) => {
     if (loadingWindow !== win) return;
     log_manager.electronError("Loading window failed to load: %s", error.message);
+    reportLoadingFailure(`Loading window failed to load: ${error.message}`);
     loadingState = "gone";
     finishLoadingShutdown();
   });
@@ -441,8 +489,13 @@ function createMainWindow() {
   if (process.platform === "darwin") win.setWindowButtonVisibility(true);
   window = win;
   win.once("ready-to-show", () => {
-    if (window !== win) return;
+    if (window !== win || shuttingDown || rendererState === "failed" || rendererState === "gone") return;
     mainDisplayReady = true;
+    send(frames.build({
+      destination: ProcessKind.PROCESS_KIND_ENGINE,
+      operation: message.Command.COMMAND_MAIN_FRAME_READY,
+      flags: SILENT_FLAGS
+    }));
     showMainWindowIfReady();
   });
   win.webContents.on("console-message", (event) => {
@@ -460,6 +513,7 @@ function createMainWindow() {
     if (window !== win) return;
     messages.cancelPrompts("Renderer process exited.");
     log_manager.electronError("Renderer process exited (%s); its threads could not report a clean shutdown.", details.reason);
+    reportStartupFailure(`Application Renderer exited (${details.reason}).`);
     rendererState = "gone";
     ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
     finishRendererShutdown();
@@ -488,6 +542,7 @@ function createMainWindow() {
     if (window !== win) return;
     if (!isMainFrame) return;
     log_manager.electronError("Renderer failed to load (%d): %s.", code, description);
+    reportStartupFailure(`Application window failed to load (${code}): ${description}`);
     mainDisplayReady = true;
     showMainWindowIfReady();
     if (rendererState === "starting" && rendererThreads.length === 0) {

@@ -1191,7 +1191,7 @@ namespace fray
                     return;
                 if (prepared->project.empty())
                     persistLogEntry(*prepared);
-                if (ipc && !_consoleStopping.load())
+                if (prepared->consoleVisible && ipc && !_consoleStopping.load())
                     queueConsoleEntry(*prepared, *ipc, includeLoading);
                 if (!prepared->project.empty())
                     persistLogEntry(*prepared);
@@ -1205,6 +1205,7 @@ namespace fray
              * @param text Log text.
              * @param ipc Optional non-owning IPC manager; null stores without forwarding.
              * @param arrivedUs Captured arrival time in microseconds, or zero to stamp now.
+             * @param consoleVisible Whether this entry may be delivered to the Console.
              */
             void recordEngineLog(
                 const char* level,
@@ -1212,7 +1213,8 @@ namespace fray
                 const std::string& project,
                 const char* text,
                 ipc::IPCManager* ipc,
-                std::uint64_t arrivedUs = 0)
+                std::uint64_t arrivedUs = 0,
+                bool consoleVisible = true)
             {
                 logs::Entry entry;
                 entry.arrivedUs = arrivedUs;
@@ -1221,6 +1223,7 @@ namespace fray
                 entry.thread = static_cast<std::uint32_t>(thread);
                 entry.project = project;
                 entry.text = text;
+                entry.consoleVisible = consoleVisible;
                 if (std::string(level) == "SES")
                     entry.kind = LOG_ENTRY_KIND_SESSION;
                 recordLogEntry(std::move(entry), ipc);

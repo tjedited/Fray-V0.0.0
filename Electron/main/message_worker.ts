@@ -125,7 +125,7 @@ const monitor = new NeighborMonitor(
      */
     (neighbor, command) => {
         const { kind, id } = neighborIdentity(neighbor);
-        if (command === 'probe') log('info', `Sending readiness probe to ${message.processName(kind)}.`);
+        if (command === 'probe') log('info', `Sending readiness probe to ${message.processInstanceName(kind, id)}.`);
         control(kind, command === 'probe' ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING, id);
     },
     /** Read this router's current readiness state for a neighbor.
@@ -213,7 +213,7 @@ function routeMulticast(bytes: ArrayBuffer, frame: Buffer, prefix: Prefix, sourc
     if (source !== 'network') {
         if (!outgoing.send(neighborKey(ProcessKind.PROCESS_KIND_ENGINE, 0), bytes, incoming.header.ttlMs) &&
             !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-            log('info', 'Engine is not ready; the message is waiting.');
+            log('info', 'Engine is not ready; the message is waiting.', true);
         return;
     }
     for (const recipient of incoming.header.recipients) {
@@ -226,7 +226,7 @@ function routeMulticast(bytes: ArrayBuffer, frame: Buffer, prefix: Prefix, sourc
             const copy = bytes.slice(0);
             if (!outgoing.send(neighborKey(recipient.kind, recipient.id), copy, incoming.header.ttlMs) &&
                 !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-                log('info', `Renderer ${recipient.id} is not ready; the message is waiting.`);
+                log('info', `${message.processInstanceName(recipient.kind, recipient.id)} is not ready; the message is waiting.`, true);
         }
     }
 }
@@ -234,10 +234,11 @@ function routeMulticast(bytes: ArrayBuffer, frame: Buffer, prefix: Prefix, sourc
 /** Send a router diagnostic to Main for local printing.
  * @param level Severity used by Main when printing the line.
  * @param text Diagnostic text without a process prefix.
+ * @param logOnly Whether to persist the line without showing it in the Console.
  * @returns Nothing; Main prints the diagnostic when its message event runs.
  */
-function log(level: 'info' | 'warn', text: string): void {
-    parent.postMessage({ type: 'log', level, message: text });
+function log(level: 'info' | 'warn', text: string, logOnly = false): void {
+    parent.postMessage({ type: 'log', level, message: text, logOnly });
 }
 
 // Relayed frames are not inspected beyond their time to live; the process they are for rejects a bad header itself.
@@ -370,7 +371,7 @@ function routeFrame(bytes: ArrayBuffer, source: Source): void {
             const id = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? prefix.destinationId : 0;
             if (!outgoing.send(neighborKey(kind, id), bytesToSend, incoming ? incoming.header.ttlMs : timeToLive(frame)) &&
                 !message.isCommand(prefix, Command.COMMAND_LOG_ENTRY))
-                log('info', `${message.processName(TARGET_KINDS[target])} is not ready; the message is waiting.`);
+                log('info', `${message.processInstanceName(kind, id)} is not ready; the message is waiting.`, true);
         } else {
             forward(target, bytesToSend, broadcast);
         }

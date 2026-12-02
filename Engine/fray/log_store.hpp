@@ -68,6 +68,8 @@ namespace fray
             std::uint64_t operation = 0;
             /** @brief For a receipt, the UID of the command it confirms; empty otherwise. */
             std::string refUid;
+            /** @brief Whether this entry may be delivered to the Console or loading window. */
+            bool consoleVisible = true;
         };
 
         /**
@@ -103,6 +105,8 @@ namespace fray
              * @brief Literal SQLite LIKE substring filter for message text; empty disables it.
              */
             std::string contains;
+            /** @brief Exclude entries intended only for the persisted log. */
+            bool consoleOnly = false;
         };
 
         /**
@@ -261,10 +265,44 @@ namespace fray
                         "arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
                         "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL,"
                         "kind INTEGER NOT NULL DEFAULT 0, destination INTEGER NOT NULL DEFAULT 0,"
-                        "operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '');";
+                        "operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '',"
+                        "console_visible INTEGER NOT NULL DEFAULT 1);";
                     if (sqlite3_exec(database->db, schema, nullptr, nullptr, nullptr) != SQLITE_OK)
                         return nullptr;
+                    bool hasVisibility = false;
+                    if (!hasConsoleVisibility(database->db, hasVisibility))
+                        return nullptr;
+                    if (!hasVisibility && sqlite3_exec(database->db,
+                            "ALTER TABLE log ADD COLUMN console_visible INTEGER NOT NULL DEFAULT 1;",
+                            nullptr, nullptr, nullptr) != SQLITE_OK)
+                        return nullptr;
                     return database;
+                }
+
+                /**
+                 * @brief Detects whether a session has the Console visibility column.
+                 * @param db Session database, including legacy read-only sessions.
+                 * @param present Receives whether the column exists.
+                 * @return True when the schema was inspected successfully.
+                 */
+                static bool hasConsoleVisibility(
+                    sqlite3* db,
+                    bool& present)
+                {
+                    sqlite3_stmt* statement = nullptr;
+                    if (sqlite3_prepare_v2(db,
+                            "SELECT 1 FROM pragma_table_info('log') WHERE name='console_visible';",
+                            -1, &statement, nullptr) != SQLITE_OK)
+                    {
+                        std::fprintf(stderr, "Cannot inspect log schema: %s\n", sqlite3_errmsg(db));
+                        return false;
+                    }
+                    const int result = sqlite3_step(statement);
+                    present = result == SQLITE_ROW;
+                    if (result != SQLITE_ROW && result != SQLITE_DONE)
+                        std::fprintf(stderr, "Cannot inspect log schema: %s\n", sqlite3_errmsg(db));
+                    sqlite3_finalize(statement);
+                    return result == SQLITE_ROW || result == SQLITE_DONE;
                 }
 
                 /**
@@ -302,8 +340,8 @@ namespace fray
                     }
                     sqlite3_stmt* statement = nullptr;
                     if (sqlite3_prepare_v2(database.db,
-                            "INSERT INTO log(arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid) "
-                            "VALUES(?,?,?,?,?,?,?,?,?,?,?);",
+                            "INSERT INTO log(arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid,console_visible) "
+                            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?);",
                             -1, &statement, nullptr) != SQLITE_OK)
                     {
                         std::fprintf(stderr, "Cannot prepare log entry: %s\n", sqlite3_errmsg(database.db));
@@ -320,6 +358,7 @@ namespace fray
                     sqlite3_bind_int(statement, 9, entry.destination);
                     sqlite3_bind_int64(statement, 10, static_cast<sqlite3_int64>(entry.operation));
                     sqlite3_bind_text(statement, 11, entry.refUid.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_int(statement, 12, entry.consoleVisible ? 1 : 0);
                     if (sqlite3_step(statement) != SQLITE_DONE)
                         std::fprintf(stderr, "Cannot write log entry: %s\n", sqlite3_errmsg(database.db));
                     sqlite3_finalize(statement);
@@ -357,7 +396,14 @@ namespace fray
                     std::size_t count,
                     std::vector<Entry>& out)
                 {
-                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid FROM log WHERE 1=1";
+                    bool hasVisibility = false;
+                    if (!hasConsoleVisibility(db, hasVisibility))
+                        return;
+                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid,";
+                    sql += hasVisibility ? "console_visible" : "1";
+                    sql += " FROM log WHERE 1=1";
+                    if (query.consoleOnly && hasVisibility)
+                        sql += " AND console_visible = 1";
                     if (query.beforeUs)
                         sql += " AND arrived_us < ?";
                     if (!query.processes.empty())
@@ -416,6 +462,7 @@ namespace fray
                         entry.destination = sqlite3_column_int(statement, 8);
                         entry.operation = static_cast<std::uint64_t>(sqlite3_column_int64(statement, 9));
                         entry.refUid = reinterpret_cast<const char*>(sqlite3_column_text(statement, 10));
+                        entry.consoleVisible = sqlite3_column_int(statement, 11) != 0;
                         out.push_back(std::move(entry));
                     }
                     if (result != SQLITE_DONE)

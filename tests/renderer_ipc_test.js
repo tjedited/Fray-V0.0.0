@@ -92,14 +92,12 @@ function sendInitialBuildInfo(socket) {
     build.encode({ name: 'Alpha Stage', version: '0.0.0' }).finish()));
 }
 
-/** Sends the two independent Engine startup commands after the simulated Engine's local delay.
+/** Sends the two independent Engine startup commands.
  * @param {import('node:net').Socket} socket Main's connection to the simulated Engine.
  */
 function scheduleStartupTransition(socket) {
-    setTimeout(() => {
-        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_CLOSE, 0);
-        sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 1);
-    }, 4000);
+    sendWindowCommand(socket, message.Command.COMMAND_WINDOW_CLOSE, 0);
+    sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 1);
 }
 
 /** Simulates Engine startup without waiting for any process.
@@ -108,6 +106,9 @@ function scheduleStartupTransition(socket) {
 function simulateStartup(socket) {
     let pending = Buffer.alloc(0);
     let started = false;
+    let mainFrameReady = false;
+    let mainRendererReady = false;
+    let transitioned = false;
     const announcedRenderers = new Set();
     socket.on('data', (chunk) => {
         pending = Buffer.concat([pending, chunk]);
@@ -120,6 +121,7 @@ function simulateStartup(socket) {
                 prefix.operationId === message.MessageNotice.MSG_READY) {
                 announcedRenderers.add(prefix.senderId);
                 announceEngineReady(socket, prefix.senderId);
+                if (prefix.senderId === 1) mainRendererReady = true;
             }
             if (!started && prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
                 prefix.senderId === 0 && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
@@ -127,6 +129,12 @@ function simulateStartup(socket) {
                 started = true;
                 sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 0);
                 sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+            }
+            if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN &&
+                prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                prefix.operationId === message.Command.COMMAND_MAIN_FRAME_READY) mainFrameReady = true;
+            if (started && mainFrameReady && mainRendererReady && !transitioned) {
+                transitioned = true;
                 scheduleStartupTransition(socket);
             }
             pending = pending.subarray(length);
@@ -142,7 +150,58 @@ function simulateStartup(socket) {
     sendInitialBuildInfo(socket);
 }
 
-for (const mode of ['development', 'production']) test(`${mode} loading window precedes the background-loaded main window`, { timeout: 30000 }, async () => {
+test('real Engine milestones drive the loading transition', {
+    timeout: 30000, skip: !process.env.FRAY_TEST_STARTUP_ENGINE && 'Set FRAY_TEST_STARTUP_ENGINE to the built startup fixture',
+}, async () => {
+    const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
+    const server = await vite.createServer({ configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        logLevel: 'silent', server: { host: '127.0.0.1', port: 0 } });
+    let engine;
+    let child;
+    try {
+        await server.listen();
+        await warmUp(server);
+        engine = spawn(process.env.FRAY_TEST_STARTUP_ENGINE, ['--serve'], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let engineOutput = '';
+        const port = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`Engine did not start:\n${engineOutput}`)), 5000);
+            for (const stream of [engine.stdout, engine.stderr]) stream.on('data', (data) => {
+                engineOutput += data.toString();
+                const match = engineOutput.match(/Constructed server on port (\d+)\./);
+                if (match) { clearTimeout(timer); resolve(match[1]); }
+            });
+            engine.once('exit', () => { clearTimeout(timer); reject(new Error(`Engine exited:\n${engineOutput}`)); });
+        });
+        const env = { ...process.env, FRAY_ENGINE_PORT: port, FRAY_TEST_RENDERER_URL: server.resolvedUrls.local[0] };
+        delete env.ELECTRON_RUN_AS_NODE;
+        child = spawn(require('../Electron/node_modules/electron'),
+            [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        let output = '';
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`Startup did not finish:\n${output}\n${engineOutput}`)), 15000);
+            for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => {
+                output += data.toString();
+                if (/SHOWN:1:SHOWN_END:\d+/.test(output)) { clearTimeout(timer); resolve(); }
+            });
+            child.once('exit', () => { clearTimeout(timer); reject(new Error(`Electron exited:\n${output}`)); });
+        });
+        assert.ok(output.indexOf('LOADING_SHOWN') >= 0, output);
+        assert.ok(output.indexOf('LOADING_CLOSED') > output.indexOf('LOADING_SHOWN'), output);
+        assert.ok(output.indexOf('SHOWN:1:SHOWN_END') > output.indexOf('LOADING_CLOSED'), output);
+    } finally {
+        for (const process of [child, engine]) {
+            if (process && process.exitCode === null && process.signalCode === null) {
+                const exited = once(process, 'exit');
+                process.kill('SIGKILL');
+                await exited;
+            }
+        }
+        await server.close();
+    }
+});
+
+for (const [mode, reducedMotion] of [['development', false], ['production', false], ['production', true]])
+test(`${mode}${reducedMotion ? ' reduced-motion' : ''} loading window precedes the background-loaded main window`, { timeout: 30000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const configFile = path.join(__dirname, '../Electron/vite.config.ts');
     const tcp = net.createServer();
@@ -166,20 +225,23 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
         const connection = once(tcp, 'connection');
         const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port),
             FRAY_TEST_RENDERER_URL: server.resolvedUrls.local[0] };
+        if (reducedMotion) env.FRAY_TEST_REDUCED_MOTION = '1';
+        else delete env.FRAY_TEST_REDUCED_MOTION;
+        if (!reducedMotion) env.FRAY_TEST_LOADING_INTRO = '1';
         delete env.ELECTRON_RUN_AS_NODE;
         child = spawn(require('../Electron/node_modules/electron'),
             [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
         let output = '';
         const waiters = [];
-        const waitFor = (text, count = 1) => {
+        const waitFor = (text, count = 1, timeout = 5000) => {
             if (output.split(text).length > count) return Promise.resolve();
             return new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), 5000);
+                const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${text}:\n${output}`)), timeout);
                 waiters.push({ text, count, resolve: () => { clearTimeout(timer); resolve(); } });
             });
         };
         const shown = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error(`Main window was not shown:\n${output}`)), 12000);
+            const timeout = setTimeout(() => reject(new Error(`Main window was not shown:\n${output}`)), 25000);
             for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => {
                 output += data.toString();
                 for (const waiter of waiters) if (output.split(waiter.text).length > waiter.count) waiter.resolve();
@@ -206,6 +268,8 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
         const loadingReady = new Promise((resolve) => { resolveLoadingReady = resolve; });
         let resolveShowIntent;
         const showIntent = new Promise((resolve) => { resolveShowIntent = resolve; });
+        let resolveMainFrame;
+        const mainFrame = new Promise((resolve) => { resolveMainFrame = resolve; });
         let pending = Buffer.alloc(0);
         socket.on('data', (chunk) => {
             pending = Buffer.concat([pending, chunk]);
@@ -231,6 +295,9 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
                 if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
                     prefix.senderId === 0 && prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
                     prefix.operationId === message.Command.COMMAND_LOADING_READY_TO_SHOW) resolveShowIntent();
+                if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN &&
+                    prefix.category === message.MessageCategory.MESSAGE_CATEGORY_COMMAND &&
+                    prefix.operationId === message.Command.COMMAND_MAIN_FRAME_READY) resolveMainFrame();
                 if (prefix.senderKind === message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER &&
                     prefix.category === message.MessageCategory.MESSAGE_CATEGORY_MESSAGE &&
                     prefix.operationId === message.MessageNotice.MSG_RECEIPT) {
@@ -260,6 +327,7 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
         }, { messageId: 3 }));
         await Promise.race([loadingReady, new Promise((_, reject) =>
             setTimeout(() => reject(new Error(`Loading Renderer was not ready:\n${output}`)), 5000))]);
+        if (!reducedMotion) await waitFor('LOADING_INTRO_OK');
         const buildInfo = require('../Electron/node_modules/protobufjs')
             .loadSync(path.join(__dirname, '../Schemas/fray.proto')).lookupType('fray.BuildInfo');
         const sendBuildInfo = (info, messageType = message.MessageType.MESSAGE_TYPE_BUILD_INFO, senderId = 0) => socket.write(message.buildFrame({
@@ -291,6 +359,34 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
         assert.equal(build.versionColor, build.color);
         sendWindowCommand(socket, message.Command.COMMAND_WINDOW_SHOW, 0);
         sendWindowCommand(socket, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        await Promise.race([mainFrame, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Main frame announcement was missing:\n${output}`)), 5000))]);
+        const progressType = require('../Electron/node_modules/protobufjs')
+            .loadSync(path.join(__dirname, '../Schemas/fray.proto')).lookupType('fray.StartupProgress');
+        const sendProgress = (percent, status = '') => socket.write(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            destinationId: 0,
+            operationId: message.Command.COMMAND_STARTUP_PROGRESS,
+        }, { messageId: 7, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_STARTUP_PROGRESS },
+        progressType.encode({ percent, status }).finish()));
+        const checkProgress = (percent, status = '') => child.stdin.write(`loading-progress-check ${
+            Buffer.from(JSON.stringify({ percent, status })).toString('base64')}\n`);
+        sendProgress(40);
+        checkProgress(40);
+        await waitFor('LOADING_PROGRESS:{"percent":40');
+        sendProgress(80, 'Startup is taking longer than expected.');
+        checkProgress(80, 'Startup is taking longer than expected.');
+        await waitFor('LOADING_PROGRESS:{"percent":80');
+        sendProgress(80, 'Startup failed: example');
+        checkProgress(80, 'Startup failed: example');
+        await waitFor('"status":"Startup failed: example"');
+        sendProgress(40);
+        await waitFor('Startup progress is invalid or moved backward.');
+        sendProgress(100);
+        checkProgress(100);
+        await waitFor('LOADING_PROGRESS:{"percent":100');
         await Promise.race([replies, new Promise((_, reject) =>
             setTimeout(() => reject(new Error(`Renderer probes were not answered:\n${output}`)), 5000))]);
         socket.write(message.buildFrame({
@@ -325,16 +421,18 @@ for (const mode of ['development', 'production']) test(`${mode} loading window p
         sendStartupLog('Newer startup\nlog', '34'.repeat(16));
         child.stdin.write(`loading-log-check ${Buffer.from(newerLog).toString('base64')}\n`);
         await waitFor('LOADING_LOG_FOUND', 2);
+        child.stdin.write('loading-logo-check\n');
+        await waitFor('LOADING_LOGO_OK', 1, 20000);
         scheduleStartupTransition(socket);
         await shown;
         assert.deepEqual([...readyRenderers].sort(), [0, 1], `Renderer readiness was missing:\n${output}`);
         assert.ok(output.indexOf('LOADING_SHOWN') >= 0);
         assert.ok(output.indexOf('LOADING_CLOSED') > output.indexOf('LOADING_SHOWN'));
         assert.ok(output.indexOf('SHOWN:1:SHOWN_END') > output.indexOf('LOADING_CLOSED'));
-        const duration = Number(output.match(/SHOWN:1:SHOWN_END:(\d+)/)?.[1]);
-        assert.ok(duration >= 3900, `Loading window was visible for ${duration}ms`);
+        assert.match(output, /Electron Renderer 0 \(Loading\) is connected to Electron Main\./);
+        assert.match(output, /Electron Renderer 1 \(Main window\) is connected to Electron Main\./);
         const content = JSON.parse(output.match(/LOADING_CONTENT:(.+):LOADING_CONTENT_END/)[1]);
-        assert.equal(content.text, 'FRAY');
+        assert.equal(content.text, 'Fray');
         assert.equal(content.background, 'rgb(0, 0, 0)');
         assert.equal(content.startupLog, 'Application starting.');
         assert.ok(content.left > 0 && content.left < 50);
@@ -449,15 +547,13 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         });
         const failOnExit = exited.then(() => { throw new Error(`Electron exited early: ${output}`); });
         await Promise.race([waitFor('STATE:{"state":"ready"'), failOnExit]);
-        await Promise.race([waitFor('Electron Main is connected to Electron Renderer.'), failOnExit]);
-        await Promise.race([waitFor('Electron Renderer is connected to Electron Main.'), failOnExit]);
+        await Promise.race([waitFor('Electron Main is connected to Electron Renderer 1 (Main window).'), failOnExit]);
+        await Promise.race([waitFor('Electron Renderer 1 (Main window) is connected to Electron Main.'), failOnExit]);
         await Promise.race([waitFor(':SHOWN_END'), failOnExit]);
         assert.match(output, /SHOWN:1:SHOWN_END/);
         assert.ok(output.indexOf('LOADING_SHOWN') >= 0);
         assert.ok(output.indexOf('LOADING_CLOSED') > output.indexOf('LOADING_SHOWN'));
         assert.ok(output.indexOf('SHOWN:1:SHOWN_END') > output.indexOf('LOADING_CLOSED'));
-        const loadingDuration = Number(output.match(/SHOWN:1:SHOWN_END:(\d+)/)?.[1]);
-        assert.ok(loadingDuration >= 3900, `Loading window was visible for ${loadingDuration}ms`);
 
         const readyFrom = (kind) => received.some((frame) => frame.prefix.operationId === message.MessageNotice.MSG_READY
             && frame.prefix.senderKind === kind && frame.prefix.destinationKind === message.ProcessKind.PROCESS_KIND_BROADCAST);
@@ -467,6 +563,7 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.ok(readyFrom(message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER), output);
         assert.equal(received.some((frame) => frame.prefix.operationId === message.Command.COMMAND_TEST), false);
         assert.doesNotMatch(output, /Renderer received frame: operation=1 message_id=/);
+        await Promise.race([waitFor('Message thread: Engine is SUSPECT.'), failOnExit]);
         if (mode === 'development') child.stdin.write('send\n');
         else {
             const frame = message.buildFrame({ destinationKind: 1, senderKind: 4, senderId: 1, operationId: 77 },
@@ -843,7 +940,8 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         sendInitialBuildInfo(bootstrap);
         bootstrap.end();
         await Promise.race([
-            waitFor(() => (electronOutput.match(/Engine is connected to Electron Renderer\./g) || []).length >= 2,
+            waitFor(() => electronOutput.includes('Engine is connected to Electron Renderer 0 (Loading).') &&
+                electronOutput.includes('Engine is connected to Electron Renderer 1 (Main window).'),
                 'Engine readiness at both renderers'),
             ...failures,
         ]);
@@ -1034,8 +1132,8 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.match(electronOutput, /STATE:{"state":"stopped","threads":\[\]}/);
         assert.match(engineOutput, /Quit requested by the UI/);
         assert.match(engineOutput, /Electron Main is connected to the Engine\./);
-        assert.match(engineOutput, /Electron Renderer is connected to the Engine\./);
-        assert.match(electronOutput, /Engine is connected to Electron Renderer\./);
+        assert.match(engineOutput, /Electron Renderer 1 \(Main window\) is connected to the Engine\./);
+        assert.match(electronOutput, /Engine is connected to Electron Renderer 1 \(Main window\)\./);
     } finally {
         if (electron && electron.exitCode === null && electron.signalCode === null) electron.kill();
         if (engine && engine.exitCode === null && engine.signalCode === null) engine.kill();

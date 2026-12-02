@@ -236,6 +236,7 @@ class IPCManager extends node_events.EventEmitter {
         this.emit("disconnected");
       } else if (event.type === "log") {
         if (event.level === "warn") log_manager.electronWarn("Message thread: %s", event.message);
+        else if (event.logOnly) log_manager.electronLogOnlyInfo("Message thread: %s", event.message);
         else log_manager.electronInfo("Message thread: %s", event.message);
       } else if (event.type === "error") {
         log_manager.electronError("Message thread: %s", event.message);

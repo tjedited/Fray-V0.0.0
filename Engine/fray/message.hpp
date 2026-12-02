@@ -356,6 +356,28 @@ namespace fray
         }
 
         /**
+         * @brief Names a process instance for readiness diagnostics.
+         * @param kind Process kind.
+         * @param id Process instance ID.
+         * @return Diagnostic label including IDs for renderers and plug-ins.
+         */
+        inline std::string processInstanceName(
+            ProcessKind kind,
+            std::uint32_t id)
+        {
+            std::string name = processName(kind);
+            if (kind == PROCESS_KIND_ELECTRON_RENDERER)
+            {
+                name += " " + std::to_string(id);
+                if (id == LOADING_WINDOW_ID) name += " (Loading)";
+                else if (id == MAIN_WINDOW_ID) name += " (Main window)";
+            }
+            else if (kind == PROCESS_KIND_ENGINE_PLUGIN || kind == PROCESS_KIND_ELECTRON_PLUGIN)
+                name += " " + std::to_string(id);
+            return name;
+        }
+
+        /**
          * @brief Returns the next message ID. Message IDs are unique per sender, so every engine message takes its ID from here.
          * Thread-safe (atomic counter); starts at 1.
          * @return A new, never-reused ID.

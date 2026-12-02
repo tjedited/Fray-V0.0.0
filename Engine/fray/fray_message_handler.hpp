@@ -168,6 +168,34 @@ namespace fray
             ipc.loadingReadyToShow();
             return;
         }
+        if (prefix.operationId == COMMAND_MAIN_FRAME_READY)
+        {
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN || prefix.senderId != 0 ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.header.message_type() != MESSAGE_TYPE_NONE ||
+                incoming.header.has_target_project() || incoming.payloadSize() != 0)
+            {
+                log::engineError("Cannot record main frame readiness: invalid announcement.");
+                return;
+            }
+            ipc.mainFrameIsReady();
+            return;
+        }
+        if (prefix.operationId == COMMAND_STARTUP_FAILED)
+        {
+            StartupFailure failure;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN || prefix.senderId != 0 ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_STARTUP_FAILURE || incoming.header.has_target_project() ||
+                !failure.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) || failure.error().empty())
+            {
+                log::engineError("Cannot record startup failure: invalid announcement.");
+                return;
+            }
+            ipc.startupFailed(failure.error());
+            return;
+        }
         if (prefix.operationId == COMMAND_NOTIFY)
         {
             handleNotification(incoming, ipc);
@@ -601,6 +629,7 @@ namespace fray
             stored.thread = entry.thread();
             stored.project = entry.project();
             stored.text = entry.text();
+            stored.consoleVisible = message::wantsConsole(incoming.header.flags());
             const bool includeLoading = prefix.senderKind == PROCESS_KIND_ELECTRON_MAIN ||
                 (prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER && prefix.senderId == message::MAIN_WINDOW_ID);
             recordLogEntry(std::move(stored), &ipc, includeLoading);
@@ -620,6 +649,7 @@ namespace fray
         query.filterProject = request.has_project();
         query.project = request.project();
         query.contains = request.contains();
+        query.consoleOnly = true;
         const logs::Page page = _logs.page(query);
         LogPage reply;
         reply.set_request_id(request.request_id());

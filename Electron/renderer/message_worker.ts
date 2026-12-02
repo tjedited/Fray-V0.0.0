@@ -1,6 +1,6 @@
-import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, isCommand, isNotice, isControl, TRACKING } from './message';
+import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, processInstanceName, isCommand, isNotice, isControl, TRACKING } from './message';
 import { routeMessage } from './message_router';
-import { Command, HealthReport, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind, Receipt } from './message_schema';
+import { Command, HealthReport, LogEntry, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind, Receipt } from './message_schema';
 import { OutgoingRouter } from '../shared/outgoing_router';
 import { NeighborMonitor } from '../shared/neighbor_monitor';
 import { encodeQueueHealth, parseHealthReport } from '../shared/health';
@@ -73,7 +73,7 @@ function noteProgress(prefix: Prefix): void {
 /** Monitors Electron Main readiness and updates this worker's outgoing router state. */
 const monitor = new NeighborMonitor(
   (kind, command) => {
-    if (command === 'probe') console.info(`Sending readiness probe to ${processName(kind)}.`);
+    if (command === 'probe') console.info(`Sending readiness probe to ${processInstanceName(kind, 0)}.`);
     control(kind, command === 'probe' ? Command.COMMAND_REQUEST_READY : Command.COMMAND_PING);
   },
   (kind) => outgoing.state(kind),
@@ -163,7 +163,17 @@ function send(buffer: ArrayBuffer): void {
   // A log line about a log line would never end.
   const destinationId = kind === prefix.destinationKind ? prefix.destinationId : 0;
   if (!outgoing.send(neighborKey(kind, destinationId), buffer, header.ttlMs) &&
-      !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) console.info(`${processName(kind)} is not ready; the message is waiting.`);
+      !isCommand(prefix, Command.COMMAND_LOG_ENTRY)) {
+    const text = `${processInstanceName(kind, destinationId)} is not ready; the message is waiting.`;
+    console.info(text);
+    const diagnostic = frames.build({
+      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LOG_ENTRY,
+      payload: LogEntry.encode(LogEntry.fromObject({ level: 'INF', text })).finish(),
+      payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_ENTRY,
+      flags: MESSAGE_FLAG_NO_CONSOLE, ttlMs: 5000,
+    });
+    send(Uint8Array.from(diagnostic).buffer);
+  }
 }
 
 /** Handles UI-thread control and frame-transfer messages on the router worker. @param data Worker message payload. @sideEffects Processes frames, stops the timer, or reports errors to the UI thread; does not block on peers. */

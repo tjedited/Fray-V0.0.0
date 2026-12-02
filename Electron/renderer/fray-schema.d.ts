@@ -32,6 +32,14 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): BuildInfoMessage;
   }
 
+  interface StartupProgressMessage {
+    percent: number;
+    status: string;
+  }
+  interface StartupProgressStatic {
+    decode(bytes: Uint8Array): StartupProgressMessage;
+  }
+
   interface PromptRequestMessage {
     title: string;
     description: string;
@@ -229,6 +237,7 @@ declare module 'virtual:fray-schema' {
     const Header: HeaderStatic;
     const HealthReport: HealthStatic;
     const BuildInfo: BuildInfoStatic;
+    const StartupProgress: StartupProgressStatic;
     const PromptRequest: PromptRequestStatic;
     const PromptResponse: PromptResponseStatic;
     const ProjectCreateRequest: ProjectCreateRequestStatic;

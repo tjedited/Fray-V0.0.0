@@ -189,12 +189,27 @@ namespace fray
             boost::asio::io_context _io;
             /** Fires once a second to queue a router sweep and a neighbor-monitor tick. */
             boost::asio::steady_timer _monitorTimer{_io};
-            /** Controls the temporary Engine-owned startup transition. */
+            /** Reports startup that has taken longer than expected. */
             boost::asio::steady_timer _startupTimer{_io};
+            /** Tracks the loading logo intro independently of startup milestones. */
+            boost::asio::steady_timer _loadingIntroTimer{_io};
+            /** Must be at least as long as the loading Renderer logo intro's total GSAP duration. */
+            static constexpr auto loadingIntroDuration = std::chrono::milliseconds(50000);
             /** Whether startup logs still include the loading window. */
             std::atomic<bool> _loadingWindowActive{true};
-            /** @brief Prevents duplicate loading-ready intents from restarting startup. */
-            std::atomic<bool> _startupTransitionStarted{false};
+            /** Startup milestone state, owned by the message thread. */
+            bool _startupActive = false;
+            bool _startupFailed = false;
+            bool _loadingIntroElapsed = false;
+            unsigned _startupMilestones = 0;
+            unsigned _startupPercent = 0;
+            /** Distinguishes the current slow-start warning from cancelled older timers. */
+            unsigned _startupWarningGeneration = 0;
+            enum StartupMilestone : unsigned
+            {
+                engineStarted = 1, mainConnected = 2, loadingReady = 4,
+                rendererConnected = 8, mainFrameReady = 16
+            };
             /** @brief Keeps the initial startup queue until Main first announces readiness. */
             std::atomic<bool> _startupMainPending{false};
             /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
@@ -248,7 +263,7 @@ namespace fray
                 {
                     const F_ulong id = command == routing::MonitorCommand::probe ? COMMAND_REQUEST_READY : COMMAND_PING;
                     if (command == routing::MonitorCommand::probe)
-                        fray::log::engineInfo("Sending readiness probe to %s.", message::processName(neighbor.first));
+                        fray::log::engineInfo("Sending readiness probe to %s.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
                     message::FrameOptions options{neighbor.first, id, neighbor.second};
                     options.flags = message::SILENT_FLAGS;
                     sendBuilt(options);
@@ -262,7 +277,7 @@ namespace fray
                         if (_outgoing.markReady(neighbor) &&
                             (previous == routing::NeighborState::suspect || previous == routing::NeighborState::degraded ||
                              previous == routing::NeighborState::down))
-                            fray::log::engineInfo("%s recovered and is ready.", message::processName(neighbor.first));
+                            fray::log::engineInfo("%s recovered and is ready.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
                     }
                     else
                     {
@@ -386,6 +401,7 @@ namespace fray
                     _monitorTimer.cancel();
                     _shutdownTimer.cancel();
                     _startupTimer.cancel();
+                    _loadingIntroTimer.cancel();
                     _io.stop();
                 }
             }
@@ -468,53 +484,171 @@ namespace fray
                 sendLoadingBuildInfo(name, version);
                 if (!_messages.post([this]
                 {
+                    _startupActive = true;
+                    _startupFailed = false;
+                    _loadingIntroElapsed = false;
+                    _startupMilestones = engineStarted;
+                    _startupPercent = 0;
                     if (_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}))
+                    {
                         _startupMainPending.store(false);
+                        _startupMilestones |= mainConnected;
+                    }
+                    sendStartupProgress();
+                    scheduleStartupWarning();
                 }))
                     fray::log::engineError("Cannot check startup Main readiness: message thread is stopped.");
             }
 
             /**
-             * @brief Starts the temporary startup transition once the loading Renderer is ready to be shown.
-             * Sends independent window commands and does not wait for Main or either Renderer.
+             * @brief Records loading readiness and independently commands both startup windows.
              */
             F_void loadingReadyToShow()
             {
-                bool expected = false;
-                if (!_startupTransitionStarted.compare_exchange_strong(expected, true))
+                if (!_startupActive || _startupFailed || (_startupMilestones & loadingReady))
                     return;
                 if (_application.shutdownPhase() != FrayManager::ShutdownPhase::running)
                     return;
                 sendWindowCommand(COMMAND_WINDOW_SHOW, message::LOADING_WINDOW_ID);
                 sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::MAIN_WINDOW_ID);
-                scheduleStartupTransition();
+                scheduleLoadingIntro();
+                recordStartupMilestone(loadingReady);
+                scheduleStartupWarning();
             }
 
-            /**
-             * @brief Schedules the temporary startup transition without blocking the Engine or waiting on Main.
-             * Commands are queued separately and in order after the local four-second timer expires.
-             */
-            F_void scheduleStartupTransition()
+            /** @brief Starts the Engine-owned, nonblocking loading logo intro timer. */
+            F_void scheduleLoadingIntro()
             {
                 boost::asio::post(_io, [this]
                 {
-                    _startupTimer.expires_after(std::chrono::seconds(4));
-                    _startupTimer.async_wait([this](const boost::system::error_code &error)
+                    _loadingIntroTimer.expires_after(loadingIntroDuration);
+                    _loadingIntroTimer.async_wait([this](const boost::system::error_code &error)
+                    {
+                        if (error == boost::asio::error::operation_aborted) return;
+                        if (!_messages.post([this, error]
+                        {
+                            if (!_startupActive || _startupFailed ||
+                                _application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
+                            if (error)
+                            {
+                                startupFailed("Loading intro timer failed: " + error.message());
+                                return;
+                            }
+                            _loadingIntroElapsed = true;
+                            finishStartupIfReady();
+                        }))
+                            fray::log::engineError("Cannot finish loading intro: message thread is stopped.");
+                    });
+                });
+            }
+
+            /**
+             * @brief Publishes the Engine's startup snapshot to the loading Renderer.
+             * @param status Optional warning or error displayed separately from the latest log line.
+             */
+            F_void sendStartupProgress(
+                const std::string &status = "")
+            {
+                unsigned completed = 0;
+                for (unsigned bit = engineStarted; bit <= mainFrameReady; bit <<= 1)
+                    if (_startupMilestones & bit) ++completed;
+                StartupProgress progress;
+                const bool ready = !_startupFailed &&
+                    _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
+                    _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
+                _startupPercent = std::max(_startupPercent, completed == 5 && !ready ? 80u : completed * 20);
+                progress.set_percent(_startupPercent);
+                progress.set_status(status);
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_STARTUP_PROGRESS,
+                    message::LOADING_WINDOW_ID};
+                options.payload = progress.SerializeAsString();
+                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                options.messageType = MESSAGE_TYPE_STARTUP_PROGRESS;
+                options.flags = message::SILENT_FLAGS;
+                sendBuilt(options);
+            }
+
+            /**
+             * @brief Records an independent startup event and advances the Engine-owned transition.
+             * @param milestone Bit identifying the completed milestone.
+             */
+            F_void recordStartupMilestone(
+                unsigned milestone)
+            {
+                if (!_startupActive || _startupFailed ||
+                    _application.shutdownPhase() != FrayManager::ShutdownPhase::running)
+                    return;
+                const bool changed = !(_startupMilestones & milestone);
+                _startupMilestones |= milestone;
+                const bool complete = _startupMilestones ==
+                    (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady) &&
+                    _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
+                    _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
+                if (complete || (changed && _startupMilestones !=
+                    (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady)))
+                    sendStartupProgress();
+                finishStartupIfReady();
+            }
+
+            /** @brief Transitions only after startup milestones and the loading intro timer have both finished. */
+            F_void finishStartupIfReady()
+            {
+                if (!_startupActive || _startupFailed || !_loadingIntroElapsed ||
+                    _application.shutdownPhase() != FrayManager::ShutdownPhase::running ||
+                    _startupMilestones !=
+                        (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady) ||
+                    !_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) ||
+                    !_outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}))
+                    return;
+                _startupActive = false;
+                boost::asio::post(_io, [this] { _startupTimer.cancel(); });
+                _loadingWindowActive.store(false);
+                sendWindowCommand(COMMAND_WINDOW_CLOSE, message::LOADING_WINDOW_ID);
+                sendWindowCommand(COMMAND_WINDOW_SHOW, message::MAIN_WINDOW_ID);
+            }
+
+            /** @brief Records Main's independent report that application-window startup failed.
+             * @param error Human-readable failure shown on the loading window.
+             */
+            F_void startupFailed(
+                const std::string &error)
+            {
+                if (!_startupActive || _startupFailed) return;
+                _startupFailed = true;
+                boost::asio::post(_io, [this] { _startupTimer.cancel(); _loadingIntroTimer.cancel(); });
+                fray::log::engineError("Application startup failed: %s", error.c_str());
+                sendStartupProgress("Startup failed: " + error);
+            }
+
+            /** @brief Records Main's announcement that the application window has a first frame. */
+            F_void mainFrameIsReady()
+            {
+                recordStartupMilestone(mainFrameReady);
+            }
+
+            /** @brief Warns about slow startup without completing it or blocking any process. */
+            F_void scheduleStartupWarning()
+            {
+                const auto generation = ++_startupWarningGeneration;
+                boost::asio::post(_io, [this, generation]
+                {
+                    _startupTimer.expires_after(std::chrono::seconds(15));
+                    _startupTimer.async_wait([this, generation](const boost::system::error_code &error)
                     {
                         if (error == boost::asio::error::operation_aborted) return;
                         if (error)
                         {
-                            fray::log::engineError("Startup timer failed: %s", error.message().c_str());
+                            fray::log::engineError("Startup warning timer failed: %s", error.message().c_str());
                             return;
                         }
-                        if (!_messages.post([this]
+                        if (!_messages.post([this, generation]
                         {
-                            if (_application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
-                            _loadingWindowActive.store(false);
-                            sendWindowCommand(COMMAND_WINDOW_CLOSE, message::LOADING_WINDOW_ID);
-                            sendWindowCommand(COMMAND_WINDOW_SHOW, message::MAIN_WINDOW_ID);
+                            if (generation != _startupWarningGeneration || !_startupActive || _startupFailed ||
+                                _application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
+                            fray::log::engineWarn("Application startup is taking longer than expected.");
+                            sendStartupProgress("Startup is taking longer than expected.");
                         }))
-                            fray::log::engineError("Cannot queue startup transition: message thread is stopped.");
+                            fray::log::engineError("Cannot report slow startup: message thread is stopped.");
                     });
                 });
             }
@@ -834,7 +968,10 @@ namespace fray
                 }
                 if (remote && !_outgoing.send({PROCESS_KIND_ELECTRON_MAIN, 0}, incoming.frame, incoming.header.ttl_ms()) &&
                     !message::isCommand(prefix, COMMAND_LOG_ENTRY))
+                {
+                    fray::log::ConsoleSuppression suppressConsole;
                     fray::log::engineInfo("Electron Main is not ready; the multicast message is waiting.");
+                }
             }
 
             /**
@@ -878,7 +1015,11 @@ namespace fray
                     transmit(identified);
                 else if (!_outgoing.send({prefix.destinationKind, prefix.destinationId}, identified, outgoing.header.ttl_ms()) &&
                          !message::isCommand(prefix, COMMAND_LOG_ENTRY)) // a log line about a log line would never end
-                    fray::log::engineInfo("%s is not ready; the message is waiting.", message::processName(prefix.destinationKind));
+                {
+                    fray::log::ConsoleSuppression suppressConsole;
+                    fray::log::engineInfo("%s is not ready; the message is waiting.",
+                        message::processInstanceName(prefix.destinationKind, prefix.destinationId).c_str());
+                }
             }
 
             /**
@@ -919,10 +1060,17 @@ namespace fray
                     if (_outgoing.state(sender) != routing::NeighborState::degraded)
                         _outgoing.markReady(sender);
                     if (sender.first == PROCESS_KIND_ELECTRON_MAIN && sender.second == 0 && _outgoing.isReady(sender))
+                    {
                         _startupMainPending.store(false);
+                        recordStartupMilestone(mainConnected);
+                    }
+                    if (sender.first == PROCESS_KIND_ELECTRON_RENDERER &&
+                        sender.second == message::MAIN_WINDOW_ID && _outgoing.isReady(sender))
+                        recordStartupMilestone(rendererConnected);
                     if (!wasReady && _outgoing.isReady(sender))
                     {
-                        fray::log::engineInfo("%s is connected to the Engine.", message::processName(prefix.senderKind));
+                        fray::log::engineInfo("%s is connected to the Engine.",
+                            message::processInstanceName(prefix.senderKind, prefix.senderId).c_str());
                         sendReady(prefix.senderKind, prefix.senderId);
                     }
                 }

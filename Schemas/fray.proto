@@ -79,6 +79,8 @@ enum MessageType {
   MESSAGE_TYPE_NOTIFICATION = 23;
   MESSAGE_TYPE_BUILD_INFO = 24;
   MESSAGE_TYPE_WINDOW_TARGET = 25;
+  MESSAGE_TYPE_STARTUP_PROGRESS = 26;
+  MESSAGE_TYPE_STARTUP_FAILURE = 27;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -144,6 +146,21 @@ enum Command {
   COMMAND_WINDOW_CLOSE = 36;
   // Loading Renderer to Engine: initial content is ready for presentation.
   COMMAND_LOADING_READY_TO_SHOW = 37;
+  // Main announces the application window's first frame to Engine.
+  COMMAND_MAIN_FRAME_READY = 38;
+  // Engine publishes its current startup progress to the loading Renderer.
+  COMMAND_STARTUP_PROGRESS = 39;
+  // Main reports that application-window startup failed.
+  COMMAND_STARTUP_FAILED = 40;
+}
+
+message StartupProgress {
+  uint32 percent = 1;
+  string status = 2;
+}
+
+message StartupFailure {
+  string error = 1;
 }
 
 message WindowTarget {

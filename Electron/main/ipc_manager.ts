@@ -261,7 +261,7 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
         /** Translate router-worker messages into IPCManager events or network-worker sends.
          * @param event Routed message, frame, peer state, or diagnostic posted by the router.
          */
-        this.router.on('message', (event: { type: string; prefix: Prefix; header: DecodedHeader; frame: ArrayBuffer; destination?: string; broadcast?: boolean; kind?: number; id?: number; level?: string; message?: string }) => {
+        this.router.on('message', (event: { type: string; prefix: Prefix; header: DecodedHeader; frame: ArrayBuffer; destination?: string; broadcast?: boolean; kind?: number; id?: number; level?: string; message?: string; logOnly?: boolean }) => {
             if (event.type === 'message') {
                 const frame = Buffer.from(event.frame);
                 this.emit('message', {
@@ -289,6 +289,7 @@ export class IPCManager extends EventEmitter<IPCManagerEvents> {
                 this.emit('disconnected');
             } else if (event.type === 'log') {
                 if (event.level === 'warn') log.electronWarn('Message thread: %s', event.message);
+                else if (event.logOnly) log.electronLogOnlyInfo('Message thread: %s', event.message);
                 else log.electronInfo('Message thread: %s', event.message);
             } else if (event.type === 'error') {
                 log.electronError('Message thread: %s', event.message);

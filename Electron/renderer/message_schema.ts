@@ -7,6 +7,8 @@ export const Header = fray.Header;
 export const HealthReport = fray.HealthReport;
 /** Generated protobuf binding for the Engine's loading-window build information. */
 export const BuildInfo = fray.BuildInfo;
+/** Generated protobuf binding for the Engine's startup progress snapshot. */
+export const StartupProgress = fray.StartupProgress;
 /** Generated protobuf binding for PromptRequest: Prompt request payload displayed by a renderer. */
 export const PromptRequest = fray.PromptRequest;
 /** Generated protobuf binding for PromptResponse: Prompt selection, dismissal, or error response payload. */

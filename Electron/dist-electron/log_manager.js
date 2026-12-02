@@ -29,7 +29,7 @@ function withoutSink(run) {
     inSink = previous;
   }
 }
-function printf(PID, PIDColor, level, levelColor, message) {
+function printf(PID, PIDColor, level, levelColor, message, consoleVisible = true) {
   const time = getTime();
   console.log(
     `[${time}] [${PIDColor}${PID}${ANSI_RESET}] [${levelColor}${level}${ANSI_RESET}] ${message}`
@@ -37,7 +37,7 @@ function printf(PID, PIDColor, level, levelColor, message) {
   if (sink && PID === "ELC" && !inSink) {
     inSink = true;
     try {
-      sink(level, message);
+      sink(level, message, consoleVisible);
     } finally {
       inSink = false;
     }
@@ -45,6 +45,9 @@ function printf(PID, PIDColor, level, levelColor, message) {
 }
 function electronInfo(fmt, ...args) {
   printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args));
+}
+function electronLogOnlyInfo(fmt, ...args) {
+  printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args), false);
 }
 function electronWarn(fmt, ...args) {
   printf("ELC", ANSI_FG_YELLOW, "WRN", ANSI_BG_ORANGE, format(fmt, ...args));
@@ -74,6 +77,7 @@ function format(fmt, ...args) {
 exports.electronError = electronError;
 exports.electronFatal = electronFatal;
 exports.electronInfo = electronInfo;
+exports.electronLogOnlyInfo = electronLogOnlyInfo;
 exports.electronWarn = electronWarn;
 exports.engineError = engineError;
 exports.engineFatal = engineFatal;

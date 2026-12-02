@@ -18,6 +18,10 @@ int main(
     const auto folder = fs::absolute(argv[1]) / "logs";
     fray::log::EngineLogSink sink;
     fray::log::engineInfo("Startup buffer marker.");
+    {
+        fray::log::ConsoleSuppression suppressConsole;
+        fray::log::engineInfo("Buffered log-only marker.");
+    }
     const auto capturedBefore = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     std::this_thread::sleep_for(50ms);
@@ -36,6 +40,10 @@ int main(
             }
             assert(snapshot);
             ipc.createTCPServer(0);
+            {
+                fray::log::ConsoleSuppression suppressConsole;
+                fray::log::engineInfo("Attached log-only marker.");
+            }
             sink.stopForwarding();
             fray::log::engineInfo("Shutdown buffer marker.");
             ipc.finish();
@@ -54,7 +62,7 @@ int main(
         }
     }
 
-    (*snapshot)("ENG", "INF", 0, "", "Detached callback marker.");
+    (*snapshot)("ENG", "INF", 0, "", "Detached callback marker.", true);
     fray::logs::LogStore store;
     store.setApplicationFolder(folder);
     fray::logs::Query query;
@@ -64,6 +72,8 @@ int main(
     bool shutdown = false;
     bool ipcShutdown = false;
     bool serverShutdown = false;
+    bool bufferedLogOnly = false;
+    bool attachedLogOnly = false;
     for (const auto& entry : entries)
     {
         if (entry.text == "Startup buffer marker.")
@@ -74,7 +84,13 @@ int main(
         shutdown |= entry.text == "Shutdown buffer marker.";
         ipcShutdown |= entry.text == "Shutting down IPCManager.";
         serverShutdown |= entry.text.find("Stopped TCPServer on port ") == 0;
+        if (entry.text == "Buffered log-only marker.") bufferedLogOnly = !entry.consoleVisible;
+        if (entry.text == "Attached log-only marker.") attachedLogOnly = !entry.consoleVisible;
         assert(entry.text != "Detached callback marker.");
     }
     assert(startup && shutdown && ipcShutdown && serverShutdown);
+    assert(bufferedLogOnly && attachedLogOnly);
+    query.consoleOnly = true;
+    for (const auto& entry : store.page(query).entries)
+        assert(entry.text != "Buffered log-only marker." && entry.text != "Attached log-only marker.");
 }

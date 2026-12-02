@@ -2,6 +2,7 @@ import { Header, ProcessKind, PayloadType, MessageType, Command, MessageCategory
 
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';
 import type { TrackingIds } from '../shared/receipt';
+import { formatProcessInstance } from '../shared/process_instance';
 
 export { ProcessKind, PayloadType, MessageType, Command };
 /** Wire version for the fixed-size renderer routing prefix. */
@@ -52,6 +53,14 @@ const PROCESS_NAMES: Record<number, string> = {
 /** Converts a process-kind value to its diagnostic name. @param kind Numeric process kind from the wire protocol. @returns Human-readable label, or `Unknown` for an unmapped value. */
 export function processName(kind: number): string {
   return PROCESS_NAMES[kind] || 'Unknown';
+}
+
+/** Names a process instance in readiness diagnostics. @param kind Process kind. @param id Process instance ID. @returns The diagnostic label for that instance. */
+export function processInstanceName(kind: number, id: number): string {
+  const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? 'renderer'
+    : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN
+      ? 'plugin' : 'singleton';
+  return formatProcessInstance(processName(kind), id, role);
 }
 
 /** Decodes and validates the fixed routing prefix at the start of a frame. @param bytes Frame bytes, possibly a view into a larger buffer. @returns Parsed routing fields. @throws If the prefix is truncated, unsupported, or declares invalid lengths. */

@@ -35,6 +35,7 @@ namespace fray
                 std::string project;
                 std::string text;
                 std::uint64_t arrivedUs;
+                bool consoleVisible;
             };
 
             /** @brief Shared callback state, kept alive by in-flight sink snapshots. */
@@ -104,7 +105,7 @@ namespace fray
             EngineLogSink()
             {
                 setSink([state = _state](const F_char*, const F_char* level, F_long thread,
-                                         const std::string& project, const F_char* message)
+                                         const std::string& project, const F_char* message, bool consoleVisible)
                 {
                     thread_local bool busy = false;
                     if (busy)
@@ -113,7 +114,7 @@ namespace fray
                     RecursionGuard guard{busy};
                     const auto now = std::chrono::system_clock::now().time_since_epoch();
                     Captured entry{level, thread, project, message, static_cast<std::uint64_t>(
-                        std::chrono::duration_cast<std::chrono::microseconds>(now).count())};
+                        std::chrono::duration_cast<std::chrono::microseconds>(now).count()), consoleVisible};
                     FrayManager* app;
                     ipc::IPCManager* ipc;
                     {
@@ -131,7 +132,7 @@ namespace fray
                     }
                     ActiveCall active{state};
                     app->recordEngineLog(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(), ipc,
-                                         entry.arrivedUs);
+                                         entry.arrivedUs, entry.consoleVisible);
                 });
             }
 
@@ -167,7 +168,7 @@ namespace fray
                         throw std::logic_error("Engine log sink is already attached or detached.");
                     for (const auto& entry : sink._state->pending)
                         app.recordEngineLog(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(), &ipc,
-                                            entry.arrivedUs);
+                                            entry.arrivedUs, entry.consoleVisible);
                     sink._state->pending.clear();
                     sink._state->app = &app;
                     sink._state->ipc = &ipc;

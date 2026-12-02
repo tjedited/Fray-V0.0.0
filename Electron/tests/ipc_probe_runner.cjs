@@ -26,10 +26,70 @@ app.on('browser-window-created', (_event, win) => {
                     const bounds = logo.getBoundingClientRect();
                     const logs = document.querySelector('.startup-logs');
                     const infoBounds = logs.getBoundingClientRect();
-                    return { text: logo.textContent, background: getComputedStyle(document.body).backgroundColor,
+                    return { text: logo.getAttribute('aria-label'), background: getComputedStyle(document.body).backgroundColor,
                         left: bounds.left, bottom: infoBounds.bottom, height: innerHeight, startupLog: logs.textContent };
                 })()`);
                 console.log(`LOADING_CONTENT:${JSON.stringify(content)}:LOADING_CONTENT_END`);
+                if (process.env.FRAY_TEST_LOADING_INTRO === '1') {
+                    await win.webContents.executeJavaScript(`(async () => {
+                        const marks = [...document.querySelectorAll('.logo-bar-mark')];
+                        const labelGroup = document.querySelector('.logo-labels');
+                        const fray = document.querySelector('.logo-label[data-label="fray"]');
+                        const frames = [];
+                        const startTime = performance.now();
+                        await new Promise((resolve) => {
+                            const sample = () => {
+                                frames.push({ time: performance.now(),
+                                    shadowWidth: parseFloat(getComputedStyle(labelGroup).getPropertyValue('--logo-shadow-width')),
+                                    labelOpacity: Number(getComputedStyle(fray).opacity),
+                                    marks: marks.map((mark) => {
+                                    const rect = mark.getBoundingClientRect();
+                                    return { x: rect.x, width: rect.width, height: rect.height,
+                                        opacity: Number(getComputedStyle(mark).opacity),
+                                        radius: parseFloat(getComputedStyle(mark).borderRadius) };
+                                }) });
+                                if (performance.now() - startTime < 1900) requestAnimationFrame(sample);
+                                else resolve();
+                            };
+                            sample();
+                        });
+                        const start = frames[0].marks;
+                        const end = frames.at(-1).marks;
+                        if (Math.abs(start[0].height - start[0].width) > 0.5 ||
+                            start[0].radius < start[0].width / 2 ||
+                            start[0].opacity < 0.99 || start.slice(1).some((mark) => mark.opacity > 0.01) ||
+                            start[0].x - end[0].x < 50)
+                            throw new Error('The intro did not begin with a moving round dot: ' + JSON.stringify(start));
+                        const appearances = marks.map((_, index) =>
+                            frames.find((frame) => frame.marks[index].opacity > 0.9)?.time);
+                        if (appearances.some((time) => time === undefined) ||
+                            appearances.some((time, index) => index > 0 && time <= appearances[index - 1]))
+                            throw new Error('The bars did not appear in sequence: ' + JSON.stringify(appearances));
+                        for (let index = 0; index < marks.length; index++) {
+                            const peak = Math.max(...frames.map((frame) => frame.marks[index].height));
+                            if (peak < 29.5 || Math.abs(end[index].height - 24) > 0.5)
+                                throw new Error('Bar ' + index + ' did not overshoot and settle: ' + peak);
+                        }
+                        const first = frames.map((frame) => ({ time: frame.time, height: frame.marks[0].height }));
+                        const peak = first.find((frame) => frame.height >= 29.9);
+                        const risingStart = first.find((frame) => frame.height > 6.5);
+                        const nearest = (time) => first.reduce((a, b) =>
+                            Math.abs(a.time - time) < Math.abs(b.time - time) ? a : b).height;
+                        if (!peak || !risingStart) throw new Error('First bar peak was not observed.');
+                        const rise = peak.time - risingStart.time;
+                        const fall = 350;
+                        const riseEarly = nearest(risingStart.time + rise * 0.35) - nearest(risingStart.time + rise * 0.15);
+                        const riseLate = nearest(risingStart.time + rise * 0.85) - nearest(risingStart.time + rise * 0.65);
+                        const fallEarly = nearest(peak.time + fall * 0.15) - nearest(peak.time + fall * 0.35);
+                        const fallLate = nearest(peak.time + fall * 0.65) - nearest(peak.time + fall * 0.85);
+                        if (riseEarly <= riseLate || fallEarly >= fallLate)
+                            throw new Error('Bar acceleration did not ease at its peak.');
+                        if (frames.at(-1).shadowWidth > 0.5 ||
+                            !frames.some((frame) => frame.labelOpacity > 0.05 && frame.shadowWidth > 10))
+                            throw new Error('Intro text shadow did not recede.');
+                    })()`);
+                    console.log('LOADING_INTRO_OK');
+                }
             } catch (error) {
                 console.error(`LOADING_CONTENT_ERROR:${error.message}`);
             }
@@ -70,6 +130,322 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 throw new Error('Loading build information did not match: ' + JSON.stringify(result));
             })()`);
             console.log(`LOADING_BUILD:${JSON.stringify(result)}:LOADING_BUILD_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'loading-logo-check') {
+        try {
+            const loading = BrowserWindow.getAllWindows().find((win) => win.getSize()[0] === 576);
+            if (!loading) throw new Error('Loading window not found.');
+            const inspect = () => loading.webContents.executeJavaScript(`(() => {
+                const bars = [...document.querySelectorAll('.logo-bar')];
+                const labels = [...document.querySelectorAll('.logo-label')];
+                return {
+                    bars: bars.map((bar) => {
+                        const rect = bar.getBoundingClientRect();
+                        const mark = bar.querySelector('.logo-bar-mark');
+                        const markRect = mark.getBoundingClientRect();
+                        return { name: bar.dataset.label, x: markRect.x + markRect.width / 2, y: rect.y + rect.height / 2,
+                            left: markRect.left, right: markRect.right,
+                            height: mark.getBoundingClientRect().height, opacity: Number(getComputedStyle(mark).opacity),
+                            background: getComputedStyle(bar).backgroundColor };
+                    }),
+                    labels: labels.map((label) => ({ name: label.dataset.label, loaded: label.complete && label.naturalWidth > 0,
+                        left: label.getBoundingClientRect().left, opacity: Number(getComputedStyle(label).opacity) })),
+                    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+                    shadow: getComputedStyle(document.querySelector('.logo-labels'), '::after').backgroundImage,
+                    shadowWidth: parseFloat(getComputedStyle(document.querySelector('.logo-labels'))
+                        .getPropertyValue('--logo-shadow-width')),
+                };
+            })()`);
+            const delay = () => new Promise((resolve) => setTimeout(resolve, 500));
+            const maxBrightness = (image, bar, left, right) => {
+                const { width, height } = image.getSize();
+                const pixels = image.toBitmap();
+                if (pixels.length !== width * height * 4)
+                    throw new Error('Loading logo screenshot has unexpected dimensions.');
+                const [contentWidth, contentHeight] = loading.getContentSize();
+                let maximum = 0;
+                for (let y = Math.floor((bar.y - 10) * height / contentHeight);
+                    y < Math.ceil((bar.y + 10) * height / contentHeight); y++) {
+                    for (let x = Math.floor(left * width / contentWidth);
+                        x < Math.ceil(right * width / contentWidth); x++) {
+                        const offset = (y * width + x) * 4;
+                        maximum = Math.max(maximum, pixels[offset], pixels[offset + 1], pixels[offset + 2]);
+                    }
+                }
+                return maximum;
+            };
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
+            if (process.env.FRAY_TEST_REDUCED_MOTION !== '1')
+                await new Promise((resolve) => setTimeout(resolve, 1900));
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
+            await delay();
+            let state = await inspect();
+            const names = ['engine-plugins', 'engine', 'main', 'user-interface', 'ui-plugins'];
+            if (state.bars.map((bar) => bar.name).join(',') !== names.join(',') ||
+                state.reducedMotion !== (process.env.FRAY_TEST_REDUCED_MOTION === '1') ||
+                state.labels.some((label) => !label.loaded) ||
+                state.labels.find((label) => label.name === 'fray').opacity < 0.95 ||
+                state.labels.some((label) => label.name !== 'fray' && label.opacity > 0.05) ||
+                state.bars.some((bar) => bar.background !== 'rgb(0, 0, 0)') ||
+                state.shadowWidth > 0.5 ||
+                !state.shadow.includes('linear-gradient'))
+                throw new Error(`Loading logo did not settle: ${JSON.stringify(state)}`);
+            const overlap = await loading.webContents.executeJavaScript(`(async () => {
+                const bars = [...document.querySelectorAll('.logo-bar')];
+                const labels = [...document.querySelectorAll('.logo-label')];
+                const labelGroup = document.querySelector('.logo-labels');
+                const shadowSamples = [];
+                let running = true;
+                let overlap = false;
+                const sample = () => {
+                    if (labels.filter((label) => Number(getComputedStyle(label).opacity) > 0.001).length > 1)
+                        overlap = true;
+                    shadowSamples.push(parseFloat(getComputedStyle(labelGroup).getPropertyValue('--logo-shadow-width')));
+                    if (running) requestAnimationFrame(sample);
+                };
+                const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                requestAnimationFrame(sample);
+                bars[0].dispatchEvent(new PointerEvent('pointerenter'));
+                if (Number(getComputedStyle(labels.find((label) => label.dataset.label === 'fray')).opacity) !== 0)
+                    throw new Error('Previous logo label did not cut away immediately.');
+                const initialShadow = parseFloat(getComputedStyle(labelGroup).getPropertyValue('--logo-shadow-width'));
+                const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (reduced ? initialShadow > 0.5 : initialShadow < 30)
+                    throw new Error('Incoming logo label did not begin with the expected shadow.');
+                const incoming = labels.find((label) => label.dataset.label === 'engine-plugins');
+                if (!reduced &&
+                    incoming.getBoundingClientRect().left >= bars[4].getBoundingClientRect().right)
+                    throw new Error('Incoming logo label did not start beneath the bars.');
+                await wait(40);
+                bars[0].dispatchEvent(new PointerEvent('pointerleave'));
+                bars[1].dispatchEvent(new PointerEvent('pointerenter'));
+                await wait(150);
+                bars[1].dispatchEvent(new PointerEvent('pointerleave'));
+                bars[2].dispatchEvent(new PointerEvent('pointerenter'));
+                const mainLabel = labels.find((label) => label.dataset.label === 'main');
+                const initialLeft = mainLabel.getBoundingClientRect().left;
+                await wait(100);
+                const firstLeft = mainLabel.getBoundingClientRect().left;
+                await wait(100);
+                const secondLeft = mainLabel.getBoundingClientRect().left;
+                const growingHeight = bars[2].querySelector('.logo-bar-mark').getBoundingClientRect().height;
+                if (reduced ? growingHeight < 29.5 : growingHeight < 29 || growingHeight > 30.5)
+                    throw new Error('Loading logo bar did not grow quickly enough: ' + growingHeight);
+                const midShadow = parseFloat(getComputedStyle(labelGroup).getPropertyValue('--logo-shadow-width'));
+                await wait(100);
+                const thirdLeft = mainLabel.getBoundingClientRect().left;
+                if (!reduced && (midShadow < 10 || firstLeft - initialLeft <= secondLeft - firstLeft ||
+                    secondLeft - firstLeft <= thirdLeft - secondLeft || thirdLeft - secondLeft < 0.5))
+                    throw new Error('Loading logo text did not ease out alongside the shadow.');
+                await wait(400);
+                const settledHeight = bars[2].querySelector('.logo-bar-mark').getBoundingClientRect().height;
+                if (settledHeight < 29.5 ||
+                    bars.slice(0, 2).some((bar) => bar.querySelector('.logo-bar-mark').getBoundingClientRect().height > 24.5))
+                    throw new Error('Loading logo bars did not settle after rapid retargeting.');
+                const heights = () => bars.map((bar) => bar.querySelector('.logo-bar-mark').getBoundingClientRect().height);
+                const opacities = () => bars.map((bar) => Number(getComputedStyle(bar.querySelector('.logo-bar-mark')).opacity));
+                const beforeWave = heights();
+                const beforeOpacities = opacities();
+                document.querySelector('.logo-bars').dispatchEvent(new PointerEvent('pointerleave'));
+                if (!reduced && (heights().some((height, index) => Math.abs(height - beforeWave[index]) > 0.1) ||
+                    opacities().some((opacity, index) => Math.abs(opacity - beforeOpacities[index]) > 0.01)))
+                    throw new Error('Loading logo wave jumped from its current heights.');
+                const waveFrames = [];
+                const waveStarted = performance.now();
+                await new Promise((resolve) => {
+                    const sampleWave = () => {
+                        waveFrames.push({ time: performance.now(), heights: heights(), opacities: opacities() });
+                        if (performance.now() - waveStarted < 1100) requestAnimationFrame(sampleWave);
+                        else resolve();
+                    };
+                    sampleWave();
+                });
+                if (reduced) {
+                    if (waveFrames.some((frame) => frame.heights.some((height, index) =>
+                        height > beforeWave[index] + 0.5)))
+                        throw new Error('Loading logo played a wave with reduced motion.');
+                } else {
+                    const risingTimes = [0, 1, 3, 4].map((index) =>
+                        waveFrames.find((frame) => frame.heights[index] > 24.5)?.time);
+                    if (risingTimes.some((time) => time === undefined) ||
+                        risingTimes.some((time, index) => index > 0 && time <= risingTimes[index - 1]) ||
+                        waveFrames.some((frame) => frame.heights.some((height) => height < 23.5)) ||
+                        bars.some((_, index) => {
+                            const peak = Math.max(...waveFrames.map((frame) => frame.heights[index]));
+                            return peak < 29.5 || peak > 30.5;
+                        }) ||
+                        heights().some((height) => Math.abs(height - 24) > 0.5) ||
+                        bars.some((_, index) => Math.max(...waveFrames.map((frame) => frame.opacities[index])) < 0.98) ||
+                        opacities().some((opacity) => Math.abs(opacity - 0.24) > 0.02))
+                        throw new Error('Loading logo did not complete its staggered wave.');
+                    bars[1].dispatchEvent(new PointerEvent('pointerenter'));
+                    await wait(700);
+                    document.querySelector('.logo-bars').dispatchEvent(new PointerEvent('pointerleave'));
+                    await wait(200);
+                    bars[3].dispatchEvent(new PointerEvent('pointerenter'));
+                    await wait(750);
+                    if (heights().some((height, index) =>
+                        index === 3 ? height < 29.5 : Math.abs(height - 24) > 0.5) ||
+                        opacities().some((opacity, index) =>
+                            Math.abs(opacity - (index === 3 ? 1 : 0.24)) > 0.02))
+                        throw new Error('Loading logo wave did not cancel cleanly on renewed hover.');
+                    document.querySelector('.logo-bars').dispatchEvent(new PointerEvent('pointerleave'));
+                    await wait(1100);
+                }
+                running = false;
+                const finalShadow = parseFloat(getComputedStyle(labelGroup).getPropertyValue('--logo-shadow-width'));
+                if (finalShadow > 0.5 ||
+                    (!reduced && !shadowSamples.some((value) => value > 1 && value < initialShadow - 1)))
+                    throw new Error('Loading logo shadow did not recede: ' + JSON.stringify(shadowSamples));
+                return overlap;
+            })()`);
+            if (overlap) throw new Error('Loading logo labels overlapped during transitions.');
+            state = await inspect();
+            for (const [index, name] of names.entries()) {
+                const bar = state.bars[index];
+                loading.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(bar.x), y: Math.round(bar.y) });
+                if (index === 0 && !state.reducedMotion) {
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    const moving = await inspect();
+                    const image = await loading.capturePage();
+                    const shadowStart = moving.bars[4].right + (moving.bars[1].left - moving.bars[0].right);
+                    const shaded = maxBrightness(image, bar, shadowStart + 1, shadowStart + 8);
+                    const unshaded = maxBrightness(image, bar, shadowStart + 45, shadowStart + 85);
+                    if (moving.shadowWidth < 10 || shaded < 15 || unshaded - shaded < 40)
+                        throw new Error(`Loading logo shadow is not visible during the slide: ${JSON.stringify({ moving, shaded, unshaded })}`);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 600));
+                state = await inspect();
+                if (state.labels.find((label) => label.name === name).opacity < 0.95 ||
+                    Math.abs(state.labels.find((label) => label.name === name).left - state.bars[4].right -
+                        (state.bars[1].left - state.bars[0].right)) > 0.5 ||
+                    state.labels.some((label) => label.name !== name && label.opacity > 0.05) ||
+                    state.bars[index].opacity < 0.95 || state.bars[index].height < 29.5 ||
+                    state.bars.some((other, otherIndex) => otherIndex !== index && other.opacity > 0.3))
+                    throw new Error(`Loading logo hover ${name} failed: ${JSON.stringify(state)}`);
+                if (index === 0) {
+                    const image = await loading.capturePage();
+                    const labelLeft = state.labels.find((label) => label.name === name).left;
+                    const start = maxBrightness(image, bar, labelLeft + 1, labelLeft + 4);
+                    const white = maxBrightness(image, bar, labelLeft + 35, labelLeft + 75);
+                    if (start < 235 || white < 235)
+                        throw new Error(`Loading logo did not settle fully white: start=${start}, white=${white}`);
+                }
+                if (index < names.length - 1) {
+                    loading.webContents.sendInputEvent({ type: 'mouseMove',
+                        x: Math.round((state.bars[index].right + state.bars[index + 1].left) / 2),
+                        y: Math.round(bar.y) });
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    const gapState = await inspect();
+                    if (gapState.labels.find((label) => label.name === name).opacity < 0.95 ||
+                        gapState.labels.find((label) => label.name === 'fray').opacity > 0.05)
+                        throw new Error(`Loading logo flashed in gap after ${name}: ${JSON.stringify(gapState)}`);
+                }
+            }
+            for (let index = names.length - 2; index >= 0; index--) {
+                loading.webContents.sendInputEvent({ type: 'mouseMove',
+                    x: Math.round((state.bars[index].right + state.bars[index + 1].left) / 2),
+                    y: Math.round(state.bars[index].y) });
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const gapState = await inspect();
+                if (gapState.labels.find((label) => label.name === 'fray').opacity > 0.05)
+                    throw new Error(`Loading logo flashed in reverse gap after ${names[index + 1]}: ${JSON.stringify(gapState)}`);
+            }
+            loading.focus();
+            loading.webContents.focus();
+            const first = state.bars[0];
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(first.x), y: Math.round(first.y) });
+            loading.webContents.sendInputEvent({ type: 'mouseDown', x: Math.round(first.x), y: Math.round(first.y),
+                button: 'left', clickCount: 1 });
+            loading.webContents.sendInputEvent({ type: 'mouseUp', x: Math.round(first.x), y: Math.round(first.y),
+                button: 'left', clickCount: 1 });
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'engine-plugins').opacity < 0.95)
+                throw new Error(`Loading logo lost hover when clicked: ${JSON.stringify(state)}`);
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(state.bars[1].x),
+                y: Math.round(state.bars[1].y) });
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'engine').opacity < 0.95)
+                throw new Error(`Loading logo did not follow hover after click: ${JSON.stringify(state)}`);
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'fray').opacity < 0.95)
+                throw new Error(`Loading logo did not return to Fray: ${JSON.stringify(state)}`);
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            state = await inspect();
+            if (state.bars.some((bar) => bar.opacity > 0.3))
+                throw new Error(`Loading logo wave did not dim after returning to Fray: ${JSON.stringify(state)}`);
+            loading.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+            loading.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+            await delay();
+            state = await inspect();
+            const keyboardName = await loading.webContents.executeJavaScript('document.activeElement.dataset.label');
+            if (!names.includes(keyboardName) || state.labels.find((label) => label.name === keyboardName).opacity < 0.95)
+                throw new Error(`Loading logo keyboard navigation failed after click: ${JSON.stringify(state)}`);
+            const pointerBar = state.bars.find((bar) => bar.name !== keyboardName);
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(pointerBar.x),
+                y: Math.round(pointerBar.y) });
+            await delay();
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === keyboardName).opacity < 0.95)
+                throw new Error(`Loading logo did not restore keyboard focus after hover: ${JSON.stringify(state)}`);
+            const second = state.bars.find((bar) => bar.name !== keyboardName);
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(second.x), y: Math.round(second.y) });
+            loading.webContents.sendInputEvent({ type: 'mouseDown', x: Math.round(second.x), y: Math.round(second.y),
+                button: 'left', clickCount: 1 });
+            loading.webContents.sendInputEvent({ type: 'mouseUp', x: Math.round(second.x), y: Math.round(second.y),
+                button: 'left', clickCount: 1 });
+            loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'fray').opacity < 0.95)
+                throw new Error(`Loading logo kept keyboard focus after a pointer click: ${JSON.stringify(state)}`);
+            loading.focus();
+            loading.webContents.focus();
+            await loading.webContents.executeJavaScript("document.querySelector('[data-label=engine].logo-bar').focus()");
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'engine').opacity < 0.95)
+                throw new Error(`Loading logo keyboard focus failed: ${JSON.stringify(state)}`);
+            await loading.webContents.executeJavaScript("document.activeElement.blur()");
+            await delay();
+            state = await inspect();
+            if (state.labels.find((label) => label.name === 'fray').opacity < 0.95)
+                throw new Error(`Loading logo keyboard blur failed: ${JSON.stringify(state)}`);
+            console.log('LOADING_LOGO_OK');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('loading-progress-check ')) {
+        try {
+            const expected = JSON.parse(Buffer.from(command.slice('loading-progress-check '.length), 'base64').toString('utf8'));
+            const loading = BrowserWindow.getAllWindows().find((win) => win.getSize()[0] === 576);
+            if (!loading) throw new Error('Loading window not found.');
+            const result = await loading.webContents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 3000;
+                let result;
+                do {
+                    const progress = document.querySelector('.startup-progress');
+                    result = { percent: Number(progress.getAttribute('aria-valuenow')),
+                        width: document.querySelector('.startup-progress-fill').style.width,
+                        status: document.querySelector('.startup-status').textContent };
+                    if (result.percent === ${expected.percent} && result.status === ${JSON.stringify(expected.status)})
+                        return result;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                } while (Date.now() < deadline);
+                throw new Error('Startup progress did not match: ' + JSON.stringify(result));
+            })()`);
+            if (result.width !== `${expected.percent}%`) throw new Error(`Incorrect progress width: ${result.width}`);
+            console.log(`LOADING_PROGRESS:${JSON.stringify(result)}:LOADING_PROGRESS_END`);
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

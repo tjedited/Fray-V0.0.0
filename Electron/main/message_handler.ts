@@ -246,9 +246,10 @@ export function createMessageHandler(
     /** Reply READY to a newly-ready peer to complete the readiness exchange.
      * Logs which peer connected to Main; each process logs the links it receives, worded from its own side.
      * @param kind ProcessKind reported by the router worker.
+     * @param id Ready process instance ID.
      */
     onPeerReady(kind, id) {
-      log.electronInfo('%s is connected to Electron Main.', message.processName(kind));
+      log.electronInfo('%s is connected to Electron Main.', message.processInstanceName(kind, id));
       send(frames.build({ operation: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
     },
     /** Handle prompt replies, emit frame diagnostics, and answer readiness requests.

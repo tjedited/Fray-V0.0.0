@@ -31,8 +31,9 @@ function getTime(): string {
 /** Callback that forwards a printed log level and its formatted message.
  * @param level Severity label supplied to the sink.
  * @param message Formatted text printed by the logger.
+ * @param consoleVisible Whether the line may be shown in the Console.
  */
-type Sink = (level: string, message: string) => void;
+type Sink = (level: string, message: string, consoleVisible: boolean) => void;
 /** Optional destination invoked for eligible Electron log output. */
 let sink: Sink | undefined;
 /** Prevents recursive forwarding while a sink is handling a log line. */
@@ -67,9 +68,10 @@ function withoutSink(run: () => void): void {
  * @param level Short severity label shown in the line and passed to the sink.
  * @param levelColor ANSI background sequence for the severity label.
  * @param message Already-formatted text to print and optionally forward.
+ * @param consoleVisible Whether the line may be shown in the Console.
  * @returns Nothing; writes to the console and may synchronously invoke the sink.
  */
-function printf(PID: string, PIDColor: string, level: string, levelColor: string, message: string): void {
+function printf(PID: string, PIDColor: string, level: string, levelColor: string, message: string, consoleVisible = true): void {
     const time = getTime();
     console.log(
         `[${time}] ` +
@@ -80,7 +82,7 @@ function printf(PID: string, PIDColor: string, level: string, levelColor: string
     if (sink && PID === "ELC" && !inSink) {
         inSink = true;
         try {
-            sink(level, message);
+            sink(level, message, consoleVisible);
         } finally {
             inSink = false;
         }
@@ -94,6 +96,14 @@ function printf(PID: string, PIDColor: string, level: string, levelColor: string
  */
 function electronInfo(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args));
+}
+/** Print an informational line that is persisted but not displayed in the Console.
+ * @param fmt printf-style message template.
+ * @param args Values inserted into supported format tokens in order.
+ * @returns Nothing; forwards the line with Console delivery disabled.
+ */
+function electronLogOnlyInfo(fmt: string, ...args: unknown[]): void {
+    printf("ELC", ANSI_FG_YELLOW, "INF", ANSI_BG_WHITE, format(fmt, ...args), false);
 }
 /** Print a warning Electron log line.
  * @param fmt printf-style message template.
@@ -167,6 +177,7 @@ export {
     setSink,
     withoutSink,
     electronInfo,
+    electronLogOnlyInfo,
     electronWarn,
     electronError,
     electronFatal,

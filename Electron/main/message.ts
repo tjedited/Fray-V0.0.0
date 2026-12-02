@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as protobuf from 'protobufjs';
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';
 import type { TrackingIds } from '../shared/receipt';
+import { formatProcessInstance } from '../shared/process_instance';
 
 // A frame is three separate sections:
 //   [routing prefix: fixed binary] [Header: protobuf] [payload: opaque bytes]
@@ -30,6 +31,8 @@ export const LogEntry = root.lookupType('fray.LogEntry');
 export const Receipt = root.lookupType('fray.Receipt');
 /** Protobuf definition identifying a window for an Engine window command. */
 export const WindowTarget = root.lookupType('fray.WindowTarget');
+/** Protobuf definition for Main's startup failure announcement. */
+export const StartupFailure = root.lookupType('fray.StartupFailure');
 /** Protobuf definition for interactive prompt requests. */
 export const PromptRequest = root.lookupType('fray.PromptRequest');
 /** Protobuf definition for interactive prompt responses. */
@@ -91,6 +94,18 @@ const PROCESS_NAMES: Record<number, string> = {
  */
 export function processName(kind: number): string {
     return PROCESS_NAMES[kind] || 'Unknown';
+}
+
+/** Names a process instance in readiness diagnostics.
+ * @param kind Process kind.
+ * @param id Process instance ID.
+ * @returns The diagnostic label for that instance.
+ */
+export function processInstanceName(kind: number, id: number): string {
+    const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? 'renderer'
+        : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN
+            ? 'plugin' : 'singleton';
+    return formatProcessInstance(processName(kind), id, role);
 }
 
 /** Encode the fixed routing prefix with all integer fields in big-endian order.

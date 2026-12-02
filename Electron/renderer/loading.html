@@ -26,9 +26,80 @@
       }
 
       .logo {
-        font-size: 64px;
-        font-weight: 700;
-        line-height: 1;
+        position: relative;
+        display: flex;
+        align-items: center;
+        width: 100%;
+        height: 30px;
+      }
+
+      .logo-bars {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex: none;
+      }
+
+      .logo-bar {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        /* Each hit area includes the gap following its bar. */
+        width: 9px;
+        height: 30px;
+        padding: 0;
+        border: 0;
+        background: #000;
+        cursor: pointer;
+      }
+
+      .logo-bar:focus-visible {
+        outline: 1px solid white;
+        outline-offset: 3px;
+      }
+
+      .logo-bar-mark {
+        width: 6px;
+        height: 24px;
+        border-radius: 3px;
+        background: white;
+        opacity: 0;
+      }
+
+      .logo-labels {
+        --logo-shadow-start: 45px;
+        --logo-shadow-width: 42px;
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 24px;
+        overflow: hidden;
+        pointer-events: none;
+      }
+
+      .logo-labels::after {
+        content: '';
+        position: absolute;
+        z-index: 1;
+        top: 0;
+        bottom: 0;
+        left: var(--logo-shadow-start);
+        width: var(--logo-shadow-width);
+        background: linear-gradient(to right, rgb(0 0 0 / 85%), transparent);
+        pointer-events: none;
+      }
+
+      .logo-label {
+        position: absolute;
+        top: 2px;
+        left: 0;
+        width: auto;
+        max-width: 100%;
+        height: 22px;
+        object-fit: contain;
+        object-position: left center;
+        opacity: 0;
+        pointer-events: none;
       }
 
       .build-info {
@@ -44,6 +115,23 @@
         background: rgb(255 255 255 / 22%);
       }
 
+      .startup-progress-fill {
+        height: 100%;
+        width: 0;
+        background: #fff;
+        transition: width 180ms ease-out;
+      }
+
+      .startup-status {
+        margin-top: 8px;
+        color: #ffb36b;
+        font: 11px/1.35 system-ui, sans-serif;
+      }
+
+      .startup-status:empty {
+        display: none;
+      }
+
       .startup-logs {
         width: 100%;
         margin-top: 8px;
@@ -56,12 +144,32 @@
     </style>
   </head>
   <body>
-    <div class="logo">FRAY</div>
+    <div class="logo" aria-label="Fray">
+      <div class="logo-bars" aria-label="Processes">
+        <button class="logo-bar" type="button" aria-label="Engine plug-ins" data-label="engine-plugins"><span class="logo-bar-mark"></span></button>
+        <button class="logo-bar" type="button" aria-label="Engine" data-label="engine"><span class="logo-bar-mark"></span></button>
+        <button class="logo-bar" type="button" aria-label="Main" data-label="main"><span class="logo-bar-mark"></span></button>
+        <button class="logo-bar" type="button" aria-label="User interface" data-label="user-interface"><span class="logo-bar-mark"></span></button>
+        <button class="logo-bar" type="button" aria-label="UI plug-ins" data-label="ui-plugins"><span class="logo-bar-mark"></span></button>
+      </div>
+      <div class="logo-labels" aria-hidden="true">
+        <img class="logo-label" data-label="fray" src="./assets/loading-logo/fray.svg?no-inline" alt="">
+        <img class="logo-label" data-label="engine-plugins" src="./assets/loading-logo/engine-plugins.svg?no-inline" alt="">
+        <img class="logo-label" data-label="engine" src="./assets/loading-logo/engine.svg?no-inline" alt="">
+        <img class="logo-label" data-label="main" src="./assets/loading-logo/main.svg?no-inline" alt="">
+        <img class="logo-label" data-label="user-interface" src="./assets/loading-logo/user-interface.svg?no-inline" alt="">
+        <img class="logo-label" data-label="ui-plugins" src="./assets/loading-logo/ui-plugins.svg?no-inline" alt="">
+      </div>
+    </div>
     <div class="build-info" aria-live="polite">
       <div id="build-name"></div>
       <div id="build-version"></div>
     </div>
-    <div class="startup-progress" aria-label="Startup progress"></div>
+    <div class="startup-progress" role="progressbar" aria-label="Startup progress"
+      aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="startup-progress-fill"></div>
+    </div>
+    <div class="startup-status" role="status"></div>
     <div class="startup-logs" aria-label="Startup logs" role="log">Application starting.</div>
     <script type="module" src="./loading.ts"></script>
   </body>

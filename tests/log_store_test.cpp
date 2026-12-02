@@ -34,6 +34,34 @@ int main()
     std::string appUid;
     std::string projectUid;
 
+    {
+        const auto folder = root / "visibility" / "logs";
+        {
+            LogStore store;
+            store.setApplicationFolder(folder);
+            store.write(entry(1, "INF", "", "visible before"));
+            auto hidden = entry(1, "INF", "", "log only");
+            hidden.consoleVisible = false;
+            store.write(std::move(hidden));
+            store.write(entry(1, "INF", "", "visible after"));
+            Query query;
+            query.consoleOnly = true;
+            query.limit = 1;
+            auto page = store.page(query);
+            assert(page.entries.size() == 1 && page.entries[0].text == "visible after" && !page.exhausted);
+            query.beforeUs = page.entries[0].arrivedUs;
+            page = store.page(query);
+            assert(page.entries.size() == 1 && page.entries[0].text == "visible before" && page.exhausted);
+        }
+        LogStore reopened;
+        reopened.setApplicationFolder(folder);
+        const auto all = reopened.page(Query());
+        assert(all.entries.size() == 3 && !all.entries[1].consoleVisible);
+        Query visible;
+        visible.consoleOnly = true;
+        assert(reopened.page(visible).entries.size() == 2);
+    }
+
     // Preparing an entry does not write it; the same identity and stamp are used when it is later persisted.
     {
         LogStore store;
@@ -276,12 +304,15 @@ int main()
         store.setApplicationFolder(folder);
         const auto page = store.page(Query());
         assert(page.entries.size() == 1 && page.entries[0].text == "left in the wal");
+        Query visible;
+        visible.consoleOnly = true;
+        assert(store.page(visible).entries.size() == 1);
     }
 
     // The log sink sees every printed line with the thread's project tag.
     {
         std::string seen;
-        fray::log::setSink([&seen](const char*, const char* level, F_long, const std::string& project, const char* text)
+        fray::log::setSink([&seen](const char*, const char* level, F_long, const std::string& project, const char* text, bool)
         { seen = std::string(level) + "|" + project + "|" + text; });
         fray::log::threadProject() = "p9";
         fray::log::engineWarn("hello");

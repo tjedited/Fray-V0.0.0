@@ -401,13 +401,17 @@ test('Main and Renderer keep routing and retain Engine messages across reconnect
     const connected = once(client, 'connected');
     let [socket] = await connection;
     const logs = [];
+    const forwardedLogs = [];
+    log.setSink((level, text, consoleVisible) => forwardedLogs.push({ level, text, consoleVisible }));
     client.router.on('message', (event) => {
-        if (event.type === 'log') logs.push(event.message);
+        if (event.type === 'log') logs.push(event);
     });
     try {
         await connected;
         client.send(frame(message.Command.COMMAND_TEST, Buffer.from('before disconnect'), 101));
-        await waitUntil(() => logs.some((text) => text.includes('Engine is not ready')), 'queued Engine message');
+        await waitUntil(() => logs.some((event) => event.message.includes('Engine is not ready')), 'queued Engine message');
+        assert.ok(logs.some((event) => event.message.includes('Engine is not ready') && event.logOnly));
+        assert.ok(forwardedLogs.some((entry) => entry.text.includes('Engine is not ready') && !entry.consoleVisible));
         const disconnected = once(client, 'disconnected');
         const stoppedListening = new Promise((resolve) => server.close(resolve));
         socket.destroy();
@@ -507,6 +511,7 @@ test('Main and Renderer keep routing and retain Engine messages across reconnect
         await waitUntil(() => retriedFrames.some((item) => item.header.messageId === '105'),
             'message queued after ready Engine disconnected');
     } finally {
+        log.setSink(undefined);
         await client.close();
         socket.destroy();
         await new Promise((resolve) => server.close(resolve));
@@ -1186,7 +1191,7 @@ test('frames over the maximum size are refused when built or parsed', () => {
         length: message.MAX_FRAME_LENGTH + 1, headerLength: 1 })), /maximum/);
 });
 
-for (const scenario of ['ready early', 'ready late', 'load failure', 'shutdown']) test(
+for (const scenario of ['ready early', 'ready late', 'load failure', 'loading failure', 'shutdown']) test(
     `Main loading window handles ${scenario}`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const app = new EventEmitter();
@@ -1196,14 +1201,15 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'shutdown']
     ipcMain.handle = () => {};
     let ipc;
     class ProbeIPCManager extends EventEmitter {
-        constructor() { super(); ipc = this; }
-        send() {}
+        constructor() { super(); ipc = this; this.sent = []; }
+        send(bytes) { this.sent.push(message.parseFrame(bytes)); }
         markNotReady() {}
         forgetNeighbor() {}
         close() { return Promise.resolve(); }
     }
     const windows = [];
     const events = [];
+    const dialogs = [];
     class BrowserWindow extends EventEmitter {
         constructor(options) {
             super();
@@ -1226,6 +1232,7 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'shutdown']
     Module._load = function (request, ...args) {
         if (request === 'electron') return {
             app, BrowserWindow, ipcMain, Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
+            dialog: { showMessageBox(options) { dialogs.push(options); return new Promise(() => {}); } },
         };
         if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
             return { IPCManager: ProbeIPCManager };
@@ -1254,9 +1261,27 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'shutdown']
         assert.equal(loading.options.show, false);
         assert.equal(main.options.show, false);
         assert.equal(main.url, 'http://localhost:5173');
-        if (scenario === 'ready early') main.emit('ready-to-show');
-        if (scenario === 'load failure')
+        if (scenario === 'loading failure') {
+            loading.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+            const failure = ipc.sent.find((frame) => frame.prefix.operationId === message.Command.COMMAND_STARTUP_FAILED);
+            assert.ok(failure);
+            assert.match(message.StartupFailure.decode(failure.payload).error, /crashed/);
+            assert.match(dialogs[0].message, /crashed/);
+            assert.equal(loading.isDestroyed(), true);
+            return;
+        }
+        if (scenario === 'ready early') {
+            main.emit('ready-to-show');
+            assert.equal(ipc.sent.filter((frame) => frame.prefix.operationId === message.Command.COMMAND_MAIN_FRAME_READY).length, 1);
+        }
+        if (scenario === 'load failure') {
             main.webContents.emit('did-fail-load', {}, -1, 'test failure', main.url, true);
+            const failure = ipc.sent.find((frame) => frame.prefix.operationId === message.Command.COMMAND_STARTUP_FAILED);
+            assert.ok(failure);
+            assert.match(message.StartupFailure.decode(failure.payload).error, /test failure/);
+            main.emit('ready-to-show');
+            assert.equal(ipc.sent.some((frame) => frame.prefix.operationId === message.Command.COMMAND_MAIN_FRAME_READY), false);
+        }
         if (scenario === 'shutdown') {
             ipc.emit('message', message.parseFrame(message.buildFrame({
                 senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,

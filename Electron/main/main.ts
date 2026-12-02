@@ -1,5 +1,5 @@
 /* main.js */
-import { app, BrowserWindow, clipboard, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as log from './log_manager';
@@ -10,11 +10,14 @@ import { createMessageHandler } from './message_handler';
 import { createFrameBuilder } from '../shared/frame_builder';
 import type { Prefix, RendererState } from '../shared/types';
 import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from '../shared/window_ids';
+import { MESSAGE_FLAG_NO_LOG, MESSAGE_FLAG_NO_CONSOLE } from '../shared/receipt';
 
 /** Process identifiers used by Electron Main's routing and validation. */
 const { ProcessKind } = message;
 /** Process kind assigned to frames originated by this Main process. */
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
+/** Startup announcements do not create Console or log entries. */
+const SILENT_FLAGS = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
 
 /** Startup diagnostic emitted before the Engine IPC connection is established. */
 log.electronInfo("Starting Electron.");
@@ -103,6 +106,31 @@ function send(frame: Buffer): void {
   } catch (error) {
     log.electronWarn('Cannot send: %s', (error as Error).message);
   }
+}
+
+/** Announce an application-window startup failure to the Engine without waiting for it.
+ * @param error Human-readable cause.
+ * @returns Nothing.
+ */
+function reportStartupFailure(error: string): void {
+  if (shuttingDown || mainShown) return;
+  const payload = message.StartupFailure.encode(message.StartupFailure.fromObject({ error })).finish();
+  send(frames.build({ destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_STARTUP_FAILED,
+    payload, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_STARTUP_FAILURE, flags: SILENT_FLAGS }));
+}
+
+/** Report a failed loading window through the Engine and a native fallback.
+ * @param error Human-readable cause.
+ * @returns Nothing; the user may request the normal Engine-controlled quit.
+ */
+function reportLoadingFailure(error: string): void {
+  if (shuttingDown || loadingShutdownTimer) return;
+  reportStartupFailure(error);
+  dialog.showMessageBox({ type: 'error', title: 'Fray startup failed', message: error,
+    buttons: ['Quit'], noLink: true }).then(() => app.quit()).catch((failure: unknown) => {
+    log.electronError('Cannot show startup failure: %s', failure instanceof Error ? failure.message : String(failure));
+  });
 }
 
 /** Main's protocol, prompt, and project-picker handlers bound to the active IPC dependencies. */
@@ -207,8 +235,19 @@ function handleWindowCommand(operation: number, windowId: number): void {
       log.electronWarn('Cannot launch window %d: it already exists.', windowId);
       return;
     }
-    if (isLoading) createLoadingWindow();
-    else createMainWindow();
+    try {
+      if (isLoading) createLoadingWindow();
+      else createMainWindow();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      log.electronError('Cannot launch window %d: %s', windowId, detail);
+      if (isLoading) {
+        reportLoadingFailure(`Loading window failed to launch: ${detail}`);
+        finishLoadingShutdown();
+      } else {
+        reportStartupFailure(`Application window failed to launch: ${detail}`);
+      }
+    }
     return;
   }
   if (!win || win.isDestroyed()) {
@@ -258,13 +297,15 @@ function sendHeldLogFrames(): void {
 /** Forward Main log lines to the Engine when possible, buffering only startup output.
  * @param level Severity label supplied by the logger.
  * @param text Formatted log message to persist and display in the Engine console.
+ * @param consoleVisible Whether the line may be shown in the Console.
  * @returns Nothing; does not wait for the router or Engine to handle the log frame.
  */
-log.setSink((level, text) => {
+log.setSink((level, text, consoleVisible) => {
   const frame = frames.build({
     destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_LOG_ENTRY,
     payload: message.LogEntry.encode(message.LogEntry.fromObject({ level, text })).finish(),
     payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY,
+    flags: consoleVisible ? 0 : MESSAGE_FLAG_NO_CONSOLE,
     ttlMs: 5000,
   });
   if (!ipc) {
@@ -483,6 +524,12 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
   if (isLoading) {
     loadingState = report.state;
     loadingThreads = report.threads;
+    if (loadingState === 'failed' && !loadingShutdownTimer && !shuttingDown) {
+      log.electronError('Loading Renderer messaging failed.');
+      reportLoadingFailure('Loading window messaging failed.');
+      finishLoadingShutdown();
+      return;
+    }
     if (loadingState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, LOADING_WINDOW_ID);
     if (loadingState === 'stopped' && loadingThreads.length) {
       log.electronError('Loading renderer reported stopped with threads still running: %s.', loadingThreads.join(', '));
@@ -492,6 +539,7 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
     return;
   }
   rendererState = report.state;
+  if (rendererState === 'failed') reportStartupFailure('Application Renderer messaging failed.');
   if (rendererState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
   rendererThreads = report.threads;
   if (rendererState === 'stopped') {
@@ -537,12 +585,14 @@ function createLoadingWindow(): void {
   win.webContents.on('render-process-gone', (_event, details) => {
     if (loadingWindow !== win) return;
     log.electronError('Loading renderer process exited (%s).', details.reason);
+    reportLoadingFailure(`Loading window process exited (${details.reason}).`);
     loadingState = 'gone';
     finishLoadingShutdown();
   });
   win.loadURL('http://localhost:5173/loading.html').catch((error: Error) => {
     if (loadingWindow !== win) return;
     log.electronError('Loading window failed to load: %s', error.message);
+    reportLoadingFailure(`Loading window failed to load: ${error.message}`);
     loadingState = 'gone';
     finishLoadingShutdown();
   });
@@ -577,8 +627,10 @@ function createMainWindow(): void {
   window = win;
   /** Mark the first frame ready; the Engine may not yet have commanded the window to appear. */
   win.once('ready-to-show', () => {
-    if (window !== win) return;
+    if (window !== win || shuttingDown || rendererState === 'failed' || rendererState === 'gone') return;
     mainDisplayReady = true;
+    send(frames.build({ destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_MAIN_FRAME_READY,
+      flags: SILENT_FLAGS }));
     showMainWindowIfReady();
   });
   /** Mirror renderer console output locally, avoiding forwarding renderer lines twice.
@@ -608,6 +660,7 @@ function createMainWindow(): void {
     if (window !== win) return;
     messages.cancelPrompts('Renderer process exited.');
     log.electronError('Renderer process exited (%s); its threads could not report a clean shutdown.', details.reason);
+    reportStartupFailure(`Application Renderer exited (${details.reason}).`);
     rendererState = 'gone';
     ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
     finishRendererShutdown();
@@ -652,6 +705,7 @@ function createMainWindow(): void {
     if (window !== win) return;
     if (!isMainFrame) return;
     log.electronError('Renderer failed to load (%d): %s.', code, description);
+    reportStartupFailure(`Application window failed to load (${code}): ${description}`);
     mainDisplayReady = true;
     showMainWindowIfReady();
     if (rendererState === 'starting' && rendererThreads.length === 0) {
