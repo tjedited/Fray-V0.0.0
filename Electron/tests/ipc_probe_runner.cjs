@@ -471,6 +471,129 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command === 'default-workspace-check') {
+        try {
+            const deadline = Date.now() + 5000;
+            const editor = Menu.getApplicationMenu().getMenuItemById('style-editor');
+            const consoleItem = Menu.getApplicationMenu().getMenuItemById('panel-1');
+            let hasEditor = false;
+            while (Date.now() < deadline) {
+                hasEditor = await contents.executeJavaScript(`!!document.querySelector('[aria-label="Style Editor"].panel')`);
+                if (hasEditor && editor.checked && !consoleItem.checked) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            const hasConsole = await contents.executeJavaScript(`!!document.querySelector('[data-console-side="terminal"]')`);
+            if (!hasEditor || !editor.checked || consoleItem.checked || hasConsole) throw new Error('Default workspace is incorrect.');
+            console.log('DEFAULT_WORKSPACE_CHECKED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'open-console') {
+        try {
+            const item = Menu.getApplicationMenu().getMenuItemById('panel-1');
+            if (!item.checked) item.click();
+            console.log('CONSOLE_OPEN_REQUESTED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('style-editor-check ')) {
+        try {
+            const { value, change } = JSON.parse(Buffer.from(command.slice('style-editor-check '.length), 'base64').toString('utf8'));
+            const item = Menu.getApplicationMenu().getMenuItemById('style-editor');
+            if (!item || !item.enabled) throw new Error('Style Editor menu is unavailable.');
+            await contents.executeJavaScript(`(async () => {
+                const { styleHub } = await import('/style_hub.ts');
+                const deadline = Date.now() + 5000;
+                while (!styleHub.current().ready && Date.now() < deadline)
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!styleHub.current().ready) throw new Error('Application stylesheet did not load.');
+            })()`);
+            if (!item.checked) item.click();
+            await contents.executeJavaScript(`(async () => {
+                const { styleHub } = await import('/style_hub.ts');
+                const deadline = Date.now() + 5000;
+                let field;
+                while (Date.now() < deadline) {
+                    field = document.querySelector('#style---fray-button-min-width');
+                    const toggle = document.querySelector('[aria-label="Custom CSS for Minimum width"]');
+                    if (!field && toggle && !toggle.disabled) toggle.click();
+                    if (styleHub.current().ready && field && !field.disabled) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                if (!field || field.disabled || !styleHub.current().ready)
+                    throw new Error('Style Editor did not load: ' + JSON.stringify({
+                        field: !!field, disabled: field?.disabled, state: styleHub.current(),
+                        panels: [...document.querySelectorAll('.panel')].map((panel) => panel.getAttribute('aria-label')),
+                    }));
+                if (${JSON.stringify(change)}) {
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                while (Date.now() < deadline && field.value !== ${JSON.stringify(value)})
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                const preview = document.querySelector('.style-editor-preview .fray-button');
+                if (field.value !== ${JSON.stringify(value)} || getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
+                    !styleHub.current().css.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
+                    throw new Error('Style Editor value, preview, or raw CSS did not match.');
+            })()`);
+            console.log('STYLE_EDITOR_CHECKED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'style-editor-raw-check') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const { styleHub } = await import('/style_hub.ts');
+                const deadline = Date.now() + 5000;
+                document.querySelector('[aria-label="Show CSS"]').click();
+                let raw;
+                while (Date.now() < deadline) {
+                    raw = document.querySelector('#style-editor-css');
+                    if (raw && !raw.closest('[hidden]')) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                if (!raw || raw.closest('[hidden]')) throw new Error('Raw CSS side did not open.');
+                const valid = raw.value;
+                const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                set.call(raw, ':root { --fray-button-min-width:');
+                raw.dispatchEvent(new Event('input', { bubbles: true }));
+                if (!styleHub.current().validationError ||
+                    document.getElementById('fray-button-styles').textContent !== valid)
+                    throw new Error('Invalid raw draft replaced the live stylesheet.');
+                set.call(raw, valid.replace('--fray-button-min-width: 86px', '--fray-button-min-width: 91px'));
+                raw.dispatchEvent(new Event('input', { bubbles: true }));
+                if (styleHub.current().validationError || !styleHub.current().css.includes('--fray-button-min-width: 91px'))
+                    throw new Error('Corrected raw CSS was not applied.');
+                await new Promise((resolve) => setTimeout(resolve, 450));
+                document.querySelector('[aria-label="Show style controls"]').click();
+                while (Date.now() < deadline && document.querySelector('#style---fray-button-min-width')?.closest('[hidden]'))
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (document.querySelector('#style---fray-button-min-width')?.value !== '91px')
+                    throw new Error('Raw CSS did not update graphical controls.');
+            })()`);
+            console.log('STYLE_EDITOR_RAW_CHECKED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'style-editor-reload') {
+        try {
+            const loaded = new Promise((resolve) => contents.once('did-finish-load', resolve));
+            contents.reload();
+            await loaded;
+            const deadline = Date.now() + 5000;
+            while (!Menu.getApplicationMenu().getMenuItemById('style-editor').checked && Date.now() < deadline)
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            if (!Menu.getApplicationMenu().getMenuItemById('style-editor').checked)
+                throw new Error('Style Editor did not reopen after reload.');
+            console.log('STYLE_EDITOR_RELOADED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command.startsWith('preferences-menu ')) {
         try {
             const label = Buffer.from(command.slice('preferences-menu '.length), 'base64').toString('utf8');
@@ -1178,6 +1301,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
         }
     } else if (command === 'console-workspace-test') {
         try {
+            await new Promise((resolve) => {
+                contents.once('did-finish-load', resolve);
+                contents.reload();
+            });
+            await contents.executeJavaScript(`new Promise((resolve, reject) => {
+                const deadline = Date.now() + 5000;
+                const check = () => {
+                    if (document.querySelector('[data-panel-id]')) resolve();
+                    else if (Date.now() >= deadline) reject(new Error('Workspace did not reload.'));
+                    else setTimeout(check, 20);
+                };
+                check();
+            })`);
             /** Waits for renderer state and native menu updates. @param ms Delay in milliseconds. @returns A timer promise. */
             const wait = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
             /** Looks up a numbered native panel menu item. @param n Panel number. @returns The corresponding menu item. */
@@ -1186,30 +1322,35 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             const visible = () => contents.executeJavaScript(
                 `!!document.querySelector('[data-console-side="terminal"]:not([hidden])') &&
                  !!document.querySelector('.panel-header-slot [aria-label="Search console"]')`);
+            const editor = () => contents.executeJavaScript(`!!document.querySelector('[aria-label="Style Editor"].panel')`);
+            const editorItem = () => Menu.getApplicationMenu().getMenuItemById('style-editor');
             await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) => layoutHub.announceActive(null))`);
             await wait();
-            if (!await visible() || !item(1).enabled || !item(1).checked || item(2).enabled)
-                throw new Error('Projectless console or native menu state is incorrect.');
+            if (await visible() || !await editor() || !editorItem().checked || !item(1).enabled || item(1).checked || item(2).enabled)
+                throw new Error('Projectless default workspace or native menu state is incorrect.');
             item(1).click();
             await wait(400);
-            if (await visible() || item(1).checked) throw new Error('Projectless console did not close.');
+            if (!await visible() || !item(1).checked || !await editor()) throw new Error('Projectless console did not open.');
             item(1).click();
             await wait(400);
-            if (!await visible() || !item(1).checked) throw new Error('Projectless console did not reopen.');
+            if (await visible() || item(1).checked || !await editor()) throw new Error('Projectless console did not close.');
             await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) =>
                 layoutHub.announceActive({ id: 'saved-test', path: '/saved-test', name: 'Saved',
                     layout: JSON.stringify({ version: 2, mode: 'fixed', fixed: { version: 1, root: null }, canvas: null }),
                     headRevision: 0, latestRevision: 0 }))`);
             await wait();
-            if (await visible()) throw new Error('A saved layout without a console was changed.');
+            if (await visible() || await editor()) throw new Error('A saved empty layout was changed.');
             await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) => layoutHub.announceActive(null))`);
             await wait();
-            if (!await visible()) throw new Error('Projectless console was not restored after closing the project.');
+            if (await visible() || !await editor()) throw new Error('Projectless workspace was not restored after closing the project.');
             await contents.executeJavaScript(`import('/layout_hub.ts').then(({ layoutHub }) =>
                 layoutHub.announceActive({ id: 'new-test', path: '/new-test', name: 'New',
                     layout: null, headRevision: 0, latestRevision: 0 }))`);
             await wait();
-            if (!await visible()) throw new Error('A new project did not open the console by default.');
+            if (await visible() || !await editor()) throw new Error('A new project did not open the Style Editor by default.');
+            await contents.executeJavaScript(`import('/notification_bridge.ts').then(({ revealConsole }) => revealConsole())`);
+            await wait(400);
+            if (!await visible() || !item(1).checked) throw new Error('Notification could not reveal the Console.');
             console.log('CONSOLE_WORKSPACE_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);

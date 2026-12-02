@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import Panel from './panel';
 import { panelKindOf } from './panel_kinds';
-import { applicationPreferencesPanelType, projectPreferencesPanelType } from './panel_types';
+import { applicationPreferencesPanelType, projectPreferencesPanelType, styleEditorPanelType } from './panel_types';
 import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
   layoutPanels, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
@@ -909,7 +909,7 @@ export default function Workspace(): React.JSX.Element {
   };
   toggleRef.current = togglePanel;
 
-  /** Toggles a built-in preferences panel in the current workspace. @param id Panel identity. @param panelType Singleton panel type. */
+  /** Toggles a built-in settings panel in the current workspace. @param id Panel identity. @param panelType Singleton panel type. */
   const togglePreferences = (id: string, panelType: string): void => {
     if (drag.current || resize.current || fullscreenRef.current || settling.current) return;
     if (panelType === projectPreferencesPanelType && !project.current) return;
@@ -1055,6 +1055,8 @@ export default function Workspace(): React.JSX.Element {
   useEffect(() => window.frayBridge?.onTogglePanel((number) => toggleRef.current(number)), []);
   useEffect(() => window.frayBridge?.onApplicationPreferences(() =>
     preferencesRef.current('Application Preferences', applicationPreferencesPanelType)), []);
+  useEffect(() => window.frayBridge?.onStyleEditor(() =>
+    preferencesRef.current('Style Editor', styleEditorPanelType)), []);
   useEffect(() => window.frayBridge?.onProjectPreferences(() =>
     preferencesRef.current('Project Preferences', projectPreferencesPanelType)), []);
 
@@ -1069,9 +1071,10 @@ export default function Workspace(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    const visible = (mode === 'canvas' && canvas ? canvas.panels.map((item) => item.id) : layoutPanelIds(layout)).map((id) => /^Panel (\d+)$/.exec(id))
+    const panels = mode === 'canvas' && canvas ? canvas.panels : layout.root ? layoutPanels(layout.root) : [];
+    const visible = panels.map((item) => /^Panel (\d+)$/.exec(item.id))
       .flatMap((match) => match ? [Number(match[1])] : []);
-    window.frayBridge?.reportPanelMenu(hasProject, visible);
+    window.frayBridge?.reportPanelMenu(hasProject, visible, panels.some((item) => item.panelType === styleEditorPanelType));
   }, [layout, mode, canvas, hasProject]);
 
   useEffect(() => workspaceHub.announceStatus({ mode, enabled: true, fullscreen: fullscreenId !== null }), [mode, fullscreenId]);

@@ -677,7 +677,8 @@ for (const mode of ['development', 'production']) test(`real ${mode} renderer ex
         assert.equal(fileMenu[2].enabled, false);
         assert.ok(fileMenu.slice(3).every((item) => item.enabled));
         const editMenu = menu.find((item) => item.label === 'Edit').submenu;
-        assert.deepEqual(editMenu.map((item) => item.label), ['Undo', 'Redo']);
+        assert.deepEqual(editMenu.filter((item) => item.label).map((item) => item.label),
+            ['Undo', 'Redo', 'Cut', 'Copy', 'Paste', 'Select All']);
         if (process.platform === 'darwin') {
             assert.equal(menu[0].submenu.length, 1);
             assert.match(menu[0].submenu[0].label, /^Quit/);
@@ -955,6 +956,10 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         const startupUids = JSON.parse(electronOutput.match(/STARTUP_LOG_UIDS:(.+):STARTUP_LOG_UIDS_END/)[1]);
         assert.deepEqual(startupUids[0], startupUids[1]);
         assert.equal(startupUids[0].length, 1);
+        electron.stdin.write('default-workspace-check\n');
+        await Promise.race([waitFor(() => electronOutput.includes('DEFAULT_WORKSPACE_CHECKED'), 'default workspace'), ...failures]);
+        electron.stdin.write('open-console\n');
+        await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_OPEN_REQUESTED'), 'Console open request'), ...failures]);
         electron.stdin.write(`await-console ${Buffer.from(startupArgument).toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_LOG_FOUND'), 'startup log in Console'), ...failures]);
         electron.stdin.write(`await-console ${Buffer.from('Constructed server on port').toString('base64')}\n`);
@@ -964,6 +969,28 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.doesNotMatch(electronOutput, /Renderer: Renderer received frame: operation=1 message_id=/);
         let uiToken = 0;
         const encoded = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
+        electron.stdin.write(`style-editor-check ${encoded({ value: '86px', change: true })}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_CHECKED'), 'button style edit'), ...failures]);
+        electron.stdin.write('style-editor-raw-check\n');
+        await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_RAW_CHECKED'), 'raw button style edit'), ...failures]);
+        const buttonStylesheet = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_button.css');
+        const deadline = Date.now() + 5000;
+        let persisted = '';
+        while (Date.now() < deadline && !persisted.includes('--fray-button-min-width: 91px')) {
+            persisted = await fs.readFile(buttonStylesheet, 'utf8');
+            if (!persisted.includes('--fray-button-min-width: 91px'))
+                await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.match(persisted, /--fray-button-min-width: 91px/);
+        electron.stdin.write('style-editor-reload\n');
+        await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_RELOADED'), 'renderer reload'), ...failures]);
+        electron.stdin.write(`style-editor-check ${encoded({ value: '91px', change: false })}\n`);
+        await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_CHECKED/g) || []).length === 2,
+            'reloaded button style'), ...failures]);
+        electron.stdin.write(`style-editor-check ${encoded({ value: '0px', change: true })}\n`);
+        await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_CHECKED/g) || []).length === 3,
+            'restored default button style'), ...failures]);
+        assert.doesNotMatch(electronOutput, /Module "(?:fs|path|url|source-map-js)" has been externalized/);
         async function waitForUi(text) {
             const token = ++uiToken;
             electron.stdin.write(`await-ui ${encoded({ text, token })}\n`);
@@ -1162,6 +1189,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await closeTarget(openFolder, true, '');
         await closeTarget(path.join(projectDirectory, 'ArchiveOpen'), true, '');
 
+        electron.stdin.write('open-console\n');
+        await Promise.race([waitFor(() => (electronOutput.match(/CONSOLE_OPEN_REQUESTED/g) || []).length === 2,
+            'Console open request after project changes'), ...failures]);
         electron.stdin.write('send\n');
         electron.stdin.write(`await-console ${Buffer.from('COMMAND_77').toString('base64')}\n`);
         await Promise.race([

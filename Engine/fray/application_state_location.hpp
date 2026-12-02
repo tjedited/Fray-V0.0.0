@@ -81,6 +81,121 @@ namespace fray
         }
 
         /**
+         * @brief Atomically replaces a named application-owned file.
+         * @param directory Existing directory containing the file.
+         * @param filename Simple file name within the directory.
+         * @param value Complete file contents.
+         * @param replaceExisting Replace an existing file; otherwise leave it untouched.
+         * @return NONE on success, otherwise FAILED_SAVE_STATE.
+         */
+        inline F_err writeApplicationFile(
+            const std::filesystem::path& directory,
+            const std::string& filename,
+            const std::string& value,
+            bool replaceExisting = true)
+        {
+            if (filename.empty() || std::filesystem::path(filename).filename() != filename ||
+                filename == "." || filename == ".." || value.size() > 1024 * 1024 ||
+                value.find('\0') != std::string::npos)
+            {
+                log::engineError("Cannot save application file: invalid name or contents.");
+                return errors::FAILED_SAVE_STATE;
+            }
+            static std::atomic<unsigned long> sequence{0};
+#ifdef _WIN32
+            const auto process = GetCurrentProcessId();
+#else
+            const auto process = getpid();
+#endif
+            std::filesystem::path temporary;
+#ifdef _WIN32
+            HANDLE file = INVALID_HANDLE_VALUE;
+            for (unsigned attempt = 0; attempt < 64; ++attempt)
+            {
+                temporary = directory / (std::string(".fray-file.") + std::to_string(process) + "." +
+                                         std::to_string(sequence.fetch_add(1)) + ".tmp");
+                file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                if (file != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
+                    break;
+            }
+            if (file == INVALID_HANDLE_VALUE)
+            {
+                log::engineError("Cannot create temporary application file.");
+                return errors::FAILED_SAVE_STATE;
+            }
+            DWORD written = 0;
+            const bool wrote = WriteFile(file, value.data(), static_cast<DWORD>(value.size()), &written, nullptr) &&
+                               written == value.size() && FlushFileBuffers(file);
+            const bool closed = CloseHandle(file);
+            bool replaced = false;
+            if (wrote && closed)
+            {
+                replaced = MoveFileExW(temporary.c_str(), (directory / filename).c_str(),
+                                       (replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH);
+                if (!replaced && !replaceExisting &&
+                    (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS))
+                    replaced = true;
+            }
+#else
+            int file = -1;
+            for (unsigned attempt = 0; attempt < 64; ++attempt)
+            {
+                temporary = directory / (std::string(".fray-file.") + std::to_string(process) + "." +
+                                         std::to_string(sequence.fetch_add(1)) + ".tmp");
+                file = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+                if (file >= 0 || errno != EEXIST)
+                    break;
+            }
+            if (file < 0)
+            {
+                log::engineError("Cannot create temporary application file: %s", std::strerror(errno));
+                return errors::FAILED_SAVE_STATE;
+            }
+            std::size_t offset = 0;
+            while (offset < value.size())
+            {
+                const ssize_t count = ::write(file, value.data() + offset, value.size() - offset);
+                if (count < 0 && errno == EINTR)
+                    continue;
+                if (count <= 0)
+                    break;
+                offset += static_cast<std::size_t>(count);
+            }
+            const bool wrote = offset == value.size() && fsync(file) == 0;
+            const bool closed = ::close(file) == 0;
+            bool replaced = false;
+            if (wrote && closed)
+            {
+                if (replaceExisting)
+                    replaced = ::rename(temporary.c_str(), (directory / filename).c_str()) == 0;
+                else
+                    replaced = ::link(temporary.c_str(), (directory / filename).c_str()) == 0 || errno == EEXIST;
+            }
+#endif
+            if (!replaceExisting)
+            {
+                std::error_code cleanup;
+                std::filesystem::remove(temporary, cleanup);
+                if (cleanup)
+                {
+                    log::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
+                    return errors::FAILED_SAVE_STATE;
+                }
+            }
+            if (!replaced)
+            {
+                log::engineError("Cannot save application file.");
+                std::error_code cleanup;
+                std::filesystem::remove(temporary, cleanup);
+                if (cleanup)
+                    log::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
+                return errors::FAILED_SAVE_STATE;
+            }
+            return errors::NONE;
+        }
+
+        /**
          * @brief Atomically records the selected application database path.
          * @param directory Engine directory containing the location file.
          * @param database Absolute application database path.
@@ -97,76 +212,7 @@ namespace fray
                 log::engineError("Cannot save application database location: invalid path.");
                 return errors::FAILED_SAVE_STATE;
             }
-            static std::atomic<unsigned long> sequence{0};
-#ifdef _WIN32
-            const auto process = GetCurrentProcessId();
-#else
-            const auto process = getpid();
-#endif
-            std::filesystem::path temporary;
-#ifdef _WIN32
-            HANDLE file = INVALID_HANDLE_VALUE;
-            for (unsigned attempt = 0; attempt < 64; ++attempt)
-            {
-                temporary = directory / (std::string(".Fray.application-database.") + std::to_string(process) + "." +
-                                         std::to_string(sequence.fetch_add(1)) + ".tmp");
-                file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-                if (file != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
-                    break;
-            }
-            if (file == INVALID_HANDLE_VALUE)
-            {
-                log::engineError("Cannot create temporary application database location.");
-                return errors::FAILED_SAVE_STATE;
-            }
-            DWORD written = 0;
-            const bool wrote = WriteFile(file, value.data(), static_cast<DWORD>(value.size()), &written, nullptr) &&
-                               written == value.size() && FlushFileBuffers(file);
-            const bool closed = CloseHandle(file);
-            const bool replaced = wrote && closed &&
-                MoveFileExW(temporary.c_str(), (directory / applicationLocationFile).c_str(),
-                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-#else
-            int file = -1;
-            for (unsigned attempt = 0; attempt < 64; ++attempt)
-            {
-                temporary = directory / (std::string(".Fray.application-database.") + std::to_string(process) + "." +
-                                         std::to_string(sequence.fetch_add(1)) + ".tmp");
-                file = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-                if (file >= 0 || errno != EEXIST)
-                    break;
-            }
-            if (file < 0)
-            {
-                log::engineError("Cannot create temporary application database location: %s", std::strerror(errno));
-                return errors::FAILED_SAVE_STATE;
-            }
-            std::size_t offset = 0;
-            while (offset < value.size())
-            {
-                const ssize_t count = ::write(file, value.data() + offset, value.size() - offset);
-                if (count < 0 && errno == EINTR)
-                    continue;
-                if (count <= 0)
-                    break;
-                offset += static_cast<std::size_t>(count);
-            }
-            const bool wrote = offset == value.size() && fsync(file) == 0;
-            const bool closed = ::close(file) == 0;
-            const bool replaced = wrote && closed &&
-                ::rename(temporary.c_str(), (directory / applicationLocationFile).c_str()) == 0;
-#endif
-            if (!replaced)
-            {
-                log::engineError("Cannot save application database location.");
-                std::error_code cleanup;
-                std::filesystem::remove(temporary, cleanup);
-                if (cleanup)
-                    log::engineError("Cannot remove temporary database location: %s", cleanup.message().c_str());
-                return errors::FAILED_SAVE_STATE;
-            }
-            return errors::NONE;
+            return writeApplicationFile(directory, applicationLocationFile, value);
         }
     }
 }

@@ -102,9 +102,10 @@ const frayBridge = {
   /** Report panel-menu availability and checked panel numbers to Main.
    * @param enabled Whether panel menu items may be selected.
    * @param visible One-based panel numbers currently visible in the renderer.
+   * @param styleEditorVisible Whether the Style Editor is currently visible.
    * @returns Nothing; Main synchronizes its menu state asynchronously.
    */
-  reportPanelMenu: (enabled, visible) => electron.ipcRenderer.send("fray:panel-menu", { enabled, visible }),
+  reportPanelMenu: (enabled, visible, styleEditorVisible) => electron.ipcRenderer.send("fray:panel-menu", { enabled, visible, styleEditorVisible }),
   /** Subscribe to a request to toggle a one-based panel number.
    * @param handler Receives the selected panel number.
    * @returns A function that removes this IPC listener.
@@ -119,6 +120,12 @@ const frayBridge = {
     const listener = () => handler();
     electron.ipcRenderer.on("fray:application-preferences", listener);
     return () => electron.ipcRenderer.removeListener("fray:application-preferences", listener);
+  },
+  /** Subscribes to the native Style Editor menu action. @param handler Menu listener. @returns Unsubscribe function. */
+  onStyleEditor: (handler) => {
+    const listener = () => handler();
+    electron.ipcRenderer.on("fray:style-editor", listener);
+    return () => electron.ipcRenderer.removeListener("fray:style-editor", listener);
   },
   /** Subscribes to the native project preferences menu action. @param handler Menu listener. @returns Unsubscribe function. */
   onProjectPreferences: (handler) => {

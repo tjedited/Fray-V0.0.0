@@ -1,10 +1,11 @@
 import React from 'react';
 import DeveloperBoardIcon from '@mui/icons-material/DeveloperBoard';
 import TerminalIcon from '@mui/icons-material/Terminal';
-import { applicationPreferencesPanelType, consolePanelType, projectPreferencesPanelType } from './panel_types';
+import { applicationPreferencesPanelType, consolePanelType, projectPreferencesPanelType, styleEditorPanelType } from './panel_types';
 import ConsoleTerminal from './console_terminal';
 import ApplicationPreferencesPanel from './application_preferences_panel';
 import ProjectPreferencesPanel from './project_preferences_panel';
+import { StyleEditorBack, StyleEditorFront } from './style_editor';
 
 /** Presentation of a panel type; the front opens first and the back is revealed by flipping. */
 export interface PanelKind {
@@ -52,6 +53,13 @@ const kinds: Record<string, PanelKind> = {
     front: <ProjectPreferencesPanel />,
     showMenu: false,
     canFlip: false,
+  },
+  [styleEditorPanelType]: {
+    title: () => 'Style Editor',
+    front: <StyleEditorFront />,
+    back: <StyleEditorBack />,
+    flipLabels: { front: 'Show style controls', back: 'Show CSS' },
+    showMenu: false,
   },
 };
 

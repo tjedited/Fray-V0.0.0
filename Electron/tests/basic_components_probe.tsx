@@ -10,9 +10,11 @@ import MuiPaper from '@mui/material/Paper';
 import MuiSlider from '@mui/material/Slider';
 import MuiTypography from '@mui/material/Typography';
 import MuiSnackbar from '@mui/material/Snackbar';
+import { ThemeProvider } from '@mui/material/styles';
+import { frayTheme } from '../renderer/fray_theme';
 import {
   FrayButton, FrayIconButton, FrayCheckbox, FrayTextField, FrayLink,
-  FrayPaper, FraySlider, FrayTypography, FraySnackbar,
+  FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar,
 } from '../renderer/basic_components';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
@@ -40,7 +42,7 @@ export async function testBasicComponents(): Promise<void> {
 
   try {
     flushSync(() => root.render(<>
-      <div data-pair="button"><MuiButton variant="outlined">Button</MuiButton><FrayButton ref={buttonRef} className="caller-class" variant="outlined" onClick={() => { clicked = true; }}>Button</FrayButton></div>
+      <div data-pair="button"><MuiButton variant="outlined">Button</MuiButton><ThemeProvider theme={frayTheme}><FrayButton ref={buttonRef} className="caller-class" variant="outlined" onClick={() => { clicked = true; }}>Button</FrayButton></ThemeProvider></div>
       <div data-pair="icon"><MuiIconButton aria-label="Icon">+</MuiIconButton><FrayIconButton ref={iconRef} aria-label="Icon">+</FrayIconButton></div>
       <div data-pair="checkbox"><MuiCheckbox defaultChecked /><FrayCheckbox ref={checkboxRef} defaultChecked /></div>
       <div data-pair="text"><MuiTextField label="Name" defaultValue="Fray" /><FrayTextField ref={textRef} label="Name" defaultValue="Fray" /></div>
@@ -50,8 +52,28 @@ export async function testBasicComponents(): Promise<void> {
       <div data-pair="typography"><MuiTypography component="h2">Text</MuiTypography><FrayTypography component="h2" ref={typographyRef}>Text</FrayTypography></div>
       <div data-pair="snackbar"><MuiSnackbar open message="Message" transitionDuration={0} /><FraySnackbar ref={snackbarRef} open message="Message" transitionDuration={0} /></div>
       <FrayButton href="#test" ref={anchorRef}>Anchor</FrayButton>
+      <FrayAccordion title="Group" defaultExpanded><span>Body</span></FrayAccordion>
       <FraySlider value={25} onChange={(_event, value) => { value.toFixed(1); }} />
-      <div className="prompt-buttons"><FrayButton>Prompt</FrayButton></div>
+      <FraySlider variant="bar-value" aria-label="Amount" value="40%" rules={{ units: ['%'], min: 0, max: 100, step: 1 }} onValueChange={() => {}} />
+      {(['text', 'outlined', 'contained'] as const).flatMap((variant) =>
+        (['small', 'medium', 'large'] as const).map((size) =>
+          <div key={`${variant}-${size}`} data-button-case={`${variant}-${size}`}>
+            <MuiButton variant={variant} size={size} color="secondary">Button</MuiButton>
+            <ThemeProvider theme={frayTheme}><FrayButton variant={variant} size={size} color="secondary">Button</FrayButton></ThemeProvider>
+          </div>,
+        ))}
+      {(['text', 'outlined', 'contained'] as const).map((variant) =>
+        <div key={`disabled-${variant}`} data-button-case={`disabled-${variant}`}>
+          <MuiButton disabled variant={variant}>Disabled</MuiButton>
+          <ThemeProvider theme={frayTheme}><FrayButton disabled variant={variant}>Disabled</FrayButton></ThemeProvider>
+        </div>,
+      )}
+      <div data-button-case="loading"><MuiButton loading>Loading</MuiButton><ThemeProvider theme={frayTheme}><FrayButton loading>Loading</FrayButton></ThemeProvider></div>
+      <div data-button-case="inherit"><MuiButton color="inherit">Inherit</MuiButton><ThemeProvider theme={frayTheme}><FrayButton color="inherit">Inherit</FrayButton></ThemeProvider></div>
+      <ThemeProvider theme={frayTheme}>
+        <FrayButton data-sx-button sx={{ minWidth: '100px', borderRadius: '12px', fontWeight: 700, lineHeight: 2, letterSpacing: '1px', textTransform: 'lowercase', fontSize: '21px', padding: '1px 2px', color: 'rgb(1, 2, 3)', background: 'rgb(4, 5, 6)', borderColor: 'rgb(7, 8, 9)' }}>Custom</FrayButton>
+        <div className="prompt-buttons"><FrayButton>Prompt</FrayButton></div>
+      </ThemeProvider>
     </>));
 
     const pairs = [
@@ -64,11 +86,84 @@ export async function testBasicComponents(): Promise<void> {
       check(pair && pair.children.length === 2, `Missing ${name} components`);
       const [original, wrapped] = Array.from(pair.children);
       check(wrapped.classList.contains(hook), `Missing ${hook}`);
+      // The button and slider carry Fray's own default styling.
+      if (name === 'button' || name === 'slider') continue;
       for (const property of ['color', 'background-color', 'font-size', 'padding', 'border-radius', 'display']) {
         check(getComputedStyle(original).getPropertyValue(property) === getComputedStyle(wrapped).getPropertyValue(property),
           `${name} changed its ${property}`);
       }
     }
+    for (const pair of host.querySelectorAll('[data-button-case]')) {
+      const wrapped = pair.children[1];
+      const style = getComputedStyle(wrapped);
+      for (const [property, value] of [
+        ['min-width', '0px'], ['border-radius', '5px'], ['font-weight', '400'],
+        ['text-transform', 'none'],
+      ]) check(style.getPropertyValue(property) === value, `${pair.getAttribute('data-button-case')} has wrong ${property}`);
+    }
+    /** Reads the themed button from a standard variant/size pair. @param name Pair identity. @returns Computed style. */
+    function buttonCase(name: string): CSSStyleDeclaration {
+      const button = host.querySelector(`[data-button-case="${name}"]`)?.children[1];
+      check(button, `Missing ${name} button`);
+      return getComputedStyle(button);
+    }
+    const text = buttonCase('text-medium');
+    const outlined = buttonCase('outlined-medium');
+    const contained = buttonCase('contained-medium');
+    check(text.backgroundColor === 'rgba(0, 0, 0, 0)' && text.borderColor === 'rgba(0, 0, 0, 0)',
+      'Text buttons should have no visible fill or border');
+    check(outlined.backgroundColor === 'rgb(0, 0, 0)' && outlined.borderColor === 'rgba(255, 255, 255, 0.55)',
+      'Outlined buttons lost the Console appearance');
+    check(contained.backgroundColor === 'rgb(255, 255, 255)' && contained.color === 'rgb(0, 0, 0)',
+      'Contained buttons should have a contrasting fill');
+    for (const variant of ['text', 'outlined', 'contained']) {
+      check(parseFloat(buttonCase(`${variant}-small`).fontSize) < parseFloat(buttonCase(`${variant}-medium`).fontSize) &&
+        parseFloat(buttonCase(`${variant}-medium`).fontSize) < parseFloat(buttonCase(`${variant}-large`).fontSize),
+      `${variant} sizes do not differ`);
+      check(buttonCase(`disabled-${variant}`).opacity === '0.4', `${variant} disabled state is not dimmed`);
+    }
+
+    for (const [name, value] of [
+      ['--fray-button-min-width', '90px'], ['--fray-button-border-radius', '9px'],
+      ['--fray-button-font-weight', '600'], ['--fray-button-line-height', '2'],
+      ['--fray-button-letter-spacing', '1px'], ['--fray-button-text-transform', 'capitalize'],
+      ['--fray-button-small-font-size', '11px'], ['--fray-button-medium-font-size', '15px'],
+      ['--fray-button-large-font-size', '18px'],
+    ]) host.style.setProperty(name, value);
+
+    for (const [variant, sizes] of Object.entries({
+      text: ['1px 2px', '3px 4px', '5px 6px'],
+      outlined: ['7px 8px', '9px 10px', '11px 12px'],
+      contained: ['13px 14px', '15px 16px', '17px 18px'],
+    })) {
+      for (const [index, size] of ['small', 'medium', 'large'].entries()) {
+        host.style.setProperty(`--fray-button-${variant}-${size}-padding`, sizes[index]);
+        const pair = host.querySelector(`[data-button-case="${variant}-${size}"]`);
+        check(pair?.children[1], `Missing ${variant}-${size} button`);
+        const style = getComputedStyle(pair.children[1]);
+        check(style.padding === sizes[index], `${variant}-${size} padding did not update`);
+        check(style.fontSize === ['11px', '15px', '18px'][index], `${variant}-${size} font size did not update`);
+      }
+    }
+
+    const updated = getComputedStyle(buttonRef.current!);
+    for (const [property, value] of [
+      ['min-width', '90px'], ['border-radius', '9px'], ['font-weight', '600'],
+      ['line-height', '30px'], ['letter-spacing', '1px'], ['text-transform', 'capitalize'],
+    ]) check(updated.getPropertyValue(property) === value, `Button variable did not update ${property}`);
+
+    const custom = host.querySelector('[data-sx-button]');
+    check(custom, 'Missing button with sx overrides');
+    const customStyle = getComputedStyle(custom);
+    for (const [property, value] of [
+      ['min-width', '100px'], ['border-radius', '12px'], ['font-weight', '700'],
+      ['line-height', '42px'], ['letter-spacing', '1px'], ['text-transform', 'lowercase'],
+      ['font-size', '21px'], ['padding', '1px 2px'],
+      ['color', 'rgb(1, 2, 3)'], ['background-color', 'rgb(4, 5, 6)'], ['border-color', 'rgb(7, 8, 9)'],
+    ]) check(customStyle.getPropertyValue(property) === value, `Button sx did not override ${property}`);
+    const promptStyle = getComputedStyle(host.querySelector('.prompt-buttons .fray-button')!);
+    check(promptStyle.fontWeight === '500' && promptStyle.textTransform === 'none',
+      'Prompt styling no longer overrides global button defaults');
 
     const button = buttonRef.current;
     check(button, 'Button ref was lost');
@@ -87,6 +182,10 @@ export async function testBasicComponents(): Promise<void> {
     check(host.querySelector<HTMLInputElement>('.fray-checkbox input')?.checked, 'Checkbox state was not forwarded');
     check(host.querySelector<HTMLInputElement>('.fray-text-field input')?.value === 'Fray', 'Text field value was not forwarded');
     check(host.querySelector<HTMLInputElement>('.fray-slider input')?.value === '25', 'Slider value was not forwarded');
+    check(host.querySelector('.fray-accordion .fray-accordion-summary')?.textContent === 'Group' && host.querySelector('.fray-accordion .fray-accordion-details')?.textContent === 'Body',
+      'Accordion did not render its title and body');
+    check(host.querySelector('.fray-slider-with-value .fray-slider') && host.querySelector('.fray-slider-with-value button.fray-slider-value')?.textContent === '40%',
+      'Slider bar-value variation did not render its bar and scrubbing value');
 
     /** Finds the actual imported basic stylesheet by filename. @param sheet Stylesheet to search. @param file Filename suffix. @returns Matching sheet, if present. */
     function findSheet(sheet: CSSStyleSheet, file: string): CSSStyleSheet | undefined {
@@ -101,7 +200,8 @@ export async function testBasicComponents(): Promise<void> {
     }
 
     const mainSheet = Array.from(document.styleSheets).find((sheet) => sheet.href?.endsWith('/style.css'));
-    const buttonSheet = Array.from(document.styleSheets).map((sheet) => findSheet(sheet, 'fray_button.css')).find(Boolean) ?? mainSheet;
+    const buttonSheet = document.querySelector<HTMLStyleElement>('#fray-button-styles')?.sheet ??
+      Array.from(document.styleSheets).map((sheet) => findSheet(sheet, 'fray_button.css')).find(Boolean);
     const sliderSheet = Array.from(document.styleSheets).map((sheet) => findSheet(sheet, 'fray_slider.css')).find(Boolean) ?? mainSheet;
     check(buttonSheet && sliderSheet, 'Basic stylesheets were not loaded');
     for (const [sheet, rule] of [

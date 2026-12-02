@@ -1,0 +1,28 @@
+/* Global accordion overrides. Target MUI summary, content and details slots beneath this root. */
+.fray-accordion.MuiAccordion-root {
+  color: inherit;
+  background: transparent;
+  background-image: none;
+}
+
+.fray-accordion.MuiAccordion-root::before {
+  display: none;
+}
+
+.fray-accordion .fray-accordion-summary.MuiAccordionSummary-root {
+  padding: 0;
+  min-height: 0;
+  font-weight: 600;
+}
+
+.fray-accordion .MuiAccordionSummary-content {
+  margin: 8px 0;
+}
+
+.fray-accordion .MuiAccordionSummary-expandIconWrapper {
+  color: rgb(255 255 255 / 55%);
+}
+
+.fray-accordion .fray-accordion-details.MuiAccordionDetails-root {
+  padding: 0;
+}

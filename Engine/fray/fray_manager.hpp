@@ -19,6 +19,7 @@
 
 #include "console_list.hpp"
 #include "application_state_location.hpp"
+#include "application_style.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
 #include "thread_manager.hpp"
@@ -1613,6 +1614,32 @@ namespace fray
                 }
                 _states.emplace("Fray", std::move(manager));
                 return errors::NONE;
+            }
+
+            /**
+             * @brief Loads the Engine-owned application button stylesheet.
+             * @param defaults Packaged stylesheet used only on first load.
+             * @param css Receives the saved stylesheet.
+             * @return NONE on success, otherwise a file error.
+             */
+            F_err loadButtonStyle(
+                const std::string& defaults,
+                std::string& css)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::loadButtonStyle(_applicationDirectory, defaults, css);
+            }
+
+            /**
+             * @brief Saves the Engine-owned application button stylesheet.
+             * @param css Complete stylesheet text.
+             * @return NONE on success, otherwise a file error.
+             */
+            F_err saveButtonStyle(
+                const std::string& css)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::saveButtonStyle(_applicationDirectory, css);
             }
 
         private:

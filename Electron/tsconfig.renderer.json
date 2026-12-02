@@ -13,5 +13,5 @@
     "isolatedModules": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["renderer", "shared", "tests/basic_components_probe.tsx"]
+  "include": ["renderer", "shared", "tests/basic_components_probe.tsx", "tests/style_editor_probe.tsx"]
 }

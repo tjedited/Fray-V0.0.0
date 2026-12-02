@@ -371,13 +371,15 @@ electron.ipcMain.on("fray:panel-menu", (event, report) => {
     log_manager.electronError("Rejected panel menu state from an unknown renderer.");
     return;
   }
-  if (!report || typeof report.enabled !== "boolean" || !Array.isArray(report.visible) || !report.visible.every((n) => Number.isInteger(n) && n >= 1 && n <= panelCount)) {
+  if (!report || typeof report.enabled !== "boolean" || typeof report.styleEditorVisible !== "boolean" || !Array.isArray(report.visible) || !report.visible.every((n) => Number.isInteger(n) && n >= 1 && n <= panelCount)) {
     log_manager.electronError("Rejected invalid panel menu state.");
     return;
   }
   const menu = electron.Menu.getApplicationMenu();
   const projectPreferences = menu?.getMenuItemById("project-preferences");
   if (projectPreferences) projectPreferences.enabled = report.enabled;
+  const styleEditor = menu?.getMenuItemById("style-editor");
+  if (styleEditor) styleEditor.checked = report.styleEditorVisible;
   for (let n = 1; n <= panelCount; n++) {
     const item = menu?.getMenuItemById(`panel-${n}`);
     if (!item) continue;
@@ -667,7 +669,13 @@ electron.app.whenReady().then(() => {
         /** Send undo through the renderer's project-history path rather than Electron's text role. */
         { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => sendHistoryStep("undo") },
         /** Send redo through the renderer's project-history path rather than Electron's text role. */
-        { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => sendHistoryStep("redo") }
+        { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => sendHistoryStep("redo") },
+        { type: "separator" },
+        // Roles give focused text fields the platform's clipboard and select-all shortcuts.
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" }
       ]
     },
     {
@@ -676,7 +684,7 @@ electron.app.whenReady().then(() => {
        * @param _ Unused array slot; only the panel index determines each item.
        * @param index Zero-based array index used to derive the visible one-based panel number.
        */
-      submenu: Array.from({ length: panelCount }, (_, index) => ({
+      submenu: [...Array.from({ length: panelCount }, (_, index) => ({
         id: `panel-${index + 1}`,
         label: `Panel ${index + 1}`,
         type: "checkbox",
@@ -690,7 +698,20 @@ electron.app.whenReady().then(() => {
           }
           window.webContents.send("fray:toggle-panel", index + 1);
         }
-      }))
+      })), {
+        id: "style-editor",
+        label: "Style Editor",
+        type: "checkbox",
+        checked: false,
+        /** Opens the built-in application Style Editor. */
+        click: () => {
+          if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
+            log_manager.electronWarn("Cannot open Style Editor: renderer is not ready.");
+            return;
+          }
+          window.webContents.send("fray:style-editor");
+        }
+      }]
     }
   ];
   if (process.platform === "darwin") {

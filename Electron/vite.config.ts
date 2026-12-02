@@ -17,7 +17,21 @@ export default defineConfig({
   },
   // Declared up front so Vite does not discover them mid-load and reload the page after startup.
   optimizeDeps: {
-    include: ['react', 'react-dom/client', 'react/jsx-dev-runtime'],
+    include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'postcss'],
+    esbuildOptions: { plugins: [{
+      name: 'postcss-browser-modules',
+      /** Applies PostCSS's browser-disabled module mappings. @param build Dependency optimizer. */
+      setup(build) {
+        build.onResolve({ filter: /^(fs|path|url|source-map-js)$/ }, (args) => {
+          if (!/[/\\]node_modules[/\\]postcss[/\\]/.test(args.importer)) return;
+          return { path: args.path, namespace: 'postcss-browser-empty' };
+        });
+        build.onLoad({ filter: /.*/, namespace: 'postcss-browser-empty' }, () => ({
+          contents: 'module.exports = {}',
+          loader: 'js',
+        }));
+      },
+    }] },
   },
   server: {
     port: 5173,

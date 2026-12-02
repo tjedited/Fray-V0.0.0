@@ -1,0 +1,27 @@
+/* Global scrubbing value overrides. */
+.fray-scrubbing-value {
+  font: inherit;
+  line-height: 1.4;
+  color: #8a8a8a;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: ew-resize;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  touch-action: none;
+  user-select: none;
+}
+
+.fray-scrubbing-value:hover:not(:disabled),
+.fray-scrubbing-value:focus-visible {
+  color: #fff;
+}
+
+.fray-scrubbing-value:disabled {
+  cursor: default;
+}
+
+.fray-scrubbing-value-input.MuiTextField-root {
+  text-decoration: none;
+}

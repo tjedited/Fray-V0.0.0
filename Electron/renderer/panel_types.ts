@@ -4,6 +4,8 @@ export const consolePanelType = 'console';
 export const applicationPreferencesPanelType = 'application-preferences';
 /** Built-in active-project preferences panel type id. */
 export const projectPreferencesPanelType = 'project-preferences';
+/** Built-in application Style Editor panel type id. */
+export const styleEditorPanelType = 'style-editor';
 
 /** Panel type ids restricted to one instance per workspace. */
-export const singletonPanelTypes: ReadonlySet<string> = new Set([consolePanelType, applicationPreferencesPanelType, projectPreferencesPanelType]);
+export const singletonPanelTypes: ReadonlySet<string> = new Set([consolePanelType, applicationPreferencesPanelType, projectPreferencesPanelType, styleEditorPanelType]);

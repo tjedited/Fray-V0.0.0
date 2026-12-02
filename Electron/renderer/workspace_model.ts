@@ -1,5 +1,5 @@
 import { assertSingletons, measureLayout, parseLayout, type Layout, type LayoutNode, type LayoutPanel } from './layout_model.ts';
-import { consolePanelType } from './panel_types.ts';
+import { consolePanelType, styleEditorPanelType } from './panel_types.ts';
 
 /** Active workspace presentation: docked fixed layout or freeform canvas. */
 export type WorkspaceMode = 'fixed' | 'canvas';
@@ -88,11 +88,11 @@ export function defaultPanel(id: string): LayoutPanel {
 }
 
 /**
- * Creates a new workspace with the application console open.
- * @returns A fixed workspace containing only the console panel.
+ * Creates a new workspace with the application Style Editor open.
+ * @returns A fixed workspace containing only the Style Editor.
  */
 export function defaultWorkspace(): WorkspaceDocument {
-  return { ...emptyWorkspace(), fixed: { version: 1, root: defaultPanel('Panel 1') } };
+  return { ...emptyWorkspace(), fixed: { version: 1, root: { ...defaultPanel('Style Editor'), panelType: styleEditorPanelType } } };
 }
 
 /** Validates canvas panel data, ids, dimensions, and singleton panel types. @param value Candidate persisted canvas. @returns Normalized canvas layout. @throws If its schema or panel constraints are invalid. */

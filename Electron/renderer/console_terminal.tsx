@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { FrayIconButton as IconButton } from './basic_components';
+import { FrayButton as Button, FrayIconButton as IconButton } from './basic_components';
 import FilterListAltIcon from '@mui/icons-material/FilterListAlt';
 import DateRangeIcon from '@mui/icons-material/DateRange';
 import BookIcon from '@mui/icons-material/Book';
@@ -578,9 +578,9 @@ export default function ConsoleTerminal(): React.JSX.Element {
       <div className="console-list" tabIndex={-1} onKeyDown={onListKeyDown}>
       <div className="console-entries" ref={listRef} role="log" aria-label="Console entries" style={columnStyle} onPointerDown={onListPointerDown}
         onPointerMove={onListPointerMove} onPointerUp={onListPointerUp} onPointerCancel={onListPointerUp} onContextMenu={onListContextMenu}>
-        {!exhausted && <button className="console-older" type="button" data-hidden={olderRequestedAt === lines.length}
+        {!exhausted && <Button className="console-older" type="button" variant="outlined" disableRipple data-hidden={olderRequestedAt === lines.length}
           tabIndex={olderRequestedAt === lines.length ? -1 : 0}
-          onClick={() => { setOlderRequestedAt(lines.length); logHub.requestOlder(); }}>Load previous</button>}
+          onClick={() => { setOlderRequestedAt(lines.length); logHub.requestOlder(); }}>Load previous</Button>}
         {visible.map(({ at, line, command }) => command ? (
           <ConsoleCommandEntry key={command.uid} uid={command.uid} name={command.title} description={command.detail}
             time={new Date(at / 1000).toLocaleTimeString()} sender={command.sender} status={command.status} receiptProgress={command.receiptProgress}
@@ -596,8 +596,8 @@ export default function ConsoleTerminal(): React.JSX.Element {
         ))}
         {visible.length === 0 && <p className="console-empty">{lines.length || commands.length ? 'No matching entries.' : 'No log entries yet.'}</p>}
       </div>
-      <button className="console-older console-scroll-down" type="button" data-visible={awayFromBottom}
-        tabIndex={awayFromBottom ? 0 : -1} aria-hidden={!awayFromBottom} onClick={() => { returning.current = true; setAwayFromBottom(false); consoleScroll.toBottom(); }}>Scroll down</button>
+      <Button className="console-older console-scroll-down" type="button" variant="outlined" disableRipple data-visible={awayFromBottom}
+        tabIndex={awayFromBottom ? 0 : -1} aria-hidden={!awayFromBottom} onClick={() => { returning.current = true; setAwayFromBottom(false); consoleScroll.toBottom(); }}>Scroll down</Button>
       </div>
       <footer className="console-footer">
         <button type="button" aria-label="Command documentation (coming later)" disabled><BookIcon /></button>

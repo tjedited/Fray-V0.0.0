@@ -105,10 +105,12 @@ export interface FrayBridge {
   onOpenProjectPath(handler: (result: ProjectPathResult<ProjectSelection>) => void): () => void;
   onCloseProject(handler: (packageProject: boolean) => void): () => void;
   /** Tells the native Panel menu whether a project is open and which panels are shown. */
-  reportPanelMenu(enabled: boolean, visible: number[]): void;
+  reportPanelMenu(enabled: boolean, visible: number[], styleEditorVisible: boolean): void;
   onTogglePanel(handler: (panel: number) => void): () => void;
   /** Opens the built-in application preferences panel. */
   onApplicationPreferences(handler: () => void): () => void;
+  /** Opens the built-in Style Editor panel. */
+  onStyleEditor(handler: () => void): () => void;
   /** Opens the built-in preferences panel for the active project. */
   onProjectPreferences(handler: () => void): () => void;
   /** Opens a native picker; its result arrives separately. */

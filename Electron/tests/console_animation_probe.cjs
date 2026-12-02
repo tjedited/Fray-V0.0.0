@@ -30,6 +30,21 @@ app.whenReady().then(async () => {
     try {
         await window.loadURL(process.env.FRAY_CONSOLE_TEST_URL);
         await page(async () => {
+            const { revealConsole } = await import('/notification_bridge.ts');
+            const deadline = Date.now() + 5000;
+            while (!revealConsole()) {
+                if (Date.now() >= deadline) throw new Error('Workspace did not mount.');
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            while (!document.querySelector('.console-entries')) {
+                if (Date.now() >= deadline) throw new Error('Console did not open.');
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            const fullscreen = document.querySelector('[aria-label="Console"].panel [aria-label="Enter fullscreen"]');
+            if (!fullscreen) throw new Error('Console fullscreen control is missing.');
+            fullscreen.click();
+        });
+        await page(async () => {
             const { consoleHub } = await import('/console_hub.ts');
             const { logHub } = await import('/log_hub.ts');
             for (let i = 1; i <= 5; i++) consoleHub.apply({

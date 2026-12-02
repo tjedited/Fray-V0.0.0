@@ -86,6 +86,7 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_PREFERENCES_REQUEST = 30;
   MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE = 31;
   MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
+  MESSAGE_TYPE_APPLICATION_STYLE = 33;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -164,6 +165,18 @@ enum Command {
   COMMAND_PROJECT_PREFERENCES_REQUEST = 44;
   COMMAND_PROJECT_PREFERENCE_CHANGE = 45;
   COMMAND_PROJECT_PREFERENCES = 46;
+  // Renderer requests or saves a button stylesheet; Engine sends a separate result.
+  COMMAND_APPLICATION_STYLE_REQUEST = 47;
+  COMMAND_APPLICATION_STYLE = 48;
+}
+
+message ApplicationStyle {
+  // Request: packaged defaults when loading, edited stylesheet when saving.
+  // Result: loaded or saved stylesheet; empty is valid.
+  string css = 1;
+  bool save = 2;
+  string error = 3;
+  uint64 edit = 4;
 }
 
 message ApplicationPreferences {

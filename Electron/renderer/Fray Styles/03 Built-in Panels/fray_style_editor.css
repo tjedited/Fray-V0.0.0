@@ -1,0 +1,200 @@
+.style-editor {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 8px 18px 24px;
+  color: rgb(255 255 255 / 85%);
+  font: 13px/1.5 system-ui, sans-serif;
+}
+
+.style-editor h3,
+.style-editor h4 {
+  margin: 0 0 8px;
+}
+
+.style-editor section,
+.style-editor .fray-accordion {
+  margin-top: 20px;
+}
+
+/* The header stays put like the Console's; only the controls beneath it scroll. */
+.style-editor-front {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding-bottom: 0;
+}
+
+.style-editor-header {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.style-editor-controls {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 0 12px 24px;
+}
+
+.style-editor-preview {
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: #1a1a1a;
+  border-radius: 6px;
+}
+
+/* Every table row shares one column template so titles and values line up down the page. */
+.style-editor-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.2fr) repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.style-editor-columns {
+  margin: 8px 12px 0;
+  color: rgb(255 255 255 / 55%);
+  text-transform: capitalize;
+}
+
+.style-editor-preview {
+  margin-top: 4px;
+}
+
+.style-editor-preview .style-editor-row {
+  margin: 0;
+}
+
+.style-editor-row-title {
+  text-transform: capitalize;
+  overflow-wrap: anywhere;
+}
+
+.style-editor-cell {
+  min-width: 0;
+}
+
+.style-editor-setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.style-editor-setting-control {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Clips the toggle while it is slid out of view. */
+.style-editor-css-toggle-slot {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  /* Fills the gap to the input so the pointer can cross to the toggle without un-hovering. */
+  margin-right: -4px;
+  padding-right: 4px;
+}
+
+/* A hidden toggle must not extend the input's hover area. */
+.style-editor-css-toggle-slot[data-revealed="false"] {
+  pointer-events: none;
+}
+
+/* Outline icon while graphical controls are shown, filled icon while custom CSS is shown. */
+.style-editor-css-toggle.MuiIconButton-root {
+  flex: none;
+  padding: 4px;
+  color: rgb(255 255 255 / 55%);
+}
+
+.style-editor-css-toggle.MuiIconButton-root[aria-pressed="true"] {
+  color: #fff;
+}
+
+.style-editor-setting .MuiInputBase-root {
+  color: inherit;
+}
+
+.style-editor-setting .MuiOutlinedInput-notchedOutline {
+  border-color: rgb(255 255 255 / 35%);
+}
+
+.style-editor-setting select {
+  color: inherit;
+  background: #262626;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.style-editor-raw {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.style-editor-raw textarea {
+  box-sizing: border-box;
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  color: inherit;
+  background: #161616;
+  border: 1px solid #555;
+  padding: 8px;
+  font: 12px/1.5 monospace;
+}
+
+.style-editor-error {
+  color: #ff9a9a;
+}
+
+/* Scrubbing settings center the toggle, the slider and the value on one line. */
+.style-editor-setting-scrubbing,
+.style-editor-setting-scrubbing .style-editor-setting-control {
+  align-items: center;
+}
+
+.style-editor-setting-scrubbing .style-editor-css-toggle-slot {
+  align-self: center;
+}
+
+/* Scrubbing settings keep the toggle beside their value, grouped at the right edge of the cell. */
+.style-editor-setting-compact {
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.style-editor-setting-compact .style-editor-setting-control {
+  flex: none;
+}
+
+.style-editor-setting-control .fray-scrubbing-value {
+  justify-self: end;
+  align-self: center;
+  width: auto;
+  text-align: right;
+}
+
+
+/* Raw CSS is edited in the platform's coding font. */
+.style-editor-css-field .MuiInputBase-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+/* The raw CSS field has no underline. */
+.style-editor-css-field.fray-text-field-bare.MuiTextField-root {
+  border-bottom: 0;
+}

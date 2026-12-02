@@ -129,7 +129,7 @@
   min-height: 0;
 }
 
-.console-scroll-down {
+.console-scroll-down.MuiButton-root {
   position: absolute;
   bottom: 8px;
   left: 50%;
@@ -139,7 +139,7 @@
   transition: opacity .15s ease, transform .25s cubic-bezier(.1, .9, .2, 1);
 }
 
-.console-scroll-down[data-visible="true"] {
+.console-scroll-down.MuiButton-root[data-visible="true"] {
   transform: translate(-50%, 0);
   opacity: 1;
   pointer-events: auto;
@@ -172,28 +172,16 @@
   margin-top: auto;
 }
 
-.console-older {
+.console-older.MuiButton-root {
   display: block;
-  margin: 0 auto;
-  padding: 5px 12px;
-  border: 1px solid rgb(255 255 255 / 55%);
-  border-radius: 5px;
-  background: #000;
-  color: rgb(255 255 255 / 55%);
-  cursor: pointer;
-  transition: color .1s ease, border-color .1s ease, opacity .15s ease;
+  margin-inline: auto;
 }
 
-.console-older.console-scroll-down {
+.console-older.MuiButton-root.console-scroll-down {
   transition: color .1s ease, border-color .1s ease, opacity .15s ease, transform .25s cubic-bezier(.1, .9, .2, 1);
 }
 
-.console-older:hover {
-  border-color: #fff;
-  color: #fff;
-}
-
-.console-older[data-hidden="true"] {
+.console-older.MuiButton-root[data-hidden="true"] {
   opacity: 0;
   pointer-events: none;
 }

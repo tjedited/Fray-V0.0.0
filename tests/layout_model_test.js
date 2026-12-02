@@ -596,7 +596,7 @@ test('squeezeToward grows a panel and its row without leaving gaps', () => {
 });
 
 const {
-    emptyWorkspace, defaultWorkspace, parseWorkspace, seedCanvas, enterCanvas, leaveCanvas, moveCanvasPanel, resizeCanvasPanel,
+    emptyWorkspace, defaultPanel, defaultWorkspace, parseWorkspace, seedCanvas, enterCanvas, leaveCanvas, moveCanvasPanel, resizeCanvasPanel,
     raiseCanvasPanel, addCanvasPanel, removeCanvasPanel, canvasPaintOrder, sameCanvas,
 } = require('../Electron/renderer/workspace_model.ts');
 
@@ -604,15 +604,17 @@ function workspaceWithFixed() {
     return { ...emptyWorkspace(), fixed: nestedLayout() };
 }
 
-test('a new workspace opens the console and carries it into canvas mode without changing saved empty layouts', () => {
+test('a new workspace opens the Style Editor and carries it into canvas mode without changing saved layouts', () => {
     const workspace = defaultWorkspace();
-    assert.deepEqual(layoutPanelIds(workspace.fixed), ['Panel 1']);
-    assert.equal(workspace.fixed.root.panelType, 'console');
+    assert.deepEqual(layoutPanelIds(workspace.fixed), ['Style Editor']);
+    assert.equal(workspace.fixed.root.panelType, 'style-editor');
     const canvas = enterCanvas(workspace, 600, 300, 10);
     assert.equal(canvas.canvas.panels.length, 1);
-    assert.equal(canvas.canvas.panels[0].panelType, 'console');
+    assert.equal(canvas.canvas.panels[0].panelType, 'style-editor');
     const savedEmpty = parseWorkspace(JSON.parse(JSON.stringify(emptyWorkspace())));
     assert.deepEqual(layoutPanelIds(savedEmpty.fixed), []);
+    const savedConsole = parseWorkspace({ ...emptyWorkspace(), fixed: { version: 1, root: defaultPanel('Panel 1') } });
+    assert.equal(savedConsole.fixed.root.panelType, 'console');
 });
 
 test('the canvas is seeded from the fixed layout once and then keeps its own panels', () => {

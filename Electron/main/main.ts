@@ -488,12 +488,12 @@ const panelCount = 5;
  * @param event Electron IPC event used to verify the sender window.
  * @param report Reported enabled state and one-based visible panel numbers, or null.
  */
-ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: number[] } | null) => {
+ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: number[]; styleEditorVisible: boolean } | null) => {
   if (!window || event.sender !== window.webContents) {
     log.electronError('Rejected panel menu state from an unknown renderer.');
     return;
   }
-  if (!report || typeof report.enabled !== 'boolean' || !Array.isArray(report.visible) ||
+  if (!report || typeof report.enabled !== 'boolean' || typeof report.styleEditorVisible !== 'boolean' || !Array.isArray(report.visible) ||
       !report.visible.every((n) => Number.isInteger(n) && n >= 1 && n <= panelCount)) {
     log.electronError('Rejected invalid panel menu state.');
     return;
@@ -501,6 +501,8 @@ ipcMain.on('fray:panel-menu', (event, report: { enabled: boolean; visible: numbe
   const menu = Menu.getApplicationMenu();
   const projectPreferences = menu?.getMenuItemById('project-preferences');
   if (projectPreferences) projectPreferences.enabled = report.enabled;
+  const styleEditor = menu?.getMenuItemById('style-editor');
+  if (styleEditor) styleEditor.checked = report.styleEditorVisible;
   for (let n = 1; n <= panelCount; n++) {
     const item = menu?.getMenuItemById(`panel-${n}`);
     if (!item) continue;
@@ -853,7 +855,13 @@ app.whenReady().then(() => {
         /** Send undo through the renderer's project-history path rather than Electron's text role. */
         { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => sendHistoryStep('undo') },
         /** Send redo through the renderer's project-history path rather than Electron's text role. */
-        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: () => sendHistoryStep('redo') }
+        { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: () => sendHistoryStep('redo') },
+        { type: 'separator' },
+        // Roles give focused text fields the platform's clipboard and select-all shortcuts.
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
       ]
     },
     {
@@ -862,7 +870,7 @@ app.whenReady().then(() => {
        * @param _ Unused array slot; only the panel index determines each item.
        * @param index Zero-based array index used to derive the visible one-based panel number.
        */
-      submenu: Array.from({ length: panelCount }, (_, index) => ({
+      submenu: [...Array.from({ length: panelCount }, (_, index) => ({
         id: `panel-${index + 1}`,
         label: `Panel ${index + 1}`,
         type: 'checkbox' as const,
@@ -876,7 +884,20 @@ app.whenReady().then(() => {
           }
           window.webContents.send('fray:toggle-panel', index + 1);
         }
-      }))
+      })), {
+        id: 'style-editor',
+        label: 'Style Editor',
+        type: 'checkbox',
+        checked: false,
+        /** Opens the built-in application Style Editor. */
+        click: () => {
+          if (!window || window.isDestroyed() || rendererState !== 'ready' || shuttingDown) {
+            log.electronWarn('Cannot open Style Editor: renderer is not ready.');
+            return;
+          }
+          window.webContents.send('fray:style-editor');
+        },
+      }]
     }
   ];
   if (process.platform === 'darwin') {

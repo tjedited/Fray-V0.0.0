@@ -363,16 +363,36 @@ The renderer loads `Electron/renderer/style.css` as an ordered entry point for
 the files under `Electron/renderer/Fray Styles/`. Styles are grouped into global,
 basic component, app component, and built-in panel styles. The basic component
 wrappers in `Electron/renderer/basic_components.tsx` forward MUI props and refs
-and add stable `fray-*` root classes. Their initially empty stylesheets preserve
-MUI defaults; add CSS declarations there and use MUI slot and state classes for
-more specific styling. App and panel rules can override basic component rules;
-CSS specificity and inline styles still apply. The plug-in panel and project
-style folders are reserved for later work; runtime style editing, previews, and
-project overrides are not yet implemented.
+and add stable `fray-*` root classes. Button defaults for minimum width, corner
+radius, typography, and padding for each standard variant and size are CSS
+variables in `fray_button.css`. Text buttons are borderless, outlined buttons
+use the Console buttons' dark background and light border, and contained buttons
+use a contrasting fill. Sizes differ in typography and padding; disabled buttons
+are dimmed. The Style Editor exposes these colors, sizes, and disabled opacity.
+The renderer's MUI theme consumes these variables so MUI `sx` can still override
+them per instance. MUI continues to handle button behavior and other unexposed
+styles. Existing saved stylesheets retain their customized values. The other basic component
+stylesheets are initially empty; MUI slot and state classes can be used for
+more specific styling. The Panel menu opens the Style Editor even without a project.
+The application workspace and new projects open the Style Editor by default;
+the Console starts closed and can be opened from the Panel menu. Previously saved
+project layouts are left unchanged.
+Its first page previews Button variants and sizes and edits the application Button
+variables; flip the panel to edit the complete CSS. Valid edits apply immediately
+and are saved by the Engine in `Fray Styles/01 Basic Components/fray_button.css`
+next to the Engine. Invalid drafts remain in the editor while the last valid
+stylesheet stays applied. Storage errors and conflicting reloads are reported
+without discarding the draft. The graphical controls edit top-level `:root`
+variables; other rules can override them. Source-map comments are preserved, but
+the editor does not load source maps. App and panel rules can also override
+basic component rules, subject to CSS specificity and inline styles. The other
+style editor pages, plug-in panel styles, and project overrides remain future work.
+Panel flipping, including access to the raw CSS side, is currently available
+only in the fixed workspace mode.
 
 The application menu has File and Edit menus. New Project and Open Project are
-enabled; the other project commands are disabled placeholders. Edit uses native Undo and Redo for text editing, not project
-history. On macOS, the application menu retains Quit. Engine commands Main to
+enabled; the other project commands are disabled placeholders. Edit has Undo and Redo, which drive project history, followed by the
+native Cut, Copy, Paste and Select All roles so text fields keep the platform shortcuts. On macOS, the application menu retains Quit. Engine commands Main to
 launch the black 576 × 336 loading window hidden and separately queues the
 application build name and version from `Engine/main.hpp` to its Renderer;
 Engine's process ID and separate version are defined in `Engine/fray/fray.hpp`.
@@ -506,7 +526,10 @@ the revision it asked from. If the Engine never recorded that revision, it
 remembers the step, sends `COMMAND_HISTORY_REQUESTED`, and finishes the step when
 the renderer's resent revisions arrive; the renderer keeps this session's
 layouts for that. Nobody waits: an unanswered step simply times out in the
-renderer. Reconciliation after an Engine restart is not implemented yet. Each project
+renderer. Reconciliation after an Engine restart is not implemented yet. Undo and
+redo for application-level changes made while no project is open (the projectless
+workspace and application styles, for example) is future work; only project
+history is supported today. Each project
 has a stable `project.info.id` stored in its database, and the renderer keys its
 layout cache by that ID; the path is only the address used for messages. When a
 project is renamed the Engine sends `COMMAND_PROJECT_RENAMED` so the renderer

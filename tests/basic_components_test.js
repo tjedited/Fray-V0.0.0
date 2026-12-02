@@ -7,7 +7,7 @@ const { promisify } = require('node:util');
 const { pathToFileURL } = require('node:url');
 const { test } = require('node:test');
 
-test('Fray basic components preserve MUI behavior and expose stylesheet hooks', { timeout: 90000 }, async () => {
+test('Fray basic components and the button Style Editor work in Electron', { timeout: 90000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'fray-basic-components-'));
     let server;
@@ -20,6 +20,7 @@ test('Fray basic components preserve MUI behavior and expose stylesheet hooks', 
         await server.listen();
         await fetch(new URL('main.tsx', server.resolvedUrls.local[0]));
         await fetch(new URL(`/@fs${path.join(__dirname, '../Electron/tests/basic_components_probe.tsx')}`, server.resolvedUrls.local[0]));
+        await fetch(new URL(`/@fs${path.join(__dirname, '../Electron/tests/style_editor_probe.tsx')}`, server.resolvedUrls.local[0]));
         await server.waitForRequestsIdle();
         const env = {
             ...process.env,
