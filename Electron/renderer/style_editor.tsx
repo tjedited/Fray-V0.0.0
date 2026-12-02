@@ -2,9 +2,12 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { gsap } from 'gsap';
 import CssIcon from '@mui/icons-material/Css';
 import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
-import { FrayAccordion, FrayButton, FrayIconButton, FraySlider, FrayTextField } from './basic_components';
+import { isGradient, parseColor } from '@orshot/colorshot';
+import { FrayAccordion, FrayButton, FrayColorField, FrayIconButton, FraySlider, FrayTextField } from './basic_components';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { buttonStyleSettings, buttonStyleValue, parseButtonStyle, updateButtonStyle, type ButtonStyleSetting } from './button_style';
+import { clipboardValues, pasteAssignments } from './style_clipboard';
+import { clickSelection } from './console_selection';
 import { styleHub } from './style_hub';
 import { useNotifications } from './notifications';
 
@@ -51,9 +54,11 @@ function Setting({ setting, value, disabled, onChange }: {
   const isTransform = setting.property === 'text-transform';
   const scrubbing = scrubbingSettings[setting.name] ?? null;
   const scrubRules = scrubbing?.rules ?? null;
-  const hasGraphical = isTransform || scrubRules !== null;
+  const isColor = setting.group === 'Colors';
+  const hasGraphical = isTransform || scrubRules !== null || isColor;
   // A value the graphical control cannot show can only be edited as CSS.
   const representable = isTransform ? transforms.includes(draft)
+    : isColor ? parseColor(draft) !== null && !isGradient(draft)
     : scrubRules !== null && parseScrubbingText(draft, scrubRules) !== null;
   const showCss = !hasGraphical || custom || !representable;
   const compact = scrubRules !== null && (showCss || scrubbing?.variant === 'value');
@@ -127,6 +132,8 @@ function Setting({ setting, value, disabled, onChange }: {
         ) : scrubRules && !showCss ? (
           <FraySlider variant={scrubbing?.variant ?? 'value'} aria-label={setting.title} value={draft} rules={scrubRules} disabled={disabled}
             adornment={scrubbing?.variant === 'bar-value' ? toggle : undefined} onValueChange={change} />
+        ) : isColor && !showCss ? (
+          <FrayColorField label={setting.title} value={draft} modes={['solid']} disabled={disabled} onChange={change} />
         ) : (
           <FrayTextField id={`style-${setting.name}`} className="style-editor-css-field" value={draft} size="small" bare={!!scrubRules} fullWidth={!scrubRules} disabled={disabled}
             placeholder="Not set" error={!!error} helperText={scrubRules ? undefined : error || undefined}
@@ -137,6 +144,20 @@ function Setting({ setting, value, disabled, onChange }: {
       </div>
     </div>
   );
+}
+
+/**
+ * Tells whether a setting can take a pasted value: its CSS property must accept it, and a unit-limited setting must accept its units.
+ * @param setting Setting to paste onto.
+ * @param value Candidate CSS value.
+ * @returns Whether the value is valid for the setting.
+ */
+function settingAccepts(setting: ButtonStyleSetting, value: string): boolean {
+  const rules = scrubbingSettings[setting.name]?.rules;
+  if (rules) return parseScrubbingText(value, rules, true) !== null && CSS.supports(setting.property, value);
+  // Shorthands such as background also accept lengths, so colour settings need an actual colour.
+  if (setting.group === 'Colors' && parseColor(value) === null && !isGradient(value) && !/^var\(/.test(value)) return false;
+  return CSS.supports(setting.property, value);
 }
 
 /** Settings edited with a slider variation, and the units and limits each accepts. */
@@ -194,6 +215,87 @@ export function StyleEditorFront(): React.JSX.Element {
   const snapshot = useSyncExternalStore(styleHub.subscribe, styleHub.current);
   const parsed = useMemo(() => parseButtonStyle(snapshot.css), [snapshot.css]);
   const notify = useNotifications();
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | undefined>(undefined);
+  const controls = useRef<HTMLDivElement>(null);
+
+  /** Lists the settings on screen in display order, skipping those inside collapsed groups. @returns Setting names. */
+  function visibleNames(): string[] {
+    return Array.from(controls.current?.querySelectorAll<HTMLElement>('[data-setting]') ?? [])
+      .filter((cell) => !cell.closest('.MuiCollapse-hidden')).map((cell) => cell.dataset.setting!);
+  }
+
+  /**
+   * Selects settings by clicking a row's title (all of that row's settings), with Shift for a range and Command/Control to toggle; clicking elsewhere outside a control clears the selection.
+   * @param event Pointer press in the controls.
+   */
+  function onControlsPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const title = event.target.closest('.style-editor-row-title');
+    if (!title) {
+      if (!event.target.closest('button, input, select, textarea, a, [role="slider"], [data-setting], .MuiAccordionSummary-root')) setSelected(new Set());
+      return;
+    }
+    const names = Array.from(title.parentElement?.querySelectorAll<HTMLElement>('[data-setting]') ?? []).map((item) => item.dataset.setting!);
+    if (!names.length) return;
+    event.currentTarget.focus({ preventScroll: true });
+    const toggle = event.metaKey || event.ctrlKey;
+    if (toggle && !event.shiftKey) {
+      const next = new Set(selected);
+      const all = names.every((name) => next.has(name));
+      for (const name of names) { if (all) next.delete(name); else next.add(name); }
+      anchor.current = names[0];
+      setSelected(next);
+      return;
+    }
+    const result = clickSelection(visibleNames(), selected, anchor.current, names[0], { shift: event.shiftKey, toggle: false });
+    anchor.current = result.anchor;
+    const last = names[names.length - 1];
+    setSelected(event.shiftKey ? new Set([...result.selected, ...names, last]) : new Set(names));
+  }
+
+  /**
+   * Copies or pastes the selected settings' values, or clears the selection, unless a text field is being edited.
+   * @param event Key press in the controls.
+   */
+  function onControlsKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
+    const command = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    const chosen = visibleNames().filter((name) => selected.has(name));
+    if (event.key === 'Escape') setSelected(new Set());
+    else if (command && key === 'c' && chosen.length) {
+      event.preventDefault();
+      const values = chosen.map((name) => parsed.root ? buttonStyleValue(parsed.root, name) : '').filter((value) => value.trim());
+      if (values.length) void navigator.clipboard.writeText(values.join('\n'));
+    } else if (command && key === 'v' && chosen.length) {
+      event.preventDefault();
+      void navigator.clipboard.readText().then((text) => paste(chosen, clipboardValues(text)));
+    }
+  }
+
+  /**
+   * Pastes copied values onto settings, keeping only the values each setting accepts, as one stylesheet edit.
+   * @param names Selected setting names in display order.
+   * @param values Copied values.
+   */
+  function paste(names: readonly string[], values: readonly string[]): void {
+    const targets = names.flatMap((name) => {
+      const setting = buttonStyleSettings.find((candidate) => candidate.name === name);
+      return setting ? [{ name, accepts: (value: string) => settingAccepts(setting, value) }] : [];
+    });
+    let css = snapshot.css;
+    try {
+      for (const { name, value } of pasteAssignments(targets, values)) {
+        const root = parseButtonStyle(css).root;
+        const setting = buttonStyleSettings.find((candidate) => candidate.name === name);
+        if (root && setting) css = updateButtonStyle(root, setting, value);
+      }
+      if (css !== snapshot.css) styleHub.change(css);
+    } catch (error) {
+      notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) });
+    }
+  }
 
   /**
    * Updates one CSS variable in the shared stylesheet.
@@ -224,7 +326,8 @@ export function StyleEditorFront(): React.JSX.Element {
         ))}
       </div>
       </div>
-      <div className="style-editor-controls">
+      <div className="style-editor-controls" ref={controls} tabIndex={-1}
+        onPointerDown={onControlsPointerDown} onKeyDown={onControlsKeyDown}>
       {!snapshot.ready && <p role="status">Loading application stylesheet...</p>}
       {snapshot.storageError && <p className="style-editor-error" role="alert">{snapshot.storageError}</p>}
       {snapshot.validationError && <p className="style-editor-error" role="alert">
@@ -234,10 +337,10 @@ export function StyleEditorFront(): React.JSX.Element {
       {['General', 'Colors', 'Typography', 'Sizes', 'Padding'].map((group) => (
         <FrayAccordion key={group} title={group} defaultExpanded>
           {groupRows(group).map((row) => (
-            <div className="style-editor-row" key={row.title}>
+            <div className="style-editor-row" key={row.title} data-selected={row.cells.some(({ setting }) => selected.has(setting.name))}>
               <span className="style-editor-row-title">{row.title}</span>
               {row.cells.map(({ setting, column }) => (
-                <div key={setting.name} className="style-editor-cell"
+                <div key={setting.name} className="style-editor-cell" data-setting={setting.name}
                   style={{ gridColumn: column ? columns.indexOf(column) + 2 : '2 / -1' }}>
                   <Setting setting={setting} value={parsed.root ? buttonStyleValue(parsed.root, setting.name) : ''}
                     disabled={!snapshot.ready || !!snapshot.validationError}

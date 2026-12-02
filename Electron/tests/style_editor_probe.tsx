@@ -133,7 +133,13 @@ export async function testStyleEditor(): Promise<void> {
     styleHub.receive({ ...styleHub.loadOperation(), css: original.css, error: '' });
     check(styleHub.current().css.includes('97px'), 'Reconnect discarded a failed save');
     check(styleHub.current().storageError.includes('unsaved draft'), 'Failed-save conflict was not reported');
-    const color = host.querySelector<HTMLInputElement>('#style---fray-button-color');
+    /** Reaches a setting's CSS field, clicking its CSS toggle first when a graphical control is showing. */
+    const cssField = (id: string, title: string): HTMLInputElement | null => {
+      if (!host.querySelector(`#${id}`)) flushSync(() => host.querySelector<HTMLButtonElement>(`[aria-label="Custom CSS for ${title}"]`)?.click());
+      return host.querySelector<HTMLInputElement>(`#${id}`);
+    };
+    check(host.querySelector('[data-colorshot-field]') || host.querySelector('.fray-color-field'), 'Color settings should show the color picker field');
+    const color = cssField('style---fray-button-color', 'Text and outlined color');
     check(color, 'Button text color control is missing');
     editText(color, 'rgb(0, 120, 0)');
     check(raw.value.includes('--fray-button-color: rgb(0, 120, 0)'), 'Color control did not update raw CSS');
@@ -141,7 +147,7 @@ export async function testStyleEditor(): Promise<void> {
     check(getComputedStyle(preview).color === 'rgb(0, 120, 0)' &&
       getComputedStyle(older).color === 'rgb(0, 120, 0)' && getComputedStyle(scrollDown).color === 'rgb(0, 120, 0)',
       'Button color did not update the preview and both Console controls');
-    const containedColor = host.querySelector<HTMLInputElement>('#style---fray-button-contained-background');
+    const containedColor = cssField('style---fray-button-contained-background', 'Contained background');
     const containedPreview = host.querySelector<HTMLElement>('.style-editor-preview-row:nth-child(3) .fray-button');
     check(containedColor && containedPreview, 'Contained button controls or preview are missing');
     editText(containedColor, 'rgb(25, 45, 80)');
@@ -149,6 +155,33 @@ export async function testStyleEditor(): Promise<void> {
     check(getComputedStyle(containedPreview).backgroundColor === 'rgb(25, 45, 80)' &&
       getComputedStyle(older).backgroundColor === 'rgb(0, 0, 0)',
       'Contained color control did not independently update the preview');
+    // Selecting settings, then copying and pasting their values.
+    const cellOf = (name: string) => host.querySelector<HTMLElement>(`[data-setting="${name}"]`)!;
+    const press = (target: HTMLElement, init: PointerEventInit) => flushSync(() => { target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, ...init })); });
+    const controlsPanel = host.querySelector<HTMLElement>('.style-editor-controls')!;
+    const keyDown = (key: string) => flushSync(() => { controlsPanel.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, metaKey: true })); });
+    let clip = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { clip = text; }, readText: async () => clip } });
+    const titleOf = (name: string) => cellOf(name).closest('.style-editor-row')!.querySelector<HTMLElement>('.style-editor-row-title')!;
+    press(cellOf('--fray-button-contained-background'), {});
+    check(cellOf('--fray-button-contained-background').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'false', 'Pressing a setting itself should not select it');
+    press(titleOf('--fray-button-contained-background'), {});
+    press(titleOf('--fray-button-hover-color'), { metaKey: true });
+    check(['--fray-button-contained-background', '--fray-button-hover-color'].every((name) => cellOf(name).closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true'),
+      'Command-click did not select a second setting');
+    keyDown('c');
+    check(clip.split('\n').length === 2, 'Copy did not write both selected values');
+    clip = 'rgb(1, 2, 3)\n12px\n#abc';
+    press(titleOf('--fray-button-text-hover-background'), {});
+    keyDown('v');
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    check(styleHub.current().css.includes('--fray-button-text-hover-background: rgb(1, 2, 3)'), 'Paste onto one setting did not use the first value');
+    press(titleOf('--fray-button-contained-background'), {});
+    press(titleOf('--fray-button-hover-color'), { metaKey: true });
+    keyDown('v');
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    // Values go by display position, so the colour lands on whichever selected setting comes first and the length is refused by the other.
+    check(!/--fray-button-(contained-background|hover-color): 12px/.test(styleHub.current().css), 'Paste applied a value to a setting that cannot take it');
     let requested = false;
     const requestOlder = logHub.requestOlder;
     logHub.requestOlder = () => { requested = true; };

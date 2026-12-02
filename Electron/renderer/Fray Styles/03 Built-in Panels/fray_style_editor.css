@@ -58,6 +58,18 @@
   align-items: center;
   gap: 8px;
   margin: 8px 0;
+  border-radius: 4px;
+}
+
+/* Parameter rows are inset 12px like the preview's padding, and reach 12px past their content so a selection outline spans the header's width. */
+.style-editor-controls .style-editor-row {
+  margin: 8px -12px;
+  padding: 4px 12px;
+}
+
+/* Parameter titles line up with the group's title text, which follows the 24px chevron and its 4px gap. */
+.style-editor-controls .fray-accordion-details .style-editor-row {
+  padding-left: 40px;
 }
 
 .style-editor-columns {
@@ -75,12 +87,28 @@
 }
 
 .style-editor-row-title {
+  /* The title is the selection toggle, so its box hugs the text instead of filling the column. */
+  justify-self: start;
+  user-select: none;
+  cursor: pointer;
   text-transform: capitalize;
   overflow-wrap: anywhere;
 }
 
 .style-editor-cell {
   min-width: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.style-editor-controls:focus {
+  outline: none;
+}
+
+/* A selected parameter lightens its whole row, title included, with a white outline like a selected Console entry. */
+.style-editor-row[data-selected="true"] {
+  background: rgb(255 255 255 / 8%);
+  box-shadow: inset 0 0 0 1px #fff;
 }
 
 .style-editor-setting {

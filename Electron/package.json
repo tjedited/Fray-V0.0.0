@@ -39,6 +39,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^9.6.0",
     "@mui/material": "^9.6.0",
+    "@orshot/colorshot": "^0.2.0",
     "gsap": "^3.15.1",
     "postcss": "^8.5.33",
     "protobufjs": "^8.8.1",

@@ -12,6 +12,7 @@ import MuiAccordion, { type AccordionProps } from '@mui/material/Accordion';
 import MuiAccordionSummary from '@mui/material/AccordionSummary';
 import MuiAccordionDetails from '@mui/material/AccordionDetails';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import { ColorField, type ColorFieldProps } from '@orshot/colorshot/react';
 import MuiSnackbar, { type SnackbarProps } from '@mui/material/Snackbar';
 
 /** Joins a component's stable style hook with the caller's classes. @param hook Fray class. @param className Caller classes. @returns Combined classes. */
@@ -58,6 +59,30 @@ export function FrayLink<C extends React.ElementType = 'a'>({ className, ...prop
 /** Renders an MUI paper surface with Fray's style hook. @param props MUI paper props. @returns The paper surface. */
 export function FrayPaper<C extends React.ElementType = 'div'>({ className, ...props }: PaperProps<C> & { component?: C }): React.JSX.Element {
   return <MuiPaper {...props} className={classes('fray-paper', className)} />;
+}
+
+/** Props for the color picker field: Colorshot's field props, where onChange receives only finished changes. */
+export type FrayColorFieldProps = Omit<ColorFieldProps, 'onChange' | 'onChangeComplete' | 'value' | 'defaultValue'> & {
+  /** Current color or gradient as a CSS string. */
+  value: string;
+  /** Receives the CSS string once each change is done (not while dragging), so callers can save it. */
+  onChange: (value: string) => void;
+};
+
+/**
+ * Renders a Colorshot color field (a trigger that opens a picker popover) with Fray's style hook; the picker follows the drag live while onChange fires once per finished change.
+ * @param props Colorshot field props plus the value and its change handler.
+ * @returns The color field.
+ */
+export function FrayColorField({ value, onChange, className, ...props }: FrayColorFieldProps): React.JSX.Element {
+  const [live, setLive] = useState(value);
+  const [dragged, setDragged] = useState(false);
+  if (!dragged && live !== value) setLive(value);
+  return (
+    <ColorField {...props} className={classes('fray-color-field', className)} value={live}
+      onChange={(next) => { setDragged(true); setLive(next); }}
+      onChangeComplete={(next) => { setDragged(false); setLive(next); onChange(next); }} />
+  );
 }
 
 /** Props for an accordion: MUI's accordion props, with the heading and body given directly. */
