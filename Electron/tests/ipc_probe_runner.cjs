@@ -471,6 +471,108 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command.startsWith('preferences-menu ')) {
+        try {
+            const label = Buffer.from(command.slice('preferences-menu '.length), 'base64').toString('utf8');
+            const item = Menu.getApplicationMenu().items.find((entry) => entry.label === 'File')
+                .submenu.items.find((entry) => entry.label === label);
+            const deadline = Date.now() + 5000;
+            while (item && !item.enabled && Date.now() < deadline)
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            if (!item || !item.enabled) throw new Error(`Preferences menu is unavailable: ${label}`);
+            item.click();
+            console.log(`PREFERENCES_OPENED:${label}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'preference-path-links') {
+        try {
+            const calls = [];
+            dialog.showOpenDialog = async (_window, options) => {
+                calls.push(options.properties);
+                return { canceled: true, filePaths: [] };
+            };
+            const texts = await contents.executeJavaScript(`(() => {
+                const panel = document.querySelector('.preferences-panel');
+                const sections = [...panel.querySelectorAll('section')];
+                const links = ['Default project folder', 'Application preferences database'].map((title) => {
+                    const section = sections.find((item) => item.querySelector('h3')?.textContent === title);
+                    const link = section?.querySelector('p button');
+                    if (!link || section.querySelectorAll('button').length !== 1)
+                        throw new Error('Expected one clickable path for ' + title);
+                    return link;
+                });
+                if (links[0].textContent !== 'System default' || !links[1].textContent)
+                    throw new Error('Preference paths were not displayed.');
+                links.forEach((link) => link.click());
+                return links.map((link) => link.textContent);
+            })()`);
+            const deadline = Date.now() + 5000;
+            while (calls.length < 2 && Date.now() < deadline)
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            if (calls.length !== 2 || !calls[0].includes('openDirectory') || !calls[1].includes('openFile'))
+                throw new Error(`Path links did not open the correct pickers: ${JSON.stringify(calls)}`);
+            console.log(`PREFERENCE_PATH_LINKS:${JSON.stringify(texts)}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('preference-check ')) {
+        try {
+            const { label, value, kind, token } = JSON.parse(Buffer.from(command.slice('preference-check '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 5000;
+                let checkbox;
+                while (Date.now() < deadline) {
+                    checkbox = [...document.querySelectorAll('.preferences-panel label')]
+                        .find((element) => element.textContent.includes(${JSON.stringify(label)}))?.querySelector('input[type="checkbox"]');
+                    if (checkbox) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                if (!checkbox) throw new Error('Preference checkbox not found.');
+                if (checkbox.checked !== ${JSON.stringify(value)}) checkbox.click();
+                const module = await import(${JSON.stringify(`/${kind}_preferences_hub.ts`)});
+                const hub = module[${JSON.stringify(`${kind}PreferencesHub`)}];
+                const key = ${JSON.stringify(label === 'Reopen projects on launch' ? 'reopenProjectsOnLaunch' : 'packageOnClose')};
+                while (Date.now() < deadline) {
+                    if (hub.current()?.[key] === ${JSON.stringify(value)} && checkbox.checked === ${JSON.stringify(value)}) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Engine did not confirm the preference.');
+            })()`);
+            console.log(`PREFERENCE_CONFIRMED:${token}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('preference-rename ')) {
+        try {
+            const { name, token } = JSON.parse(Buffer.from(command.slice('preference-rename '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 5000;
+                let input;
+                while (Date.now() < deadline) {
+                    input = document.querySelector('.preferences-panel input[type="text"]');
+                    if (input) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                if (!input) throw new Error('Project name input not found.');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(name)});
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                const { projectPreferencesHub } = await import('/project_preferences_hub.ts');
+                while (Date.now() < deadline) {
+                    if (projectPreferencesHub.current()?.name === ${JSON.stringify(name)}) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Engine did not confirm the project rename.');
+            })()`);
+            console.log(`PREFERENCE_RENAMED:${token}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command.startsWith('new-project ')) {
         try {
             const paths = JSON.parse(Buffer.from(command.slice('new-project '.length), 'base64').toString('utf8'));

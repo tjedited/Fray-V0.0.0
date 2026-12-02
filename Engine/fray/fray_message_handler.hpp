@@ -12,6 +12,46 @@
 namespace fray
 {
     /**
+     * @brief Builds a project preference snapshot or operation error.
+     * @param id Stable project identity.
+     * @param name Current project name, or empty for an error-only update.
+     * @param packageOnClose Current packaging preference.
+     * @param error Error text, or empty on success.
+     * @return Serialized frame for the main renderer.
+     */
+    inline message::FrameOptions projectPreferencesFrame(
+        const std::string& id,
+        const std::string& name,
+        bool packageOnClose,
+        const std::string& error);
+
+    /**
+     * @brief Sends the current application preferences and an optional operation error.
+     * @param application Engine-owned application manager.
+     * @param ipc IPC manager used for delivery.
+     * @param renderer Destination renderer instance.
+     * @param error Operation error to display, or empty on success.
+     */
+    inline void sendApplicationPreferences(
+        FrayManager& application,
+        ipc::IPCManager& ipc,
+        F_ulong renderer,
+        const std::string& error = "")
+    {
+        ApplicationPreferences preferences;
+        if (application.readApplicationPreferences(preferences) != errors::NONE)
+            preferences.set_error("Could not read application preferences. See the Engine log.");
+        else if (!error.empty())
+            preferences.set_error(error);
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_APPLICATION_PREFERENCES, renderer};
+        options.payload = preferences.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_APPLICATION_PREFERENCES;
+        options.flags = MESSAGE_FLAG_NO_CONSOLE;
+        ipc.sendBuilt(options);
+    }
+
+    /**
      * @brief Sends the result of a project-open or create request.
      * @param ipc IPC manager used for the result.
      * @param origin Request sender and message identity.
@@ -63,6 +103,91 @@ namespace fray
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_PROJECT_CREATE_RESULT;
         ipc.sendBuilt(options);
+    }
+
+    /** Definition of FrayManager::watchProjectOpenings. */
+    inline void FrayManager::watchProjectOpenings(
+        ipc::IPCManager& ipc)
+    {
+        watchRenames(ipc);
+        setOpeningNotifier([this, &ipc](const OpeningStatus& status)
+        {
+            if (!status.result)
+                return;
+            if (status.origin)
+                sendProjectOpenResult(ipc, *status.origin, status.path, *status.result);
+            else if (status.restoring && *status.result != errors::NONE)
+                sendProjectOpenResult(ipc, OpeningOrigin{PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID, 0, false},
+                                      status.path, *status.result);
+            if ((*status.result == errors::NONE || status.remainsOpen) && (status.origin || status.restoring))
+                announceActiveProject(ipc);
+        });
+    }
+
+    /** Definition of FrayManager::restoreProjects. */
+    inline F_err FrayManager::restoreProjects(
+        ipc::IPCManager& ipc)
+    {
+        bool enabled = false;
+        F_err result = get("application.preferences.reopenProjectsOnLaunch", enabled);
+        if (result != errors::NONE || !enabled)
+            return result;
+        state::StateManager::Binary bytes;
+        result = get("application.session.lastOpenProjects", bytes);
+        if (result == errors::STATE_NOT_FOUND)
+            return errors::NONE;
+        ProjectSession session;
+        if (result != errors::NONE || bytes.size() > 1024 * 1024 ||
+            !session.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())))
+        {
+            log::engineError("Cannot restore projects: saved session is invalid.");
+            return errors::FAILED_LOAD_STATE;
+        }
+        std::unordered_set<std::string> paths;
+        std::unordered_set<std::string> ids;
+        for (const auto& project : session.projects())
+        {
+            const std::filesystem::path path(project.path());
+            if (project.id().empty() || project.id().find('\0') != std::string::npos ||
+                project.path().find('\0') != std::string::npos || !path.is_absolute() ||
+                !paths.insert(path.lexically_normal().string()).second)
+            {
+                log::engineError("Cannot restore projects: saved project identity or path is invalid.");
+                return errors::FAILED_LOAD_STATE;
+            }
+            ids.insert(project.id());
+        }
+        if ((session.projects().empty() && !session.active_id().empty()) ||
+            (!session.projects().empty() && !ids.count(session.active_id())))
+        {
+            log::engineError("Cannot restore projects: saved active project is invalid.");
+            return errors::FAILED_LOAD_STATE;
+        }
+        watchProjectOpenings(ipc);
+        if (!postApplication([this, &ipc, session]
+        {
+            int activeIndex = -1;
+            for (int i = 0; i < session.projects_size(); ++i)
+                if (session.projects(i).id() == session.active_id())
+                    activeIndex = i;
+            std::size_t rank = 0;
+            for (int i = 0; i < session.projects_size(); ++i)
+            {
+                const auto& project = session.projects(i);
+                const std::size_t order = i == activeIndex
+                    ? static_cast<std::size_t>(session.projects_size() - 1) : rank++;
+                const F_err opened = openProject(project.path(), files::ConflictChoice::Ask, true,
+                                                 files::OpenMode::OpenExisting, std::nullopt, order, project.id());
+                if (opened != errors::NONE)
+                    sendProjectOpenResult(ipc, OpeningOrigin{PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID, 0, false},
+                                          project.path(), opened);
+            }
+        }))
+        {
+            log::engineError("Cannot queue project restoration: application worker is stopping.");
+            return errors::FAILED_OPEN_PROJECT;
+        }
+        return errors::NONE;
     }
 
     /**
@@ -201,6 +326,75 @@ namespace fray
             handleNotification(incoming, ipc);
             return;
         }
+        if (prefix.operationId == COMMAND_APPLICATION_PREFERENCES_REQUEST ||
+            prefix.operationId == COMMAND_APPLICATION_PREFERENCE_CHANGE)
+        {
+            const bool changing = prefix.operationId == COMMAND_APPLICATION_PREFERENCE_CHANGE;
+            ApplicationPreferenceChange change;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.has_target_project() ||
+                (changing && (incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                              incoming.header.message_type() != MESSAGE_TYPE_APPLICATION_PREFERENCE_CHANGE ||
+                              !change.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+                              change.change_case() == ApplicationPreferenceChange::CHANGE_NOT_SET)) ||
+                (!changing && (incoming.header.payload_type() != PAYLOAD_TYPE_NONE ||
+                               incoming.header.message_type() != MESSAGE_TYPE_NONE || incoming.payloadSize() != 0)))
+            {
+                log::engineError("Cannot handle application preferences: invalid request.");
+                return;
+            }
+            const auto renderer = prefix.senderId;
+            if (!postApplication([this, &ipc, renderer, changing, change]
+            {
+                F_err result = errors::NONE;
+                if (changing)
+                {
+                    switch (change.change_case())
+                    {
+                        case ApplicationPreferenceChange::kDefaultSaveLocation:
+                        {
+                            const auto& folder = change.default_save_location();
+                            const std::filesystem::path path(folder);
+                            std::error_code error;
+                            if ((!folder.empty() && (!path.is_absolute() || folder.find('\0') != std::string::npos ||
+                                                     !std::filesystem::is_directory(path, error))) || error)
+                            {
+                                log::engineError("Cannot set default project location: folder is unavailable.");
+                                result = errors::INVALID_MESSAGE;
+                            }
+                            else
+                                result = set("application.preferences.defaultSaveLocation", folder);
+                            break;
+                        }
+                        case ApplicationPreferenceChange::kReopenProjectsOnLaunch:
+                            result = set("application.preferences.reopenProjectsOnLaunch", change.reopen_projects_on_launch());
+                            break;
+                        case ApplicationPreferenceChange::kPackageOnClose:
+                            result = set("application.preferences.packageOnClose", change.package_on_close());
+                            break;
+                        case ApplicationPreferenceChange::kDatabasePath:
+                            result = switchApplicationState(change.database_path());
+                            break;
+                        case ApplicationPreferenceChange::kReset:
+                            result = change.reset() ? resetApplicationPreferences() : errors::INVALID_MESSAGE;
+                            break;
+                        default:
+                            result = errors::INVALID_MESSAGE;
+                            break;
+                    }
+                }
+                if (result != errors::NONE)
+                    log::engineError("Cannot update application preferences: %s", errors::description(result));
+                sendApplicationPreferences(*this, ipc, renderer, result == errors::NONE ? "" :
+                    "Could not update application preferences. See the Engine log.");
+            }))
+            {
+                log::engineError("Cannot handle application preferences: application worker is stopping.");
+                sendApplicationPreferences(*this, ipc, renderer, "Application preferences are unavailable during shutdown.");
+            }
+            return;
+        }
         if (prefix.operationId == COMMAND_PROJECT_CLOSING_REQUEST)
         {
             if (prefix.destinationKind != PROCESS_KIND_ENGINE ||
@@ -286,6 +480,87 @@ namespace fray
             found->second.completed = true;
             return;
         }
+        if (prefix.operationId == COMMAND_PROJECT_PREFERENCES_REQUEST ||
+            prefix.operationId == COMMAND_PROJECT_PREFERENCE_CHANGE)
+        {
+            const bool changing = prefix.operationId == COMMAND_PROJECT_PREFERENCE_CHANGE;
+            ProjectPreferencesRequest request;
+            ProjectPreferenceChange change;
+            const bool parsed = incoming.header.payload_type() == PAYLOAD_TYPE_PROTOBUF &&
+                (changing
+                    ? incoming.header.message_type() == MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE &&
+                        change.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) &&
+                        change.change_case() != ProjectPreferenceChange::CHANGE_NOT_SET
+                    : incoming.header.message_type() == MESSAGE_TYPE_PROJECT_PREFERENCES_REQUEST &&
+                        request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())));
+            const std::string id = changing ? change.id() : request.id();
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.has_target_project() || !parsed || id.empty() || id.find('\0') != std::string::npos)
+            {
+                log::engineError("Cannot handle project preferences: invalid request.");
+                return;
+            }
+            watchRenames(ipc);
+            F_err result = errors::PROJECT_NOT_FOUND;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = std::find_if(_projects.begin(), _projects.end(),
+                    [this, &id](const auto& entry) {
+                        return entry.second.id == id && isActiveProjectLocked(entry.second.project.get());
+                    });
+                if (found != _projects.end())
+                {
+                    result = enqueueProjectTaskLocked("", false, false,
+                        [this, &ipc, id, changing, change](ProjectManager& project,
+                            const std::shared_ptr<threads::TaskQueue>&)
+                        {
+                            bool active;
+                            {
+                                std::lock_guard<std::mutex> lock(_mutex);
+                                active = isActiveProjectLocked(&project);
+                            }
+                            if (!active)
+                            {
+                                ipc.sendBuilt(projectPreferencesFrame(id, "", false, "The active project changed."));
+                                return;
+                            }
+                            F_err changed = errors::NONE;
+                            bool renamePending = false;
+                            if (changing && change.change_case() == ProjectPreferenceChange::kName)
+                            {
+                                renamePending = change.name() != project.name();
+                                changed = project.rename(change.name());
+                            }
+                            else if (changing && change.change_case() == ProjectPreferenceChange::kPackageOnClose)
+                                changed = project.set("project.preferences.packageOnClose", change.package_on_close());
+                            if (changed != errors::NONE)
+                            {
+                                log::engineError("Cannot update project preferences: %s", errors::description(changed));
+                                ipc.sendBuilt(projectPreferencesFrame(id, "", false,
+                                    "Could not update project preferences. See the Engine log."));
+                                return;
+                            }
+                            if (renamePending)
+                                return;
+                            bool package = false;
+                            if (project.get("project.preferences.packageOnClose", package) != errors::NONE)
+                            {
+                                ipc.sendBuilt(projectPreferencesFrame(id, "", false,
+                                    "Could not read project preferences. See the Engine log."));
+                                return;
+                            }
+                            ipc.sendBuilt(projectPreferencesFrame(id, project.name(), package, ""));
+                        }, found->second.project.get());
+                }
+            }
+            if (result != errors::NONE)
+            {
+                log::engineError("Cannot update project preferences: project is not active or unavailable.");
+                ipc.sendBuilt(projectPreferencesFrame(id, "", false, "The active project is unavailable."));
+            }
+            return;
+        }
         if (prefix.operationId == COMMAND_CLOSE_PROJECT ||
             (incoming.header.has_target_project() && prefix.operationId != COMMAND_CREATE_PROJECT))
         {
@@ -336,15 +611,7 @@ namespace fray
                                   ? files::OpenMode::OpenSelected : files::OpenMode::OpenExisting;
             const OpeningOrigin origin{prefix.senderKind, prefix.senderId, incoming.header.message_id(), creating};
             // Registered before the project opens so its opening log tag resolves on the first open too.
-            watchRenames(ipc);
-            setOpeningNotifier([this, &ipc](const OpeningStatus& status)
-            {
-                if (!status.origin || !status.result)
-                    return;
-                sendProjectOpenResult(ipc, *status.origin, status.path, *status.result);
-                if (*status.result == errors::NONE)
-                    announceActiveProject(ipc);
-            });
+            watchProjectOpenings(ipc);
             if (!postApplication([this, &ipc, path, choice, mode, origin]
             {
                 const F_err result = openProject(path, choice, true, mode, origin);

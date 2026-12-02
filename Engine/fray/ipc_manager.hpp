@@ -194,7 +194,7 @@ namespace fray
             /** Tracks the loading logo intro independently of startup milestones. */
             boost::asio::steady_timer _loadingIntroTimer{_io};
             /** Must be at least as long as the loading Renderer logo intro's total GSAP duration. */
-            static constexpr auto loadingIntroDuration = std::chrono::milliseconds(50000);
+            static constexpr auto loadingIntroDuration = std::chrono::milliseconds(4000);
             /** Whether startup logs still include the loading window. */
             std::atomic<bool> _loadingWindowActive{true};
             /** Startup milestone state, owned by the message thread. */

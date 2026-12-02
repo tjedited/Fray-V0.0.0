@@ -17,6 +17,7 @@
 #define test_fileno _fileno
 #define test_close _close
 #else
+#include <sys/wait.h>
 #include <unistd.h>
 #define test_dup dup
 #define test_dup2 dup2
@@ -53,6 +54,67 @@ static std::int64_t readInteger(StateManager& manager, const char* key)
     std::int64_t value = -1;
     assert(manager.get(key, value) == fray::errors::NONE);
     return value;
+}
+
+/**
+ * @brief Verifies directory-backed state uses the normal store and lock lifecycle without packaging.
+ * @param root Existing directory for the application database.
+ */
+static void testDirectoryState(
+    const std::filesystem::path& root)
+{
+    const auto database = root / "application-state.sqlite";
+    const auto lock = root / "application-state.sqlite.lock";
+    fray::files::FileManager files;
+    assert(files.openDirectory(root, "../escape") == fray::errors::FAILED_OPEN_PROJECT);
+    assert(files.openDirectory(root / "missing", "application-state") == fray::errors::FAILED_OPEN_PROJECT);
+    assert(files.openDirectory(root, "application-state") == fray::errors::NONE);
+    assert(std::filesystem::exists(lock));
+    fray::files::FileManager competing;
+    assert(competing.openDirectory(root, "application-state") == fray::errors::FAILED_OPEN_PROJECT);
+    StateManager state;
+    assert(state.open(files) == fray::errors::NONE);
+    assert(state.set("application.preference", true) == fray::errors::NONE);
+#ifndef _WIN32
+    const pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0)
+    {
+        fray::files::FileManager other;
+        _exit(other.openDatabase(database) == fray::errors::FAILED_OPEN_PROJECT ? 0 : 1);
+    }
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
+    assert(files.close() == fray::errors::FAILED_CLOSE_PROJECT);
+    assert(state.close() == fray::errors::NONE);
+    assert(files.save() == fray::errors::FAILED_SAVE_PROJECT);
+    assert(files.close() == fray::errors::NONE);
+    assert(!std::filesystem::exists(lock));
+    assert(std::filesystem::is_regular_file(database));
+    assert(!std::filesystem::exists(root / "application-state.fry"));
+    assert(!std::filesystem::exists(root / "application-state"));
+    assert(files.openDirectory(root, "application-state") == fray::errors::NONE);
+    assert(state.open(files) == fray::errors::NONE);
+    bool value = false;
+    assert(state.get("application.preference", value) == fray::errors::NONE && value);
+    assert(state.close() == fray::errors::NONE);
+    assert(files.close() == fray::errors::NONE);
+    assert(files.openDatabase(database) == fray::errors::NONE);
+    assert(competing.openDirectory(root, "application-state") == fray::errors::FAILED_OPEN_PROJECT);
+    assert(state.open(files) == fray::errors::NONE);
+    value = false;
+    assert(state.get("application.preference", value) == fray::errors::NONE && value);
+    assert(state.close() == fray::errors::NONE);
+    assert(files.close() == fray::errors::NONE);
+    const auto disappearing = root / "disappearing.sqlite";
+    assert(std::filesystem::copy_file(database, disappearing));
+    assert(files.openDatabase(disappearing) == fray::errors::NONE);
+    assert(std::filesystem::remove(disappearing));
+    assert(state.open(files) == fray::errors::FAILED_OPEN_STORE);
+    assert(!std::filesystem::exists(disappearing));
+    assert(files.close() == fray::errors::NONE);
 }
 
 static void testSetLogging(const char* path)
@@ -124,6 +186,7 @@ static void testSetLogging(const char* path)
 int main(int argc, char** argv)
 {
     assert(argc == 3);
+    testDirectoryState(std::filesystem::path(argv[1]).parent_path());
     testSetLogging(argv[1]);
     fray::files::FileManager project;
     assert(project.open(argv[1]) == fray::errors::NONE);

@@ -1,8 +1,11 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, processInstanceName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
-  ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification } from './message_schema';
+  ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
+  ApplicationPreferences, ApplicationPreferenceChange, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
+import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
+import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
 import { projectClosingHub } from './project_closing_hub';
 import { consoleHub } from './console_hub';
@@ -334,6 +337,8 @@ export function createMessageHandler(
   sendLog: (level: string, text: string) => void;
   sendLogPage: (request: PageRequest) => void;
   sendNotification: (report: NotificationReport) => void;
+  sendApplicationPreference: (change: PreferenceChange) => void;
+  sendProjectPreference: (id: string, change?: ProjectChange) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
   onPeerReady: (kind: number, id: number) => void;
@@ -342,6 +347,8 @@ export function createMessageHandler(
 } {
   /** Creates sequenced frames for renderer-originated messages. */
   const frames = createFrameBuilder(SELF, 1, buildFrame, processName, windowId);
+  /** Highest Engine active-project announcement observed by this renderer. */
+  let activeRevision = -1n;
   /** Request id to path mappings used to validate Engine project results. */
   const projectRequests = new Map<string, string>();
   /** Request id to requested package mode, retained until close response arrives. */
@@ -355,6 +362,8 @@ export function createMessageHandler(
   let onProjectCreateResult: ((id: string, result: ProjectCreateReply) => void) | undefined;
   /** Close-result notification callback installed by bindProjectActions. */
   let onProjectCloseResult: ((result: ProjectCloseReply) => void) | undefined;
+  /** Reports a failed Engine-owned startup restoration. */
+  let onProjectRestoreResult: ((result: ProjectCreateReply) => void) | undefined;
   /** Prompt continuation dispatcher installed by bindProjectActions. */
   let onProjectPromptResult: ((id: string, value: string | null, error?: string) => boolean) | undefined;
 
@@ -445,10 +454,40 @@ export function createMessageHandler(
     },
     /** Sends a project create/open request. @param path Selected filesystem path. @param choice Project operation enum. @returns Correlation id for the Engine result. */
     createProject,
+    /** Sends one preference change; the Engine later publishes its authoritative snapshot. @param change Requested preference operation. */
+    sendApplicationPreference(change) {
+      const payload = ApplicationPreferenceChange.encode(ApplicationPreferenceChange.fromObject(change)).finish();
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_APPLICATION_PREFERENCE_CHANGE,
+        payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: MessageType.MESSAGE_TYPE_APPLICATION_PREFERENCE_CHANGE,
+        flags: MESSAGE_FLAG_NO_CONSOLE,
+      }));
+    },
+    /** Requests or changes the settings for one stable project. @param id Stable project identity. @param change Optional change; absent requests a snapshot. */
+    sendProjectPreference(id, change) {
+      const payload = change
+        ? ProjectPreferenceChange.encode(ProjectPreferenceChange.fromObject({ id, ...change })).finish()
+        : ProjectPreferencesRequest.encode(ProjectPreferencesRequest.fromObject({ id })).finish();
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE,
+        operation: change ? Command.COMMAND_PROJECT_PREFERENCE_CHANGE : Command.COMMAND_PROJECT_PREFERENCES_REQUEST,
+        payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: change ? MessageType.MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE : MessageType.MESSAGE_TYPE_PROJECT_PREFERENCES_REQUEST,
+        flags: MESSAGE_FLAG_NO_CONSOLE,
+      }));
+    },
     /** Connects native project actions to workflows and returns their unsubscriber. @param bridge Electron bridge for chooser, reveal, and event subscriptions. @param platform Host platform name. @param notify Notification callback. @returns Cleanup function that unregisters actions and clears workflow callbacks. @sideEffects Installs bridge listeners; requests/responses remain asynchronous. */
     bindProjectActions(bridge, platform, notify) {
       if (!showPrompt) throw new Error('Prompt UI is unavailable.');
-      const creation = createProjectWorkflow((path) => bridge.chooseNewProjectPath(path), createProject, requestPrompt, notify,
+      const creation = createProjectWorkflow((path) => {
+        const preferences = applicationPreferencesHub.current();
+        if (!path && !preferences) {
+          notify({ type: 'error', title: 'Could not create project', description: 'Application preferences are not available yet.' });
+          return;
+        }
+        bridge.chooseNewProjectPath(path, preferences?.defaultSaveLocation);
+      }, createProject, requestPrompt, notify,
         (path) => bridge.revealPath(path));
       const opening = createOpenProjectWorkflow((kind) => bridge.chooseOpenProjectPath(kind),
         createProject, requestPrompt, notify, platform,
@@ -471,6 +510,14 @@ export function createMessageHandler(
           type: 'success', title: result.packaged ? 'Project packaged' : 'Project closed', description: result.name,
           onDescriptionClick: result.path ? () => bridge.revealPath(result.path!) : undefined,
           engineReported: result.engineReported,
+        });
+      };
+      onProjectRestoreResult = (result) => {
+        const conflict = result.status === ProjectCreateStatus.PROJECT_BOTH_CONFLICT;
+        notify({
+          type: 'error', title: 'Could not restore project',
+          description: conflict ? `${result.path}: both a working folder and archive exist. Open the project manually to resolve the conflict.`
+            : `${result.path ? `${result.path}: ` : ''}${result.error || 'See the Engine log for details.'}`,
         });
       };
       /** Unsubscribe callbacks retained so bind cleanup removes every native action listener. */
@@ -497,6 +544,7 @@ export function createMessageHandler(
         removeCloseProject();
         onProjectCreateResult = undefined;
         onProjectCloseResult = undefined;
+        onProjectRestoreResult = undefined;
         onProjectPromptResult = undefined;
       };
     },
@@ -746,6 +794,11 @@ export function createMessageHandler(
             throw new Error('Unexpected project creation result format.');
           const result = ProjectCreateResult.decode(payload);
           const id = String(result.requestId);
+          if (id === '0') {
+            if (!onProjectRestoreResult) throw new Error('Project restoration result handler is unavailable.');
+            onProjectRestoreResult({ path: result.path, status: result.status, error: result.error });
+            return;
+          }
           const pending = projectRequests.get(id);
           if (pending === undefined) throw new Error('Unknown project creation request.');
           projectRequests.delete(id);
@@ -785,12 +838,56 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
+      if (prefix.operationId === Command.COMMAND_APPLICATION_PREFERENCES && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_APPLICATION_PREFERENCES)
+            throw new Error('Unexpected application preferences format.');
+          const preferences = ApplicationPreferences.decode(payload);
+          if (preferences.databasePath) applicationPreferencesHub.announce({
+            defaultSaveLocation: preferences.defaultSaveLocation,
+            reopenProjectsOnLaunch: preferences.reopenProjectsOnLaunch,
+            packageOnClose: preferences.packageOnClose,
+            databasePath: preferences.databasePath,
+          });
+          else if (!preferences.error) throw new Error('Application database path is missing.');
+          if (preferences.error) setStatus(`Application preferences: ${preferences.error}`);
+        } catch (error) {
+          const status = `Application preferences: ${(error as Error).message}`;
+          log.electronError(status);
+          setStatus(status);
+        }
+      }
+      if (prefix.operationId === Command.COMMAND_PROJECT_PREFERENCES && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_PROJECT_PREFERENCES)
+            throw new Error('Unexpected project preferences format.');
+          const preferences = ProjectPreferences.decode(payload);
+          if (!preferences.id || (!preferences.name && !preferences.error))
+            throw new Error('Project preferences identity or name is missing.');
+          if (preferences.name) projectPreferencesHub.announce({
+            id: preferences.id, name: preferences.name, packageOnClose: preferences.packageOnClose,
+          });
+          if (preferences.error) {
+            projectPreferencesHub.revert(preferences.id);
+            setStatus(`Project preferences: ${preferences.error}`);
+          }
+        } catch (error) {
+          const status = `Project preferences: ${(error as Error).message}`;
+          log.electronError(status);
+          setStatus(status);
+        }
+      }
       if (prefix.operationId === Command.COMMAND_ACTIVE_PROJECT_CHANGED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED)
             throw new Error('Unexpected active project format.');
           const changed = ActiveProjectChanged.decode(payload);
+          const revision = BigInt(changed.activeRevision.toString());
+          if (revision <= activeRevision) return;
+          activeRevision = revision;
           layoutHub.announceActive(changed.path ? {
             id: changed.id, path: changed.path, name: changed.name,
             layout: changed.hasLayout ? changed.layout : null,
@@ -838,6 +935,7 @@ export function createMessageHandler(
           const renamed = ProjectRenamed.decode(payload);
           if (!renamed.id || !renamed.path) throw new Error('Missing project identity.');
           layoutHub.announceRenamed(renamed.id, renamed.path);
+          projectPreferencesHub.refresh(renamed.id);
         } catch (error) {
           const status = `Invalid project rename: ${(error as Error).message}`;
           log.electronError(status);
@@ -860,6 +958,8 @@ export function createMessageHandler(
       log.electronInfo(`${processInstanceName(kind, id)} is connected to ${processInstanceName(SELF, windowId)}.`);
       send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
       if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
+        send(frames.build({ operation: Command.COMMAND_APPLICATION_PREFERENCES_REQUEST, destination: kind,
+          flags: MESSAGE_FLAG_NO_CONSOLE }));
         projectClosingHub.reset();
         send(frames.build({ operation: Command.COMMAND_PROJECT_CLOSING_REQUEST, destination: kind, ttlMs: 5000,
           flags: SILENT_FLAGS })); // state sync, not something the user asked for

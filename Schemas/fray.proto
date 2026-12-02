@@ -81,6 +81,11 @@ enum MessageType {
   MESSAGE_TYPE_WINDOW_TARGET = 25;
   MESSAGE_TYPE_STARTUP_PROGRESS = 26;
   MESSAGE_TYPE_STARTUP_FAILURE = 27;
+  MESSAGE_TYPE_APPLICATION_PREFERENCES = 28;
+  MESSAGE_TYPE_APPLICATION_PREFERENCE_CHANGE = 29;
+  MESSAGE_TYPE_PROJECT_PREFERENCES_REQUEST = 30;
+  MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE = 31;
+  MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -152,6 +157,61 @@ enum Command {
   COMMAND_STARTUP_PROGRESS = 39;
   // Main reports that application-window startup failed.
   COMMAND_STARTUP_FAILED = 40;
+  // Renderer requests or changes application preferences; Engine sends authoritative snapshots.
+  COMMAND_APPLICATION_PREFERENCES_REQUEST = 41;
+  COMMAND_APPLICATION_PREFERENCE_CHANGE = 42;
+  COMMAND_APPLICATION_PREFERENCES = 43;
+  COMMAND_PROJECT_PREFERENCES_REQUEST = 44;
+  COMMAND_PROJECT_PREFERENCE_CHANGE = 45;
+  COMMAND_PROJECT_PREFERENCES = 46;
+}
+
+message ApplicationPreferences {
+  string default_save_location = 1;
+  bool reopen_projects_on_launch = 2;
+  bool package_on_close = 3;
+  string database_path = 4;
+  string error = 5;
+}
+
+message ApplicationPreferenceChange {
+  oneof change {
+    string default_save_location = 1;
+    bool reopen_projects_on_launch = 2;
+    bool package_on_close = 3;
+    string database_path = 4;
+    bool reset = 5;
+  }
+}
+
+message ProjectPreferencesRequest {
+  string id = 1;
+}
+
+message ProjectPreferenceChange {
+  string id = 1;
+  oneof change {
+    string name = 2;
+    bool package_on_close = 3;
+  }
+}
+
+message ProjectPreferences {
+  string id = 1;
+  string name = 2;
+  bool package_on_close = 3;
+  string error = 4;
+}
+
+// Engine-owned shutdown snapshot; paths identify working folders or their .fry counterpart.
+message ProjectSessionEntry {
+  string id = 1;
+  string path = 2;
+}
+
+message ProjectSession {
+  repeated ProjectSessionEntry projects = 1;
+  string active_id = 2;
 }
 
 message StartupProgress {
@@ -191,6 +251,8 @@ message ActiveProjectChanged {
   uint64 latest_layout_revision = 6;
   // Stable across renames, unlike the path.
   string id = 7;
+  // Engine-local ordering for independently queued active-project announcements.
+  uint64 active_revision = 8;
 }
 
 message ProjectRenamed {

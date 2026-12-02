@@ -1,6 +1,6 @@
 import { dialog, type BrowserWindow, type IpcMainEvent } from 'electron';
 import * as path from 'node:path';
-import { lstat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import * as log from './log_manager';
 import * as message from './message';
 import type { FrameOptions } from '../shared/frame_builder';
@@ -143,8 +143,9 @@ export function createMessageHandler(
   requestPrompt: (prompt: PromptRequest) => string;
   takePromptResult: (requestId: string) => PromptResult | undefined;
   cancelPrompts: (reason?: string) => void;
-  onChooseNewProjectPath: (event: IpcMainEvent, previousPath: unknown) => void;
+  onChooseNewProjectPath: (event: IpcMainEvent, previousPath: unknown, defaultFolder: unknown) => void;
   onChooseOpenProjectPath: (event: IpcMainEvent, kind: unknown) => void;
+  onChooseApplicationPreferencePath: (event: IpcMainEvent, kind: unknown) => void;
 } {
   /** Prompt request/response tracker shared by the returned message handlers. */
   const prompts = createPromptClient(frames, sendPrompt);
@@ -163,9 +164,10 @@ export function createMessageHandler(
     /** Validate a Renderer request and open Main's asynchronous save dialog.
      * @param event IPC sender identity used to reject requests from other windows.
      * @param previousPath Optional current project path used to choose the dialog directory.
+     * @param defaultFolder Configured folder used when there is no previous path.
      * @returns Nothing; sends the selection or error to Renderer after the dialog resolves.
      */
-    onChooseNewProjectPath(event, previousPath) {
+    onChooseNewProjectPath(event, previousPath, defaultFolder) {
       const win = getWindow();
       if (!win || win.isDestroyed() || event.sender !== win.webContents || isShuttingDown())
         return log.electronError('Cannot choose a project path from this renderer.');
@@ -177,10 +179,17 @@ export function createMessageHandler(
         if (previousPath !== undefined &&
             (typeof previousPath !== 'string' || !path.isAbsolute(previousPath) || previousPath.includes('\0')))
           throw new Error('Cannot choose a project path: invalid previous path.');
+        if (defaultFolder !== undefined && defaultFolder !== '' &&
+            (typeof defaultFolder !== 'string' || !path.isAbsolute(defaultFolder) || defaultFolder.includes('\0')))
+          throw new Error('Cannot choose a project path: invalid default folder.');
+        if (previousPath === undefined && typeof defaultFolder === 'string' && defaultFolder &&
+            !(await stat(defaultFolder)).isDirectory())
+          throw new Error('The default project folder is unavailable.');
+        const folder = typeof defaultFolder === 'string' && defaultFolder ? defaultFolder : undefined;
         const result = await dialog.showSaveDialog(win, {
           title: 'New Project',
           buttonLabel: 'Create Project',
-          defaultPath: previousPath === undefined ? undefined : path.dirname(previousPath),
+          defaultPath: previousPath === undefined ? folder : path.dirname(previousPath),
         });
         if (result.canceled || !result.filePath) return null;
         return result.filePath.endsWith('.fry') ? result.filePath.slice(0, -4) : result.filePath;
@@ -191,6 +200,38 @@ export function createMessageHandler(
       }).catch((error: Error) => {
         log.electronError('Cannot choose a project path: %s', error.message);
         if (!win.isDestroyed() && !isShuttingDown()) win.webContents.send('fray:new-project-path', { selection: null, error: error.message });
+      });
+    },
+    /** Opens the selected preferences picker and sends its result independently. @param event IPC sender. @param kind Folder or database picker. */
+    onChooseApplicationPreferencePath(event, kind) {
+      const win = getWindow();
+      if (!win || win.isDestroyed() || event.sender !== win.webContents || isShuttingDown())
+        return log.electronError('Cannot choose a preference path from this renderer.');
+      if (kind !== 'folder' && kind !== 'database')
+        return log.electronError('Cannot choose a preference path: invalid picker type.');
+      /** Selects and validates the requested path. @returns Selected path or null on cancel. */
+      const choose = async (): Promise<string | null> => {
+        const result = await dialog.showOpenDialog(win, {
+          title: kind === 'folder' ? 'Choose Default Project Folder' : 'Choose Application Preferences Database',
+          properties: [kind === 'folder' ? 'openDirectory' : 'openFile'],
+          ...(kind === 'database' ? { filters: [{ name: 'SQLite databases', extensions: ['sqlite', 'db'] }] } : {}),
+        });
+        if (result.canceled) return null;
+        const selected = result.filePaths[0];
+        if (!selected || !path.isAbsolute(selected) || selected.includes('\0'))
+          throw new Error('The selected path is invalid.');
+        const status = await lstat(selected);
+        if (kind === 'folder' ? !status.isDirectory() : !status.isFile())
+          throw new Error(kind === 'folder' ? 'Select an existing folder.' : 'Select an existing database file.');
+        return selected;
+      };
+      void choose().then((selection) => {
+        if (!win.isDestroyed() && !isShuttingDown())
+          win.webContents.send('fray:application-preference-path', kind, { selection });
+      }).catch((error: Error) => {
+        log.electronError('Cannot choose a preference path: %s', error.message);
+        if (!win.isDestroyed() && !isShuttingDown())
+          win.webContents.send('fray:application-preference-path', kind, { selection: null, error: error.message });
       });
     },
     /** Validate a Renderer request and open Main's asynchronous project picker.

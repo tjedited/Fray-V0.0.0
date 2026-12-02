@@ -1,7 +1,5 @@
 import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
-import Button from '@mui/material/Button';
-import IconButton from '@mui/material/IconButton';
-import Paper from '@mui/material/Paper';
+import { FrayButton as Button, FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
 import CloseIcon from '@mui/icons-material/Close';
 
 /** Content, choices and response callback for a prompt. */

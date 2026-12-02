@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import Panel from './panel';
 import { panelKindOf } from './panel_kinds';
+import { applicationPreferencesPanelType, projectPreferencesPanelType } from './panel_types';
 import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
   layoutPanels, rebaseViewport, removePanel, resizeSplit, type Layout, type LayoutGeometry, type LayoutNode, type LayoutRect,
   type LayoutSide, type LayoutSplit } from './layout_model';
@@ -908,6 +909,36 @@ export default function Workspace(): React.JSX.Element {
   };
   toggleRef.current = togglePanel;
 
+  /** Toggles a built-in preferences panel in the current workspace. @param id Panel identity. @param panelType Singleton panel type. */
+  const togglePreferences = (id: string, panelType: string): void => {
+    if (drag.current || resize.current || fullscreenRef.current || settling.current) return;
+    if (panelType === projectPreferencesPanelType && !project.current) return;
+    const descriptor = { ...panel(id), panelType };
+    try {
+      const board = boardRef.current;
+      if (modeRef.current === 'canvas' && board) {
+        const present = board.panels.find((item) => item.panelType === panelType);
+        const next = present
+          ? removeCanvasPanel(board, present.id)
+          : addCanvasPanel(board, descriptor, camera.current.x + 40 + 30 * (board.panels.length % 8),
+            camera.current.y + 40 + 30 * (board.panels.length % 8));
+        boardRef.current = next;
+        setCanvas(next);
+      } else {
+        const present = layoutRef.current.root && layoutPanels(layoutRef.current.root)
+          .find((item) => item.panelType === panelType);
+        const next = present ? removePanel(layoutRef.current, present.id)
+          : insertPanelAtEdge(layoutRef.current, descriptor, 'left', `preview-split-${nextId.current++}`);
+        commit(next, true, present ? null : id);
+      }
+      publish();
+    } catch (error) {
+      reportError(error);
+    }
+  };
+  const preferencesRef = useRef(togglePreferences);
+  preferencesRef.current = togglePreferences;
+
   useEffect(() => layoutHub.subscribe((next) => {
     if (fullscreenRef.current) leaveFullscreen();
     const previous = project.current;
@@ -1022,6 +1053,10 @@ export default function Workspace(): React.JSX.Element {
   }), []);
 
   useEffect(() => window.frayBridge?.onTogglePanel((number) => toggleRef.current(number)), []);
+  useEffect(() => window.frayBridge?.onApplicationPreferences(() =>
+    preferencesRef.current('Application Preferences', applicationPreferencesPanelType)), []);
+  useEffect(() => window.frayBridge?.onProjectPreferences(() =>
+    preferencesRef.current('Project Preferences', projectPreferencesPanelType)), []);
 
   useEffect(() => {
     setConsoleRevealer(() => {
@@ -1490,7 +1525,7 @@ export default function Workspace(): React.JSX.Element {
               onPointerDownCapture={() => raisePanel(rect.id)}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
               <Panel title={panelKindOf(panelTypes.get(rect.id)).title(rect.id)}
-                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas'} canFullscreen={mode === 'canvas' || panelRects.length > 1} fullscreen={fullscreenId === rect.id}
+                front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas' && panelKindOf(panelTypes.get(rect.id)).canFlip !== false} canFullscreen={mode === 'canvas' || panelRects.length > 1} fullscreen={fullscreenId === rect.id}
                 onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />

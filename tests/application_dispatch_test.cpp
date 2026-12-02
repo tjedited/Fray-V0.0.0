@@ -27,9 +27,92 @@ int main(int argc, char** argv)
     fray::FrayManager app(threads);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
 
+    assert(app.openApplicationState(fs::current_path()) == fray::errors::NONE);
+    /** @brief Sends one preference change and waits only for the test's local application queue barrier. */
+    const auto changePreference = [&](const fray::ApplicationPreferenceChange& change, F_ulong sender)
+    {
+        const auto payload = change.SerializeAsString();
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = sender;
+        prefix.operationId = fray::COMMAND_APPLICATION_PREFERENCE_CHANGE;
+        fray::Header header;
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_APPLICATION_PREFERENCE_CHANGE);
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                        payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+        std::promise<void> barrier;
+        assert(app.postApplication([&] { barrier.set_value(); }));
+        assert(barrier.get_future().wait_for(10s) == std::future_status::ready);
+    };
+    fray::ApplicationPreferenceChange preference;
+    preference.set_package_on_close(true);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    fray::ApplicationPreferences snapshot;
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE);
+    assert(snapshot.package_on_close() && !snapshot.database_path().empty());
+    preference.set_package_on_close(false);
+    changePreference(preference, 0);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.package_on_close());
+    preference.set_default_save_location("relative-folder");
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.default_save_location().empty());
+    preference.set_reset(true);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && !snapshot.package_on_close());
+
     assert(openProjectForTest(app, "Target") == fray::errors::NONE);
     auto& target = app.project("Target");
     assert(openProjectForTest(app, "Latest") == fray::errors::NONE);
+    /** @brief Sends one project preference change through the Engine's ordinary message path. */
+    const auto changeProjectPreference = [&](const fray::ProjectPreferenceChange& change)
+    {
+        const auto payload = change.SerializeAsString();
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = fray::message::MAIN_WINDOW_ID;
+        prefix.operationId = fray::COMMAND_PROJECT_PREFERENCE_CHANGE;
+        fray::Header header;
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE);
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                        payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+    };
+    fray::ProjectPreferenceChange projectPreference;
+    projectPreference.set_id(target.id());
+    projectPreference.set_package_on_close(true);
+    changeProjectPreference(projectPreference);
+    bool package = true;
+    assert(target.get("project.preferences.packageOnClose", package) == fray::errors::NONE && !package);
+    projectPreference.set_id(app.project("Latest").id());
+    changeProjectPreference(projectPreference);
+    const auto preferenceDeadline = std::chrono::steady_clock::now() + 10s;
+    do
+    {
+        assert(app.project("Latest").get("project.preferences.packageOnClose", package) == fray::errors::NONE);
+        if (package) break;
+        std::this_thread::sleep_for(5ms);
+    } while (std::chrono::steady_clock::now() < preferenceDeadline);
+    assert(package);
+    projectPreference.set_package_on_close(false);
+    changeProjectPreference(projectPreference);
+    do
+    {
+        assert(app.project("Latest").get("project.preferences.packageOnClose", package) == fray::errors::NONE);
+        if (!package) break;
+        std::this_thread::sleep_for(5ms);
+    } while (std::chrono::steady_clock::now() < preferenceDeadline);
+    assert(!package);
     fray::ProjectCloseRequest closeRequest;
     closeRequest.set_package(true);
     fray::message::Prefix closePrefix;
@@ -62,6 +145,16 @@ int main(int argc, char** argv)
     closeIncoming.header.set_message_type(fray::MESSAGE_TYPE_NONE);
     app.handleApplicationMessage(closeIncoming, *ipc);
     assert(app.project("Latest").isOpen());
+
+    assert(openProjectForTest(app, "PreferencesRename") == fray::errors::NONE);
+    projectPreference.set_id(app.project("PreferencesRename").id());
+    projectPreference.set_name("PreferencesRenamed");
+    changeProjectPreference(projectPreference);
+    const auto renameDeadline = std::chrono::steady_clock::now() + 10s;
+    while (!fs::is_regular_file("PreferencesRenamed/PreferencesRenamed.sqlite") &&
+           std::chrono::steady_clock::now() < renameDeadline)
+        std::this_thread::sleep_for(5ms);
+    assert(fs::is_regular_file("PreferencesRenamed/PreferencesRenamed.sqlite"));
 
     // A layout change from the renderer is recorded in the target project's history.
     fray::LayoutChanged layoutChanged;

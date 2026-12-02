@@ -337,6 +337,7 @@ electron.ipcMain.on("fray:frame", (event, frame) => {
   }
 });
 electron.ipcMain.on("fray:choose-new-project-path", messages.onChooseNewProjectPath);
+electron.ipcMain.on("fray:choose-application-preference-path", messages.onChooseApplicationPreferencePath);
 electron.ipcMain.on("fray:choose-open-project-path", messages.onChooseOpenProjectPath);
 electron.ipcMain.on("fray:reveal-path", (event, target) => {
   if (!window || event.sender !== window.webContents) {
@@ -375,6 +376,8 @@ electron.ipcMain.on("fray:panel-menu", (event, report) => {
     return;
   }
   const menu = electron.Menu.getApplicationMenu();
+  const projectPreferences = menu?.getMenuItemById("project-preferences");
+  if (projectPreferences) projectPreferences.enabled = report.enabled;
   for (let n = 1; n <= panelCount; n++) {
     const item = menu?.getMenuItemById(`panel-${n}`);
     if (!item) continue;
@@ -623,7 +626,22 @@ electron.app.whenReady().then(() => {
           }
           window.webContents.send("fray:open-project");
         } },
-        { label: "Project Preferences", enabled: false },
+        /** Open the built-in application preferences panel. */
+        { label: "Application Preferences", click: () => {
+          if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
+            log_manager.electronWarn("Cannot open application preferences: renderer is not ready.");
+            return;
+          }
+          window.webContents.send("fray:application-preferences");
+        } },
+        /** Open preferences for the renderer's active project. */
+        { id: "project-preferences", label: "Project Preferences", enabled: false, click: () => {
+          if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
+            log_manager.electronWarn("Cannot open project preferences: renderer is not ready.");
+            return;
+          }
+          window.webContents.send("fray:project-preferences");
+        } },
         /** Forward a non-packaging project close request when Renderer is ready. */
         { label: "Close Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {

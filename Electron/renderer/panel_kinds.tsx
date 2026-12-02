@@ -1,8 +1,10 @@
 import React from 'react';
 import DeveloperBoardIcon from '@mui/icons-material/DeveloperBoard';
 import TerminalIcon from '@mui/icons-material/Terminal';
-import { consolePanelType } from './panel_types';
+import { applicationPreferencesPanelType, consolePanelType, projectPreferencesPanelType } from './panel_types';
 import ConsoleTerminal from './console_terminal';
+import ApplicationPreferencesPanel from './application_preferences_panel';
+import ProjectPreferencesPanel from './project_preferences_panel';
 
 /** Presentation of a panel type; the front opens first and the back is revealed by flipping. */
 export interface PanelKind {
@@ -18,6 +20,8 @@ export interface PanelKind {
   flipIcons?: { front: React.ReactNode; back: React.ReactNode };
   /** Whether to show the panel menu control. */
   showMenu?: boolean;
+  /** Whether the panel has a back side. */
+  canFlip?: boolean;
 }
 
 /**
@@ -36,6 +40,18 @@ const kinds: Record<string, PanelKind> = {
     flipLabels: { front: 'Show terminal', back: 'Show activity monitor' },
     flipIcons: { front: <TerminalIcon />, back: <DeveloperBoardIcon /> },
     showMenu: false,
+  },
+  [applicationPreferencesPanelType]: {
+    title: () => 'Application Preferences',
+    front: <ApplicationPreferencesPanel />,
+    showMenu: false,
+    canFlip: false,
+  },
+  [projectPreferencesPanelType]: {
+    title: () => 'Project Preferences',
+    front: <ProjectPreferencesPanel />,
+    showMenu: false,
+    canFlip: false,
   },
 };
 

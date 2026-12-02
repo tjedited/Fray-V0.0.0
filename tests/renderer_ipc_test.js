@@ -872,13 +872,13 @@ test('Console displays Engine closing snapshots and clears them after completion
     }
 });
 
-test('real Engine and renderer exchange frames and project requests', { timeout: 60000 }, async () => {
+test('real Engine and renderer exchange frames and project requests', { timeout: 90000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const server = await vite.createServer({
         configFile: path.join(__dirname, '../Electron/vite.config.ts'),
         logLevel: 'silent', server: { port: 5173, strictPort: true },
     });
-    const enginePath = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
+    const engineSource = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
     const startupArgument = `--console-startup-${require('node:crypto').randomUUID()}`;
     let engine;
     let electron;
@@ -906,6 +906,8 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
     try {
         await server.listen();
         await warmUp(server);
+        const enginePath = path.join(projectDirectory, path.basename(engineSource));
+        await fs.copyFile(engineSource, enginePath);
         engine = spawn(enginePath, ['--no-ui', startupArgument], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
         const engineExit = once(engine, 'exit');
         watch(engine.stdout, (data) => { engineOutput += data; });
@@ -938,6 +940,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         bootstrap.resume();
         sendWindowCommand(bootstrap, message.Command.COMMAND_WINDOW_LAUNCH, 0);
         sendInitialBuildInfo(bootstrap);
+        sendWindowCommand(bootstrap, message.Command.COMMAND_WINDOW_SHOW, 0);
+        sendWindowCommand(bootstrap, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        sendWindowCommand(bootstrap, message.Command.COMMAND_WINDOW_SHOW, 1);
         bootstrap.end();
         await Promise.race([
             waitFor(() => electronOutput.includes('Engine is connected to Electron Renderer 0 (Loading).') &&
@@ -968,12 +973,53 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
             electron.stdin.write(`answer-prompt ${Buffer.from(label).toString('base64')}\n`);
             await Promise.race([waitFor(() => electronOutput.includes(`ANSWERED:${label}\n`), `choice ${label}`), ...failures]);
         }
+        /** Opens one built-in preferences panel. @param {string} label Menu label. */
+        async function openPreferences(label) {
+            const marker = `PREFERENCES_OPENED:${label}\n`;
+            const previous = electronOutput.split(marker).length;
+            electron.stdin.write(`preferences-menu ${Buffer.from(label).toString('base64')}\n`);
+            await Promise.race([waitFor(() => electronOutput.split(marker).length > previous,
+                `${label} menu`), ...failures]);
+        }
+        /** Changes a checkbox and waits for the Engine's authoritative snapshot.
+         * @param {string} kind Application or project hub.
+         * @param {string} label Control label.
+         * @param {boolean} value Desired value.
+         */
+        async function checkPreference(kind, label, value) {
+            const token = ++uiToken;
+            electron.stdin.write(`preference-check ${encoded({ kind, label, value, token })}\n`);
+            await Promise.race([waitFor(() => electronOutput.includes(`PREFERENCE_CONFIRMED:${token}\n`),
+                `${label} preference`), ...failures]);
+        }
+        await openPreferences('Application Preferences');
+        await checkPreference('application', 'Reopen projects on launch', true);
+        await checkPreference('application', 'Reopen projects on launch', false);
+        electron.stdin.write('preference-path-links\n');
+        await Promise.race([waitFor(() => electronOutput.includes('PREFERENCE_PATH_LINKS:'),
+            'preference path links'), ...failures]);
+        await openPreferences('Application Preferences');
         const selected = path.join(projectDirectory, 'Chosen Location', 'Selected');
         await fs.mkdir(path.dirname(selected));
         electron.stdin.write(`new-project ${encoded([selected])}\n`);
         await waitForUi(selected);
         const database = path.join(selected, 'Selected.sqlite');
         assert.deepEqual((await fs.readFile(database)).subarray(0, 16), Buffer.from('SQLite format 3\0'));
+
+        await openPreferences('Project Preferences');
+        await checkPreference('project', 'Package this project on close', true);
+        await checkPreference('project', 'Package this project on close', false);
+        /** Commits a name through the panel and waits for the Engine's confirmed snapshot. @param {string} name New name. */
+        async function renamePreference(name) {
+            const token = ++uiToken;
+            electron.stdin.write(`preference-rename ${encoded({ name, token })}\n`);
+            await Promise.race([waitFor(() => electronOutput.includes(`PREFERENCE_RENAMED:${token}\n`),
+                `project rename to ${name}`), ...failures]);
+        }
+        await renamePreference('SelectedTemporary');
+        assert.ok((await fs.stat(path.join(path.dirname(selected), 'SelectedTemporary', 'SelectedTemporary.sqlite'))).isFile());
+        await renamePreference('Selected');
+        assert.ok((await fs.stat(database)).isFile());
 
         const existingFolder = path.join(projectDirectory, 'ExistingPlain');
         const renamed = path.join(projectDirectory, 'Chosen Location', 'Renamed');
@@ -1112,6 +1158,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await closeTarget('Shared', false, 'Multiple projects have this name. Use the full path.');
         await closeTarget(sameNamePaths[0], true, '');
         await closeTarget('Shared', true, '');
+        await closeTarget(validFolder, true, '');
+        await closeTarget(openFolder, true, '');
+        await closeTarget(path.join(projectDirectory, 'ArchiveOpen'), true, '');
 
         electron.stdin.write('send\n');
         electron.stdin.write(`await-console ${Buffer.from('COMMAND_77').toString('base64')}\n`);
@@ -1124,6 +1173,8 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.doesNotMatch(engineOutput + electronOutput, / is (?:DEGRADED|SUSPECT|DOWN)\./);
         assert.doesNotMatch(engineOutput + electronOutput, /Sending PING|received frame: operation=(?:5|6) /i);
         assert.doesNotMatch(engineOutput, /Sending health report|Health report from|Health queue /);
+        await openPreferences('Application Preferences');
+        await checkPreference('application', 'Reopen projects on launch', true);
         electron.stdin.write('quit\n');
         const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
         assert.equal(electronCode, 0, electronOutput);
@@ -1134,6 +1185,57 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.match(engineOutput, /Electron Main is connected to the Engine\./);
         assert.match(engineOutput, /Electron Renderer 1 \(Main window\) is connected to the Engine\./);
         assert.match(electronOutput, /Engine is connected to Electron Renderer 1 \(Main window\)\./);
+
+        engineOutput = '';
+        electronOutput = '';
+        engine = spawn(enginePath, ['--no-ui'], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
+        const restartedEngineExit = once(engine, 'exit');
+        watch(engine.stdout, (data) => { engineOutput += data; });
+        watch(engine.stderr, (data) => { engineOutput += data; });
+        const restartedEngineFailed = restartedEngineExit.then(([code]) => {
+            throw new Error(`Restarted Engine exited early (${code}): ${engineOutput}`);
+        });
+        await Promise.race([waitFor(() => /Constructed server on port (\d+)\./.test(engineOutput), 'restarted Engine port'),
+            restartedEngineFailed]);
+        const restartedPort = engineOutput.match(/Constructed server on port (\d+)\./)[1];
+        electron = spawn(require('../Electron/node_modules/electron'),
+            [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')],
+            { env: { ...env, FRAY_ENGINE_PORT: restartedPort }, stdio: ['pipe', 'pipe', 'pipe'] });
+        const restartedElectronExit = once(electron, 'exit');
+        watch(electron.stdout, (data) => { electronOutput += data; });
+        watch(electron.stderr, (data) => { electronOutput += data; });
+        const restartedElectronFailed = restartedElectronExit.then(([code]) => {
+            throw new Error(`Restarted Electron exited early (${code}): ${electronOutput}\nEngine: ${engineOutput}`);
+        });
+        const restartFailures = [restartedEngineFailed, restartedElectronFailed];
+        await Promise.race([waitFor(() => electronOutput.includes('Connected to TCP server'), 'restarted TCP connection'),
+            ...restartFailures]);
+        const restartBootstrap = net.createConnection({ host: '127.0.0.1', port: Number(restartedPort) });
+        await once(restartBootstrap, 'connect');
+        restartBootstrap.resume();
+        sendWindowCommand(restartBootstrap, message.Command.COMMAND_WINDOW_LAUNCH, 0);
+        sendInitialBuildInfo(restartBootstrap);
+        sendWindowCommand(restartBootstrap, message.Command.COMMAND_WINDOW_SHOW, 0);
+        sendWindowCommand(restartBootstrap, message.Command.COMMAND_WINDOW_LAUNCH, 1);
+        sendWindowCommand(restartBootstrap, message.Command.COMMAND_WINDOW_SHOW, 1);
+        restartBootstrap.end();
+        await Promise.race([waitFor(() => electronOutput.includes('Engine is connected to Electron Renderer 1 (Main window).'),
+            'restarted renderer readiness'), ...restartFailures]);
+        electron.stdin.write(`preferences-menu ${Buffer.from('Project Preferences').toString('base64')}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('PREFERENCES_OPENED:Project Preferences\n'),
+            'restored active project menu'), ...restartFailures]);
+        electron.stdin.write(`preference-rename ${encoded({ name: 'RestoredActive', token: 'restart' })}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('PREFERENCE_RENAMED:restart\n'),
+            'restored active project rename'), ...restartFailures]);
+        assert.ok((await fs.stat(path.join(path.dirname(renamed), 'RestoredActive', 'RestoredActive.sqlite'))).isFile());
+        electron.stdin.write(`close-target ${Buffer.from(selected).toString('base64')}\n`);
+        const restoredClose = JSON.stringify({ target: selected, success: true, error: '' });
+        await Promise.race([waitFor(() => electronOutput.includes(`CLOSE_TARGET_RESULT:${restoredClose}\n`),
+            'second restored project'), ...restartFailures]);
+        electron.stdin.write('quit\n');
+        const [[restartedElectronCode], [restartedEngineCode]] = await Promise.all([restartedElectronExit, restartedEngineExit]);
+        assert.equal(restartedElectronCode, 0, electronOutput);
+        assert.equal(restartedEngineCode, 0, engineOutput);
     } finally {
         if (electron && electron.exitCode === null && electron.signalCode === null) electron.kill();
         if (engine && engine.exitCode === null && engine.signalCode === null) engine.kill();

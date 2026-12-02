@@ -1,5 +1,9 @@
 /** Built-in console panel type id; plugin panels define their own ids. */
 export const consolePanelType = 'console';
+/** Built-in application preferences panel type id. */
+export const applicationPreferencesPanelType = 'application-preferences';
+/** Built-in active-project preferences panel type id. */
+export const projectPreferencesPanelType = 'project-preferences';
 
 /** Panel type ids restricted to one instance per workspace. */
-export const singletonPanelTypes: ReadonlySet<string> = new Set([consolePanelType]);
+export const singletonPanelTypes: ReadonlySet<string> = new Set([consolePanelType, applicationPreferencesPanelType, projectPreferencesPanelType]);

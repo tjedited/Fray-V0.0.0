@@ -68,3 +68,59 @@ test('Main correlates prompt responses and rejects invalid choices', () => {
     client.cancel('Renderer is unavailable.');
     assert.deepEqual(client.takeResult(pending), { value: null, error: 'Renderer is unavailable.' });
 });
+
+test('preference pickers select existing paths and new-project retry takes precedence over the default folder', async () => {
+    const Module = require('node:module');
+    const fs = require('node:fs/promises');
+    const os = require('node:os');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fray-preference-picker-'));
+    const database = path.join(root, 'settings.sqlite');
+    await fs.writeFile(database, '');
+    const resolved = require.resolve(path.join(directory, 'message_handler'));
+    const cached = require.cache[resolved];
+    const originalLoad = Module._load;
+    const calls = [];
+    let selected = root;
+    let deliver;
+    const contents = { send: (...args) => deliver(args) };
+    const win = { webContents: contents, isDestroyed: () => false };
+    try {
+        delete require.cache[resolved];
+        Module._load = function (request, ...args) {
+            if (request === 'electron') return { dialog: {
+                showOpenDialog: async (_win, options) => {
+                    calls.push(options);
+                    return { canceled: false, filePaths: [selected] };
+                },
+                showSaveDialog: async (_win, options) => {
+                    calls.push(options);
+                    return { canceled: false, filePath: path.join(root, 'Project') };
+                },
+            } };
+            return originalLoad.call(this, request, ...args);
+        };
+        const { createMessageHandler: createWithDialogs } = require(resolved);
+        const frames = createFrameBuilder(message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN, 1, message.buildFrame, message.processName);
+        const handler = createWithDialogs(frames, () => {}, undefined, () => win);
+        const event = { sender: contents };
+        const resultOf = (start) => new Promise((resolve) => { deliver = resolve; start(); });
+        assert.deepEqual(await resultOf(() => handler.onChooseApplicationPreferencePath(event, 'folder')),
+            ['fray:application-preference-path', 'folder', { selection: root }]);
+        selected = database;
+        assert.deepEqual(await resultOf(() => handler.onChooseApplicationPreferencePath(event, 'database')),
+            ['fray:application-preference-path', 'database', { selection: database }]);
+        const newProject = await resultOf(() => handler.onChooseNewProjectPath(event, undefined, root));
+        assert.equal(calls.at(-1).defaultPath, root);
+        assert.deepEqual(newProject, ['fray:new-project-path', { selection: path.join(root, 'Project') }]);
+        const previous = path.join(root, 'retry', 'Project');
+        await resultOf(() => handler.onChooseNewProjectPath(event, previous, root));
+        assert.equal(calls.at(-1).defaultPath, path.dirname(previous));
+        const missing = await resultOf(() => handler.onChooseNewProjectPath(event, undefined, path.join(root, 'missing')));
+        assert.match(missing[1].error, /ENOENT/);
+    } finally {
+        Module._load = originalLoad;
+        delete require.cache[resolved];
+        if (cached) require.cache[resolved] = cached;
+        await fs.rm(root, { recursive: true, force: true });
+    }
+});

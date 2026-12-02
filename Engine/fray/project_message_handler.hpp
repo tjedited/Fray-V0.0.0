@@ -18,6 +18,33 @@ namespace fray
     inline constexpr std::size_t maxLayoutBytes = 1024 * 1024;
 
     /**
+     * @brief Builds a project preferences snapshot or operation error.
+     * @param id Stable project identity.
+     * @param name Current project name, or empty for an error-only update.
+     * @param packageOnClose Current packaging preference.
+     * @param error Error to show, or empty on success.
+     * @return Serialized frame for the main renderer.
+     */
+    inline message::FrameOptions projectPreferencesFrame(
+        const std::string& id,
+        const std::string& name,
+        bool packageOnClose,
+        const std::string& error = "")
+    {
+        ProjectPreferences payload;
+        payload.set_id(id);
+        payload.set_name(name);
+        payload.set_package_on_close(packageOnClose);
+        payload.set_error(error);
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROJECT_PREFERENCES, message::MAIN_WINDOW_ID};
+        options.payload = payload.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_PROJECT_PREFERENCES;
+        options.flags = MESSAGE_FLAG_NO_CONSOLE;
+        return options;
+    }
+
+    /**
      * @brief Project message status and optional response frame.
      */
     struct ProjectMessageResult
@@ -292,6 +319,10 @@ namespace fray
         {
             ipc.sendBuilt(projectRenamedFrame(id, path, name));
         });
+        setRenameFailureNotifier([&ipc](const std::string& id)
+        {
+            ipc.sendBuilt(projectPreferencesFrame(id, "", false, "Could not rename project. See the Engine log."));
+        });
         // Lines logged while a project opened carry a temporary tag; the renderer learns whose they are.
         setLogResolvedNotifier([&ipc](const std::string& openingTag, const std::string& id)
         {
@@ -343,8 +374,10 @@ namespace fray
         std::shared_ptr<ProjectManager> project;
         std::shared_ptr<threads::TaskQueue> queue;
         std::string key;
+        std::uint64_t revision;
         {
             std::lock_guard<std::mutex> lock(_mutex);
+            revision = ++_activeAnnouncementRevision;
             for (auto active = _openOrder.rbegin(); active != _openOrder.rend() && !project; ++active)
             {
                 if (!(*active)->isOpen() || _closingProjects.count(*active))
@@ -370,13 +403,16 @@ namespace fray
         };
         if (!project || !queue)
         {
-            send(ActiveProjectChanged{});
+            ActiveProjectChanged payload;
+            payload.set_active_revision(revision);
+            send(payload);
             return;
         }
         // The saved layout is read on the project's own thread.
-        queue->post([project, key, send]
+        if (!queue->post([project, key, send, revision]
         {
             ActiveProjectChanged payload;
+            payload.set_active_revision(revision);
             payload.set_path(key);
             payload.set_name(project->name());
             payload.set_id(project->id());
@@ -399,7 +435,8 @@ namespace fray
                 log::engineError("Cannot read the saved layout: project is not open.");
             }
             send(payload);
-        });
+        }))
+            log::engineError("Cannot announce active project: project queue is stopped.");
     }
 
     /**

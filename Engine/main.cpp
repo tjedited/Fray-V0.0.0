@@ -60,8 +60,23 @@ F_err main(
     // Replay startup lines and forward subsequent logs while the managers are alive.
     fray::log::EngineLogSink::Attachment logAttachment(logSink, app, ipc);
 
+    const F_err stateResult = app.openApplicationState(std::filesystem::absolute(argv[0]).parent_path());
+    if (stateResult != fray::errors::NONE)
+    {
+        fray::log::engineError("Cannot open the application database; Engine startup stopped.");
+        return stateResult;
+    }
+
     const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
+    const F_err restoreResult = app.restoreProjects(ipc);
+    if (restoreResult != fray::errors::NONE)
+    {
+        fray::log::engineError("Could not restore the previous project session.");
+        fray::sendProjectOpenResult(ipc,
+            fray::FrayManager::OpeningOrigin{fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, 0, false},
+            "", restoreResult);
+    }
 
     F_err result = fray::errors::NONE;
     if (launchUI)

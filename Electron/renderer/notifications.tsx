@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import IconButton from '@mui/material/IconButton';
-import Paper from '@mui/material/Paper';
+import { FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
 import ErrorIcon from '@mui/icons-material/Error';
 import WarningIcon from '@mui/icons-material/Warning';
 import CheckBoxIcon from '@mui/icons-material/CheckBox';

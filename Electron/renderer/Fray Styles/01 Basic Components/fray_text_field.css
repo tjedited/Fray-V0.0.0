@@ -1,0 +1,3 @@
+/* Global text field overrides. Target MUI input and label slots beneath this root. */
+.fray-text-field.MuiTextField-root {
+}

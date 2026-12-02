@@ -115,7 +115,8 @@ function animateLogo(): void {
     gsap.killTweensOf(marks);
     wave = gsap.timeline({ onComplete: () => { wave = null; } })
       .to(marks, { scaleY: 1.25, opacity: 1, duration: 0.35, stagger: 0.07, ease: 'power1.out', overwrite: 'auto' }, 0)
-      .to(marks, { scaleY: 1, opacity: 0.24, duration: 0.35, stagger: 0.07, ease: 'power1.in', overwrite: 'auto' }, 0.35);
+      .to(marks, { scaleY: 1, duration: 0.35, stagger: 0.07, ease: 'power1.in', overwrite: 'auto' }, 0.35)
+      .to(marks, { opacity: 0.24, duration: 0.35, stagger: 0.07, ease: 'power2.out', overwrite: 'auto' }, 0.35);
   });
   reducedMotion.addEventListener('change', (event) => {
     if (!event.matches) return;

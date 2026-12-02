@@ -63,7 +63,8 @@ namespace fray
                               CreateInFolderResolve };
 
         /**
-         * @brief Owns one project workspace, archive paths and nonblocking project-file locks.
+         * @brief Owns one working directory, its database name and a nonblocking file lock.
+         * Project workspaces additionally have archive paths and packaging operations.
          * Operations run on the calling thread; the class has no internal mutex and callers must serialize access.
          * State managers must detach before saving, closing or destroying this manager.
          */
@@ -84,6 +85,12 @@ namespace fray
                  * @brief Current project name and database stem.
                  */
                 std::string _name;
+                /**
+                 * @brief Explicit database filename for a directory-backed store; empty for a project.
+                 */
+                std::string _databaseFile;
+                /** @brief Whether opening state must not create a missing database file. */
+                bool _existingDatabase = false;
                 /**
                  * @brief Whether the archive is expected to exist.
                  */
@@ -308,6 +315,8 @@ namespace fray
                     _archive.clear();
                     _workspace.clear();
                     _name.clear();
+                    _databaseFile.clear();
+                    _existingDatabase = false;
                     _archiveExists = false;
                     _extracted = false;
                     _conflictSource.clear();
@@ -818,9 +827,22 @@ namespace fray
                  */
                 bool isOpen() const { return !_workspace.empty(); }
                 /**
-                 * @brief Returns a borrowed reference to the current project name.
+                 * @brief Returns a borrowed reference to the current project or database name.
                  */
                 const std::string& projectName() const { return _name; }
+                /**
+                 * @brief Returns the database filename within the open directory.
+                 * @return Explicit directory-backed filename, or the project name with a SQLite extension.
+                 */
+                std::string databaseFileName() const
+                {
+                    return _databaseFile.empty() ? _name + ".sqlite" : _databaseFile;
+                }
+                /**
+                 * @brief Reports whether state opens must require an existing database.
+                 * @return True for a file selected with openDatabase.
+                 */
+                bool requiresExistingDatabase() const { return _existingDatabase; }
                 /**
                  * @brief Returns a borrowed reference to the working folder path.
                  */
@@ -829,6 +851,77 @@ namespace fray
                  * @brief Returns a borrowed reference to the archive path.
                  */
                 const std::filesystem::path& archivePath() const { return _archive; }
+
+                /**
+                 * @brief Opens an existing directory for a named state database without project archive operations.
+                 * @param directory Existing directory in which to store the database.
+                 * @param name Database stem and lock name; must be a single safe path component.
+                 * @return NONE on success, otherwise FAILED_OPEN_PROJECT.
+                 */
+                F_err openDirectory(
+                    const std::filesystem::path& directory,
+                    const std::string& name)
+                {
+                    if (isOpen() || !_lock.path.empty() || !_extraLock.path.empty() ||
+                        directory.empty() || directory.string().find('\0') != std::string::npos ||
+                        !safeRelative(name) || name.find('/') != std::string::npos)
+                    {
+                        fray::log::engineError("Cannot open state directory: invalid directory or database name.");
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    }
+                    std::error_code error;
+                    const auto resolved = std::filesystem::canonical(directory, error);
+                    if (error || !std::filesystem::is_directory(resolved, error) || error)
+                    {
+                        fray::log::engineError("Cannot open state directory: %s", directory.string().c_str());
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    }
+                    if (!lockProject(resolved / (name + ".sqlite.lock"), _lock))
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    _workspace = resolved;
+                    _name = name;
+                    _databaseFile = name + ".sqlite";
+                    return fray::errors::NONE;
+                }
+
+                /**
+                 * @brief Opens an existing named database file without treating its directory as a project.
+                 * @param path Existing regular database file; symbolic links are rejected.
+                 * @return NONE on success, otherwise FAILED_OPEN_PROJECT.
+                 */
+                F_err openDatabase(
+                    const std::filesystem::path& path)
+                {
+                    if (isOpen() || !_lock.path.empty() || !_extraLock.path.empty() ||
+                        path.empty() || path.string().find('\0') != std::string::npos ||
+                        !safeRelative(path.filename().string()))
+                    {
+                        fray::log::engineError("Cannot open database file: invalid path or files already open.");
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    }
+                    std::error_code error;
+                    const auto status = std::filesystem::symlink_status(path, error);
+                    if (error || !std::filesystem::is_regular_file(status))
+                    {
+                        fray::log::engineError("Cannot open database file: not an existing regular file.");
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    }
+                    const auto parent = std::filesystem::canonical(
+                        path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path(), error);
+                    if (error || !std::filesystem::is_directory(parent, error) || error)
+                    {
+                        fray::log::engineError("Cannot open database file: invalid parent directory.");
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    }
+                    const auto filename = path.filename().string();
+                    if (!lockProject(parent / (filename + ".lock"), _lock))
+                        return fray::errors::FAILED_OPEN_PROJECT;
+                    _workspace = parent;
+                    _name = path.stem().string();
+                    _databaseFile = filename;
+                    _existingDatabase = true;
+                    return fray::errors::NONE;
+                }
 
                 /**
                  * @brief Resolves a safe relative project path without accepting symbolic-link components.
@@ -1059,7 +1152,7 @@ namespace fray
                  */
                 F_err save()
                 {
-                    if (!isOpen() || _users != 0)
+                    if (!isOpen() || _archive.empty() || _users != 0)
                     {
                         fray::log::engineError("Cannot archive project: project is closed or state is still open.");
                         return fray::errors::FAILED_SAVE_PROJECT;

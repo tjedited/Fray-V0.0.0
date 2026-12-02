@@ -1,0 +1,48 @@
+.preferences-panel {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 8px 18px 24px;
+  color: rgb(255 255 255 / 85%);
+  font: 13px/1.5 system-ui, sans-serif;
+}
+
+.preferences-panel section {
+  margin-bottom: 20px;
+}
+
+.preferences-panel h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.preferences-panel p {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.preferences-panel .preferences-path {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.preferences-panel label {
+  display: flex;
+  align-items: center;
+}
+
+.preferences-panel .MuiCheckbox-root {
+  color: rgb(255 255 255 / 65%);
+  margin-left: -9px;
+}
+
+.preferences-panel .MuiInputBase-root,
+.preferences-panel .MuiInputLabel-root {
+  color: rgb(255 255 255 / 85%);
+}
+
+.preferences-panel .MuiOutlinedInput-notchedOutline {
+  border-color: rgb(255 255 255 / 35%);
+}
+

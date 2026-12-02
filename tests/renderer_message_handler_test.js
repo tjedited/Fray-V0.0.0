@@ -2,6 +2,113 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { test } = require('node:test');
 
+test('application preferences are synchronized and changes are sent independently', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ApplicationPreferences, ApplicationPreferenceChange } = await server.ssrLoadModule('/message_schema.ts');
+        const { applicationPreferencesHub } = await server.ssrLoadModule('/application_preferences_hub.ts');
+        const frames = [];
+        const errors = [];
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), (error) => errors.push(error), undefined, 1);
+        handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        assert.ok(frames.some((frame) => frame.prefix.operationId === Command.COMMAND_APPLICATION_PREFERENCES_REQUEST));
+        handler.sendApplicationPreference({ packageOnClose: false });
+        const change = frames.at(-1);
+        assert.equal(change.prefix.operationId, Command.COMMAND_APPLICATION_PREFERENCE_CHANGE);
+        assert.equal(change.header.messageType, MessageType.MESSAGE_TYPE_APPLICATION_PREFERENCE_CHANGE);
+        assert.equal(ApplicationPreferenceChange.decode(change.payload).packageOnClose, false);
+        const prefix = { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0,
+            operationId: Command.COMMAND_APPLICATION_PREFERENCES };
+        const header = { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_APPLICATION_PREFERENCES };
+        const snapshot = { databasePath: '/settings.sqlite', defaultSaveLocation: '/projects', packageOnClose: true };
+        handler.onMessage({ prefix, header, payload: ApplicationPreferences.encode(ApplicationPreferences.fromObject(snapshot)).finish() });
+        assert.equal(applicationPreferencesHub.current().packageOnClose, true);
+        assert.equal(applicationPreferencesHub.current().defaultSaveLocation, '/projects');
+        handler.onMessage({ prefix, header, payload: ApplicationPreferences.encode(ApplicationPreferences.fromObject({ error: 'failed' })).finish() });
+        assert.equal(applicationPreferencesHub.current().databasePath, '/settings.sqlite');
+        assert.deepEqual(errors, ['Application preferences: failed']);
+    } finally {
+        await server.close();
+    }
+});
+
+test('project preferences follow the active identity and reject stale edits and snapshots', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ProjectPreferences, ProjectPreferenceChange } = await server.ssrLoadModule('/message_schema.ts');
+        const { projectPreferencesHub } = await server.ssrLoadModule('/project_preferences_hub.ts');
+        const frames = [];
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
+        projectPreferencesHub.setSender(handler.sendProjectPreference);
+        projectPreferencesHub.setActive('first');
+        assert.equal(frames.at(-1).prefix.operationId, Command.COMMAND_PROJECT_PREFERENCES_REQUEST);
+        projectPreferencesHub.change('first', { packageOnClose: false });
+        const outgoing = frames.at(-1);
+        assert.equal(outgoing.prefix.operationId, Command.COMMAND_PROJECT_PREFERENCE_CHANGE);
+        assert.equal(ProjectPreferenceChange.decode(outgoing.payload).id, 'first');
+        assert.equal(ProjectPreferenceChange.decode(outgoing.payload).packageOnClose, false);
+        projectPreferencesHub.setActive('second');
+        assert.throws(() => projectPreferencesHub.change('first', { name: 'Stale' }), /active project changed/);
+        const prefix = { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0,
+            operationId: Command.COMMAND_PROJECT_PREFERENCES };
+        const header = { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_PROJECT_PREFERENCES };
+        const deliver = (snapshot) => handler.onMessage({
+            prefix, header, payload: ProjectPreferences.encode(ProjectPreferences.fromObject(snapshot)).finish(),
+        });
+        deliver({ id: 'first', name: 'Old', packageOnClose: true });
+        assert.equal(projectPreferencesHub.current(), null);
+        deliver({ id: 'second', name: 'Active', packageOnClose: false });
+        assert.deepEqual(projectPreferencesHub.current(), { id: 'second', name: 'Active', packageOnClose: false });
+        projectPreferencesHub.setSender(null);
+    } finally {
+        await server.close();
+    }
+});
+
+test('out-of-order active-project announcements cannot replace the newest project', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ActiveProjectChanged } = await server.ssrLoadModule('/message_schema.ts');
+        const { layoutHub } = await server.ssrLoadModule('/layout_hub.ts');
+        const changes = [];
+        const unsubscribe = layoutHub.subscribe((value) => changes.push(value));
+        const handler = createMessageHandler(() => {}, () => {}, undefined, 1);
+        const prefix = { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0,
+            operationId: Command.COMMAND_ACTIVE_PROJECT_CHANGED };
+        const header = { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_ACTIVE_PROJECT_CHANGED };
+        const deliver = (id, revision) => handler.onMessage({
+            prefix, header, payload: ActiveProjectChanged.encode(ActiveProjectChanged.fromObject({
+                id, path: `/${id}`, name: id, activeRevision: revision,
+            })).finish(),
+        });
+        deliver('newest', 2);
+        deliver('stale', 1);
+        assert.equal(changes.at(-1).id, 'newest');
+        assert.equal(changes.length, 1);
+        unsubscribe();
+    } finally {
+        await server.close();
+    }
+});
+
 test('renderer identity is used for local prompts and application-only startup', async () => {
     const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
     const server = await createServer({

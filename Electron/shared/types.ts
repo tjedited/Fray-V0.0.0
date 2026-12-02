@@ -98,7 +98,7 @@ export interface FrayBridge {
   /** Returns a function that removes the handler. */
   onShutdown(handler: () => void): () => void;
   onNewProject(handler: () => void): () => void;
-  chooseNewProjectPath(previousPath?: string): void;
+  chooseNewProjectPath(previousPath?: string, defaultFolder?: string): void;
   onNewProjectPath(handler: (result: ProjectPathResult<string>) => void): () => void;
   onOpenProject(handler: () => void): () => void;
   chooseOpenProjectPath(kind: 'archive' | 'folder' | 'both'): void;
@@ -107,6 +107,14 @@ export interface FrayBridge {
   /** Tells the native Panel menu whether a project is open and which panels are shown. */
   reportPanelMenu(enabled: boolean, visible: number[]): void;
   onTogglePanel(handler: (panel: number) => void): () => void;
+  /** Opens the built-in application preferences panel. */
+  onApplicationPreferences(handler: () => void): () => void;
+  /** Opens the built-in preferences panel for the active project. */
+  onProjectPreferences(handler: () => void): () => void;
+  /** Opens a native picker; its result arrives separately. */
+  chooseApplicationPreferencePath(kind: 'folder' | 'database'): void;
+  /** Subscribes to a native preference picker result. */
+  onApplicationPreferencePath(handler: (kind: 'folder' | 'database', result: ProjectPathResult<string>) => void): () => void;
   onHistoryStep(handler: (direction: 'undo' | 'redo') => void): () => void;
   /** Shows the file or folder in Finder or Explorer. */
   revealPath(path: string): void;

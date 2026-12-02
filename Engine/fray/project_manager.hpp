@@ -134,6 +134,8 @@ namespace fray
              * @brief Whether the current close attempt packages the project, guarded by _mutex.
              */
             bool _packageOnClose = false;
+            /** @brief Packaging default captured for a newly created project. */
+            std::optional<bool> _newProjectPackageDefault;
             /**
              * @brief Whether packaging already succeeded during a retriable close, guarded by _mutex.
              */
@@ -371,6 +373,26 @@ namespace fray
             }
 
             /**
+             * @brief Persists a replacement identity for an open copied project.
+             * @param id New reserved project identity.
+             * @return NONE on success, otherwise a state error.
+             */
+            F_err reassignProjectId(
+                const std::string& id)
+            {
+                std::lock_guard<std::recursive_mutex> lock(_mutex);
+                if (!_open || _states.find("Fray") == _states.end())
+                {
+                    log::engineError("Cannot reassign project identity: project state is unavailable.");
+                    return errors::FAILED_SAVE_STATE;
+                }
+                const F_err result = _states.at("Fray")->set("project.info.id", id);
+                if (result == errors::NONE)
+                    _projectId = id;
+                return result;
+            }
+
+            /**
              * @brief Adds missing application and project defaults without replacing existing settings.
              * Caller must hold _mutex.
              * @param state Open Fray state store.
@@ -401,7 +423,7 @@ namespace fray
                 apply("project.info.projectVersion.bug", 0);
 
                 /* Project Preferences */
-                apply("project.preferences.packageOnClose", false);
+                apply("project.preferences.packageOnClose", _newProjectPackageDefault.value_or(false));
                 return result;
             }
 
@@ -816,6 +838,7 @@ namespace fray
              * @param threads Optional borrowed thread manager, which must outlive its registered threads.
              * @param queue Optional shared project queue for watcher notifications.
              * @param mode Whether and how to open or create the project.
+             * @param newProjectPackageDefault Optional application default used only for a newly created project.
              * @return errors::NONE on success; errors::DATABASE_CONFLICT if a database choice is needed; otherwise a file, validation or state error, including INVALID_PROJECT_DATABASE, PROJECT_DATABASE_OCCUPIED and PROJECT_FOLDER_EXISTS.
              */
             F_err open(
@@ -824,7 +847,8 @@ namespace fray
                 files::ConflictChoice choice = files::ConflictChoice::Ask,
                 threads::ThreadManager* threads = nullptr,
                 std::shared_ptr<threads::TaskQueue> queue = nullptr,
-                files::OpenMode mode = files::OpenMode::OpenOrCreate)
+                files::OpenMode mode = files::OpenMode::OpenOrCreate,
+                std::optional<bool> newProjectPackageDefault = std::nullopt)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (_open || _files.isOpen() || _pendingDatabase)
@@ -833,6 +857,7 @@ namespace fray
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 _opening = true;
+                _newProjectPackageDefault.reset();
                 _threads = threads;
                 _queue = std::move(queue);
                 const F_err opened = _files.open(path, choice, mode, true);
@@ -939,6 +964,21 @@ namespace fray
                     abandon(true);
                     return prepared;
                 }
+                bool creating = mode == files::OpenMode::CreateNew || mode == files::OpenMode::CreateInFolder ||
+                                mode == files::OpenMode::CreateInFolderResolve;
+                if (mode == files::OpenMode::OpenOrCreate)
+                {
+                    bool exists = false;
+                    if (!files::FileManager::pathExists(
+                            _files.workingDirectory() / (_files.projectName() + ".sqlite"), exists))
+                    {
+                        abandon(true);
+                        return errors::FAILED_OPEN_PROJECT;
+                    }
+                    creating = !exists;
+                }
+                if (creating)
+                    _newProjectPackageDefault = newProjectPackageDefault;
                 return finishOpen();
             }
 
@@ -1434,11 +1474,13 @@ namespace fray
              * Intended for the project thread; invokes the closing callback before packaging or deletion. Failed closes can be retried.
              * @param forcePackage Force packaging regardless of the stored preference.
              * @param packaged Optional output set on success to whether packaging occurred.
+             * @param leaveWorkingFolder Ignore the stored packaging preference when rejecting a restored identity.
              * @return errors::NONE on success; errors::FAILED_SAVE_PROJECT on archive failure; errors::FAILED_CLOSE_PROJECT for other close failures or a closed project.
              */
             F_err closeNow(
                 bool forcePackage = false,
-                bool* packaged = nullptr)
+                bool* packaged = nullptr,
+                bool leaveWorkingFolder = false)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 const log::ProjectScope tag(_projectId);
@@ -1461,7 +1503,8 @@ namespace fray
                     if (state.contains("project.preferences.packageOnClose", exists) != errors::NONE)
                         return errors::FAILED_CLOSE_PROJECT;
                     _packageOnClose = false;
-                    if (!forcePackage && exists && state.get("project.preferences.packageOnClose", _packageOnClose) != errors::NONE)
+                    if (!forcePackage && !leaveWorkingFolder && exists &&
+                        state.get("project.preferences.packageOnClose", _packageOnClose) != errors::NONE)
                     {
                         log::engineError("Cannot close project: packageOnClose must be a boolean.");
                         return errors::FAILED_CLOSE_PROJECT;

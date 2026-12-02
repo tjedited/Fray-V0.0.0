@@ -75,6 +75,53 @@ static int storedVersion(const fs::path& database)
     return value;
 }
 
+/**
+ * @brief Verifies application database selection survives restart and failed switches preserve active state.
+ * @param root Existing test directory.
+ */
+static void testApplicationSelection(
+    const fs::path& root)
+{
+    const auto directory = root / "application-selection";
+    assert(fs::create_directory(directory));
+    {
+        fray::files::FileManager files;
+        fray::state::StateManager state;
+        assert(files.openDirectory(directory, "Alternative") == fray::errors::NONE);
+        assert(state.open(files) == fray::errors::NONE);
+        assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+        assert(state.set("application.preferences.packageOnClose", true) == fray::errors::NONE);
+        assert(state.close() == fray::errors::NONE);
+        assert(files.close() == fray::errors::NONE);
+    }
+    {
+        fray::FrayManager app("SelectionApplication");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        const auto initial = app.applicationStatePath();
+        const auto locator = directory / fray::state::applicationLocationFile;
+        assert(fs::create_directory(locator));
+        assert(app.switchApplicationState(directory / "Alternative.sqlite") != fray::errors::NONE);
+        assert(app.applicationStatePath() == initial);
+        assert(fs::remove(locator));
+        assert(app.switchApplicationState(directory / "Alternative.sqlite") == fray::errors::NONE);
+        assert(app.applicationStatePath() == fs::canonical(directory) / "Alternative.sqlite");
+    }
+    {
+        fray::FrayManager app("SelectionApplication");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        assert(app.applicationStatePath() == fs::canonical(directory) / "Alternative.sqlite");
+        bool value = false;
+        assert(app.get("application.preferences.packageOnClose", value) == fray::errors::NONE && value);
+    }
+    fs::rename(directory / "Alternative.sqlite", directory / "temporarily-missing.sqlite");
+    {
+        fray::FrayManager app("SelectionApplication");
+        assert(app.openApplicationState(directory) != fray::errors::NONE);
+        assert(app.applicationStatePath().empty());
+    }
+    fs::rename(directory / "temporarily-missing.sqlite", directory / "Alternative.sqlite");
+}
+
 int main(int argc, char** argv)
 {
     assert(argc == 2);
@@ -85,12 +132,89 @@ int main(int argc, char** argv)
     const fs::path other = root / "OtherProject";
     const fs::path backup = root / "test-backup";
 
+    testApplicationSelection(root);
+
     {
         fray::FrayManager app("ExampleApplication");
         bool rejectedSecond = false;
         try { fray::FrayManager duplicate; }
         catch (const std::logic_error&) { rejectedSecond = true; }
         assert(rejectedSecond);
+
+        assert(app.openApplicationState(root) == fray::errors::NONE);
+        assert(app.set("application.preference", true) == fray::errors::NONE);
+        assert(app.openState("plugin") == fray::errors::NONE);
+        assert(app.state("plugin").set("plugin.preference", 42) == fray::errors::NONE);
+        assert(app.openApplicationState(root) == fray::errors::FAILED_OPEN_STORE);
+        {
+            fray::files::FileManager alternative;
+            fray::state::StateManager state;
+            assert(alternative.openDirectory(root, "Alternative") == fray::errors::NONE);
+            assert(state.open(alternative) == fray::errors::NONE);
+            assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+            assert(state.set("application.preferences.packageOnClose", true) == fray::errors::NONE);
+            assert(state.close() == fray::errors::NONE);
+            assert(alternative.close() == fray::errors::NONE);
+        }
+        assert(app.switchApplicationState(root / "missing.sqlite") != fray::errors::NONE);
+        {
+            sqlite3* unrelated = nullptr;
+            const auto path = (root / "unrelated.sqlite").string();
+            assert(sqlite3_open(path.c_str(), &unrelated) == SQLITE_OK);
+            assert(sqlite3_exec(unrelated, "CREATE TABLE unrelated (value TEXT)", nullptr, nullptr, nullptr) == SQLITE_OK);
+            assert(sqlite3_close(unrelated) == SQLITE_OK);
+            assert(app.switchApplicationState(path) != fray::errors::NONE);
+            assert(sqlite3_open(path.c_str(), &unrelated) == SQLITE_OK);
+            sqlite3_stmt* statement = nullptr;
+            assert(sqlite3_prepare_v2(unrelated,
+                "SELECT count(*) FROM sqlite_master WHERE name='fray_state_46726179'", -1, &statement, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 0);
+            assert(sqlite3_finalize(statement) == SQLITE_OK);
+            assert(sqlite3_close(unrelated) == SQLITE_OK);
+        }
+        {
+            fray::files::FileManager held;
+            assert(held.openDatabase(root / "Alternative.sqlite") == fray::errors::NONE);
+            assert(app.switchApplicationState(root / "Alternative.sqlite") != fray::errors::NONE);
+            assert(held.close() == fray::errors::NONE);
+        }
+        {
+            fray::files::FileManager invalid;
+            fray::state::StateManager state;
+            assert(invalid.openDirectory(root, "InvalidPreferences") == fray::errors::NONE);
+            assert(state.open(invalid) == fray::errors::NONE);
+            assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+            assert(state.set("application.preferences.packageOnClose", "not a boolean") == fray::errors::NONE);
+            assert(state.close() == fray::errors::NONE);
+            assert(invalid.close() == fray::errors::NONE);
+            assert(app.switchApplicationState(root / "InvalidPreferences.sqlite") != fray::errors::NONE);
+        }
+        bool applicationPreference = false;
+        assert(app.get("application.preference", applicationPreference) == fray::errors::NONE && applicationPreference);
+        assert(app.switchApplicationState(root / "Alternative.sqlite") == fray::errors::NONE);
+        assert(app.applicationStatePath() == fs::canonical(root) / "Alternative.sqlite");
+        bool package = false;
+        assert(app.get("application.preferences.packageOnClose", package) == fray::errors::NONE && package);
+        assert(app.set("application.session.openProjects", "keep") == fray::errors::NONE);
+        assert(app.resetApplicationPreferences() == fray::errors::NONE);
+        assert(app.get("application.preferences.packageOnClose", package) == fray::errors::NONE && !package);
+        std::string session;
+        assert(app.get("application.session.openProjects", session) == fray::errors::NONE && session == "keep");
+        assert(app.applicationStatePath() == fs::canonical(root) / "Alternative.sqlite");
+        assert(app.switchApplicationState(root / "ExampleApplication.sqlite") == fray::errors::NONE);
+        assert(app.get("application.preference", applicationPreference) == fray::errors::NONE && applicationPreference);
+        int originalPluginValue = 0;
+        assert(app.state("plugin").get("plugin.preference", originalPluginValue) == fray::errors::NONE &&
+               originalPluginValue == 42);
+        assert(app.set("application.preferences.packageOnClose", true) == fray::errors::NONE);
+        const auto explicitProject = root / "ExplicitDefault";
+        assert(openProjectForTest(app, explicitProject.string(), fray::files::ConflictChoice::Ask, false,
+                                  fray::files::OpenMode::CreateNew) == fray::errors::NONE);
+        bool explicitDefault = false;
+        assert(app.project("ExplicitDefault").get("project.preferences.packageOnClose", explicitDefault) ==
+               fray::errors::NONE && explicitDefault);
+        assert(app.project("ExplicitDefault").set("project.preferences.packageOnClose", false) == fray::errors::NONE);
+        assert(closeManagedProjectForTest(app, "ExplicitDefault") == fray::errors::NONE);
 
         assert(openProjectForTest(app, archive.string()) == fray::errors::NONE);
         assert(fs::is_regular_file(root / "TestProject.lock"));
@@ -99,6 +223,12 @@ int main(int argc, char** argv)
         assert(competingProject.open(folder.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(openProjectForTest(app, archive.string()) == fray::errors::PROJECT_ALREADY_OPEN);
         auto& project = app.project("TestProject");
+        bool newProjectPackages = false;
+        assert(project.get("project.preferences.packageOnClose", newProjectPackages) == fray::errors::NONE &&
+               newProjectPackages);
+        assert(app.set("application.preferences.packageOnClose", false) == fray::errors::NONE);
+        assert(project.get("project.preferences.packageOnClose", newProjectPackages) == fray::errors::NONE &&
+               newProjectPackages);
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(project.name() == "TestProject");
         assert(project.applicationId() == "ExampleApplication");
@@ -148,9 +278,18 @@ int main(int argc, char** argv)
         writeFile(root / "TestProject-unselected-1" / "keep.txt", "keep folder");
         createArchive(root / "TestProject-unselected-2.fry", "keep.txt", "keep archive");
         fray::FrayManager app("ExampleApplication");
+        assert(app.openApplicationState(root) == fray::errors::NONE);
+        bool preference = false;
+        assert(app.get("application.preference", preference) == fray::errors::NONE && preference);
+        assert(app.openState("plugin") == fray::errors::NONE);
+        int pluginValue = 0;
+        assert(app.state("plugin").get("plugin.preference", pluginValue) == fray::errors::NONE && pluginValue == 42);
         assert(openProjectForTest(app, archive.string()) == fray::errors::PROJECT_CONFLICT);
         assert(openProjectForTest(app, archive.string(), fray::files::ConflictChoice::Folder) == fray::errors::NONE);
         auto& project = app.project("TestProject");
+        bool retainedPackaging = false;
+        assert(project.get("project.preferences.packageOnClose", retainedPackaging) == fray::errors::NONE &&
+               retainedPackaging);
         const fs::path renamedArchive = root / "TestProject-unselected-3.fry";
         assert(!fs::exists(root / "TestProject-unselected-3.lock"));
         assert(!fs::exists(archive) && fs::exists(renamedArchive));

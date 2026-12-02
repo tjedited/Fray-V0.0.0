@@ -40,6 +40,39 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): StartupProgressMessage;
   }
 
+  interface ApplicationPreferencesMessage {
+    defaultSaveLocation: string;
+    reopenProjectsOnLaunch: boolean;
+    packageOnClose: boolean;
+    databasePath: string;
+    error: string;
+  }
+  interface ApplicationPreferencesStatic {
+    decode(bytes: Uint8Array): ApplicationPreferencesMessage;
+  }
+  interface ApplicationPreferenceChangeStatic {
+    fromObject(object: object): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+
+  interface ProjectPreferencesMessage {
+    id: string;
+    name: string;
+    packageOnClose: boolean;
+    error: string;
+  }
+  interface ProjectPreferencesStatic {
+    decode(bytes: Uint8Array): ProjectPreferencesMessage;
+  }
+  interface ProjectPreferencesRequestStatic {
+    fromObject(object: { id: string }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+  interface ProjectPreferenceChangeStatic {
+    fromObject(object: object): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
+
   interface PromptRequestMessage {
     title: string;
     description: string;
@@ -112,6 +145,7 @@ declare module 'virtual:fray-schema' {
     layoutRevision: number | { toString(): string };
     latestLayoutRevision: number | { toString(): string };
     id: string;
+    activeRevision: number | { toString(): string };
   }
   interface ActiveProjectChangedStatic {
     decode(bytes: Uint8Array): ActiveProjectChangedMessage;
@@ -238,6 +272,11 @@ declare module 'virtual:fray-schema' {
     const HealthReport: HealthStatic;
     const BuildInfo: BuildInfoStatic;
     const StartupProgress: StartupProgressStatic;
+    const ApplicationPreferences: ApplicationPreferencesStatic;
+    const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
+    const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;
+    const ProjectPreferenceChange: ProjectPreferenceChangeStatic;
+    const ProjectPreferences: ProjectPreferencesStatic;
     const PromptRequest: PromptRequestStatic;
     const PromptResponse: PromptResponseStatic;
     const ProjectCreateRequest: ProjectCreateRequestStatic;

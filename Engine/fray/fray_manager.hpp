@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "console_list.hpp"
+#include "application_state_location.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
 #include "thread_manager.hpp"
@@ -64,6 +65,8 @@ namespace fray
                 std::string path;
                 std::optional<F_err> result;
                 std::optional<OpeningOrigin> origin;
+                bool restoring = false;
+                bool remainsOpen = false;
             };
 
             /** @brief Progress of an Engine-owned shutdown request. */
@@ -125,6 +128,8 @@ namespace fray
                 std::string path;
                 /** @brief Project identity once known. */
                 std::string id;
+                /** @brief Saved opening order for startup restoration, or empty for a user-opened project. */
+                std::optional<std::size_t> restoreOrder;
             };
 
             /** @brief Project resources retained while shutdown progresses. */
@@ -145,6 +150,12 @@ namespace fray
              * @brief Application identifier supplied when opening projects.
              */
             std::string _applicationId;
+            /** @brief Engine directory containing the selected-database location file. */
+            std::filesystem::path _applicationDirectory;
+            /** @brief Application directory and database ownership; state managers detach before this is destroyed. */
+            std::unique_ptr<files::FileManager> _files = std::make_unique<files::FileManager>();
+            /** @brief Open application state namespaces, guarded by _mutex. */
+            std::unordered_map<std::string, std::unique_ptr<state::StateManager>> _states;
             /**
              * @brief Optional owned thread manager used by the standalone constructor.
              */
@@ -186,6 +197,11 @@ namespace fray
             /** @brief Shutdown state and project ownership; guarded by _mutex. */
             ShutdownPhase _shutdownPhase = ShutdownPhase::running;
             std::unordered_map<ProjectManager*, ShutdownEntry> _shutdownEntries;
+            /** @brief Shutdown snapshot and capture state; guarded by _mutex. */
+            ProjectSession _shutdownSession;
+            bool _shutdownSessionCaptured = false;
+            /** @brief Monotonic ordering for active-project announcements; guarded by _mutex. */
+            std::uint64_t _activeAnnouncementRevision = 0;
             /** @brief Identifies application work accepted before shutdown on its worker thread. */
             inline static thread_local FrayManager* _acceptedApplicationTask = nullptr;
             /**
@@ -196,6 +212,8 @@ namespace fray
              * @brief Rename callback receiving project ID, canonical path key, and name; guarded by _mutex.
              */
             std::function<void(const std::string& id, const std::string& path, const std::string& name)> _renameNotifier;
+            /** @brief Reports asynchronously failed project renames; guarded by _mutex. */
+            std::function<void(const std::string& id)> _renameFailureNotifier;
             /**
              * @brief Callback mapping an opening log tag to a project ID; guarded by _mutex.
              */
@@ -526,12 +544,8 @@ namespace fray
                         {
                             result = project->resolveDatabase(choice);
                             if (result == errors::NONE)
-                            {
-                                recordOpen(project.get());
-                                attachLog(project.get());
-                                log::threadProject() = project->id();
-                            }
-                            else if (!project->isOpen() && project->databaseCandidates().empty())
+                                result = registerOpenedProject(project.get());
+                            if (result != errors::NONE && !project->isOpen() && project->databaseCandidates().empty())
                             {
                                 _logs.discardOpening(tag);
                                 queue->shutdown();
@@ -665,6 +679,85 @@ namespace fray
             }
 
             /**
+             * @brief Tests whether a project is the currently active eligible project.
+             * Caller holds _mutex.
+             * @param project Registered project to check.
+             * @return True when it is the most recently opened non-closing project.
+             */
+            bool isActiveProjectLocked(
+                const ProjectManager* project) const
+            {
+                for (auto active = _openOrder.rbegin(); active != _openOrder.rend(); ++active)
+                    if ((*active)->isOpen() && !_closingProjects.count(*active))
+                        return *active == project;
+                return false;
+            }
+
+            /**
+             * @brief Writes the captured project session to application state.
+             * Caller holds _mutex.
+             * @return NONE on success, otherwise a state error.
+             */
+            F_err saveShutdownSessionLocked()
+            {
+                const auto found = _states.find("Fray");
+                if (!_files->isOpen() || found == _states.end() || !found->second->isOpen())
+                    return errors::FAILED_SAVE_STATE;
+                const std::string bytes = _shutdownSession.SerializeAsString();
+                return found->second->set("application.session.lastOpenProjects",
+                    state::StateManager::Binary(bytes.begin(), bytes.end()));
+            }
+
+            /**
+             * @brief Captures open project identities and paths before shutdown starts closing them.
+             * Caller holds _mutex after accepted application work has drained.
+             */
+            void captureShutdownSessionLocked()
+            {
+                _shutdownSessionCaptured = true;
+                if (!_files->isOpen())
+                    return;
+                _shutdownSession.Clear();
+                for (auto* project : _openOrder)
+                {
+                    if (!project->isOpen() || _closingProjects.count(project))
+                        continue;
+                    const auto found = std::find_if(_projects.begin(), _projects.end(),
+                        [project](const auto& entry) { return entry.second.project.get() == project; });
+                    if (found == _projects.end() || found->second.id.empty())
+                        continue;
+                    auto* saved = _shutdownSession.add_projects();
+                    saved->set_id(found->second.id);
+                    saved->set_path(found->second.path);
+                    _shutdownSession.set_active_id(found->second.id);
+                }
+                if (saveShutdownSessionLocked() != errors::NONE)
+                    log::engineError("Cannot save the open-project session.");
+            }
+
+            /**
+             * @brief Updates the shutdown snapshot after a queued rename has finished.
+             * @param id Stable project identity.
+             * @param path Final working-folder path before close or packaging.
+             */
+            void updateShutdownSessionPath(
+                const std::string& id,
+                const std::string& path)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (!_shutdownSessionCaptured || !_files->isOpen())
+                    return;
+                for (auto& project : *_shutdownSession.mutable_projects())
+                    if (project.id() == id && project.path() != path)
+                    {
+                        project.set_path(path);
+                        if (saveShutdownSessionLocked() != errors::NONE)
+                            log::engineError("Cannot update the open-project session after a rename.");
+                        return;
+                    }
+            }
+
+            /**
              * @brief Creates the temporary log tag used while a project opens.
              * @param project Project whose address identifies the opening.
              * @return Temporary opening tag.
@@ -673,6 +766,22 @@ namespace fray
                 const ProjectManager* project)
             {
                 return "opening:" + std::to_string(reinterpret_cast<std::uintptr_t>(project));
+            }
+
+            /**
+             * @brief Reports an asynchronous rename failure without holding the manager mutex.
+             * @param id Stable project identity.
+             */
+            void notifyRenameFailure(
+                const std::string& id)
+            {
+                std::function<void(const std::string&)> notifier;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    notifier = _renameFailureNotifier;
+                }
+                if (notifier)
+                    notifier(id);
             }
 
             /**
@@ -719,6 +828,8 @@ namespace fray
                 worker->duringRename.clear();
                 worker->renaming = false;
                 project->finishRename(result);
+                if (result != errors::NONE)
+                    notifyRenameFailure(id);
                 if (!queue->post([project] { project->replayRenameChanges(); }))
                     std::fprintf(stderr, "Cannot replay rename changes: project queue is stopped.\n");
                 auto close = std::move(worker->deferredClose);
@@ -776,6 +887,7 @@ namespace fray
                         {
                             worker->renaming = false;
                             project->finishRename(errors::FAILED_RENAME_PROJECT);
+                            notifyRenameFailure(id);
                             std::fprintf(stderr, "Cannot suspend project log for rename.\n");
                             if (!queue->post([project] { project->replayRenameChanges(); }))
                                 std::fprintf(stderr, "Cannot replay rename changes: project queue is stopped.\n");
@@ -806,6 +918,7 @@ namespace fray
                             }))
                             {
                                 project->finishRename(errors::FAILED_RENAME_PROJECT);
+                                notifyRenameFailure(id);
                                 std::fprintf(stderr, "Cannot resume project log: log worker is stopped.\n");
                             }
                         }))
@@ -816,6 +929,88 @@ namespace fray
                         }
                     });
                 };
+            }
+
+            /**
+             * @brief Reserves a unique identity and updates a copied project's persisted identity if necessary.
+             * The registry reservation prevents concurrent project workers from choosing the same identity.
+             * @param project Open project to register.
+             * @return NONE on success, otherwise a state or registration error.
+             */
+            F_err reserveProjectIdentity(
+                ProjectManager* project)
+            {
+                const std::string original = project->id();
+                if (original.empty())
+                {
+                    log::engineError("Cannot register a project with an empty identity.");
+                    return errors::FAILED_OPEN_PROJECT;
+                }
+                std::string reserved;
+                for (;;)
+                {
+                    const std::string candidate = ProjectManager::newProjectId();
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    const auto found = std::find_if(_projects.begin(), _projects.end(),
+                        [project](const auto& entry) { return entry.second.project.get() == project; });
+                    if (found == _projects.end() || !project->isOpen())
+                    {
+                        log::engineError("Cannot reserve identity for an unregistered project.");
+                        return errors::FAILED_OPEN_PROJECT;
+                    }
+                    const auto used = [this, project](const std::string& id)
+                    {
+                        return std::any_of(_projects.begin(), _projects.end(),
+                            [project, &id](const auto& entry)
+                            { return entry.second.project.get() != project && entry.second.project->isOpen() &&
+                                     entry.second.id == id; });
+                    };
+                    if (!used(original))
+                        reserved = original;
+                    else if (!used(candidate))
+                        reserved = candidate;
+                    else
+                        continue;
+                    found->second.id = reserved;
+                    break;
+                }
+                if (reserved == original)
+                    return errors::NONE;
+                const F_err result = project->reassignProjectId(reserved);
+                if (result != errors::NONE)
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    const auto found = std::find_if(_projects.begin(), _projects.end(),
+                        [project](const auto& entry) { return entry.second.project.get() == project; });
+                    if (found != _projects.end() && found->second.id == reserved)
+                        found->second.id.clear();
+                    log::engineError("Cannot assign a unique identity to a copied project.");
+                    return result;
+                }
+                log::engineWarn("A copied project had a duplicate identity; a new identity was assigned.");
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Reserves identity and registers a successfully opened project.
+             * @param project Project on its own worker.
+             * @return NONE on success, otherwise an identity or state error.
+             */
+            F_err registerOpenedProject(
+                ProjectManager* project)
+            {
+                const F_err result = reserveProjectIdentity(project);
+                if (result != errors::NONE)
+                {
+                    project->setLogCloseBarrier(nullptr);
+                    if (project->closeNow(false, nullptr, true) != errors::NONE)
+                        log::engineError("Cannot release a project after its identity could not be registered.");
+                    return result;
+                }
+                recordOpen(project);
+                log::threadProject() = project->id();
+                attachLog(project);
+                return errors::NONE;
             }
 
             /**
@@ -839,7 +1034,20 @@ namespace fray
                     if (found == _projects.end() || !project->isOpen())
                         return;
                     forgetProject(project);
-                    _openOrder.push_back(project);
+                    if (found->second.restoreOrder)
+                    {
+                        const auto position = std::find_if(_openOrder.begin(), _openOrder.end(),
+                            [this, &found](ProjectManager* other)
+                            {
+                                const auto entry = std::find_if(_projects.begin(), _projects.end(),
+                                    [other](const auto& item) { return item.second.project.get() == other; });
+                                return entry == _projects.end() || !entry->second.restoreOrder ||
+                                    *entry->second.restoreOrder > *found->second.restoreOrder;
+                            });
+                        _openOrder.insert(position, project);
+                    }
+                    else
+                        _openOrder.push_back(project);
                     found->second.id = id;
                     if (!id.empty())
                     {
@@ -966,6 +1174,76 @@ namespace fray
                 }
                 if (notify)
                     notify(project->id(), key, project->name());
+            }
+
+            /**
+             * @brief Adds missing application preference defaults without replacing saved values.
+             * @param state Open default application state.
+             * @return NONE on success, otherwise the first state error.
+             */
+            F_err applyApplicationDefaults(
+                state::StateManager& state)
+            {
+                F_err result = errors::NONE;
+                const auto apply = [&](const std::string& key, const auto& value)
+                {
+                    if (result != errors::NONE)
+                        return;
+                    F_bool exists = false;
+                    result = state.contains(key, exists);
+                    if (result == errors::NONE && !exists)
+                        result = state.set(key, value);
+                };
+                apply("application.preferences.defaultSaveLocation", std::string());
+                apply("application.preferences.reopenProjectsOnLaunch", false);
+                apply("application.preferences.packageOnClose", false);
+                apply("application.info.stateKind", "application");
+                return result;
+            }
+
+            /**
+             * @brief Verifies that an existing state table is an application database.
+             * @param state Open state namespace.
+             * @return NONE if the application marker is valid, otherwise a state error.
+             */
+            F_err validateApplicationState(
+                state::StateManager& state)
+            {
+                std::string kind;
+                const F_err result = state.get("application.info.stateKind", kind);
+                if (result != errors::NONE || kind != "application")
+                {
+                    log::engineError("Cannot open application state: database is not an application database.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Validates the types of saved application preferences that are present.
+             * @param state Open default application state.
+             * @return NONE when valid, otherwise the first state error.
+             */
+            F_err validateApplicationPreferences(
+                state::StateManager& state)
+            {
+                std::string folder;
+                bool reopen = false;
+                bool package = false;
+                const auto check = [&](const std::string& key, auto& value)
+                {
+                    F_bool exists = false;
+                    const F_err result = state.contains(key, exists);
+                    return result != errors::NONE || !exists ? result : state.get(key, value);
+                };
+                F_err result = check("application.preferences.defaultSaveLocation", folder);
+                if (result == errors::NONE)
+                    result = check("application.preferences.reopenProjectsOnLaunch", reopen);
+                if (result == errors::NONE)
+                    result = check("application.preferences.packageOnClose", package);
+                if (result != errors::NONE)
+                    log::engineError("Cannot open application state: a preference has an invalid value.");
+                return result;
             }
 
             /**
@@ -1277,6 +1555,331 @@ namespace fray
             }
 
             /**
+             * @brief Opens the application directory and its default state namespace.
+             * @param directory Existing directory containing the application database.
+             * @return NONE on success, otherwise a file or state opening error.
+             */
+            F_err openApplicationState(
+                const std::filesystem::path& directory)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (_shutdownPhase != ShutdownPhase::running || _files->isOpen())
+                {
+                    log::engineError("Cannot open application state: already open or shutting down.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                std::error_code directoryError;
+                const auto resolvedDirectory = std::filesystem::canonical(directory, directoryError);
+                if (directoryError || !std::filesystem::is_directory(resolvedDirectory, directoryError) || directoryError)
+                {
+                    log::engineError("Cannot open application state: invalid Engine directory.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                _applicationDirectory = resolvedDirectory;
+                std::filesystem::path selected;
+                F_err result = state::readApplicationLocation(_applicationDirectory, selected);
+                if (result != errors::NONE)
+                    return result;
+                if (!selected.empty())
+                    return switchApplicationStateLocked(selected, false);
+                result = _files->openDirectory(_applicationDirectory, _applicationId);
+                if (result != errors::NONE)
+                    return result;
+                const auto database = _files->workingDirectory() / _files->databaseFileName();
+                std::error_code error;
+                const bool existing = std::filesystem::exists(database, error);
+                if (error)
+                {
+                    log::engineError("Cannot inspect application database: %s", error.message().c_str());
+                    if (_files->close() != errors::NONE)
+                        log::engineError("Cannot close application files after inspection failed.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                auto manager = std::make_unique<state::StateManager>();
+                result = manager->open(*_files, "Fray", _applicationId, existing);
+                if (result == errors::NONE && existing)
+                    result = validateApplicationState(*manager);
+                if (result == errors::NONE)
+                    result = validateApplicationPreferences(*manager);
+                if (result == errors::NONE)
+                    result = applyApplicationDefaults(*manager);
+                if (result != errors::NONE)
+                {
+                    if (manager->isOpen() && manager->close() != errors::NONE)
+                        log::engineError("Cannot close application state after initialization failed.");
+                    if (_files->close() != errors::NONE)
+                        log::engineError("Cannot close application files after state initialization failed.");
+                    return result;
+                }
+                _states.emplace("Fray", std::move(manager));
+                return errors::NONE;
+            }
+
+        private:
+            /**
+             * @brief Switches to an existing application database while retaining the current one on failure.
+             * Caller must hold _mutex.
+             * @param path Existing application database file.
+             * @param persist Whether to update the Engine-adjacent selected-database location.
+             * @return NONE on success, otherwise a file or state error.
+             */
+            F_err switchApplicationStateLocked(
+                const std::filesystem::path& path,
+                bool persist)
+            {
+                if (_shutdownPhase != ShutdownPhase::running || _applicationDirectory.empty())
+                {
+                    log::engineError("Cannot switch application state: Engine directory is unavailable or shutting down.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                std::error_code error;
+                const auto status = std::filesystem::symlink_status(path, error);
+                if (error || !std::filesystem::is_regular_file(status))
+                {
+                    log::engineError("Cannot switch application state: file is not an existing regular file.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                if (_files->isOpen())
+                {
+                    const auto current = _files->workingDirectory() / _files->databaseFileName();
+                    if (std::filesystem::equivalent(current, path, error) && !error)
+                        return persist ? state::writeApplicationLocation(_applicationDirectory, current) : errors::NONE;
+                    if (error)
+                    {
+                        log::engineError("Cannot compare application database paths: %s", error.message().c_str());
+                        return errors::FAILED_OPEN_STORE;
+                    }
+                }
+                auto files = std::make_unique<files::FileManager>();
+                F_err result = files->openDatabase(path);
+                if (result != errors::NONE)
+                    return result;
+                auto manager = std::make_unique<state::StateManager>();
+                result = manager->open(*files, "Fray", _applicationId, true);
+                if (result == errors::NONE)
+                    result = validateApplicationState(*manager);
+                if (result == errors::NONE)
+                    result = validateApplicationPreferences(*manager);
+                if (result == errors::NONE)
+                    result = applyApplicationDefaults(*manager);
+                if (result != errors::NONE)
+                    return result;
+                std::unordered_map<std::string, std::unique_ptr<state::StateManager>> states;
+                states.emplace("Fray", std::move(manager));
+                for (const auto& entry : _states)
+                {
+                    if (entry.first == "Fray" || !entry.second->isOpen())
+                        continue;
+                    auto extra = std::make_unique<state::StateManager>();
+                    result = extra->open(*files, entry.first, _applicationId);
+                    if (result != errors::NONE)
+                        return result;
+                    states.emplace(entry.first, std::move(extra));
+                }
+                const auto selected = files->workingDirectory() / files->databaseFileName();
+                if (persist)
+                {
+                    result = state::writeApplicationLocation(_applicationDirectory, selected);
+                    if (result != errors::NONE)
+                        return result;
+                }
+                auto previousFiles = std::move(_files);
+                auto previousStates = std::move(_states);
+                _files = std::move(files);
+                _states = std::move(states);
+                for (auto& entry : previousStates)
+                    if (entry.second->isOpen() && entry.second->close() != errors::NONE)
+                        log::engineError("Cannot close previous application state: %s", entry.first.c_str());
+                previousStates.clear();
+                if (previousFiles->isOpen() && previousFiles->close() != errors::NONE)
+                    log::engineError("Cannot close previous application files after switching.");
+                return errors::NONE;
+            }
+
+        public:
+            /**
+             * @brief Selects and persists an existing application database without replacing active state on failure.
+             * Previously borrowed application state references become invalid after a successful switch.
+             * @param path Existing application database file.
+             * @return NONE on success, otherwise a file or state error.
+             */
+            F_err switchApplicationState(
+                const std::filesystem::path& path)
+            {
+                if (!path.is_absolute() || path.string().find('\0') != std::string::npos)
+                {
+                    log::engineError("Cannot switch application state: database path must be absolute.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                std::lock_guard<std::mutex> lock(_mutex);
+                return switchApplicationStateLocked(path, true);
+            }
+
+            /**
+             * @brief Returns the currently open application database path.
+             * @return Database path, or an empty path if application state is not open.
+             */
+            std::filesystem::path applicationStatePath()
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return _files->isOpen() ? _files->workingDirectory() / _files->databaseFileName()
+                                        : std::filesystem::path();
+            }
+
+            /**
+             * @brief Reads an authoritative application preferences snapshot.
+             * @param output Receives the complete snapshot on success.
+             * @return NONE on success, otherwise a state error.
+             */
+            F_err readApplicationPreferences(
+                ApplicationPreferences& output)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (!_files->isOpen() || found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot read application preferences: store is not open.");
+                    return errors::FAILED_LOAD_STATE;
+                }
+                std::string folder;
+                bool reopen = false;
+                bool package = false;
+                F_err result = found->second->get("application.preferences.defaultSaveLocation", folder);
+                if (result == errors::NONE)
+                    result = found->second->get("application.preferences.reopenProjectsOnLaunch", reopen);
+                if (result == errors::NONE)
+                    result = found->second->get("application.preferences.packageOnClose", package);
+                if (result != errors::NONE)
+                    return result;
+                output.Clear();
+                output.set_default_save_location(folder);
+                output.set_reopen_projects_on_launch(reopen);
+                output.set_package_on_close(package);
+                output.set_database_path((_files->workingDirectory() / _files->databaseFileName()).string());
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Resets only application preference values in one database transaction.
+             * @return NONE on success, otherwise a state error.
+             */
+            F_err resetApplicationPreferences()
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot reset application preferences: store is not open.");
+                    return errors::FAILED_SAVE_STATE;
+                }
+                auto& state = *found->second;
+                return state.withDatabase([&](sqlite3* db)
+                {
+                    if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot start preferences reset: %s", sqlite3_errmsg(db));
+                        return errors::FAILED_SAVE_STATE;
+                    }
+                    F_err result = state.set("application.preferences.defaultSaveLocation", "");
+                    if (result == errors::NONE)
+                        result = state.set("application.preferences.reopenProjectsOnLaunch", false);
+                    if (result == errors::NONE)
+                        result = state.set("application.preferences.packageOnClose", false);
+                    if (result == errors::NONE && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
+                        return errors::NONE;
+                    log::engineError("Cannot reset application preferences: %s", sqlite3_errmsg(db));
+                    if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
+                        log::engineError("Cannot roll back preferences reset: %s", sqlite3_errmsg(db));
+                    return errors::FAILED_SAVE_STATE;
+                });
+            }
+
+            /**
+             * @brief Opens an additional application state namespace.
+             * @param name State namespace to open.
+             * @return NONE on success or if already open; otherwise a state opening error.
+             */
+            F_err openState(
+                const std::string& name)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (_shutdownPhase != ShutdownPhase::running || !_files->isOpen())
+                {
+                    log::engineError("Cannot open application state: files are closed or shutting down.");
+                    return errors::FAILED_OPEN_STORE;
+                }
+                const auto found = _states.find(name);
+                if (found != _states.end() && found->second->isOpen())
+                    return errors::NONE;
+                auto manager = std::make_unique<state::StateManager>();
+                const F_err result = manager->open(*_files, name, _applicationId);
+                if (result != errors::NONE)
+                    return result;
+                _states[name] = std::move(manager);
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Returns a borrowed reference to an open application state namespace.
+             * @param name State namespace to find.
+             * @return Open state manager; the caller must coordinate its lifetime with shutdown.
+             * @throws std::out_of_range If the namespace is not open.
+             */
+            state::StateManager& state(
+                const std::string& name)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find(name);
+                if (found == _states.end() || !found->second->isOpen())
+                    throw std::out_of_range("Application state manager is not open: " + name);
+                return *found->second;
+            }
+
+            /**
+             * @brief Writes a value in the default application state namespace.
+             * @tparam T Value type supported by StateManager.
+             * @param key State key to write.
+             * @param value Value to persist.
+             * @return NONE on success, otherwise a state error.
+             */
+            template<typename T>
+            F_err set(
+                const std::string& key,
+                const T& value)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot save application state: store is not open.");
+                    return errors::FAILED_SAVE_STATE;
+                }
+                return found->second->set(key, value);
+            }
+
+            /**
+             * @brief Reads a value from the default application state namespace.
+             * @tparam T Value type supported by StateManager.
+             * @param key State key to read.
+             * @param value Receives the value on success.
+             * @return NONE on success, otherwise a state error.
+             */
+            template<typename T>
+            F_err get(
+                const std::string& key,
+                T& value)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot load application state: store is not open.");
+                    return errors::FAILED_LOAD_STATE;
+                }
+                return found->second->get(key, value);
+            }
+
+            /**
              * @brief Starts or retries Engine-owned shutdown without joining any worker.
              * Previously accepted application work drains; new application work is rejected.
              */
@@ -1325,6 +1928,8 @@ namespace fray
                     if (_shutdownPhase != ShutdownPhase::stopping)
                         return _shutdownPhase;
                     const bool applicationDrained = !_threads->running(_applicationThread);
+                    if (applicationDrained && !_shutdownSessionCaptured)
+                        captureShutdownSessionLocked();
                     const auto track = [&](const Entry& entry)
                     {
                         const bool active = entry.project->isOpen() || entry.project->isOpening() ||
@@ -1383,6 +1988,7 @@ namespace fray
                                         const std::string projectId = target.id();
                                         const std::string workingPath = target.fileManager().workingDirectory().string();
                                         const std::string archivePath = target.fileManager().archivePath().string();
+                                        updateShutdownSessionPath(projectId, workingPath);
                                         bool packaged = false;
                                         const F_err result = target.closeNow(false, &packaged);
                                         std::function<void(const std::string&, const std::string&, F_err, bool, const std::string&)> notify;
@@ -1467,6 +2073,7 @@ namespace fray
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
                     _renameNotifier = nullptr;
+                    _renameFailureNotifier = nullptr;
                     _logResolvedNotifier = nullptr;
                     _shutdownCloseNotifier = nullptr;
                     _closingNotifier = nullptr;
@@ -1551,6 +2158,15 @@ namespace fray
                 _openOrder.clear();
                 _closingProjects.clear();
                 _closeAllProjects.clear();
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    for (auto& entry : _states)
+                        if (entry.second->isOpen() && entry.second->close() != errors::NONE)
+                            log::engineError("Cannot close application state: %s", entry.first.c_str());
+                    _states.clear();
+                    if (_files->isOpen() && _files->close() != errors::NONE)
+                        log::engineError("Cannot close application files.");
+                }
                 _logQueue->shutdown();
                 _threads->join(_logThread);
             }
@@ -1658,6 +2274,8 @@ namespace fray
              * @param cancelOnDatabaseConflict Whether to cancel a pending database choice automatically.
              * @param mode Whether to open, create, or resolve an existing folder.
              * @param origin Optional message origin for publishing the eventual result.
+             * @param restoreOrder Optional saved ordering used for startup restoration.
+             * @param expectedId Optional saved identity that a restored project must match.
              * @return NONE when queued, or an immediate validation or dispatch error.
              */
             F_err openProject(
@@ -1665,7 +2283,9 @@ namespace fray
                 files::ConflictChoice choice = files::ConflictChoice::Ask,
                 bool cancelOnDatabaseConflict = false,
                 files::OpenMode mode = files::OpenMode::OpenOrCreate,
-                std::optional<OpeningOrigin> origin = std::nullopt)
+                std::optional<OpeningOrigin> origin = std::nullopt,
+                std::optional<std::size_t> restoreOrder = std::nullopt,
+                const std::string& expectedId = "")
             {
                 reapRetired();
                 bool down;
@@ -1693,6 +2313,7 @@ namespace fray
                 bool alreadyOpen = false;
                 ProjectManager* project = nullptr;
                 std::shared_ptr<threads::TaskQueue> queue;
+                std::optional<bool> newProjectPackageDefault;
                 bool posted = false;
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -1725,10 +2346,30 @@ namespace fray
                     }
                     if (!alreadyOpen)
                     {
+                        const bool mayCreate = mode == files::OpenMode::OpenOrCreate || mode == files::OpenMode::CreateNew ||
+                            mode == files::OpenMode::CreateInFolder || mode == files::OpenMode::CreateInFolderResolve;
+                        if (mayCreate && _files->isOpen())
+                        {
+                            const auto state = _states.find("Fray");
+                            if (state == _states.end() || !state->second->isOpen())
+                            {
+                                log::engineError("Cannot create project: application state is unavailable.");
+                                return errors::FAILED_LOAD_STATE;
+                            }
+                            bool value = false;
+                            const F_err result = state->second->get("application.preferences.packageOnClose", value);
+                            if (result != errors::NONE)
+                            {
+                                log::engineError("Cannot create project: application packaging default is invalid.");
+                                return result;
+                            }
+                            newProjectPackageDefault = value;
+                        }
                         _openingDecisions.erase(key);
                         _closeStatuses.erase(key);
                         Entry entry;
                         entry.path = key;
+                        entry.restoreOrder = restoreOrder;
                         entry.project = std::make_shared<ProjectManager>();
                         entry.queue = std::make_shared<threads::TaskQueue>();
                         entry.logWorker = std::make_shared<ProjectLogWorker>();
@@ -1770,9 +2411,9 @@ namespace fray
                                 queue->run([project] { return project->hasThreads(); });
                             });
                             _projects.emplace(key, entry);
-                            _openingStatuses.insert_or_assign(key, OpeningStatus{path, std::nullopt, origin});
+                            _openingStatuses.insert_or_assign(key, OpeningStatus{path, std::nullopt, origin, restoreOrder.has_value()});
                             posted = queue->post([this, owned = entry.project, queue, key, path, choice,
-                                                  cancelOnDatabaseConflict, mode]
+                                                  cancelOnDatabaseConflict, mode, newProjectPackageDefault, expectedId]
                             {
                                 ProjectManager* project = owned.get();
                                 F_err result = errors::FAILED_OPEN_PROJECT;
@@ -1780,15 +2421,24 @@ namespace fray
                                 {
                                     {
                                         const log::ProjectScope tag(openingTag(project));
-                                        result = project->open(path, _applicationId, choice, _threads, queue, mode);
+                                        result = project->open(path, _applicationId, choice, _threads, queue, mode,
+                                                               newProjectPackageDefault);
+                                    }
+                                    if (result == errors::NONE && !expectedId.empty() && project->id() != expectedId)
+                                    {
+                                        log::engineError("Cannot restore project: saved identity does not match %s.", path.c_str());
+                                        project->setLogCloseBarrier(nullptr);
+                                        if (project->closeNow(false, nullptr, true) != errors::NONE)
+                                        {
+                                            log::engineError("Cannot release a project with an unexpected identity.");
+                                            if (registerOpenedProject(project) != errors::NONE)
+                                                log::engineError("Cannot register the unreleased project.");
+                                        }
+                                        result = errors::FAILED_OPEN_PROJECT;
                                     }
                                     if (result == errors::NONE)
-                                    {
-                                        recordOpen(project);
-                                        log::threadProject() = project->id();
-                                        attachLog(project);
-                                    }
-                                    else if (result != errors::DATABASE_CONFLICT)
+                                        result = registerOpenedProject(project);
+                                    if (result != errors::NONE && result != errors::DATABASE_CONFLICT && !project->isOpen())
                                         _logs.discardOpening(openingTag(project));
                                     if (result == errors::DATABASE_CONFLICT && cancelOnDatabaseConflict)
                                     {
@@ -1800,7 +2450,7 @@ namespace fray
                                             queue->shutdown();
                                         }
                                     }
-                                    if (result != errors::NONE && result != errors::DATABASE_CONFLICT)
+                                    if (result != errors::NONE && result != errors::DATABASE_CONFLICT && !project->isOpen())
                                         queue->shutdown();
                                 }
                                 catch (const std::exception& exception)
@@ -1823,6 +2473,7 @@ namespace fray
                                     std::lock_guard<std::mutex> lock(_mutex);
                                     auto& current = _openingStatuses.at(key);
                                     current.result = result;
+                                    current.remainsOpen = project->isOpen();
                                     status = current;
                                     notify = _openingNotifier;
                                 }
@@ -2367,6 +3018,13 @@ namespace fray
                 ipc::IPCManager& ipc);
 
             /**
+             * @brief Installs independent project-opening result and active-project announcements.
+             * @param ipc IPC manager that must outlive queued work.
+             */
+            void watchProjectOpenings(
+                ipc::IPCManager& ipc);
+
+            /**
              * @brief Copies a stored log entry into its protobuf representation.
              * @param entry Stored log entry.
              * @param out Protobuf to populate.
@@ -2407,6 +3065,14 @@ namespace fray
 
         public:
             /**
+             * @brief Queues restoration of the saved project session when enabled.
+             * @param ipc IPC manager that must outlive queued work.
+             * @return NONE when restoration is disabled, absent, or queued; otherwise a state or dispatch error.
+             */
+            F_err restoreProjects(
+                ipc::IPCManager& ipc);
+
+            /**
              * @brief Installs a nonblocking pending-close snapshot notifier and sends its initial snapshot.
              * @param notifier Callback invoked under _mutex; it must only queue work and must not reenter this manager.
              */
@@ -2438,6 +3104,18 @@ namespace fray
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (!_shutdown)
                     _renameNotifier = std::move(notifier);
+            }
+
+            /**
+             * @brief Installs a notifier for asynchronously failed project renames.
+             * @param notifier Callback receiving the stable project ID.
+             */
+            void setRenameFailureNotifier(
+                std::function<void(const std::string&)> notifier)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (!_shutdown)
+                    _renameFailureNotifier = std::move(notifier);
             }
 
             /**

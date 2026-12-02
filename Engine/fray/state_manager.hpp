@@ -26,7 +26,7 @@ namespace fray
     namespace state
     {
         /**
-         * @brief Owns a project SQLite connection and a typed key/value state table.
+         * @brief Owns a SQLite connection and a typed key/value state table.
          * Database operations serialize on a recursive mutex; the attached FileManager is borrowed, not owned.
          */
         class StateManager
@@ -623,22 +623,24 @@ namespace fray
                 }
 
                 /**
-                 * @brief Open and initialize a project's SQLite state table.
+                 * @brief Open and initialize a SQLite state table in the file manager's directory.
                  * Locks _mutex, creates the table in a transaction, and attaches to the borrowed file manager on success.
-                 * @param files Open project file manager; it must remain alive while used.
+                 * @param files Open file manager; it must remain alive while used.
                  * @param table Nonempty logical table name without NUL bytes.
                  * @param applicationId Application identifier retained as metadata.
+                 * @param requireExistingTable Reject a database without this state table instead of creating one.
                  * @return NONE on success; FAILED_OPEN_STORE for an invalid project, name, path, existing connection, or SQLite failure.
                  */
                 F_err open(
                     fray::files::FileManager& files,
                     const std::string& table = "Fray",
-                    const std::string& applicationId = "")
+                    const std::string& applicationId = "",
+                    bool requireExistingTable = false)
                 {
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (!files.isOpen())
                     {
-                        fray::log::engineError("Cannot open state: project is not open.");
+                        fray::log::engineError("Cannot open state: file manager is not open.");
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     if (_db != nullptr || table.empty() || table.find('\0') != std::string::npos)
@@ -647,7 +649,7 @@ namespace fray
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     std::filesystem::path path;
-                    if (files.filePath(files.projectName() + ".sqlite", path) != fray::errors::NONE)
+                    if (files.filePath(files.databaseFileName(), path) != fray::errors::NONE)
                         return fray::errors::FAILED_OPEN_STORE;
                     std::error_code pathError;
                     const auto status = std::filesystem::symlink_status(path, pathError);
@@ -658,7 +660,8 @@ namespace fray
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     const std::string filename = path.string();
-                    const int result = sqlite3_open(filename.c_str(), &_db);
+                    const int flags = SQLITE_OPEN_READWRITE | (files.requiresExistingDatabase() ? 0 : SQLITE_OPEN_CREATE);
+                    const int result = sqlite3_open_v2(filename.c_str(), &_db, flags, nullptr);
                     if (result != SQLITE_OK)
                     {
                         fray::log::engineError("Failed to open store: %s",
@@ -673,8 +676,14 @@ namespace fray
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     const std::string requestedTable = tableName(table);
-                    if (!createTable(requestedTable))
+                    bool exists = false;
+                    if ((requireExistingTable &&
+                         (!tableExists(requestedTable.c_str(), exists) || !exists ||
+                          !hasExpectedColumns(requestedTable.c_str(), {"key", "type", "value"}))) ||
+                        (!requireExistingTable && !createTable(requestedTable)))
                     {
+                        if (requireExistingTable && !exists)
+                            fray::log::engineError("Cannot open store: required state table does not exist.");
                         rollback();
                         closeAfterOpenFailure();
                         return fray::errors::FAILED_OPEN_STORE;

@@ -63,9 +63,10 @@ const frayBridge = {
   },
   /** Ask Main to open the save dialog, optionally rooted at the previous project path.
    * @param previousPath Current path used to choose a default directory, when available.
+   * @param defaultFolder Configured project folder used when there is no previous path.
    * @returns Nothing; Main opens the dialog asynchronously and later emits its result.
    */
-  chooseNewProjectPath: (previousPath) => electron.ipcRenderer.send("fray:choose-new-project-path", previousPath),
+  chooseNewProjectPath: (previousPath, defaultFolder) => electron.ipcRenderer.send("fray:choose-new-project-path", previousPath, defaultFolder),
   /** Subscribe to the result of a new-project path selection.
    * @param handler Receives the selection result or error returned by Main.
    * @returns A function that removes this IPC listener.
@@ -112,6 +113,26 @@ const frayBridge = {
     const listener = (_event, panel) => handler(panel);
     electron.ipcRenderer.on("fray:toggle-panel", listener);
     return () => electron.ipcRenderer.removeListener("fray:toggle-panel", listener);
+  },
+  /** Subscribes to the native application preferences menu action. @param handler Menu listener. @returns Unsubscribe function. */
+  onApplicationPreferences: (handler) => {
+    const listener = () => handler();
+    electron.ipcRenderer.on("fray:application-preferences", listener);
+    return () => electron.ipcRenderer.removeListener("fray:application-preferences", listener);
+  },
+  /** Subscribes to the native project preferences menu action. @param handler Menu listener. @returns Unsubscribe function. */
+  onProjectPreferences: (handler) => {
+    const listener = () => handler();
+    electron.ipcRenderer.on("fray:project-preferences", listener);
+    return () => electron.ipcRenderer.removeListener("fray:project-preferences", listener);
+  },
+  /** Requests a native preferences picker. @param kind Folder or existing application database. */
+  chooseApplicationPreferencePath: (kind) => electron.ipcRenderer.send("fray:choose-application-preference-path", kind),
+  /** Subscribes to preference picker results. @param handler Result listener. @returns Unsubscribe function. */
+  onApplicationPreferencePath: (handler) => {
+    const listener = (_event, kind, result) => handler(kind, result);
+    electron.ipcRenderer.on("fray:application-preference-path", listener);
+    return () => electron.ipcRenderer.removeListener("fray:application-preference-path", listener);
   },
   /** Subscribe to an undo or redo request from Main's Edit menu.
    * @param handler Receives the requested history direction.

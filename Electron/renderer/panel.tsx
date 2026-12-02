@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import IconButton from '@mui/material/IconButton';
+import { FrayIconButton as IconButton } from './basic_components';
 import MenuIcon from '@mui/icons-material/Menu';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';

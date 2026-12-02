@@ -73,6 +73,8 @@ project in that folder. Existing files are preserved, and creation fails rather
 than overwriting an occupied database path. Opening an archive extracts it into
 a working folder and removes the archive after a successful open; the packaging
 preference controls what happens when the project later closes.
+If two open projects have the same persisted ID, the Engine assigns a new ID to
+the later-opened copy and saves it in that project's database.
 
 File > Close Project closes the most recently opened project, honoring its
 `project.preferences.packageOnClose` preference. File > Package Project closes
@@ -82,6 +84,23 @@ Both actions report their result through a notification.
 
 The `project.preferences.packageOnClose` setting controls packaging when a
 project closes.
+
+File > Application Preferences toggles the built-in panel, including when no
+project is open. It selects a default folder for new projects, a packaging
+default for new projects, whether to reopen projects on launch, and an existing
+application preferences database. Select the displayed folder or database path
+to choose a different one.
+Reset to defaults resets those preferences without deleting projects or changing
+the selected database or the last open-project session. The Engine stores the selected database path in
+`Fray.application-database` next to its executable; without that locator it uses
+the default application database there. When reopening is enabled, the Engine
+restores the projects open at the last application close and their active order.
+Missing or conflicting projects are reported rather than silently created or
+chosen.
+
+File > Project Preferences opens settings for the active project. Its name is
+committed with Enter, and its package-on-close preference applies to that
+project independently of the default for new projects.
 
 Router queues can discard messages when a neighbor goes down or is unreachable,
 except for Main's Engine-bound queue, which is retained in memory for recovery.
@@ -340,6 +359,17 @@ both. `npm run start` builds Main first, so rerun it after editing Main code.
 mode; Vite itself only strips types and does not check them). The editor
 discovers Main and renderer settings through their `tsconfig.json` files.
 
+The renderer loads `Electron/renderer/style.css` as an ordered entry point for
+the files under `Electron/renderer/Fray Styles/`. Styles are grouped into global,
+basic component, app component, and built-in panel styles. The basic component
+wrappers in `Electron/renderer/basic_components.tsx` forward MUI props and refs
+and add stable `fray-*` root classes. Their initially empty stylesheets preserve
+MUI defaults; add CSS declarations there and use MUI slot and state classes for
+more specific styling. App and panel rules can override basic component rules;
+CSS specificity and inline styles still apply. The plug-in panel and project
+style folders are reserved for later work; runtime style editing, previews, and
+project overrides are not yet implemented.
+
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit uses native Undo and Redo for text editing, not project
 history. On macOS, the application menu retains Quit. Engine commands Main to
@@ -570,6 +600,16 @@ that entry. Dots are part of the key, not separate tables. `remove(key)` deletes
 an entry, `renameTable(name)` renames the current table, and `removeTable()`
 **deletes the current table and all its entries**. A later `set` recreates a
 removed table. Reopen a renamed table using its new name.
+
+A file manager can also open an existing directory with
+`openDirectory(directory, databaseName)` for state that is not a project. Its
+state managers use `<databaseName>.sqlite` in that directory and the same
+attachment and locking lifecycle; this mode cannot package the directory.
+`openDatabase(path)` instead opens an existing database file without creating it.
+`FrayManager::openApplicationState(directory)` opens its application database
+this way, after which `set`, `get`, `openState`, and `state` operate on
+application state. The file manager's exclusive lock prevents another Engine
+from opening the same application database concurrently.
 
 Supported values are strings, signed 64-bit integers, finite doubles, booleans,
 and `StateManager::Binary`. Getters return `STATE_NOT_FOUND` for missing entries,

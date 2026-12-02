@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import IconButton from '@mui/material/IconButton';
+import { FrayIconButton as IconButton } from './basic_components';
 import ViewComfyIcon from '@mui/icons-material/ViewComfy';
 import ViewCompactIcon from '@mui/icons-material/ViewCompact';
 import Workspace from './workspace';

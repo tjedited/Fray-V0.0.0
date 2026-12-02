@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { IPCManager } from './ipc_manager';
 import { layoutHub } from './layout_hub';
+import { applicationPreferencesHub } from './application_preferences_hub';
+import { projectPreferencesHub } from './project_preferences_hub';
 import { logHub } from './log_hub';
 import * as log from './log_manager';
 import { setNotificationReporter } from './notification_bridge';
@@ -51,10 +53,17 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       console.info(status);
       if (status.startsWith('Invalid project creation result:') || status.startsWith('Invalid project close result:'))
         notify({ type: 'error', title: 'Project request failed', description: status });
+      if (status.startsWith('Application preferences:'))
+        notify({ type: 'error', title: 'Application preferences', description: status.slice('Application preferences: '.length) });
+      if (status.startsWith('Project preferences:'))
+        notify({ type: 'error', title: 'Project preferences', description: status.slice('Project preferences: '.length) });
     }, showPrompt, bridge.windowId);
     ipc = new IPCManager(bridge, messages.onMessage, messages.onReady, messages.onPeerReady);
     requester.current = messages;
     layoutHub.setSender(messages.sendLayout);
+    applicationPreferencesHub.setSender(messages.sendApplicationPreference);
+    projectPreferencesHub.setSender(messages.sendProjectPreference);
+    const removePreferenceActive = layoutHub.subscribe((active) => projectPreferencesHub.setActive(active?.id ?? null));
     layoutHub.setStepSender(messages.sendHistoryStep);
     logHub.setSender(messages.sendLogPage);
     log.setSink(messages.sendLog);
@@ -66,6 +75,9 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       removeShutdown();
       requester.current = null;
       layoutHub.setSender(null);
+      applicationPreferencesHub.setSender(null);
+      removePreferenceActive();
+      projectPreferencesHub.setSender(null);
       layoutHub.setStepSender(null);
       logHub.setSender(null);
       log.setSink(undefined);

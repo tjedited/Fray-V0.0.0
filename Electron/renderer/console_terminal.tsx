@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import IconButton from '@mui/material/IconButton';
+import { FrayIconButton as IconButton } from './basic_components';
 import FilterListAltIcon from '@mui/icons-material/FilterListAlt';
 import DateRangeIcon from '@mui/icons-material/DateRange';
 import BookIcon from '@mui/icons-material/Book';

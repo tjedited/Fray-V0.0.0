@@ -1,0 +1,3 @@
+/* Global slider overrides. Target MUI rail, track and thumb slots beneath this root. */
+.fray-slider.MuiSlider-root {
+}

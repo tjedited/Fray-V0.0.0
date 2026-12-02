@@ -9,6 +9,14 @@ export const HealthReport = fray.HealthReport;
 export const BuildInfo = fray.BuildInfo;
 /** Generated protobuf binding for the Engine's startup progress snapshot. */
 export const StartupProgress = fray.StartupProgress;
+/** Generated protobuf bindings for Engine-owned application preferences. */
+export const ApplicationPreferences = fray.ApplicationPreferences;
+/** Generated protobuf binding for a single application preference change. */
+export const ApplicationPreferenceChange = fray.ApplicationPreferenceChange;
+/** Generated protobuf bindings for project preference operations and snapshots. */
+export const ProjectPreferencesRequest = fray.ProjectPreferencesRequest;
+export const ProjectPreferenceChange = fray.ProjectPreferenceChange;
+export const ProjectPreferences = fray.ProjectPreferences;
 /** Generated protobuf binding for PromptRequest: Prompt request payload displayed by a renderer. */
 export const PromptRequest = fray.PromptRequest;
 /** Generated protobuf binding for PromptResponse: Prompt selection, dismissal, or error response payload. */
