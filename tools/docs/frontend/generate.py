@@ -64,7 +64,7 @@ def description_parts(el, known_ids):
     return parts if any(part.get('target') for part in parts) else []
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
-def cpp_type_parts(element, known_ids):
+def cpp_type_parts(element, known_ids, message_proto=False):
     """Keep resolved type references and known standard types within a C++ type."""
     value=text(element)
     if not value: return []
@@ -76,7 +76,7 @@ def cpp_type_parts(element, known_ids):
             continue
         plain=part['text']; cursor=0
         for match in CPP_TYPE_PATTERN.finditer(plain):
-            name=match.group(); target=stable('proto',name) if name in CPP_MESSAGE_PROTO_TYPES else None
+            name=match.group(); target=stable('proto',name) if message_proto and name in CPP_MESSAGE_PROTO_TYPES else None
             definition=CPP_STANDARD_TYPES.get(name)
             if not definition and target not in known_ids: continue
             if match.start()>cursor: result.append({'text':plain[cursor:match.start()]})
@@ -180,7 +180,7 @@ def ts_param(p):
     flags=p.get('flags',{}); return ('...' if flags.get('isRest') else '')+p.get('name','')+('?' if flags.get('isOptional') else '')+': '+(ts_type(p.get('type')) or 'unknown')
 
 class Portal:
-    def __init__(self): self.docs=[]; self.by_id={}; self.message_type_sources=[]
+    def __init__(self): self.docs=[]; self.by_id={}; self.cpp_type_sources=[]
     def add(self,id,title,category='Reference',icon='code',desc='',parent=None,**kw):
         if id in self.by_id: return self.by_id[id]
         d=dict(id=id,title=title,category=category,icon=icon,description=desc or 'No description supplied in the source.',sections=kw.pop('sections',[]),**kw)
@@ -238,8 +238,8 @@ class Portal:
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(brief),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
                 descriptions[id]=brief
-                if loc is not None and loc.get('file')=='Engine/fray/message.hpp':
-                    self.message_type_sources.append((id,m))
+                if loc is not None and loc.get('file','').startswith('Engine/') and loc.get('file','').endswith('.hpp'):
+                    self.cpp_type_sources.append((id,m,loc.get('file')=='Engine/fray/message.hpp'))
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts
@@ -252,16 +252,16 @@ class Portal:
             if entry['id'] not in links: links.append(entry['id'])
         if not count: raise ValueError('Doxygen extraction returned no entries')
         return count
-    def message_types(self):
-        """Attach type hover data to message.hpp references after all targets exist."""
-        for id,member in self.message_type_sources:
+    def cpp_types(self):
+        """Attach type hover data to Engine header references after all targets exist."""
+        for id,member,message_proto in self.cpp_type_sources:
             doc=self.by_id[id]
             for parameter,element in zip(doc.get('parameters') or [],member.findall('param')):
-                parts=cpp_type_parts(element.find('type'),self.by_id)
+                parts=cpp_type_parts(element.find('type'),self.by_id,message_proto)
                 if parts: parameter['typeParts']=parts
             signature=doc.get('signature')
             if signature:
-                parts=cpp_signature_parts(signature,text(member.find('definition')),cpp_type_parts(member.find('type'),self.by_id),doc.get('parameters') or [])
+                parts=cpp_signature_parts(signature,text(member.find('definition')),cpp_type_parts(member.find('type'),self.by_id,message_proto),doc.get('parameters') or [])
                 if parts: doc['signatureParts']=parts
     def consolidate_members(self):
         """Move fields and interface properties onto their owning reference pages."""
@@ -337,7 +337,7 @@ def main():
     cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()));
     js="import {parseProto} from './tools/docs/build_docs.mjs'; import {readFileSync} from 'node:fs'; console.log(JSON.stringify(parseProto(readFileSync('Schemas/fray.proto','utf8'))));"
     proto=p.proto(json.loads(subprocess.check_output(['node','--input-type=module','-e',js],cwd=root,text=True)))
-    p.message_types()
+    p.cpp_types()
     tests=sorted(x for x in (root/'tests').iterdir() if re.search(r'_test\.(cpp|js)$',x.name))
     for f in tests:
         command='node --experimental-strip-types --test tests/'+f.name if f.suffix=='.js' else 'See the README test section for the C++ build command.'

@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Selects whether the Engine handles, relays, or rejects an incoming frame.
+ * @brief Determines how the Engine should handle a frame addressed to a process.
+ * A routing decision based on the prefix avoids decoding the payload just to find its destination.
+ * The helper classifies Engine and broadcast messages, Electron destinations, and unsupported kinds.
+ * Like a mail sorter, it reads the address before choosing a delivery route.
+ * See fray::message::Prefix in message.hpp for the routing fields.
  */
 
 #ifndef _FRAY_MESSAGE_ROUTER_HPP_
@@ -13,7 +17,12 @@
 
 namespace fray
 {
-    /** @brief Routing decisions and neighbor readiness for inter-process messages. */
+    /**
+     * @brief Groups the Engine's decisions for routing incoming messages.
+     * A shared classification separates local handling from relay and unsupported destinations. The router
+     * inspects the message prefix, like a mail sorter reading an address label.
+     * See fray::message::Prefix for the destination fields it uses.
+     */
     namespace routing
     {
         /**
@@ -30,7 +39,11 @@ namespace fray
         };
 
         /**
-         * @brief Decides where an incoming message goes from its prefix destination.
+         * @brief Classifies an incoming frame so the Engine can handle it locally, relay it, or reject its destination.
+         * Reading the prefix is enough to route without parsing the payload. Engine and broadcast destinations
+         * are handled locally, Electron destinations are relayed, and other kinds produce a warning.
+         * Like a mail sorter, it chooses a route from the address label. See fray::message::Prefix for that label.
+         *
          * Pure apart from logging; may run on any thread.
          * @param prefix Parsed message prefix whose destinationKind (and destinationId, for the log) is inspected.
          * @return Destination::engine for engine or broadcast destinations, Destination::relay for Electron Main or Renderer

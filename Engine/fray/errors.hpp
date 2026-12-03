@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Defines Engine error codes and their human-readable descriptions.
+ * @brief Gives Engine operations a shared vocabulary for reporting failures.
+ * A common numeric code lets callers distinguish failure causes without parsing log text, while a single list
+ * keeps the codes and their descriptions together. The header generates an enumeration and a formatter from that
+ * list, like a catalog pairing each issue number with an explanation.
+ * See fray::errors::description for formatting a code and fray::process::spawn for one caller.
  */
 
 #ifndef _FRAY_ERRORS_HPP_
@@ -17,6 +21,12 @@ typedef F_long F_err;
 
 namespace fray
 {
+    /**
+     * @brief Groups the Engine's error codes and their human-readable formatting.
+     * Shared codes let callers recognize failures across subsystems. An X-macro list supplies both the enum and
+     * the formatter, like a catalog that keeps issue numbers and explanations together.
+     * See fray::errors::code for the result values.
+     */
     namespace errors
     {
 
@@ -91,7 +101,11 @@ namespace fray
         };
 
         /**
-         * @brief Formats an error code as "Error <number>: <description>".
+         * @brief Formats a shared error code so a developer can read its number and meaning.
+         * The shared list keeps the text aligned with the enum. A switch writes the selected description and
+         * numeric value to a static buffer, falling back to "Unknown error" for other values, like looking up an
+         * issue number in a catalog. See fray::errors::code for the recognized values.
+         *
          * Not thread-safe: the text lives in a shared static buffer, so copy it before another call or thread can overwrite it.
          * @param err The error code to describe.
          * @return Pointer to the static buffer; unknown values give "Error <number>: Unknown error.".
@@ -115,7 +129,10 @@ namespace fray
         }
 
         /**
-         * @brief Overload of description() for a plain F_err value.
+         * @brief Formats a plain F_err using the same catalog as the enum overload.
+         * This overload lets callers use the Engine's common return type without converting it themselves.
+         * It casts the value to code and delegates to the enum overload, like forwarding an issue number to the
+         * same catalog desk. See fray::errors::code for the known values.
          * @param err Error value, cast to code.
          * @return Same static buffer as description(code); see that overload for the thread-safety caveat.
          */

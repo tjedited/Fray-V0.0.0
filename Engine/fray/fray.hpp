@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Collects Engine support headers and defines the Engine name and version constants.
+ * @brief Provides a common entry point to Engine support code and build identity.
+ * Collecting the support headers lets Engine entry points include their shared facilities together.
+ * It includes the managers and messaging interfaces and defines the Engine name and version constants.
+ * Like a toolkit's index, it brings the common tools under one cover.
+ * See fray::FrayManager in fray_manager.hpp for the Engine's application coordinator.
  */
 
 #ifndef _FRAY_HPP_

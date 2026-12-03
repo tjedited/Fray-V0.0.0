@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Defines Engine primitive aliases and platform-detection macros.
+ * @brief Gives Engine code shared names for primitive types and platform checks.
+ * Common aliases keep interfaces consistent across the Engine, while the platform macros let code choose
+ * OS-specific implementations. This header maps each alias to a C++ primitive or fixed-width integer and defines
+ * one platform macro at compile time. Think of it as a common set of labels for parts used throughout the Engine.
+ * See F_err in errors.hpp for an error type built on these aliases.
  */
 #ifndef _FRAY_TYPES_HPP_
 #define _FRAY_TYPES_HPP_

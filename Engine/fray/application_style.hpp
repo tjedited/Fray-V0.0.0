@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Loads and saves the Engine-adjacent application button stylesheet.
+ * @brief Persists the editable application button stylesheet alongside the Engine.
+ * Keeping a user-editable copy separate from packaged defaults lets changes survive application restarts.
+ * The helpers validate the file and contents, create the default when needed, and use the shared application-file
+ * writer for saves. Like a personal copy of a recipe, the saved stylesheet can be edited without changing the
+ * packaged original. See fray::style::loadButtonStyle and fray::style::saveButtonStyle.
  */
 #ifndef FRAY_APPLICATION_STYLE_HPP
 #define FRAY_APPLICATION_STYLE_HPP
@@ -11,6 +15,12 @@
 
 #include "application_state_location.hpp"
 
+/**
+ * @brief Handles the persistent application button stylesheet.
+ * A shared location and validation rules keep stylesheet loading and saving consistent.
+ * The helpers read an existing file or write a checked replacement, like maintaining an editable recipe copy.
+ * See fray::style::loadButtonStyle for how the initial copy is created.
+ */
 namespace fray::style
 {
     /** @brief Relative directory of the editable application button stylesheet. */
@@ -21,7 +31,10 @@ namespace fray::style
     inline constexpr std::size_t maximumStyleSize = 1024 * 1024;
 
     /**
-     * @brief Writes the application button stylesheet atomically.
+     * @brief Saves edited button styling without exposing a partially written stylesheet.
+     * The shared atomic writer protects readers from incomplete replacements. This helper validates the directory,
+     * file type, size, and text before writing, like checking a recipe before replacing the saved copy.
+     * See fray::state::writeApplicationFile for the underlying file operation.
      * @param engineDirectory Directory containing the Engine's application files.
      * @param css Complete stylesheet text.
      * @return NONE on success, otherwise FAILED_SAVE_STATE.
@@ -55,7 +68,10 @@ namespace fray::style
     }
 
     /**
-     * @brief Reads the application button stylesheet, creating it from packaged defaults if absent.
+     * @brief Loads the saved button styling, creating a user-editable copy when none exists.
+     * Starting from packaged defaults provides a usable stylesheet while preserving later edits. The helper
+     * checks the path and file contents, creates missing defaults, and reads the complete file, like opening
+     * a personal recipe copy or making one from the original. See fray::style::saveButtonStyle for edits.
      * @param engineDirectory Directory containing the Engine's application files.
      * @param defaults Packaged stylesheet used only when no file exists.
      * @param css Receives the complete saved stylesheet.

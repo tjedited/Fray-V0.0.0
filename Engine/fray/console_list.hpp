@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Maintains the Engine-owned, revisioned Console entries and their receipt state.
+ * @brief Maintains the Engine's recent Console entries and observed command receipts.
+ * A bounded, revisioned list lets the Renderer display current entries without treating older updates as newer.
+ * The list indexes entries by UID, tracks distinct multicast receipts, and evicts old entries when full.
+ * Like a limited-size dispatch board, it records updates to recent messages.
+ * See fray::console::EntryList for the operations and fray::identity::Uid for message identities.
  */
 
 #ifndef _FRAY_CONSOLE_LIST_HPP_
@@ -21,11 +25,20 @@
 
 namespace fray
 {
-    /** @brief Engine-owned, revisioned Console entries and their receipt state. */
+    /**
+     * @brief Groups the Engine's in-memory Console entry tracking.
+     * Centralizing the recent list lets updates share UIDs, revisions, and receipt bookkeeping.
+     * The list adds and updates entries under a mutex, like a dispatch board protected while it is edited.
+     * See fray::console::EntryList for its bounded storage and receipt handling.
+     */
     namespace console
     {
         /**
-         * @brief The Console entries the Engine owns and the Renderer shows, keyed by UID.
+         * @brief Holds the Engine's recent Console entries so the Renderer can show their latest known state.
+         * UID keys correlate updates with the originating message, and revisions let consumers distinguish newer
+         * versions. The list stores entries under a mutex and tracks multicast receipts, like a dispatch board
+         * with numbered revisions. See fray::console::EntryList::confirm for receipt updates.
+         *
          * The UID is the one stamped on the message the entry describes, so the Engine, the disk log and the Renderer all refer
          * to the same thing. Every change bumps the entry's revision, which lets the Renderer ignore anything older than what it has.
          * The list is bounded; the oldest entries are forgotten first. Safe to use from any thread.
@@ -34,7 +47,10 @@ namespace fray
         {
         public:
             /**
-             * @brief Creates an empty list.
+             * @brief Creates a bounded list for recent Console entries.
+             * A capacity prevents unbounded in-memory growth; zero is normalized to one.
+             * It starts with no entries, like an empty dispatch board with a fixed number of slots.
+             * See fray::console::EntryList::add for adding entries.
              * @param capacity Most entries kept before the oldest is forgotten; at least one.
              */
             explicit EntryList(
@@ -42,7 +58,10 @@ namespace fray
                 : _capacity(capacity ? capacity : 1) {}
 
             /**
-             * @brief Adds an entry, or returns the one already held under the same UID.
+             * @brief Adds a Console entry without replacing one already known by its UID.
+             * Deduplication preserves the current entry when the same message is encountered again.
+             * Under the lock, it returns an existing entry or initializes and stores a new one, like filing one
+             * card per tracking number. See fray::console::EntryList::confirm for later receipt updates.
              * @param entry Entry to add, in whatever status it already has; its revision is set to 1.
              * @return The entry as held, which is the existing one when the UID was already known.
              */
@@ -59,7 +78,12 @@ namespace fray
                 return entry;
             }
 
-            /** @brief What confirm() changed. */
+            /**
+             * @brief Describes the Console entry produced by a receipt update.
+             * The caller needs both the current entry and whether it was newly added to publish the right update.
+             * This result pairs the entry with an added flag, like a dispatch note marked as new or revised.
+             * See fray::console::EntryList::confirm for the operation that returns it.
+             */
             struct Confirmation
             {
                 /** The entry as held now. */
@@ -69,7 +93,11 @@ namespace fray
             };
 
             /**
-             * @brief Records that a command was received.
+             * @brief Records an observed command receipt against its Console entry.
+             * Tracking distinct recipients prevents duplicate multicast receipts from advancing the count twice.
+             * Under the lock, it adds a fallback entry or updates the existing status and revision, like checking
+             * recipients off a dispatch board. See fray::console::EntryList::add for initial entries.
+             *
              * A direct entry becomes received. A multicast entry becomes received only after all distinct recipients
              * confirm it. If the UID is unknown, the fallback is received for direct messages and pending for multicast.
              * @param fallback Entry describing the command, used only when its UID is unknown.
@@ -120,7 +148,13 @@ namespace fray
                 return Confirmation{found->second, false};
             }
 
-            /** @brief Number of entries currently held. */
+            /**
+             * @brief Reports how many recent Console entries are currently held.
+             * Locking the list gives a consistent count while other threads update it.
+             * It returns the map size, like counting cards on a dispatch board.
+             * See fray::console::EntryList::add for insertion.
+             * @return Number of entries currently held.
+             */
             std::size_t size() const
             {
                 std::lock_guard<std::mutex> lock(_mutex);
@@ -129,7 +163,12 @@ namespace fray
 
         private:
             /**
-             * @brief Stores an entry and forgets the oldest ones beyond capacity. The caller holds the lock.
+             * @brief Stores a new entry while keeping the recent-entry list within its capacity.
+             * Evicting the oldest entries bounds memory use. It records the UID in insertion order and removes
+             * old entries and their receipts as needed, like clearing the oldest cards from a full board.
+             * See fray::console::EntryList::add for one caller.
+             *
+             * The caller holds the lock.
              * @param entry Entry to store.
              */
             void remember(

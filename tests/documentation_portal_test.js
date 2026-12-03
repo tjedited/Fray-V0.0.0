@@ -97,15 +97,32 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(parseFrame.parameters.find((param) => param.name === 'out').typeParts.some((part) =>
     part.text === 'InData' && byId.get(part.target)?.title === 'fray::message::InData'));
   for (const doc of docs) {
-    const inPilot = doc.source?.startsWith('Engine/fray/message.hpp:');
+    const inHeader = /^Engine\/.*\.hpp:\d+$/.test(doc.source || '');
     if (doc.signatureParts) {
-      assert.ok(inPilot, `${doc.title} must not receive pilot hover data`);
+      assert.ok(inHeader, `${doc.title} must only receive Engine header hover data`);
       assert.equal(doc.signatureParts.map((part) => part.text).join(''), doc.signature);
     }
     for (const param of doc.parameters || []) {
       if (!param.typeParts) continue;
-      assert.ok(inPilot, `${doc.title} must not receive pilot hover data`);
+      assert.ok(inHeader, `${doc.title} must only receive Engine header hover data`);
       assert.equal(param.typeParts.map((part) => part.text).join(''), param.type);
+    }
+    const uidHex = docs.find((doc) => doc.title === 'fray::identity::hex');
+    assert.ok(uidHex.parameters.some((param) => param.typeParts?.some((part) =>
+      part.text === 'Uid' && byId.get(part.target)?.title === 'fray::identity::Uid')),
+    'UID parameter types must link to the UID definition outside message.hpp');
+    for (const [source, suggestion] of [
+      ['Engine/fray/uid.hpp', 'fray::message::assignUid'],
+      ['Engine/fray/message_router.hpp', 'fray::message::Prefix'],
+      ['Engine/fray/process_manager.hpp', 'fray::process::spawn'],
+      ['Engine/fray/console_list.hpp', 'fray::console::EntryList'],
+      ['Engine/fray/application_style.hpp', 'fray::style::loadButtonStyle'],
+      ['Engine/fray/system_fonts.hpp', 'fray::fonts::installedFamilies'],
+    ]) {
+      const header = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === source);
+      const linked = header.descriptionParts?.find((part) => part.text === suggestion && part.target);
+      assert.ok(linked, `${source} must link its related-code suggestion`);
+      assert.equal(byId.get(linked.target)?.title, suggestion);
     }
   }
 

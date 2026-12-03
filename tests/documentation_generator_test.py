@@ -77,6 +77,14 @@ class CppTypePartsTest(unittest.TestCase):
                          ['F_long', 'size_t'])
         self.assertIn('fray::F_long', next(part['text'] for part in parts if 'fray::' in part['text']))
 
+    def test_unqualified_protobuf_fallback_is_limited_to_message_header(self):
+        header = generator.stable('proto', 'Header')
+        typ = ET.fromstring('<type>const Header &amp;</type>')
+        self.assertEqual(generator.cpp_type_parts(typ, {header}), [])
+        parts = generator.cpp_type_parts(typ, {header}, message_proto=True)
+        self.assertEqual(next(part for part in parts if part['text'] == 'Header')['target'], header)
+        self.assertEqual(''.join(part['text'] for part in parts), generator.text(typ))
+
 
 class ConsolidatedMembersTest(unittest.TestCase):
     def test_only_selected_members_move_and_keep_their_documentation(self):

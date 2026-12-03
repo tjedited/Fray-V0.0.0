@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Enumerates and normalizes installed font family names for the application.
+ * @brief Supplies the application with font family names available on the current computer.
+ * Native font APIs provide the installed families rather than relying on a bundled list. This header gathers
+ * names on macOS and Windows, filters platform-specific hidden names, and sorts the results.
+ * Like a catalog assembled from the local shelves, the list reflects the fonts this machine can offer.
+ * See fray::fonts::installedFamilies for the platform behavior.
  */
 #ifndef FRAY_SYSTEM_FONTS_HPP
 #define FRAY_SYSTEM_FONTS_HPP
@@ -20,10 +24,19 @@
 #include <windows.h>
 #endif
 
+/**
+ * @brief Collects and orders font families for application font choices.
+ * Platform APIs supply local names, while a shared sorting helper gives callers a consistent order.
+ * It is like sorting a catalog after collecting titles from different shelves.
+ * See fray::fonts::installedFamilies for the collection step.
+ */
 namespace fray::fonts
 {
     /**
-     * @brief Sorts family names ignoring case and removes duplicates.
+     * @brief Orders family names consistently and removes exact duplicates.
+     * Case-insensitive ordering groups similarly spelled names for browsing; an original-name tie-breaker makes
+     * the ordering deterministic. The helper sorts and removes identical adjacent strings, like alphabetizing
+     * a catalog and discarding duplicate cards. See fray::fonts::installedFamilies for its caller.
      * @param families Family names in any order; changed in place.
      */
     inline void sortFamilies(
@@ -47,7 +60,10 @@ namespace fray::fonts
 
 #if defined(_WIN32)
     /**
-     * @brief GDI callback that collects each family name once per enumerated face.
+     * @brief Collects a usable family name from each face reported by Windows GDI.
+     * GDI supplies wide-character names, so the callback converts them to UTF-8 for the shared list.
+     * It skips empty and vertical-writing names, then appends the converted name, like copying eligible catalog
+     * entries into a common alphabet. See fray::fonts::sortFamilies for sorting and deduplication.
      * @param font Logical font of the enumerated face.
      * @param lParam Pointer to the std::vector<std::string> being filled.
      * @return 1 to keep enumerating.
@@ -71,8 +87,13 @@ namespace fray::fonts
 #endif
 
     /**
-     * @brief Lists the font families installed on this computer. Safe to call from any thread; it can take a while, so call it off the message thread.
-     * macOS asks CoreText and Windows enumerates through GDI; other platforms return an empty list.
+     * @brief Lists font families installed on this computer for the application's font choices.
+     * Native enumeration reflects the actual system rather than a fixed bundled list. It queries CoreText on
+     * macOS or GDI on Windows, filters hidden names, and sorts the results, like gathering a catalog from local
+     * shelves. See fray::fonts::sortFamilies for the ordering step.
+     *
+     * Safe to call from any thread; it can take a while, so call it off the message thread.
+     * Other platforms return an empty list.
      * @return Family names sorted without regard to case, without duplicates and without hidden system families.
      */
     inline std::vector<std::string> installedFamilies()

@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Generates, formats, and validates 128-bit routing and stored-entry identifiers.
+ * @brief Gives messages and stored entries identities that can be carried between processes and written as text.
+ * A 128-bit UUID provides a compact shared identifier without requiring a central counter. The helpers generate
+ * UUID bytes, render assigned IDs as lowercase hexadecimal, and validate that text representation.
+ * Like a parcel tracking number, an ID lets different parts of the application refer to the same entry.
+ * See fray::message::assignUid in message.hpp for the Engine's message identity assignment.
  */
 
 #ifndef _FRAY_UID_HPP_
@@ -15,14 +19,22 @@
 
 namespace fray
 {
-    /** @brief Generates, formats and validates routing and log entry identities. */
+    /**
+     * @brief Provides a common identity format for routing and stored entries.
+     * UUID bytes are compact for message prefixes, while hexadecimal text is convenient for storage and display.
+     * The namespace supplies generation, formatting, and validation helpers, like a registry's ID desk.
+     * See fray::message::assignUid for how the Engine assigns IDs to messages.
+     */
     namespace identity
     {
         /** @brief A 128-bit identifier shared by routing and stored entries. */
         using Uid = std::array<std::uint8_t, 16>;
 
         /**
-         * @brief Generates a random, globally unique identifier.
+         * @brief Creates a UUID for an entry that needs its own identity.
+         * Random UUID generation avoids coordinating a shared sequence between callers. A thread-local Boost
+         * generator produces the UUID and its bytes are copied into a Uid, like issuing a new tracking number.
+         * See fray::identity::hex for its text representation.
          * @return A new nonzero UUID.
          */
         inline Uid generate()
@@ -35,7 +47,10 @@ namespace fray
         }
 
         /**
-         * @brief Formats a routing UID as lowercase hexadecimal.
+         * @brief Converts an assigned UID into a portable text form for storage or display.
+         * Fixed-width hexadecimal preserves every byte without separators. Each byte becomes two lowercase digits;
+         * an all-zero UID instead becomes an empty string, like leaving an unassigned tracking field blank.
+         * See fray::identity::valid for checking the resulting text.
          * @param uid The 128-bit identifier; all zero means unassigned.
          * @return A 32-character identifier, or an empty string when unassigned.
          */
@@ -56,7 +71,10 @@ namespace fray
         }
 
         /**
-         * @brief Validates the canonical text form of an assigned UID.
+         * @brief Checks whether text represents an assigned UID in the canonical format.
+         * Requiring exactly 32 lowercase hexadecimal digits and at least one nonzero digit excludes malformed and
+         * unassigned IDs. The function checks length and characters without decoding the bytes, like checking a
+         * tracking number's format before accepting it. See fray::identity::hex for formatting UIDs.
          * @param uid Lowercase hexadecimal identifier to validate.
          * @return True for a nonzero 128-bit identifier.
          */

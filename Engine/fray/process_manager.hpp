@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Starts child processes with a chosen working directory and environment.
+ * @brief Starts child processes without making the Engine wait for their work to finish.
+ * A shared launcher keeps platform-specific spawning and setup in one place. It applies environment variables
+ * and starts the command in the requested directory using the operating system's process API.
+ * Like dispatching a courier, it starts the journey without waiting for delivery.
+ * See fray::process::spawn for platform-specific behavior and limitations.
  */
 
 #ifndef _FRAY_PROCESS_MANAGER_HPP_
@@ -25,10 +29,20 @@
 
 namespace fray
 {
+    /**
+     * @brief Provides the Engine's child-process launcher.
+     * Centralizing platform-specific setup gives callers a common interface for starting commands without waiting.
+     * The launcher supplies the working directory and environment before starting the process, like dispatching
+     * a courier with an address and instructions. See fray::process::spawn for the launch operation.
+     */
     namespace process
     {
         /**
          * @brief Starts a child process without waiting for it (fire and forget).
+         * This keeps process startup independent of the child's later work. It sets the requested environment and
+         * uses CreateProcess on Windows or fork and execvp elsewhere, like dispatching a courier without waiting
+         * for delivery. See fray::errors::code for the result codes.
+         *
          * The child inherits this process's stdio and the given environment variables, and runs in workingDirectory.
          * Side effect: the variables are set in this process's own environment (not restored) before spawning, so call it
          * while the engine is still single-threaded. On Windows the command runs through `cmd /c`; elsewhere it uses
