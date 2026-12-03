@@ -10,6 +10,7 @@
 
 namespace fray
 {
+    /** @brief Routing decisions and neighbor readiness for inter-process messages. */
     namespace routing
     {
         /**

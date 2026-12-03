@@ -16,6 +16,7 @@
 
 namespace fray
 {
+    /** @brief Project history actions and undo/redo storage across independent domains. */
     namespace history
     {
         /**

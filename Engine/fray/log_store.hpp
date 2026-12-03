@@ -26,6 +26,7 @@
 
 namespace fray
 {
+    /** @brief Persistent log entries and filtered, cursor-based access to session history. */
     namespace logs
     {
         /**

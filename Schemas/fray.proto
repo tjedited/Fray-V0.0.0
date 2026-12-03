@@ -173,12 +173,16 @@ enum Command {
   COMMAND_SYSTEM_FONTS = 49;
 }
 
+// Request or result for an application stylesheet; edit identifies the edit associated with the operation.
 message ApplicationStyle {
   // Request: packaged defaults when loading, edited stylesheet when saving.
   // Result: loaded or saved stylesheet; empty is valid.
   string css = 1;
+  // True for a save operation, false for a load.
   bool save = 2;
+  // Error text if the operation failed.
   string error = 3;
+  // Renderer edit number echoed in the result.
   uint64 edit = 4;
 }
 
@@ -187,14 +191,21 @@ message SystemFonts {
   repeated string families = 1;
 }
 
+// Engine-owned application preferences snapshot; error describes a failed operation when present.
 message ApplicationPreferences {
+  // Default folder offered when creating a project.
   string default_save_location = 1;
+  // Whether to reopen the previous session's projects at launch.
   bool reopen_projects_on_launch = 2;
+  // Default packaging choice for project close.
   bool package_on_close = 3;
+  // Selected application database path.
   string database_path = 4;
+  // Error text if the preference operation failed.
   string error = 5;
 }
 
+// One requested application preference change, or a request to reset the preferences.
 message ApplicationPreferenceChange {
   oneof change {
     string default_save_location = 1;
@@ -205,11 +216,15 @@ message ApplicationPreferenceChange {
   }
 }
 
+// Request the preferences for a project identified by its stable id.
 message ProjectPreferencesRequest {
+  // Stable project identity.
   string id = 1;
 }
 
+// Request one preference change for the project identified by id.
 message ProjectPreferenceChange {
+  // Stable identity of the project being edited.
   string id = 1;
   oneof change {
     string name = 2;
@@ -217,10 +232,15 @@ message ProjectPreferenceChange {
   }
 }
 
+// Engine-owned preferences for one project; error describes a failed operation when present.
 message ProjectPreferences {
+  // Stable identity, unchanged by renames.
   string id = 1;
+  // Current project name.
   string name = 2;
+  // Whether to package this project on close.
   bool package_on_close = 3;
+  // Error text if the preference operation failed.
   string error = 4;
 }
 
@@ -230,20 +250,28 @@ message ProjectSessionEntry {
   string path = 2;
 }
 
+// Projects in the Engine-owned session snapshot and the stable id of the active project.
 message ProjectSession {
+  // Projects retained in this session.
   repeated ProjectSessionEntry projects = 1;
+  // Stable identity of the active project, if any.
   string active_id = 2;
 }
 
+// Engine-published progress and status text for the loading window.
 message StartupProgress {
+  // Startup completion percentage.
   uint32 percent = 1;
+  // Human-readable startup status.
   string status = 2;
 }
 
+// Failure reported when the application window cannot start.
 message StartupFailure {
   string error = 1;
 }
 
+// Window instance to operate on when sending a window command to Main.
 message WindowTarget {
   uint32 window_id = 1;
 }
@@ -276,16 +304,19 @@ message ActiveProjectChanged {
   uint64 active_revision = 8;
 }
 
+// Updated path and name for a project whose stable id remains unchanged.
 message ProjectRenamed {
   string id = 1;
   string path = 2;
   string name = 3;
 }
 
+// Request to close the target project, optionally packaging its working folder.
 message ProjectCloseRequest {
   bool package = 1;
 }
 
+// Result of a close request, including the project location and any error.
 message ProjectCloseResult {
   uint64 request_id = 1;
   string name = 2;
@@ -298,6 +329,7 @@ message ProjectCloseResult {
   string id = 7;
 }
 
+// Identity and location of one project currently being closed.
 message ProjectClosingStatus {
   string id = 1;
   string name = 2;
@@ -310,6 +342,7 @@ message ProjectClosingStatuses {
   repeated ProjectClosingStatus projects = 2;
 }
 
+// Operation selected when requesting creation or opening of a project.
 enum ProjectCreateChoice {
   PROJECT_CREATE_NEW = 0;
   PROJECT_OPEN_EXISTING = 1;
@@ -321,6 +354,7 @@ enum ProjectCreateChoice {
   PROJECT_CREATE_IN_FOLDER_RESOLVE = 7;
 }
 
+// Outcome of a project create or open operation, including conflicts.
 enum ProjectCreateStatus {
   PROJECT_CREATE_FAILED = 0;
   PROJECT_CREATE_SUCCEEDED = 1;
@@ -331,11 +365,13 @@ enum ProjectCreateStatus {
   PROJECT_INVALID_DATABASE = 6;
 }
 
+// Path and operation for an asynchronous project create or open request.
 message ProjectCreateRequest {
   string path = 1;
   ProjectCreateChoice choice = 2;
 }
 
+// Result of a create or open request, with the working path on success.
 message ProjectCreateResult {
   uint64 request_id = 1;
   string path = 2;
@@ -345,22 +381,35 @@ message ProjectCreateResult {
   string working_path = 5;
 }
 
+// Label shown to the user and value returned when the button is selected.
 message PromptButton {
+  // Text displayed on the button.
   string label = 1;
+  // Value returned when this button is chosen.
   string value = 2;
 }
 
+// User prompt and available responses; the response arrives separately.
 message PromptRequest {
+  // Prompt heading.
   string title = 1;
+  // Prompt body.
   string description = 2;
+  // Available button choices.
   repeated PromptButton buttons = 3;
+  // Whether the prompt may be dismissed without selecting a button.
   optional bool dismissible = 4;
 }
 
+// Response to a prompt request, including dismissal or an error when applicable.
 message PromptResponse {
+  // Message id of the prompt request.
   uint64 request_id = 1;
+  // True when the prompt was dismissed.
   bool dismissed = 2;
+  // Value of the selected button, when one was selected.
   string value = 3;
+  // Error text if the prompt could not be completed.
   string error = 4;
 }
 
@@ -370,6 +419,7 @@ message Recipient {
   uint32 id = 2;
 }
 
+// Protobuf metadata between the binary routing prefix and the payload bytes.
 message Header {
   // Current message protocol version is 0.
   uint32 protocol_version = 1;
@@ -402,20 +452,31 @@ message Receipt {
   uint64 operation = 5;
 }
 
+// Snapshot of a destination's outgoing queue at one process.
 message QueueHealth {
+  // Destination process kind.
   ProcessKind destination = 1;
+  // Number of queued frames.
   uint64 depth = 2;
+  // Age in milliseconds of the oldest queued frame.
   uint64 oldest_age_ms = 3;
+  // Destination instance within its process kind.
   uint32 destination_id = 4;
 }
 
+// Process progress, heartbeat, and outgoing queue snapshots reported to a neighbor.
 message HealthReport {
+  // Total messages processed by the reporting process.
   uint64 processed_count = 1;
+  // Milliseconds since the reporting process last made progress.
   uint64 progress_age_ms = 2;
+  // Counter advanced by the reporting process while alive.
   uint64 heartbeat = 3;
+  // Snapshots of its outgoing queues.
   repeated QueueHealth queues = 4;
 }
 
+// Direction of a requested history step.
 enum HistoryDirection {
   HISTORY_DIRECTION_UNSPECIFIED = 0;
   HISTORY_DIRECTION_UNDO = 1;
@@ -430,27 +491,33 @@ message HistoryStep {
   uint64 from_revision = 3;
 }
 
+// Result of a history step, including the revision and payload when a change occurred.
 message HistoryRestored {
+  // Stable project identity.
   string id = 1;
+  // Domain whose history was stepped.
   string domain = 2;
+  // Revision the renderer was showing when it requested the step.
   uint64 from_revision = 3;
   // False when there was nothing to undo or redo; the renderer keeps what it shows.
   bool changed = 4;
+  // Restored revision when changed is true.
   uint64 revision = 5;
+  // Domain-defined restored data when changed is true.
   string payload = 6;
 }
 
+// Request for locally retained revisions the Engine needs to reconstruct history.
 message HistoryRequested {
+  // Stable project identity.
   string id = 1;
+  // Domain whose revisions are needed.
   string domain = 2;
   // Send every revision you hold above after_revision, up to and including through_revision, in order.
   uint64 after_revision = 3;
   uint64 through_revision = 4;
 }
 
-// One log line. Senders fill in level, thread, project and text; the Engine adds who sent it and when it arrived.
-// arrived_us is microseconds since the Unix epoch and is used for order and paging.
-// uid is the entry's 128-bit identity as 32 lowercase hexadecimal characters.
 // What a log row records. Commands and receipts keep the fields the Console needs to show them again from history.
 enum LogEntryKind {
   LOG_ENTRY_KIND_LINE = 0;
@@ -466,6 +533,8 @@ enum LogEntryKind {
   LOG_ENTRY_KIND_SESSION = 4;
 }
 
+// One persisted log row. The Engine adds the sender and arrival time to entries sent by processes.
+// arrived_us is microseconds since the Unix epoch; uid is a 128-bit identity in lowercase hexadecimal.
 message LogEntry {
   uint64 arrived_us = 1;
   ProcessKind process = 2;
@@ -517,6 +586,7 @@ enum ConsoleEntryKind {
   CONSOLE_ENTRY_KIND_NOTIFICATION = 2;
 }
 
+// Severity displayed for a user-facing notification.
 enum NotificationSeverity {
   NOTIFICATION_SEVERITY_UNSPECIFIED = 0;
   NOTIFICATION_SEVERITY_INFO = 1;

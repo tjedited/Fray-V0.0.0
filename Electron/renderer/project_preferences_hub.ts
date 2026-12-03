@@ -1,7 +1,10 @@
 /** Engine-owned settings for one stable project identity. */
 export interface ProjectPreferences {
+  /** Stable project identity, unchanged by renames. */
   id: string;
+  /** Current project name. */
   name: string;
+  /** Whether this project is packaged when closed. */
   packageOnClose: boolean;
 }
 

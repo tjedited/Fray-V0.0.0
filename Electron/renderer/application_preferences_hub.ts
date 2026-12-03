@@ -1,8 +1,12 @@
 /** An Engine-authoritative application preferences snapshot. */
 export interface ApplicationPreferences {
+  /** Default folder offered when creating a project. */
   defaultSaveLocation: string;
+  /** Whether projects from the last session are reopened on launch. */
   reopenProjectsOnLaunch: boolean;
+  /** Default packaging choice when closing a project. */
   packageOnClose: boolean;
+  /** Path of the selected application database. */
   databasePath: string;
 }
 

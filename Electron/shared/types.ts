@@ -2,10 +2,15 @@
 
 /** The fixed binary routing prefix that sits in front of every frame. */
 export interface Prefix {
+  /** Binary prefix format version. */
   version: number;
+  /** Process kind addressed by the frame. */
   destinationKind: number;
+  /** Destination instance ID; zero is a valid instance. */
   destinationId: number;
+  /** Process kind that sent the frame. */
   senderKind: number;
+  /** Sending process instance ID. */
   senderId: number;
   /** Identifier in the namespace selected by category. */
   operationId: number;
@@ -21,10 +26,13 @@ export interface Prefix {
 
 /** The routing fields a sender chooses; the lengths are filled in when the frame is built. */
 export interface PrefixFields {
+  /** Process kind addressed by the frame. */
   destinationKind: number;
   /** Destination instance ID; zero is a valid instance. */
   destinationId?: number;
+  /** Process kind sending the frame. */
   senderKind: number;
+  /** Sending instance ID; defaults to zero. */
   senderId?: number;
   /** Identifier within the category; 0 = none. */
   operationId?: number;
@@ -76,53 +84,73 @@ export interface DecodedHeader {
 
 /** What a handler receives for every frame addressed to this process. */
 export interface IncomingMessage<TPayload> {
+  /** Decoded routing fields. */
   prefix: Prefix;
+  /** Decoded protobuf header. */
   header: DecodedHeader;
+  /** Payload as represented by the receiving transport. */
   payload: TPayload;
 }
 
 /** The lifecycle states the renderer reports to Electron Main. */
 export type RendererState = 'starting' | 'ready' | 'stopping' | 'stopped' | 'failed';
 
+/** Project path and whether the selected item is an archive or a working folder. */
 export type ProjectSelection = { path: string; kind: 'archive' | 'folder' };
+/** Native picker result; cancellation has no selection and an error may also be reported. */
 export type ProjectPathResult<T> = { selection: T | null; error?: string };
 
-/** The API the preload script exposes to the renderer as `window.frayBridge`. */
+/**
+ * API exposed by preload as `window.frayBridge`.
+ * Requests are sent to Main asynchronously; event subscriptions return a function that removes the listener.
+ */
 export interface FrayBridge {
   /** Instance ID assigned to this renderer window by Electron Main. */
   readonly windowId: number;
+  /** Sends a complete frame to Main without waiting for routing. @param frame Encoded frame bytes. */
   sendFrame(frame: Uint8Array): void;
+  /** Reports the renderer lifecycle and worker names. @param state Current lifecycle state. @param threads Active worker names. */
   reportState(state: RendererState, threads: string[]): void;
-  /** Returns a function that removes the handler. */
+  /** Subscribes to routed frames. @param handler Receives frame bytes. @returns Unsubscribe function. */
   onFrame(handler: (frame: Uint8Array) => void): () => void;
-  /** Returns a function that removes the handler. */
+  /** Subscribes to shutdown requests. @param handler Shutdown listener. @returns Unsubscribe function. */
   onShutdown(handler: () => void): () => void;
+  /** Subscribes to the new-project menu action. @param handler Menu listener. @returns Unsubscribe function. */
   onNewProject(handler: () => void): () => void;
+  /** Opens a new-project path picker; its result arrives separately. @param previousPath Previous path, if any. @param defaultFolder Configured default folder, if any. */
   chooseNewProjectPath(previousPath?: string, defaultFolder?: string): void;
+  /** Subscribes to new-project picker results. @param handler Result listener. @returns Unsubscribe function. */
   onNewProjectPath(handler: (result: ProjectPathResult<string>) => void): () => void;
+  /** Subscribes to the open-project menu action. @param handler Menu listener. @returns Unsubscribe function. */
   onOpenProject(handler: () => void): () => void;
+  /** Opens a project picker; its result arrives separately. @param kind Requested archive, folder, or combined selection. */
   chooseOpenProjectPath(kind: 'archive' | 'folder' | 'both'): void;
+  /** Subscribes to open-project picker results. @param handler Result listener. @returns Unsubscribe function. */
   onOpenProjectPath(handler: (result: ProjectPathResult<ProjectSelection>) => void): () => void;
+  /** Subscribes to close-project requests. @param handler Receives whether packaging was requested. @returns Unsubscribe function. */
   onCloseProject(handler: (packageProject: boolean) => void): () => void;
-  /** Tells the native Panel menu whether a project is open and which panels are shown. */
+  /** Updates the native Panel menu. @param enabled Whether panel actions are enabled. @param visible Visible one-based panel numbers. @param styleEditorVisible Whether the Style Editor is shown. */
   reportPanelMenu(enabled: boolean, visible: number[], styleEditorVisible: boolean): void;
+  /** Subscribes to panel toggle requests. @param handler Receives the one-based panel number. @returns Unsubscribe function. */
   onTogglePanel(handler: (panel: number) => void): () => void;
-  /** Opens the built-in application preferences panel. */
+  /** Subscribes to the application preferences action. @param handler Menu listener. @returns Unsubscribe function. */
   onApplicationPreferences(handler: () => void): () => void;
-  /** Opens the built-in Style Editor panel. */
+  /** Subscribes to the Style Editor action. @param handler Menu listener. @returns Unsubscribe function. */
   onStyleEditor(handler: () => void): () => void;
-  /** Opens the built-in preferences panel for the active project. */
+  /** Subscribes to the project preferences action. @param handler Menu listener. @returns Unsubscribe function. */
   onProjectPreferences(handler: () => void): () => void;
-  /** Opens a native picker; its result arrives separately. */
+  /** Opens a native preferences picker; its result arrives separately. @param kind Folder or existing application database. */
   chooseApplicationPreferencePath(kind: 'folder' | 'database'): void;
-  /** Subscribes to a native preference picker result. */
+  /** Subscribes to preferences picker results. @param handler Receives the picker kind and result. @returns Unsubscribe function. */
   onApplicationPreferencePath(handler: (kind: 'folder' | 'database', result: ProjectPathResult<string>) => void): () => void;
+  /** Subscribes to undo and redo requests. @param handler Receives the requested direction. @returns Unsubscribe function. */
   onHistoryStep(handler: (direction: 'undo' | 'redo') => void): () => void;
-  /** Shows the file or folder in Finder or Explorer. */
+  /** Asks Main to show a file or folder in the file manager. @param path Absolute path to reveal. */
   revealPath(path: string): void;
-  /** Pops up the native context menu for selected Console entries; choosing Copy puts the text on the clipboard. */
+  /** Opens the native Console entry menu. @param text Text copied by its Copy action; empty disables Copy. */
   showEntryMenu(text: string): void;
-  /** Called when the user chooses Select All in the Console entry menu. */
+  /** Subscribes to the Console menu's Select All action. @param handler Menu listener. @returns Unsubscribe function. */
   onConsoleSelectAll(handler: () => void): () => void;
 }
+/** Prompt input value, dismissal, or error reported by the renderer. */
 export type PromptResult = { value: string | null; error?: string };

@@ -21,13 +21,13 @@
 #include "types.hpp"
 #include "uid.hpp"
 
-/**
- * A frame is three separate sections:
- *   [routing prefix: fixed binary] [Header: protobuf] [payload: opaque bytes]
- * Routers inspect the header when routing a multicast; direct destinations are identified by the prefix.
- */
 namespace fray
 {
+    /**
+     * @brief Frame encoding, decoding and routing metadata shared by Engine messaging.
+     * A frame consists of a fixed binary routing prefix, a protobuf Header and opaque payload bytes.
+     * Routers inspect the header for multicast; direct destinations are identified by the prefix.
+     */
     namespace message
     {
         /** @brief Wire format version written to, and required in, byte 0 of every prefix. */

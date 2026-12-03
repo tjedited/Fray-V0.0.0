@@ -12,7 +12,9 @@ export interface ConsoleCommand {
   destination: number;
   /** Project the command belongs to. Empty means the application. */
   project: string;
+  /** Short text displayed as the entry's title. */
   title: string;
+  /** Additional text displayed with the entry. */
   detail: string;
   /** Whether the destination's receipt has been observed. Pending does not prove the command was never received. */
   status: 'pending' | 'received';

@@ -12,6 +12,7 @@
 
 namespace fray
 {
+    /** @brief Generates, formats and validates routing and log entry identities. */
     namespace identity
     {
         /** @brief A 128-bit identifier shared by routing and stored entries. */

@@ -18,6 +18,7 @@
 
 namespace fray
 {
+    /** @brief Engine-owned, revisioned Console entries and their receipt state. */
     namespace console
     {
         /**
