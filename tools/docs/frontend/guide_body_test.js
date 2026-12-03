@@ -104,3 +104,69 @@ test('consolidated members render on their parent and old links remain searchabl
     await server.close();
   }
 });
+
+test('search ranks exact titles and member names before incidental matches', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { searchReference } = await server.ssrLoadModule('/src/App.tsx');
+    const { searchableDocs } = await server.ssrLoadModule('/src/data.ts');
+    const real = searchReference(searchableDocs, ' MESSAGE.HPP ');
+    assert.equal(real[0].title, 'message.hpp');
+    assert.ok(real.some((doc) => doc.source?.startsWith('Engine/fray/message.hpp:')),
+      'Source-only matches should remain searchable');
+
+    const doc = (id, title, extra = {}) => ({
+      id, title, category: 'Reference', icon: 'code', description: '', sections: [], ...extra,
+    });
+
+    const body = doc('body', 'Other', { description: 'target in description' });
+    const prefix = doc('prefix', 'TargetThing');
+    const leaf = doc('leaf', 'fray::Thing::target');
+    const exact = doc('exact', 'target');
+    const containing = doc('containing', 'Other target');
+    assert.deepEqual(searchReference([body, containing, prefix, leaf, exact], 'TARGET').map((item) => item.id),
+      ['exact', 'leaf', 'prefix', 'containing', 'body']);
+    const fillers = Array.from({ length: 120 }, (_, index) =>
+      doc(`filler-${index}`, `Unrelated ${index}`, { source: 'Engine/fray/message.hpp:1' }));
+    assert.equal(searchReference([...fillers, exact], 'target')[0].id, 'exact');
+    assert.equal(searchReference([...fillers, doc('header', 'message.hpp')], 'message.hpp')[0].id, 'header');
+    assert.deepEqual(searchReference([body, leaf, exact], '  ').map((item) => item.id), ['body', 'leaf', 'exact']);
+  } finally {
+    await server.close();
+  }
+});
+
+test('reference navigation places active pages beneath their canonical ancestors', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { ReferenceNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs } = await server.ssrLoadModule('/src/data.ts');
+    const header = docs.find((doc) => doc.title === 'message.hpp' && doc.parent === 'engine');
+    const functionDoc = docs.find((doc) => doc.title === 'fray::message::parseFrame');
+    const mainDoc = docs.find((doc) => doc.parent === 'main');
+    const rendererDoc = docs.find((doc) => doc.parent === 'renderer');
+    const memberParent = docs.find((doc) => doc.members?.length && doc.parent);
+    for (const page of [header, functionDoc, mainDoc, rendererDoc, memberParent]) {
+      assert.ok(page);
+      const activeId = page === memberParent ? resolveRoute(`#${page.members[0].id}`).id : page.id;
+      assert.equal(activeId, page.id);
+      const html = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId }));
+      const current = html.indexOf(`href="#${page.id}" aria-current="page"`);
+      assert.notEqual(current, -1, page.title);
+      let ancestor = docs.find((doc) => doc.id === page.parent);
+      while (ancestor) {
+        const branch = html.indexOf(`id="nav-${ancestor.id}"`);
+        assert.ok(branch >= 0 && branch < current, `${ancestor.title} should contain ${page.title}`);
+        ancestor = docs.find((doc) => doc.id === ancestor.parent);
+      }
+      for (const rootId of ['engine', 'main', 'renderer', 'protocol']) {
+        assert.ok(html.includes(`href="#${rootId}"`), `${rootId} remains available`);
+      }
+      assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+    }
+  } finally {
+    await server.close();
+  }
+});

@@ -17,6 +17,8 @@ Open the local URL printed by Vite. To check a production build, run `npm run bu
 
 Search with Ctrl/Cmd+K; move through results with arrow keys and Enter; Escape closes the palette. The theme is stored locally when storage is available.
 
+The Reference sidebar follows each page's canonical parent hierarchy. Ancestors of the current page open automatically, and their branches can also be expanded or collapsed manually.
+
 In the generated reference, C++ struct/class variables and TypeScript interface properties appear in their parent page's Members section. Search and existing member links navigate to the corresponding member.
 
 This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.

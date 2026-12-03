@@ -22,6 +22,30 @@ export function resolveRoute(hash:string):{id:string;anchor?:string} {
 }
 /** @returns The current documentation page ID. */
 const getRoute=()=>resolveRoute(location.hash).id;
+/** Ranks matching reference pages and members by how closely their names match.
+ * @param entries Searchable documentation entries in their original order.
+ * @param query User-entered search text.
+ * @returns Up to 100 matches, with the closest names first.
+ */
+export function searchReference(entries:Doc[],query:string):Doc[] {
+ const q=query.trim().toLowerCase();
+ if(!q)return entries.slice(0,100);
+ const matches:{doc:Doc;rank:number}[]=[];
+ for(const doc of entries){
+  const title=doc.title.toLowerCase();
+  const name=title.split(/::| \/ |[\\/]/).at(-1) || title;
+  let rank:number;
+  if(title===q)rank=0;
+  else if(name===q)rank=1;
+  else if(title.startsWith(q))rank=2;
+  else if(name.startsWith(q))rank=3;
+  else if(title.includes(q))rank=4;
+  else if([doc.title,doc.category,doc.description,doc.signature,doc.source,...(doc.parameters||[]).map(p=>p.name+' '+p.type+' '+p.detail),...doc.sections.map(s=>s.title+' '+s.body+' '+(s.code||''))].join(' ').toLowerCase().includes(q))rank=5;
+  else continue;
+  matches.push({doc,rank});
+ }
+ return matches.sort((a,b)=>a.rank-b.rank).slice(0,100).map(match=>match.doc);
+}
 const readTheme=(): 'dark'|'light'=>{try{return localStorage.getItem('fray-docs-theme')==='light'?'light':'dark'}catch{return 'dark'}};
 function Architecture(){return <div className="architecture"><div className="diagram-label"><span>PROCESS MODEL</span><span>01 / CORE</span></div><div className="diagram"><div className="node"><span className="node-icon"><Icon name="cpu"/></span><span><b>C++ Engine</b><small>Native services & state</small></span><em>NATIVE</em></div><div className="connection"><span/> <small>TCP</small></div><div className="node"><span className="node-icon"><Icon name="layers"/></span><span><b>Electron Main</b><small>Desktop shell & routing</small></span><em>HOST</em></div><div className="connection"><span/> <small>IPC</small></div><div className="node"><span className="node-icon"><Icon name="window"/></span><span><b>Renderer</b><small>Interface & extensions</small></span><em>UI</em></div></div><div className="diagram-footer"><span className="dot"/> Conceptual architecture <a href="#architecture">Explore architecture <Icon name="arrow" size={14}/></a></div></div>}
 /** Displays source text with optional type definitions and an unchanged copy value. */
@@ -33,6 +57,59 @@ class Code extends React.Component<{code:string;language?:string;parts?:TypePart
  render(){const {code,language='cpp',parts}=this.props;return <div className="codeblock"><div className="codebar"><span>{language.toUpperCase()}</span><button onClick={()=>void this.copy()}><Icon name="copy" size={14}/>{this.state.copied?'Copied':'Copy'}</button></div><pre><code><TypeText text={code} parts={parts} highlight/></code></pre></div>}
 }
 function Overview(){return <><div className="eyebrow"><span className="dot"/> DEVELOPER DOCUMENTATION <span className="eyebrow-divider"/> 0.0.0</div><h1>Build beyond<br/>the canvas<span className="accent">.</span></h1><p className="lead">Understand Fray from the inside out. Explore its architecture, native Engine, interface and the contracts that connect them.</p><div className="hero-actions"><a className="primary" href="#architecture">Explore architecture <Icon name="arrow" size={16}/></a><a className="secondary" href="#engine">API reference <Icon name="chevron" size={15}/></a></div><section id="architecture" className="doc-section"><div className="section-heading"><h2>System architecture</h2><span>THE BIG PICTURE</span></div><Architecture/></section><section id="explore" className="doc-section"><div className="section-heading"><h2>Explore the reference</h2><span>CORE SYSTEMS</span></div><div className="tiles">{['engine','main','renderer','protocol','state','tests'].map(id=>{const d=docs.find(x=>x.id===id)!;return <a key={id} className="tile" href={'#'+id}><div className="tile-top"><span className="tile-icon"><Icon name={d.icon}/></span><Icon name="arrow" size={16}/></div><b>{d.title}</b><p>{d.description}</p></a>})}</div></section></>}
+const referenceById=new Map(docs.filter(doc=>doc.category==='Reference').map(doc=>[doc.id,doc]));
+const referenceChildren=new Map<string,Doc[]>();
+for(const doc of referenceById.values()) {
+ if(doc.parent)referenceChildren.set(doc.parent,[...(referenceChildren.get(doc.parent)||[]),doc]);
+}
+/** Renders a reference page and its expanded child pages.
+ * @param doc Reference page represented by this node.
+ * @param parent Parent page, when nested.
+ * @param activeId Current page ID.
+ * @param expanded IDs of expanded branches.
+ * @param onToggle Changes a branch's expanded state.
+ * @returns A navigable reference-tree node.
+ */
+function ReferenceNode({doc,parent,activeId,expanded,onToggle}:{doc:Doc;parent?:Doc;activeId:string;expanded:Set<string>;onToggle:(id:string)=>void}) {
+ const children=referenceChildren.get(doc.id)||[];
+ const open=expanded.has(doc.id);
+ const prefix=parent && [parent.title+'::',parent.title+' / '].find(value=>doc.title.startsWith(value));
+ const label=prefix?doc.title.slice(prefix.length):doc.title;
+ return <li><div className="nav-row">
+  <a href={'#'+doc.id} aria-current={activeId===doc.id?'page':undefined} className={'nav-link'+(activeId===doc.id?' active':'')+(parent?' child':'')}><Icon name={doc.icon} size={15}/><span>{label}</span>{activeId===doc.id&&<span className="active-dot"/>}</a>
+  {children.length>0&&<button className="nav-toggle" type="button" aria-label={`${open?'Collapse':'Expand'} ${doc.title}`} aria-expanded={open} aria-controls={open?'nav-'+doc.id:undefined} onClick={()=>onToggle(doc.id)}><Icon name="chevron" size={15}/></button>}
+ </div>{open&&children.length>0&&<ul id={'nav-'+doc.id} className="nav-children">{children.map(child=><ReferenceNode key={child.id} doc={child} parent={doc} activeId={activeId} expanded={expanded} onToggle={onToggle}/>)}</ul>}</li>;
+}
+/** Shows the reference hierarchy and opens the current page's ancestor path.
+ * @param activeId Current page ID.
+ * @returns Expandable navigation for the reference pages.
+ */
+export function ReferenceNavigation({activeId}:{activeId:string}) {
+ const ancestors=React.useMemo(()=>{
+  const path:string[]=[];const seen=new Set<string>();let parent=referenceById.get(activeId)?.parent;
+  while(parent&&!seen.has(parent)) {seen.add(parent);path.push(parent);parent=referenceById.get(parent)?.parent;}
+  return path;
+ },[activeId]);
+ const [expanded,setExpanded]=React.useState(()=>new Set(ancestors));
+ const nav=React.useRef<HTMLElement>(null);
+ const lastScrolled=React.useRef<string>();
+ React.useEffect(()=>setExpanded(current=>ancestors.every(id=>current.has(id))?current:new Set([...current,...ancestors])),[ancestors]);
+ React.useEffect(()=>{
+  if(lastScrolled.current===activeId)return;
+  const active=nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
+  const sidebar=nav.current?.closest<HTMLElement>('.sidebar');
+  if(!active||!sidebar){lastScrolled.current=undefined;return;}
+  const item=active.getBoundingClientRect();const bounds=sidebar.getBoundingClientRect();
+  if(item.top<bounds.top+8)sidebar.scrollTop+=item.top-bounds.top-8;
+  else if(item.bottom>bounds.bottom-8)sidebar.scrollTop+=item.bottom-bounds.bottom+8;
+  lastScrolled.current=activeId;
+ },[activeId,expanded]);
+ /** Toggles a single branch without changing the current page.
+  * @param id Branch page ID.
+  */
+ const toggle=(id:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});
+ return <nav ref={nav} aria-label="Reference"><h3>Reference</h3><ul className="nav-tree">{docs.filter(doc=>doc.category==='Reference'&&!doc.parent).map(doc=><ReferenceNode key={doc.id} doc={doc} activeId={activeId} expanded={expanded} onToggle={toggle}/>)}</ul></nav>;
+}
 /** Displays a consolidated member with its original documentation and source.
  * @param member Member to display.
  * @param doc Owning documentation page.
@@ -87,10 +164,10 @@ export class App extends React.Component<Record<string,never>,State>{state:State
  closeSearch=()=>this.setState({search:false},()=>this.searchButton?.focus());
  onKey=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();this.state.search?this.closeSearch():this.openSearch();}else if(e.key==='Escape'){if(this.state.search)this.closeSearch();else this.setState({mobile:false});}};
  /** @returns Matching pages and consolidated members for the search palette. */
- results=()=>{const q=this.state.query.trim().toLowerCase();return searchableDocs.filter(d=>!q||[d.title,d.category,d.description,d.signature,d.source,...(d.parameters||[]).map(p=>p.name+' '+p.type+' '+p.detail),...d.sections.map(s=>s.title+' '+s.body+' '+(s.code||''))].join(' ').toLowerCase().includes(q)).slice(0,100);};
+ results=()=>searchReference(searchableDocs,this.state.query);
  choose=(id:string)=>{location.hash=id;this.closeSearch();};
  toggleTheme=()=>{const theme=this.state.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;try{localStorage.setItem('fray-docs-theme',theme)}catch{}this.setState({theme});};
  searchKey=(e:React.KeyboardEvent)=>{const results=this.results();if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();this.setState(s=>({selected:Math.max(0,Math.min(results.length-1,s.selected+(e.key==='ArrowDown'?1:-1)))}));}if(e.key==='Enter'&&results[this.state.selected]){e.preventDefault();this.choose(results[this.state.selected].id);}};
  /** @returns The documentation shell for the current page. */
- render(){const {id,theme,search,query,selected,mobile}=this.state;const doc=docs.find(d=>d.id===id)!;const i=docs.indexOf(doc);const ancestors:Doc[]=[];let parent=doc.parent;while(parent){const ancestor=docs.find(d=>d.id===parent);if(!ancestor||ancestors.includes(ancestor))break;ancestors.unshift(ancestor);parent=ancestor.parent;}const toc=id==='overview'?['System architecture','Explore the reference']: [...(doc.signature?['Signature']:[]),...(doc.parameters?[doc.language==='protobuf'?'Fields and values':'Parameters']:[]),...(doc.members?.length?['Members']:[]),...doc.sections.map(s=>s.title),...(doc.links?.length?['Reference entries']:[]),...(doc.source||doc.legacy?['Source']:[])];return <><header className="header"><div className="brand-wrap"><button className="icon-button mobile-toggle" aria-label="Toggle navigation" onClick={()=>this.setState({mobile:!mobile})}><Icon name={mobile?'close':'menu'}/></button><a className="brand" href="#overview"><span className="actual-logo" role="img" aria-label="Fray" style={{maskImage:`url(${logo})`,WebkitMaskImage:`url(${logo})`}}/></a><span className="header-divider"/><span className="header-label">Docs</span></div><button ref={el=>{this.searchButton=el;}} className="search-trigger" onClick={this.openSearch}><Icon name="search" size={17}/><span>Search documentation...</span><kbd>Ctrl / ⌘ K</kbd></button><div className="header-actions"><button className="icon-button" aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'} onClick={this.toggleTheme}><Icon name={theme==='dark'?'sun':'moon'} size={20}/></button><a className="icon-button github" aria-label="GitHub repository" href="https://github.com/tjedited/Fray-V0.0.0" target="_blank" rel="noreferrer"><Icon name="github" size={21}/></a></div></header><div className="shell">{mobile&&<button className="mobile-overlay" aria-label="Close navigation" onClick={()=>this.setState({mobile:false})}/>}<aside className={'sidebar'+(mobile?' open':'')}><div className="sidebar-inner"><div className="version"><span className="dot"/><span>{isGenerated?"Developer docs":"Developer preview"}</span><code>v0.0.0</code></div>{['Getting started','Reference'].map(cat=><nav key={cat} aria-label={cat}><h3>{cat}</h3>{docs.filter(d=>d.category===cat&&!d.parent).map(d=><a key={d.id} href={'#'+d.id} aria-current={id===d.id?'page':undefined} className={'nav-link'+(id===d.id?' active':'')+(d.id==='build-frame'?' child':'')}><Icon name={d.icon} size={16}/><span>{d.title}</span>{id===d.id&&<span className="active-dot"/>}</a>)}{cat==='Reference'&&doc.parent&&<a className="nav-link child active" href={'#'+doc.id}><Icon name={doc.icon} size={15}/><span>{doc.title}</span></a>}</nav>)}</div><div className="sidebar-bottom"><span>FRAY / DOCS</span><small>{isGenerated?'Generated from source':'Preview · sample data'}</small></div></aside><main className="main" id="main"><div className="breadcrumb"><span>Documentation</span><Icon name="chevron" size={13}/><span>{doc.category}</span>{ancestors.map(a=><React.Fragment key={a.id}><Icon name="chevron" size={13}/><a href={"#"+a.id}>{a.title}</a></React.Fragment>)}<Icon name="chevron" size={13}/><b>{doc.title}</b></div>{id==='overview'?<Overview/>:<Reference doc={doc} anchor={resolveRoute(location.hash).anchor}/>}<div className="pagination">{i>0&&<a href={'#'+docs[i-1].id}><small>PREVIOUS</small><b>{docs[i-1].title}</b></a>}{i<docs.length-1&&<a className="next" href={'#'+docs[i+1].id}><small>NEXT</small><b>{docs[i+1].title} <Icon name="arrow" size={15}/></b></a>}</div><footer>Fray developer documentation <span>{isGenerated?'Generated reference':'Preview / not verified API reference'}</span></footer></main><aside className="toc"><h3>ON THIS PAGE</h3><nav>{toc.map((t,j)=><a key={t+':'+j} href={'#'+id+'/'+(id==='overview'?['architecture','explore'][j]:(t==='Reference entries'?'entries':t==='Fields and values'?'parameters':slug(t)))}>{t}</a>)}</nav><div className="toc-note"><Icon name="book" size={17}/><div><b>{isGenerated?"Source-generated":"Design preview"}</b><p>{isGenerated?"Reference pages are regenerated on each documentation build.":"Sample content for evaluating layout, not production API documentation."}</p></div></div></aside></div>{search&&<div className="modal-backdrop" onClick={this.closeSearch}><section className="search-modal" role="dialog" aria-modal="true" aria-label="Search documentation" onClick={e=>e.stopPropagation()}><div className="search-field"><Icon name="search" size={21}/><input ref={el=>{this.searchInput=el;}} placeholder="Search pages, APIs and concepts..." value={query} onChange={e=>this.setState({query:e.target.value,selected:0})} onKeyDown={this.searchKey}/><button className="esc" onClick={this.closeSearch}>Esc</button></div><div className="search-results">{this.results().length===0?<p className="no-results">No matching documentation.</p>:this.results().map((d,j)=><button key={d.id} className={'result'+(selected===j?' selected':'')} onMouseEnter={()=>this.setState({selected:j})} onClick={()=>this.choose(d.id)}><Icon name={d.icon}/><span><b>{d.title}</b><small>{d.description}</small></span><Icon name="arrow" size={16}/></button>)}</div><div className="search-footer">↑ ↓ Navigate <span>↵ Open result</span></div></section></div>}</>}
+ render(){const {id,theme,search,query,selected,mobile}=this.state;const doc=docs.find(d=>d.id===id)!;const i=docs.indexOf(doc);const ancestors:Doc[]=[];let parent=doc.parent;while(parent){const ancestor=docs.find(d=>d.id===parent);if(!ancestor||ancestors.includes(ancestor))break;ancestors.unshift(ancestor);parent=ancestor.parent;}const toc=id==='overview'?['System architecture','Explore the reference']: [...(doc.signature?['Signature']:[]),...(doc.parameters?[doc.language==='protobuf'?'Fields and values':'Parameters']:[]),...(doc.members?.length?['Members']:[]),...doc.sections.map(s=>s.title),...(doc.links?.length?['Reference entries']:[]),...(doc.source||doc.legacy?['Source']:[])];return <><header className="header"><div className="brand-wrap"><button className="icon-button mobile-toggle" aria-label="Toggle navigation" onClick={()=>this.setState({mobile:!mobile})}><Icon name={mobile?'close':'menu'}/></button><a className="brand" href="#overview"><span className="actual-logo" role="img" aria-label="Fray" style={{maskImage:`url(${logo})`,WebkitMaskImage:`url(${logo})`}}/></a><span className="header-divider"/><span className="header-label">Docs</span></div><button ref={el=>{this.searchButton=el;}} className="search-trigger" onClick={this.openSearch}><Icon name="search" size={17}/><span>Search documentation...</span><kbd>Ctrl / ⌘ K</kbd></button><div className="header-actions"><button className="icon-button" aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'} onClick={this.toggleTheme}><Icon name={theme==='dark'?'sun':'moon'} size={20}/></button><a className="icon-button github" aria-label="GitHub repository" href="https://github.com/tjedited/Fray-V0.0.0" target="_blank" rel="noreferrer"><Icon name="github" size={21}/></a></div></header><div className="shell">{mobile&&<button className="mobile-overlay" aria-label="Close navigation" onClick={()=>this.setState({mobile:false})}/>}<aside className={'sidebar'+(mobile?' open':'')}><div className="sidebar-inner"><div className="version"><span className="dot"/><span>{isGenerated?"Developer docs":"Developer preview"}</span><code>v0.0.0</code></div><nav aria-label="Getting started"><h3>Getting started</h3>{docs.filter(d=>d.category==='Getting started'&&!d.parent).map(d=><a key={d.id} href={'#'+d.id} aria-current={id===d.id?'page':undefined} className={'nav-link'+(id===d.id?' active':'')}><Icon name={d.icon} size={16}/><span>{d.title}</span>{id===d.id&&<span className="active-dot"/>}</a>)}</nav><ReferenceNavigation activeId={id}/></div><div className="sidebar-bottom"><span>FRAY / DOCS</span><small>{isGenerated?'Generated from source':'Preview · sample data'}</small></div></aside><main className="main" id="main"><div className="breadcrumb"><span>Documentation</span><Icon name="chevron" size={13}/><span>{doc.category}</span>{ancestors.map(a=><React.Fragment key={a.id}><Icon name="chevron" size={13}/><a href={"#"+a.id}>{a.title}</a></React.Fragment>)}<Icon name="chevron" size={13}/><b>{doc.title}</b></div>{id==='overview'?<Overview/>:<Reference doc={doc} anchor={resolveRoute(location.hash).anchor}/>}<div className="pagination">{i>0&&<a href={'#'+docs[i-1].id}><small>PREVIOUS</small><b>{docs[i-1].title}</b></a>}{i<docs.length-1&&<a className="next" href={'#'+docs[i+1].id}><small>NEXT</small><b>{docs[i+1].title} <Icon name="arrow" size={15}/></b></a>}</div><footer>Fray developer documentation <span>{isGenerated?'Generated reference':'Preview / not verified API reference'}</span></footer></main><aside className="toc"><h3>ON THIS PAGE</h3><nav>{toc.map((t,j)=><a key={t+':'+j} href={'#'+id+'/'+(id==='overview'?['architecture','explore'][j]:(t==='Reference entries'?'entries':t==='Fields and values'?'parameters':slug(t)))}>{t}</a>)}</nav><div className="toc-note"><Icon name="book" size={17}/><div><b>{isGenerated?"Source-generated":"Design preview"}</b><p>{isGenerated?"Reference pages are regenerated on each documentation build.":"Sample content for evaluating layout, not production API documentation."}</p></div></div></aside></div>{search&&<div className="modal-backdrop" onClick={this.closeSearch}><section className="search-modal" role="dialog" aria-modal="true" aria-label="Search documentation" onClick={e=>e.stopPropagation()}><div className="search-field"><Icon name="search" size={21}/><input ref={el=>{this.searchInput=el;}} placeholder="Search pages, APIs and concepts..." value={query} onChange={e=>this.setState({query:e.target.value,selected:0})} onKeyDown={this.searchKey}/><button className="esc" onClick={this.closeSearch}>Esc</button></div><div className="search-results">{this.results().length===0?<p className="no-results">No matching documentation.</p>:this.results().map((d,j)=><button key={d.id} className={'result'+(selected===j?' selected':'')} onMouseEnter={()=>this.setState({selected:j})} onClick={()=>this.choose(d.id)}><Icon name={d.icon}/><span><b>{d.title}</b><small>{d.description}</small></span><Icon name="arrow" size={16}/></button>)}</div><div className="search-footer">↑ ↓ Navigate <span>↵ Open result</span></div></section></div>}</>}
 }
