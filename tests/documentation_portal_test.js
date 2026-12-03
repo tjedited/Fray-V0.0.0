@@ -179,3 +179,122 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(overloadedButton.sections.some((section) => section.title === 'Signature notes (overload 1)'));
   assert.ok(overloadedButton.sections.some((section) => section.title === 'Return value (overload 2)'));
 });
+
+test('routing and readiness documentation links related code without duplicating parameters', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/(neighbor_monitor|outgoing_router)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
+  assert.ok(pages.some((doc) => doc.title === 'fray::routing::NeighborMonitor::tick'));
+  assert.ok(pages.some((doc) => doc.title === 'fray::routing::OutgoingRouter::send'));
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+  }
+  const send = docs.find((doc) => doc.title === 'fray::routing::OutgoingRouter::send');
+  assert.ok(!send.sections.some((section) => section.title === 'Details'),
+    'Parameters must not be repeated in Details');
+  assert.match(send.sections.find((section) => section.title === 'Return value').body, /local dispatch callback/);
+  const queue = docs.find((doc) => doc.title === 'fray::routing::NeighborMonitor::QueueHealth');
+  for (const name of ['destination', 'depth', 'oldestAgeMs']) {
+    const member = queue.members.find((item) => item.title.endsWith(`::${name}`));
+    assert.ok(member && member.description !== 'No description supplied in the source.', `${name} needs a description`);
+  }
+});
+
+test('thread and log sink documentation links related code and retains lifetime caveats', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/(thread_manager|engine_log_sink)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
+  for (const title of ['fray::threads::ThreadManager::join', 'fray::log::EngineLogSink::detach']) {
+    assert.ok(pages.some((doc) => doc.title === title), `Missing ${title}`);
+  }
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+  }
+  const join = docs.find((doc) => doc.title === 'fray::threads::ThreadManager::join');
+  assert.match(join.sections.find((section) => section.title === 'Details').body, /block.*thread ends/i);
+  const detach = docs.find((doc) => doc.title === 'fray::log::EngineLogSink::detach');
+  assert.match(detach.sections.find((section) => section.title === 'Details').body, /not from a sink callback/);
+  const captured = docs.find((doc) => doc.title === 'fray::log::EngineLogSink::Captured');
+  for (const name of ['level', 'thread', 'project', 'text', 'arrivedUs', 'consoleVisible']) {
+    const member = captured.members.find((item) => item.title.endsWith(`::${name}`));
+    assert.ok(member && member.description !== 'No description supplied in the source.', `${name} needs a description`);
+  }
+});
+
+test('storage and logging documentation links related code and keeps important caveats', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/(application_state_location|history_manager|log_manager|log_store)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
+  for (const title of [
+    'application_state_location.hpp', 'fray::history::HistoryManager::record',
+    'fray::log::engineWarn', 'fray::logs::LogStore::page',
+  ]) {
+    assert.ok(pages.some((doc) => doc.title === title), `Missing ${title}`);
+  }
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+  }
+  const warning = docs.find((doc) => doc.title === 'fray::log::engineWarn');
+  assert.ok(!warning.sections.some((section) => section.title === 'Details'),
+    'Variadic arguments must not be repeated in Details');
+  assert.match(warning.parameters.find((parameter) => parameter.name === 'fmt').detail, /remaining arguments/);
+  const page = docs.find((doc) => doc.title === 'fray::logs::LogStore::page');
+  assert.match(page.sections.find((section) => section.title === 'Details').body, /errors are skipped/);
+});
+
+test('filesystem documentation links related code and retains ownership and delivery caveats', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/(file_watcher|file_manager)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · namespace', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
+  for (const title of [
+    'fray::watch', 'fray::files', 'fray::watch::FileWatcher::dispatch',
+    'fray::files::FileManager::open', 'fray::files::FileManager::save',
+  ]) {
+    assert.ok(pages.some((doc) => doc.title === title), `Missing ${title}`);
+  }
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+  }
+  const watcher = docs.find((doc) => doc.title === 'fray::watch::FileWatcher::dispatch');
+  assert.match(watcher.description, /handlers unlocked/);
+  const save = docs.find((doc) => doc.title === 'fray::files::FileManager::save');
+  assert.match(save.description, /no attached state managers/);
+  const open = docs.find((doc) => doc.title === 'fray::files::FileManager::open');
+  assert.match(open.sections.find((section) => section.title === 'Return value').body, /PROJECT_CONFLICT/);
+});

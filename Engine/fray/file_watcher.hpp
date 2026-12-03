@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Watches filesystem entries and reports changes using stable file identities.
+ * Snapshot comparison separates scanning from delivery so project owners can react on their own thread.
+ * The watcher matches identities across scans, like tracking a moved item by its serial number rather than its label.
+ * See fray::watch::FileWatcher for the polling and dispatch interface.
  */
 #ifndef FRAY_FILE_WATCHER_HPP
 #define FRAY_FILE_WATCHER_HPP
@@ -32,10 +35,18 @@
 
 namespace fray
 {
+    /**
+     * @brief Groups filesystem identities and change observation.
+     * Project owners need to notice changes without coupling scans to subscriber delivery.
+     * These types compare inventories and queue notices, like an inspector recording updates for later delivery.
+     * See fray::watch::FileWatcher for the watcher.
+     */
     namespace watch
     {
         /**
          * @brief Filesystem identity surviving renames: device and inode, or volume and file index.
+         * Matching these values lets a scan recognize an entry even when its path changes.
+         * It acts like a serial number attached to a filesystem entry. See fray::watch::fileId for reading it.
          */
         struct FileId
         {
@@ -50,10 +61,17 @@ namespace fray
 
             /**
              * @brief Returns whether either identity component is nonzero.
+             * The watcher needs a usable identity before it can match an entry across snapshots.
+             * This checks the two components, like rejecting an empty serial number.
+             * See fray::watch::fileId for obtaining an identity.
+             * @return True when either component is nonzero.
              */
             bool valid() const { return device != 0 || index != 0; }
             /**
              * @brief Tests two identities for equality.
+             * Rename detection compares both components so entries on different devices do not collide.
+             * It compares the complete serial number, like checking both a region and an item number.
+             * See fray::watch::FileWatcher::diff for a comparison consumer.
              * @param other Identity to compare.
              * @return True if both components match.
              */
@@ -61,6 +79,9 @@ namespace fray
                 const FileId& other) const { return device == other.device && index == other.index; }
             /**
              * @brief Tests two identities for inequality.
+             * This identifies replacements at an existing path when their filesystem identities differ.
+             * It negates equality, like spotting a different serial number on the same shelf.
+             * See fray::watch::FileWatcher::diff for replacement detection.
              * @param other Identity to compare.
              * @return True if either component differs.
              */
@@ -68,6 +89,9 @@ namespace fray
                 const FileId& other) const { return !(*this == other); }
             /**
              * @brief Orders identities by device and then index.
+             * An ordering allows identities to serve as keys when matching moved entries.
+             * It sorts the device first and the index second, like ordering records by region and number.
+             * See fray::watch::FileWatcher::diff for the identity map.
              * @param other Identity to compare.
              * @return True if this identity sorts before other.
              */
@@ -80,6 +104,9 @@ namespace fray
 
         /**
          * @brief Reads the entry identity without following a symbolic link.
+         * A stable identity distinguishes a rename from an unrelated addition and removal.
+         * The platform query reads the link or entry itself, like checking the label on a box rather than its contents.
+         * See fray::watch::FileId for the returned identity.
          * @param path Filesystem entry to inspect.
          * @param id Receives the identity when the platform query succeeds.
          * @return True for a valid identity; false on inspection failure or a zero identity.
@@ -118,6 +145,9 @@ namespace fray
 
         /**
          * @brief Describes a detected change to the watched root or one of its entries.
+         * Subscribers need both the type and location of a change to update their own state.
+         * This record carries paths, flags and any available identity, like a small change notice.
+         * See fray::watch::FileWatcher::dispatch for delivery.
          */
         struct Change
         {
@@ -157,6 +187,9 @@ namespace fray
 
         /**
          * @brief Detects folder-tree changes by comparing snapshots and queues them for subscribers.
+         * Separating polling from delivery lets owners decide when callbacks run.
+         * It compares successive inventories and queues notices, like a stocktake followed by a delivery round.
+         * See fray::watch::Change for the notices.
          * poll() scans on its calling thread; dispatch() invokes handlers on its calling thread.
          * run() is intended for a ThreadManager thread. Scan state and queue state have separate mutexes.
          */
@@ -181,6 +214,9 @@ namespace fray
             private:
                 /**
                  * @brief Snapshot metadata for one filesystem entry.
+                 * The next scan needs identity and modification metadata to distinguish changes.
+                 * This keeps one inventory record per path, like a line in a stocktake.
+                 * See fray::watch::FileWatcher::scanFolder for collection.
                  */
                 struct Entry
                 {
@@ -207,6 +243,9 @@ namespace fray
                 using Snapshot = std::map<std::string, Entry>;
                 /**
                  * @brief Subscription identifier and callbacks copied for dispatch.
+                 * A copied subscription lets delivery run without holding the queue mutex.
+                 * It bundles a filter with its handler, like a mailing-list entry with delivery rules.
+                 * See fray::watch::FileWatcher::subscribe for registration.
                  */
                 struct Subscriber
                 {
@@ -268,6 +307,9 @@ namespace fray
 
                 /**
                  * @brief Scans a folder tree, skipping entries whose status or identity cannot be read.
+                 * A snapshot supplies the baseline for detecting changes without relying on native event streams.
+                 * The scan indexes readable entries by relative path, like making an inventory of a room.
+                 * See fray::watch::FileWatcher::diff for comparison.
                  * Iteration stops on an iterator error; permission-denied directories are skipped.
                  * @param root Root folder to scan.
                  * @return Snapshot keyed by paths relative to root; it may be partial on errors.
@@ -301,6 +343,9 @@ namespace fray
 
                 /**
                  * @brief Tests whether a generic relative path is a strict descendant of a folder path.
+                 * Folder moves should not produce redundant rename notices for every carried child.
+                 * The boundary check requires a slash after the prefix, like distinguishing a room from a similarly named one.
+                 * See fray::watch::FileWatcher::diff for suppression.
                  * @param path Candidate path.
                  * @param folder Folder prefix.
                  * @return True if path is longer than folder and has folder followed by a slash.
@@ -315,6 +360,9 @@ namespace fray
 
                 /**
                  * @brief Moves changes into the pending queue while holding _queueMutex.
+                 * Buffering separates filesystem scanning from subscriber callbacks.
+                 * It moves each notice into a protected inbox, like collecting mail for a later round.
+                 * See fray::watch::FileWatcher::dispatch for draining it.
                  * @param changes Changes to enqueue; elements are moved from when nonempty.
                  */
                 void enqueue(
@@ -329,6 +377,9 @@ namespace fray
 
                 /**
                  * @brief Appends changes between snapshots, suppressing child renames carried by a folder rename.
+                 * Identity matching makes moves visible without reporting every descendant of a moved folder.
+                 * The comparison groups additions, removals, renames and modifications, like reconciling two inventories.
+                 * See fray::watch::FileWatcher::poll for the caller.
                  * Uses _root to construct paths; callers must hold _scan.
                  * @param before Previous snapshot.
                  * @param after New snapshot.
@@ -422,21 +473,33 @@ namespace fray
             public:
                 /**
                  * @brief Constructs an inactive watcher.
+                 * A root must be selected before scans can produce changes.
+                 * The default watcher starts without a baseline, like an unopened inventory book.
+                 * See fray::watch::FileWatcher::watch to start scanning.
                  */
                 FileWatcher() = default;
                 /**
                  * @brief Copy construction is disabled for this synchronized watcher.
+                 * Copying mutexes and pending subscriptions would give ownership ambiguous meaning.
+                 * The deleted constructor keeps the watcher unique, like a single owner of an inbox.
+                 * See fray::watch::FileWatcher for its state.
                  */
                 FileWatcher(
                     const FileWatcher&) = delete;
                 /**
                  * @brief Copy assignment is disabled for this synchronized watcher.
+                 * Replacing a live watcher's synchronized state by copying would be unsafe.
+                 * Assignment is deleted, like refusing to duplicate an active inbox.
+                 * See fray::watch::FileWatcher for its state.
                  */
                 FileWatcher& operator=(
                     const FileWatcher&) = delete;
 
                 /**
                  * @brief Starts or restarts watching with a silent baseline, also acknowledging owner-made changes.
+                 * A fresh baseline prevents existing entries from being reported as new changes.
+                 * It records the root identity and current tree, like taking a starting inventory.
+                 * See fray::watch::FileWatcher::poll for subsequent comparisons.
                  * Holds _scan while reading the root identity and scanning; does not clear queued changes.
                  * @param root Folder path to watch.
                  * @return True if the root identity was read; false if it could not be read.
@@ -457,6 +520,9 @@ namespace fray
 
                 /**
                  * @brief Stops scanning and clears the snapshot under _scan; queued changes remain available.
+                 * Stopping observation does not discard notices already waiting for subscribers.
+                 * It closes the inventory book but leaves the outbox intact.
+                 * See fray::watch::FileWatcher::dispatch for draining queued changes.
                  */
                 void unwatch()
                 {
@@ -467,12 +533,19 @@ namespace fray
 
                 /**
                  * @brief Returns an owning _scan lock that blocks polling until released.
+                 * Owners can make filesystem changes and refresh the baseline without an intervening scan.
+                 * The scoped lock acts like pausing an inventory while shelves are rearranged.
+                 * See fray::watch::FileWatcher::watch for refreshing the baseline.
                  * Use around filesystem changes and a baseline refresh to avoid reporting those changes.
+                 * @return Scoped lock held until destroyed or unlocked.
                  */
                 std::unique_lock<std::recursive_mutex> hold() { return std::unique_lock<std::recursive_mutex>(_scan); }
 
                 /**
                  * @brief Registers callbacks under _queueMutex for future dispatch snapshots.
+                 * Subscriptions let independent consumers select and handle relevant notices.
+                 * The watcher assigns an identifier and stores both callbacks, like adding a filtered mailing address.
+                 * See fray::watch::FileWatcher::unsubscribe for removal.
                  * @param filter Optional predicate; an empty filter matches every change.
                  * @param handler Callback invoked for matching changes; must be callable.
                  * @return Identifier to pass to unsubscribe().
@@ -489,6 +562,9 @@ namespace fray
 
                 /**
                  * @brief Removes a subscription under _queueMutex, if present.
+                 * Consumers need to stop future delivery when their interest ends.
+                 * The entry is erased from the live list, like removing an address from a mailing list.
+                 * See fray::watch::FileWatcher::dispatch for the snapshot caveat.
                  * A dispatch already holding a copied subscriber list may still invoke it.
                  * @param id Subscription identifier to remove.
                  */
@@ -506,6 +582,9 @@ namespace fray
 
                 /**
                  * @brief Replaces the run-loop notification callback under _queueMutex.
+                 * A polling worker can signal its owner that notices are waiting without dispatching handlers itself.
+                 * The callback is copied before invocation, like ringing a bell after filling an outbox.
+                 * See fray::watch::FileWatcher::run for invocation.
                  * run() copies and invokes it on the polling thread after a poll reports changes, without the mutex held.
                  * @param notify Callback to invoke, or empty to disable notification.
                  */
@@ -518,6 +597,9 @@ namespace fray
 
                 /**
                  * @brief Compares the watched tree with its baseline and enqueues detected changes.
+                 * Periodic comparison detects tree updates and root movement independently of callback delivery.
+                 * It refreshes the inventory and queues differences, like filing notices after a stocktake.
+                 * See fray::watch::FileWatcher::dispatch to deliver them.
                  * Holds _scan during scanning and acquires _queueMutex to enqueue; does not invoke notification.
                  * Detects root renames among siblings and stops watching if the root disappears.
                  * @return Number of changes queued, or zero when inactive or unchanged.
@@ -574,6 +656,9 @@ namespace fray
 
                 /**
                  * @brief Drains queued changes and delivers them to a snapshot of subscribers on the calling thread.
+                 * Delivering outside the queue lock lets handlers interact with subscriptions without holding it.
+                 * The queue and mailing list are copied out before notices are delivered.
+                 * See fray::watch::FileWatcher::subscribe to register handlers.
                  * Copies subscribers and swaps the queue under _queueMutex, then calls filters and handlers unlocked.
                  * @return Number of changes drained, regardless of subscriber matches.
                  */
@@ -595,6 +680,9 @@ namespace fray
 
                 /**
                  * @brief Polls repeatedly on the calling thread until the stop token signals.
+                 * A managed worker can scan periodically while its owner handles delivery separately.
+                 * It polls, ticks and signals changes before waiting for the interval, like a recurring inspection round.
+                 * See fray::watch::FileWatcher::poll for a single scan.
                  * Intended for a ThreadManager thread; tick runs after each poll and notify runs when changes were queued.
                  * Callbacks are invoked without _queueMutex held.
                  * @param token Stop token used to interrupt the interval wait.

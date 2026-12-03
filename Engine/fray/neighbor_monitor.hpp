@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Monitors neighbor readiness and health using probes, reports, and local timing.
+ * @brief Observes neighbor readiness and health without waiting for another process.
+ * Local timing and incoming reports let the router react to silence or stalled work while continuing to process
+ * messages. The monitor requests probes and pings, records observations, and asks its owner to change states.
+ * Like a watchkeeper checking periodic signals, it reports what its local observations suggest.
+ * See fray::routing::OutgoingRouter in outgoing_router.hpp for the readiness table and pending queues.
  */
 #ifndef FRAY_NEIGHBOR_MONITOR_HPP
 #define FRAY_NEIGHBOR_MONITOR_HPP
@@ -20,7 +24,12 @@ namespace fray::routing
     enum class MonitorCommand { probe, ping };
 
     /**
-     * @brief Tracks neighbor liveness and health from what the router hears, and reports state transitions.
+     * @brief Tracks local observations of neighbor readiness and health and requests state transitions.
+     * Periodic probes and health reports distinguish initial silence, lost contact, and stalled work without
+     * blocking the router. The monitor keeps timing and report snapshots, reads the owner's state, and requests
+     * changes through local callbacks, like a watchkeeper updating a status board.
+     * See fray::routing::OutgoingRouter for the owner-side readiness table and frame queues.
+     *
      * Not thread safe: all calls and callbacks run on the router (engine message) thread. Never blocks or waits on a neighbor;
      * the clock is injected so time-based rules (3s suspect/degraded, 10s down/unreachable) can be tested.
      * It holds no readiness table itself; the owning router is the source of truth, read through the State callback.
@@ -40,9 +49,27 @@ namespace fray::routing
         using State = std::function<NeighborState(Key)>;
         /** Callback invoked when the monitor decides a neighbor should be in a different state. */
         using Changed = std::function<void(Key, NeighborState)>;
-        /** One neighbor-reported queue snapshot. */
-        struct QueueHealth { Key destination; uint64_t depth; uint64_t oldestAgeMs; };
-        /** Health data a neighbor reports in answer to a ping. */
+        /**
+         * @brief Holds a neighbor's reported queue depth and oldest pending age.
+         * A compact snapshot lets the monitor detect stalled queued work without inspecting individual messages.
+         * It pairs a destination with the reported count and age, like a backlog note on a watchkeeper's board.
+         * See fray::routing::NeighborMonitor::HealthReport for the enclosing report.
+         */
+        struct QueueHealth
+        {
+            /** Destination whose queue is reported. */
+            Key destination;
+            /** Number of frames waiting in the reported queue. */
+            uint64_t depth;
+            /** Reported age in milliseconds of the oldest queued frame. */
+            uint64_t oldestAgeMs;
+        };
+        /**
+         * @brief Carries a neighbor's reported progress, heartbeat, and queue snapshots.
+         * Separate counters and queue data help distinguish a silent or stalled worker from an idle one.
+         * The monitor compares consecutive reports and their timing, like checking recurring watch reports.
+         * See fray::routing::NeighborMonitor::report for how a report is recorded.
+         */
         struct HealthReport
         {
             /** Messages the neighbor has processed in total. */
@@ -56,7 +83,10 @@ namespace fray::routing
         };
 
         /**
-         * @brief Creates a monitor with no neighbors.
+         * @brief Creates a monitor that delegates sending and state ownership to its caller.
+         * Local callbacks keep the router's readiness table authoritative without making the monitor wait for a
+         * neighbor. It stores those callbacks and a clock before any neighbors are tracked, like assigning a
+         * watchkeeper a radio, a status board, and a clock. See fray::routing::NeighborMonitor::start to begin tracking.
          * @param send Transmits a probe or ping to a neighbor.
          * @param state Reads the router's current state for a neighbor.
          * @param changed Called when the monitor wants a neighbor moved to a new state; the owner applies it.
@@ -70,7 +100,10 @@ namespace fray::routing
             : _send(std::move(send)), _state(std::move(state)), _changed(std::move(changed)), _now(std::move(now)) {}
 
         /**
-         * @brief Begins monitoring a neighbor (restarting if already tracked) and requests the probing state.
+         * @brief Begins or restarts monitoring a neighbor and requests the probing state.
+         * Resetting the timestamps starts a fresh readiness window without waiting for an answer.
+         * It replaces the neighbor's local record and requests probing, like restarting a watch log.
+         * See fray::routing::NeighborMonitor::tick for subsequent probes and timeout checks.
          * @param neighbor Neighbor to watch; the next tick() sends probes until it answers or 10 seconds pass.
          */
         void start(
@@ -82,7 +115,11 @@ namespace fray::routing
         }
 
         /**
-         * @brief Records that a message was heard from the neighbor and may move it to ready or degraded.
+         * @brief Records an observed message and may request a readiness transition.
+         * Fresh traffic updates local liveness without implying that the neighbor handled any particular request.
+         * The monitor records the time and, when appropriate, requests ready or degraded, like noting a signal
+         * in a watch log. See fray::routing::NeighborMonitor::tick for periodic recovery checks.
+         *
          * Ignored for neighbors not started. A degraded neighbor stays degraded here; tick() recovers it.
          * @param neighbor Neighbor heard from.
          * @param ready True if the message announced readiness (a READY), which also starts the expectation of health reports.
@@ -103,7 +140,11 @@ namespace fray::routing
         }
 
         /**
-         * @brief Stores a health report received from a neighbor and updates heartbeat and queue-progress timestamps.
+         * @brief Records a neighbor's reported health for later evaluation.
+         * Comparing reports over time reveals a stalled heartbeat or queued work without guessing from one snapshot.
+         * It updates heartbeat and progress timestamps and stores the latest report, like keeping a watch log of
+         * successive status reports. See fray::routing::NeighborMonitor::tick for the timing rules.
+         *
          * Ignored for neighbors not started.
          * @param neighbor Neighbor that reported.
          * @param health The report, moved into the monitor.
@@ -126,7 +167,13 @@ namespace fray::routing
         }
 
         /**
-         * @brief Periodic check (the owner calls it about once a second): applies the timing rules and sends probes/pings.
+         * @brief Applies local timing rules and requests probes or pings for tracked neighbors.
+         * Periodic checks let the router detect silence and stale health reports without waiting on replies.
+         * The monitor evaluates each tracked record and uses local callbacks for commands and state changes,
+         * like a watchkeeper checking the clock and requesting another signal.
+         * See fray::routing::NeighborMonitor::observe for recording incoming traffic.
+         *
+         * The owner calls this about once a second.
          * Probing neighbors get a probe, or become unreachable after 10 seconds. Ready, suspect, degraded and down neighbors
          * become down after 10 seconds of silence, suspect after 3, degraded if health looks bad, or ready again if a degraded
          * one recovered, and each gets a ping. State changes are requested through the Changed callback.
@@ -158,7 +205,12 @@ namespace fray::routing
         }
 
     private:
-        /** Bookkeeping for one watched neighbor. */
+        /**
+         * @brief Holds the local timing and latest report for one watched neighbor.
+         * Separate timestamps make readiness, silence, heartbeat, and queue-progress checks possible.
+         * The monitor updates this record as observations arrive, like a dated watch log for one station.
+         * See fray::routing::NeighborMonitor::report for health updates.
+         */
         struct Neighbor
         {
             /** When monitoring (or probing) began. */
@@ -176,7 +228,14 @@ namespace fray::routing
             /** When the neighbor last made queue progress (or had nothing queued). */
             Clock::time_point queueProgress;
         };
-        /** @brief True if any queue in the report has a nonzero depth. */
+        /**
+         * @brief Checks whether a report contains pending queue work.
+         * A nonempty queue makes lack of processing progress relevant; an idle neighbor need not advance its
+         * processed count. The helper scans the reported depths, like checking whether any outbox tray has items.
+         * See fray::routing::NeighborMonitor::isDegraded for the progress rule.
+         * @param health Neighbor's latest health report.
+         * @return True when any reported queue has nonzero depth.
+         */
         static bool hasQueue(
             const HealthReport &health)
         {
@@ -184,7 +243,10 @@ namespace fray::routing
             return false;
         }
         /**
-         * @brief Decides whether a neighbor's health is bad at the given time.
+         * @brief Checks whether a neighbor's reported health indicates a stall or stale information.
+         * Heartbeat, report age, and queued-work progress provide distinct signals beyond mere message traffic.
+         * The helper evaluates those timestamps against the current time, like checking whether a watch log has
+         * gone stale. See fray::routing::NeighborMonitor::report for the timestamps it updates.
          * @param entry Neighbor bookkeeping.
          * @param now Time to evaluate at.
          * @return true if no report arrived 3s after readiness, or the report is older than 3s, the heartbeat has not changed for 3s, or queued work made no progress for 3s.
@@ -200,7 +262,10 @@ namespace fray::routing
                 (hasQueue(*entry.health) && now - entry.queueProgress >= 3s);
         }
         /**
-         * @brief Calls the Changed callback only if the router's current state differs from the requested one.
+         * @brief Requests a state change only when the owner's current state differs.
+         * Suppressing duplicate transitions avoids repeated owner-side work. It reads the local state and calls
+         * Changed when needed, like updating a status board only when its label changes.
+         * See fray::routing::NeighborMonitor::tick for the transitions it requests.
          * @param neighbor Neighbor to update.
          * @param state Desired state.
          */

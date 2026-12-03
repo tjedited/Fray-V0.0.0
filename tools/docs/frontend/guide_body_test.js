@@ -170,3 +170,48 @@ test('reference navigation places active pages beneath their canonical ancestors
     await server.close();
   }
 });
+
+test('Project State derives progress, search and section navigation from the feature checklist', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const previousLocation = globalThis.location;
+  try {
+    const { App, ProjectProgress, Reference, resolveRoute, searchReference } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs, searchableDocs } = await server.ssrLoadModule('/src/data.ts');
+    const { projectFeatures } = await server.ssrLoadModule('/src/project_features.ts');
+    const features = projectFeatures.flatMap((group) => group.features);
+    const completed = features.filter((feature) => feature.done).length;
+    const doc = docs.find((entry) => entry.id === 'state');
+    const html = renderToStaticMarkup(React.createElement(Reference, { doc }));
+    assert.match(html, new RegExp(`<progress aria-label="Listed features completed" max="${features.length}" value="${completed}">`));
+    assert.ok(html.includes(`${completed} completed`));
+    assert.ok(html.includes(`${features.length - completed} remaining`));
+    assert.ok(html.includes(`${Math.round(completed / features.length * 100)}%`));
+    assert.equal((html.match(/type="checkbox"/g) || []).length, features.length);
+    assert.equal((html.match(/checked=""/g) || []).length, completed);
+    assert.doesNotMatch(html, /Filter by type/);
+    assert.ok(searchReference(searchableDocs, 'Force-close a stuck project').some((entry) => entry.id === 'state'));
+
+    globalThis.location = { hash: '#state' };
+    const app = renderToStaticMarkup(React.createElement(App));
+    for (const group of projectFeatures) {
+      const anchor = group.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      assert.ok(html.includes(`id="${anchor}"`));
+      assert.ok(app.includes(`href="#state/${anchor}"`));
+      assert.deepEqual(resolveRoute(`#state/${anchor}`), { id: 'state', anchor });
+    }
+
+    const empty = renderToStaticMarkup(React.createElement(ProjectProgress, { groups: [] }));
+    assert.match(empty, /max="1" value="0"/);
+    assert.match(empty, /0 completed[\s\S]*0 remaining/);
+    assert.match(empty, /0%/);
+    const full = renderToStaticMarkup(React.createElement(ProjectProgress, { groups: [
+      { title: 'Done', features: [{ title: 'Feature', done: true }] },
+    ] }));
+    assert.match(full, /max="1" value="1"/);
+    assert.match(full, /100%/);
+  } finally {
+    globalThis.location = previousLocation;
+    await server.close();
+  }
+});

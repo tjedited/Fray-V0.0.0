@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Persists session log entries and provides filtered, cursor-based history queries.
+ * @brief Stores application and project session logs and reads them as a combined history.
+ * Separate SQLite session files retain logs in their appropriate folders while cursor-based queries let the
+ * Console load older entries in bounded pages. The store stamps entries, routes them to sessions, and merges
+ * matching rows by arrival time. Like a library of session journals with one shared index, it brings separate
+ * records together for browsing. See fray::logs::LogStore for persistence and paging.
  */
 
 #ifndef _FRAY_LOG_STORE_HPP_
@@ -29,12 +33,19 @@
 
 namespace fray
 {
-    /** @brief Persistent log entries and filtered, cursor-based access to session history. */
+    /**
+     * @brief Groups persistent log entries, query options, and session storage.
+     * Shared record and paging types let application and project logs be browsed together.
+     * The store writes session databases and merges filtered results, like searching a library of journals.
+     * See fray::logs::LogStore for the storage operations.
+     */
     namespace logs
     {
         /**
-         * @brief One log line from a process.
-         * This store instance assigns arrivedUs as an increasing microsecond timestamp used for sorting and paging.
+         * @brief Represents one process log or tracked event for persistence and display.
+         * A common record carries identity, routing context, and content across application and project sessions.
+         * The store assigns an increasing arrival timestamp for ordering and paging, like indexing each journal
+         * entry by its arrival. See fray::logs::LogStore::prepare for identification and stamping.
          */
         struct Entry
         {
@@ -77,7 +88,10 @@ namespace fray
         };
 
         /**
-         * @brief Filters and cursor for a page of log entries.
+         * @brief Describes filters and an arrival cursor for a log-history page.
+         * A cursor and bounded result count allow older entries to be loaded incrementally.
+         * The store applies the selected process, severity, project, text, and visibility filters,
+         * like filling out a search slip for a library index. See fray::logs::LogStore::page for the query.
          */
         struct Query
         {
@@ -114,7 +128,10 @@ namespace fray
         };
 
         /**
-         * @brief A page of matching log entries and its exhaustion status.
+         * @brief Returns a batch of matching entries and whether older matches remain.
+         * An exhaustion flag tells a caller when to stop requesting more history.
+         * The page holds entries oldest first and the flag, like a batch of journal cards and an end marker.
+         * See fray::logs::LogStore::page for assembling a batch.
          */
         struct Page
         {
@@ -129,14 +146,22 @@ namespace fray
         };
 
         /**
-         * @brief Persist and query application and project logs across session SQLite files.
+         * @brief Persists and queries application and project logs across session SQLite files.
+         * Separate session files retain historical records while a combined page lets the Console browse them
+         * in arrival order. The store routes stamped entries to application or project sessions, buffers opening
+         * entries, and merges query results, like indexing several journals as one collection.
+         * See fray::logs::LogStore::prepare for stamping and fray::logs::LogStore::page for retrieval.
+         *
          * Project logs use their working folder's logs directory. Pages span the application and currently open projects.
          */
         class LogStore
         {
             private:
                 /**
-                 * @brief Own an SQLite connection and close it on destruction.
+                 * @brief Owns and serializes access to one SQLite session connection.
+                 * A shared connection owner lets in-flight operations keep the session alive.
+                 * Its mutex protects the handle and explicit close, like guarding access to one journal volume.
+                 * See fray::logs::LogStore::openFile for opening a session.
                  */
                 struct Database
                 {
@@ -149,7 +174,10 @@ namespace fray
                     /** @brief Serializes use and explicit closure of this connection. */
                     std::mutex mutex;
                     /**
-                     * @brief Closes the connection after any in-flight use completes.
+                     * @brief Closes a session connection after its current locked use completes.
+                     * Serializing close with database operations avoids closing a handle while it is in use.
+                     * It locks the connection and asks SQLite to close it, like closing a journal after the
+                     * current reader leaves. See fray::logs::LogStore::closeProject for a caller.
                      * @return True if closed; false if SQLite refuses to close it.
                      */
                     bool close()
@@ -167,7 +195,10 @@ namespace fray
                         return true;
                     }
                     /**
-                     * @brief Close the owned SQLite connection if present.
+                     * @brief Releases the owned SQLite connection when the database owner is destroyed.
+                     * Cleanup prevents a session handle from outliving its owner.
+                     * The destructor delegates to close, like putting a journal away after its final reader.
+                     * See fray::logs::LogStore::Database::close for the close operation.
                      */
                     ~Database()
                     {
@@ -175,7 +206,10 @@ namespace fray
                     }
                 };
                 /**
-                 * @brief Associate a log folder with its live session database.
+                 * @brief Associates a log directory with its current session connection.
+                 * Keeping both values together lets queries include historical files and the live session.
+                 * The folder stores a path and optional shared connection, like a journal shelf and its open volume.
+                 * See fray::logs::LogStore::selectFolder for reading sessions.
                  */
                 struct Folder
                 {
@@ -219,7 +253,10 @@ namespace fray
                 std::atomic<std::uint64_t> _last{0};
 
                 /**
-                 * @brief Read the system clock in Unix-epoch microseconds.
+                 * @brief Reads the system clock for a log arrival timestamp.
+                 * A common microsecond representation supports ordering across session files.
+                 * It converts the current system-clock duration, like reading the clock before indexing a journal entry.
+                 * See fray::logs::LogStore::nextStamp for monotonic allocation.
                  * @return Current clock value in microseconds.
                  */
                 static std::uint64_t nowUs()
@@ -230,7 +267,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Allocates a timestamp without waiting for SQLite or project operations.
+                 * @brief Allocates an increasing timestamp without accessing SQLite.
+                 * Unique, increasing stamps let entries from different sessions be merged and paged.
+                 * An atomic compare-and-exchange advances the last stamp beyond prior values and at least to
+                 * the observed time, like issuing the next index number at a journal desk.
+                 * See fray::logs::LogStore::prepare for entry stamping.
                  * @param observedUs Captured arrival time, or zero to use the current time.
                  * @return A timestamp at least observedUs and greater than every previous stamp in this store.
                  */
@@ -248,7 +289,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Open or create an SQLite log database and ensure its schema exists.
+                 * @brief Opens a session database and ensures its log schema exists.
+                 * A common schema lets current and older sessions be queried consistently.
+                 * The helper opens SQLite, configures it, creates the table, and adds a missing visibility column,
+                 * like preparing a journal volume with the required index fields.
+                 * See fray::logs::LogStore::create for session creation.
+                 *
                  * Configures WAL and normal synchronization; SQLite setup failures other than opening or schema creation are ignored.
                  * @param file Database path to open.
                  * @return Shared database owner on success; null on open or schema failure.
@@ -284,7 +330,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Detects whether a session has the Console visibility column.
+                 * @brief Checks whether a session schema records Console visibility.
+                 * Older session files may predate the visibility column, so readers need to detect it.
+                 * The helper queries SQLite's table metadata, like checking which fields a journal volume contains.
+                 * See fray::logs::LogStore::select for reading both schema versions.
                  * @param db Session database, including legacy read-only sessions.
                  * @param present Receives whether the column exists.
                  * @return True when the schema was inspected successfully.
@@ -310,7 +359,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Create a session database in a log folder.
+                 * @brief Creates a log folder if needed and opens a new session database in it.
+                 * Per-session files keep historical logs separate from the current session.
+                 * The helper creates the directory and uses a stamped filename, like opening a dated journal volume.
+                 * See fray::logs::LogStore::openFile for schema initialization.
                  * @param folder Directory to create if necessary.
                  * @param stamp Timestamp incorporated in the session filename.
                  * @return Shared database owner on success; null if directory creation or database opening fails.
@@ -327,7 +379,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Insert an entry into an open session database.
+                 * @brief Writes a stamped entry to an open session database.
+                 * Persisting the complete record makes it available to later history queries.
+                 * The helper locks the connection, binds the entry fields, and executes an insert, like filing
+                 * an indexed card in a journal. See fray::logs::LogStore::persist for routing entries to sessions.
+                 *
                  * SQLite prepare or write failures are reported directly to stderr to avoid log recursion.
                  * @param database Open database receiving the entry.
                  * @param entry Stamped entry to insert.
@@ -369,7 +425,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Escape SQLite LIKE wildcard and escape characters.
+                 * @brief Escapes special SQLite LIKE characters in a text filter.
+                 * Treating user text literally prevents percent and underscore from acting as wildcards.
+                 * The helper prefixes wildcard and escape characters with a backslash, like quoting special
+                 * symbols on a search slip. See fray::logs::LogStore::select for applying the filter.
                  * @param text Literal substring to escape.
                  * @return Escaped LIKE pattern fragment.
                  */
@@ -387,7 +446,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Append the newest matching rows from one database, newest first.
+                 * @brief Reads the newest matching rows from one session database.
+                 * Applying the cursor and filters in SQLite bounds each session's contribution to a combined page.
+                 * The helper binds the selected filters and appends rows in descending arrival order, like
+                 * collecting the newest matching cards from one journal. See fray::logs::LogStore::page for merging.
+                 *
                  * SQL preparation or stepping failures are reported directly to stderr.
                  * @param db Open SQLite database to query.
                  * @param query Cursor and filters to apply.
@@ -475,8 +538,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Append matching entries from session files in a folder.
-                 * Uses the live connection for its current file and opens closed sessions read-only and immutable.
+                 * @brief Collects matching rows from session files in one log folder.
+                 * Searching both the current session and retained files makes older history available.
+                 * It uses the live connection where available, recovers sessions with a nonempty WAL, and opens
+                 * cleanly closed sessions read-only and immutable, like checking each volume on a journal shelf.
+                 * See fray::logs::LogStore::select for querying each session.
                  * @param folder Folder and optional live session to scan.
                  * @param query Cursor and filters to apply.
                  * @param count Maximum rows to select from each session.
@@ -540,7 +606,11 @@ namespace fray
 
             public:
                 /**
-                 * @brief Set the destination folder for application and fallback entries.
+                 * @brief Sets the folder used for application and fallback log sessions.
+                 * A separate application destination keeps non-project entries out of project folders.
+                 * The store replaces the folder and releases its current session reference under the mutex,
+                 * like assigning a new shelf for application journals. See fray::logs::LogStore::persist.
+                 *
                  * Locks _mutex and closes the current application session when no other owner remains.
                  * @param folder Directory for application session files.
                  */
@@ -553,7 +623,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Check whether a project identifier is an opening tag.
+                 * @brief Identifies a temporary project-opening tag.
+                 * Opening tags distinguish entries that need buffering before a project ID is known.
+                 * The helper checks the prefix, like recognizing a temporary label on a journal bundle.
+                 * See fray::logs::LogStore::beginOpening for starting an opening.
                  * @param project Project identifier or opening tag.
                  * @return True if it starts with "opening:"; false otherwise.
                  */
@@ -564,7 +637,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Starts a new opening tag, clearing any previous resolution of the same tag.
+                 * @brief Starts tracking a project-opening tag for subsequent entries.
+                 * Clearing an old resolution allows a reused tag to represent the new opening.
+                 * The store removes its prior resolution under the mutex, like reusing a temporary label for
+                 * a new journal bundle. See fray::logs::LogStore::openProject for resolving the tag.
                  * @param openingTag Temporary identifier for the opening project.
                  */
                 void beginOpening(
@@ -575,7 +651,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Open a new project log session and flush buffered opening lines.
+                 * @brief Opens a project session and transfers entries buffered during its opening.
+                 * Buffering preserves early project diagnostics before the final project ID is known.
+                 * The store creates the session, registers the folder, resolves the opening tag, and writes
+                 * buffered entries, like assigning a temporary bundle to its permanent journal.
+                 * See fray::logs::LogStore::discardOpening for a failed opening.
+                 *
                  * Creates `<workingFolder>/logs` and a session file. Falls back to the application log if creation fails.
                  * @param id Project identifier assigned to buffered entries.
                  * @param workingFolder Project working directory.
@@ -616,7 +697,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Move a failed project opening's buffered lines into the application log.
+                 * @brief Routes buffered entries from a failed project opening to the application log.
+                 * Keeping failed-opening diagnostics with application logs makes them available without a project session.
+                 * The store resolves the tag to the application and replays its buffered entries, like moving an
+                 * unclaimed bundle to the main journal. See fray::logs::LogStore::openProject for successful openings.
+                 *
                  * Clears the project tag and discards buffered lines even if the application session cannot be opened.
                  * @param openingTag Tag identifying the buffered lines.
                  */
@@ -643,7 +728,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Close a project's live session before its folder is renamed.
+                 * @brief Closes a project's current session connection before its folder moves.
+                 * Releasing the SQLite handle helps the owner move the project and its session files.
+                 * The helper finds the session and closes it, like closing a journal before moving its shelf.
+                 * See fray::logs::LogStore::moveProject for reopening after the move.
                  * @param id Open project identifier.
                  * @return True if the connection is closed or no session exists.
                  */
@@ -661,8 +749,13 @@ namespace fray
                 }
 
                 /**
-                 * @brief Reopen a project session after its working folder moves.
-                 * Closes the old-path connection and reopens the moved file so SQLite can clean up WAL files.
+                 * @brief Reopens a project's session at its new working-folder path.
+                 * Updating the connection and registered folder keeps later entries associated with the moved project.
+                 * It closes the old handle, opens the moved session, and updates the registration when still current,
+                 * like moving a journal shelf and reopening its current volume.
+                 * See fray::logs::LogStore::suspendProject for closing before a move.
+                 *
+                 * The moved file is opened and closed once so SQLite can clean up WAL files before it is reopened for use.
                  * @param id Open project identifier.
                  * @param workingFolder New project working directory.
                  * @return True when the session was reopened or no session exists.
@@ -700,7 +793,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Forget a project folder and release its session connection.
+                 * @brief Removes a project from the active log-folder registry and closes its session.
+                 * Closing releases SQLite resources when a project is no longer open.
+                 * The store removes the registration, attempts to close the connection, and restores the
+                 * registration if closing fails, like removing a shelf only after its open journal is closed.
+                 * See fray::logs::LogStore::openProject for registering a project.
+                 *
                  * Waits for in-flight operations on this connection before releasing it.
                  * @param id Project identifier to close.
                  * @return True if the connection was closed or the project was absent.
@@ -727,7 +825,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Identify and stamp an entry without accessing SQLite.
+                 * @brief Assigns or validates an entry's UID and allocates its arrival timestamp.
+                 * Stable identity and ordered timestamps let later persistence and display refer to the same entry.
+                 * The helper generates a missing UID, validates it, and allocates a stamp without accessing SQLite,
+                 * like labeling and indexing a journal card before filing it.
+                 * See fray::logs::LogStore::persist for the next step.
+                 *
                  * UID generation failures and invalid supplied UIDs are reported directly to stderr and the entry is dropped.
                  * @param entry Entry to stamp and route; arrivedUs may contain a captured arrival time, and an empty UID is assigned.
                  * @return Stamped entry, or nullopt if the UID is invalid or could not be assigned.
@@ -762,7 +865,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Persist an already stamped entry in its project, opening buffer, or application session.
+                 * @brief Routes an already prepared entry to its project, opening buffer, or application session.
+                 * Keeping routing separate from stamping lets callers reuse one identity and arrival time.
+                 * The store resolves opening tags, chooses a session or buffer, and inserts when a session is available,
+                 * like filing an indexed card on the appropriate shelf.
+                 * See fray::logs::LogStore::prepare for identification and stamping.
+                 *
                  * Database insert errors are printed directly to stderr.
                  * @param original Entry returned by prepare.
                  */
@@ -801,7 +909,11 @@ namespace fray
                 }
 
                 /**
-                 * @brief Persist an entry only in the application session while retaining its project identity.
+                 * @brief Writes a prepared entry to the application session without clearing its project identity.
+                 * Explicit application routing supports entries that should not use the project session.
+                 * It resolves any opening tag, opens the application session when needed, and inserts the entry,
+                 * like filing a project-labeled card on the application shelf.
+                 * See fray::logs::LogStore::persist for ordinary routing.
                  * @param original Prepared entry to persist.
                  */
                 void persistApplication(
@@ -828,7 +940,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Identify, stamp, and persist an entry synchronously.
+                 * @brief Prepares and attempts to persist a log entry in one synchronous call.
+                 * Combining the steps is convenient when a caller does not need to separate stamping from storage.
+                 * It prepares the entry and passes it to persistence, like labeling a journal card before filing it.
+                 * See fray::logs::LogStore::prepare and fray::logs::LogStore::persist for the individual steps.
                  * @param entry Entry with an optional captured arrival time and missing UID to assign.
                  * @return Prepared entry even if persistence fails, or nullopt if its UID is invalid or unavailable.
                  */
@@ -842,7 +957,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Query the newest matching entries across the application and open projects.
+                 * @brief Retrieves a page of the newest matching entries across registered log folders.
+                 * A shared cursor and bounded page let callers browse older application and project logs together.
+                 * The store snapshots folders, gathers matching rows, sorts by arrival, and returns the selected
+                 * entries oldest first, like combining indexed cards from several journals.
+                 * See fray::logs::Query for the cursor and filters.
+                 *
                  * Takes a snapshot of registered folders; inaccessible files and SQLite query errors are skipped.
                  * @param query Cursor, limit, and filters for the page.
                  * @return Matching entries oldest first and an exhaustion flag; at least one entry is requested.

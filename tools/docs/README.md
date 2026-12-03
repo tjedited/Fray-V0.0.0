@@ -21,4 +21,6 @@ The Reference sidebar follows each page's canonical parent hierarchy. Ancestors 
 
 In the generated reference, C++ struct/class variables and TypeScript interface properties appear in their parent page's Members section. Search and existing member links navigate to the corresponding member.
 
+Project State is a manually maintained checklist of Fray features, not a generated inventory. Update `frontend/src/project_features.ts` whenever features or planned work change; split partially implemented capabilities into separate precise items. The page derives its completed/remaining counts, progress bar, section navigation and searchable feature text from that list. Its percentage describes only the listed items, not overall product completeness.
+
 This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.

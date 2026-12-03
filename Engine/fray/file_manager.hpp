@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Manages project working folders, archives, database paths, and file locks.
+ * Project data needs a safe working location and a way to package it without competing owners.
+ * The manager coordinates locks, folder selection and ZIP archives, like a workbench with a locked storage case.
+ * See fray::files::FileManager for its lifecycle.
  */
 #ifndef FRAY_FILE_MANAGER_HPP
 #define FRAY_FILE_MANAGER_HPP
@@ -50,6 +53,12 @@ namespace fray { class ProjectManager; }
 
 namespace fray
 {
+    /**
+     * @brief Groups project file ownership and archive management.
+     * Project storage needs coordinated paths, locks and packaging without silently replacing another workspace.
+     * These types manage the working folder and archive, like a guarded workbench and its storage case.
+     * See fray::files::FileManager for the lifecycle.
+     */
     namespace files
     {
         /**
@@ -68,6 +77,9 @@ namespace fray
 
         /**
          * @brief Owns one working directory, its database name and a nonblocking file lock.
+         * A single owner coordinates project files and their archive while state users are attached.
+         * It selects and locks paths, then opens, saves or closes the workspace like a guarded workbench.
+         * See fray::files::FileManager::open for project selection.
          * Project workspaces additionally have archive paths and packaging operations.
          * Operations run on the calling thread; the class has no internal mutex and callers must serialize access.
          * State managers must detach before saving, closing or destroying this manager.
@@ -105,6 +117,8 @@ namespace fray
                 bool _extracted = false;
                 /**
                  * @brief Owns the operating-system handle and path of a project lock file.
+                 * Keeping both values allows the manager to release only its own lock.
+                 * The handle and path form a claim ticket for a project. See fray::files::FileManager::lockProject to acquire one.
                  */
                 struct ProjectLock
                 {
@@ -159,6 +173,9 @@ namespace fray
 
                 /**
                  * @brief Checks whether a project entry name is a safe relative path.
+                 * Project and archive entries must not escape their intended working folder.
+                 * This rejects rooted and unsafe components, like checking that a delivery address stays inside a building.
+                 * See fray::files::FileManager::filePath for resolving a checked name.
                  * @param name Entry name to validate.
                  * @return True if nonempty, rootless and free of rejected components or characters.
                  */
@@ -179,6 +196,9 @@ namespace fray
 
                 /**
                  * @brief Acquires a nonblocking exclusive lock on the archive path’s .lock file.
+                 * Exclusive ownership prevents competing managers from operating on the same project.
+                 * It opens and validates a lock file without waiting, like claiming a workbench before use.
+                 * See fray::files::FileManager::unlockProject for release.
                  * Creates the lock file if needed; rejects non-regular, nonempty or replaced lock files where checked.
                  * @param archive Archive path whose extension is replaced with .lock.
                  * @param lock Receives the owned handle and path on success.
@@ -238,6 +258,9 @@ namespace fray
 #ifndef _WIN32
                 /**
                  * @brief Checks that a POSIX lock descriptor still names the same empty regular file as its path.
+                 * A replaced or removed lock path must not be mistaken for the file this manager owns.
+                 * It compares descriptor and path metadata, like checking a claim ticket against its original marker.
+                 * See fray::files::FileManager::restoreLock for recovery.
                  * @param lock Lock to inspect.
                  * @return True if the descriptor and path remain valid and match.
                  */
@@ -254,6 +277,9 @@ namespace fray
 
                 /**
                  * @brief Attempts to recreate the primary lock if its file was renamed or removed.
+                 * The manager tries to restore its ownership marker before a project rename.
+                 * On POSIX it drops a stale handle and reacquires the path, like replacing a missing claim ticket.
+                 * See fray::files::FileManager::lockProject for acquisition.
                  * On POSIX, closes the stale descriptor before attempting a nonblocking reacquisition; logs failure.
                  */
                 void restoreLock()
@@ -270,6 +296,9 @@ namespace fray
 
                 /**
                  * @brief Removes and releases an owned project lock.
+                 * Closing or renaming a project must relinquish its ownership marker.
+                 * It removes the owned file and closes its handle, like returning a claim ticket.
+                 * See fray::files::FileManager::lockProject for acquisition.
                  * On POSIX, only unlinks the path if it still identifies the locked file.
                  * @param lock Lock to release; cleared after successful release.
                  * @return True if already unlocked or released; false if removal or release fails.
@@ -310,6 +339,9 @@ namespace fray
 
                 /**
                  * @brief Releases both locks and clears the current project and conflict paths.
+                 * Reset centralizes cleanup after a close or failed open.
+                 * It releases the claims before clearing paths, like returning keys before emptying a workbench.
+                 * See fray::files::FileManager::close for normal use.
                  * @return True on success; false if a lock cannot be released, leaving remaining state uncleared.
                  */
                 bool reset()
@@ -331,6 +363,9 @@ namespace fray
 
                 /**
                  * @brief Attempts to restore an unselected conflict representation and its database names.
+                 * A failed open should not strand the other project under a temporary name.
+                 * It reverses database and path renames, like putting an unselected case back on its shelf.
+                 * See fray::files::FileManager::commitConflict for the successful alternative.
                  * @return True if nothing needed restoring or rollback succeeded; false on rename failure.
                  */
                 bool rollbackConflict()
@@ -364,6 +399,9 @@ namespace fray
 
                 /**
                  * @brief Finalizes a conflict rename by releasing its extra lock and clearing rollback state.
+                 * Once a conflict resolution is accepted, the extra ownership claim is no longer needed.
+                 * It releases the lock and forgets the rollback paths, like filing a completed rename.
+                 * See fray::files::FileManager::rollbackConflict for reversal.
                  * @return True on success; false if the extra lock cannot be released.
                  */
                 bool commitConflict()
@@ -378,6 +416,9 @@ namespace fray
 
                 /**
                  * @brief Copies an existing workspace database into snapshots with a timestamp and collision suffix.
+                 * A backup provides a recovery point before existing project state is opened.
+                 * It chooses an unused timestamped filename and copies the database, like filing a dated spare.
+                 * See fray::files::FileManager::open for workspace selection.
                  * Call while the database is closed; a missing database is not an error.
                  * @param stem Database filename stem.
                  * @return True if absent or copied; false on inspection, directory creation or copy failure.
@@ -428,6 +469,9 @@ namespace fray
 
                 /**
                  * @brief Removes the existing archive while the project is open, logging any failure.
+                 * Removing a stale archive avoids presenting it as the current working state.
+                 * The manager deletes the old package and clears its flag on success, like retiring an outdated copy.
+                 * See fray::files::FileManager::save to create a later package.
                  * A later save recreates the archive.
                  */
                 void removeArchive()
@@ -445,6 +489,9 @@ namespace fray
 
                 /**
                  * @brief Locks the proposed archive path after checking that the archive does not exist.
+                 * Rename needs an uncontested destination before switching project paths.
+                 * It checks the destination and claims its lock, like reserving a new shelf before moving a case.
+                 * See fray::files::FileManager::commitRename for the transfer.
                  * Attempts to restore the current lock first; locking does not wait for another owner.
                  * @param newName Proposed project name.
                  * @param lock Receives the new lock on success.
@@ -469,6 +516,9 @@ namespace fray
 
                 /**
                  * @brief Transfers a new lock and updates the project name and paths, then releases the old lock.
+                 * The new project identity must retain an ownership claim throughout a rename.
+                 * It swaps the claim and updates paths before releasing the old one, like moving keys between labeled cases.
+                 * See fray::files::FileManager::acquireRename for the new claim.
                  * @param newName New project name.
                  * @param workspace New working folder path.
                  * @param lock New lock, consumed and cleared by this call.
@@ -490,6 +540,9 @@ namespace fray
 
                 /**
                  * @brief Inspects a path without following its final symbolic link.
+                 * Collision checks must notice an existing link rather than treating its target as the entry.
+                 * It reads the path's own status, like checking a label without opening the box.
+                 * See fray::files::FileManager::unusedPath for a caller.
                  * @param path Path to inspect.
                  * @param exists Receives whether an entry exists on success.
                  * @return True if inspected or absent; false on another filesystem error.
@@ -511,6 +564,9 @@ namespace fray
 
                 /**
                  * @brief Finds an unused numbered folder name with no matching .fry archive.
+                 * Conflict resolution needs a destination that does not overwrite another project representation.
+                 * It checks numbered folder and archive pairs, like finding a vacant matched shelf and case.
+                 * See fray::files::FileManager::open for conflict handling.
                  * @param parent Parent directory to search.
                  * @param stem Base name before the numeric suffix.
                  * @param output Receives the unused folder path on success.
@@ -540,6 +596,9 @@ namespace fray
 
                 /**
                  * @brief Renames a filesystem entry without replacing an existing destination.
+                 * Project moves must not overwrite data that appears at the destination.
+                 * Platform-specific exclusive rename operations enforce the boundary, like moving into an empty slot only.
+                 * See fray::files::FileManager::renameFolderDatabase for a caller.
                  * @param from Existing source path.
                  * @param to Destination path, which must not exist.
                  * @return True on success; false on failure or an unsupported platform.
@@ -570,6 +629,9 @@ namespace fray
 
                 /**
                  * @brief Renames a folder’s database and SQLite sidecars without overwriting destinations.
+                 * A project rename must keep its database and sidecars under the same stem.
+                 * It checks and moves the related files with rollback on failure, like relabeling a set of folders.
+                 * See fray::files::FileManager::renameExclusive for the individual moves.
                  * Attempts to reverse completed renames if a later rename fails.
                  * @param folder Folder containing the files.
                  * @param oldName Existing database stem.
@@ -617,6 +679,9 @@ namespace fray
 
                 /**
                  * @brief Renames database and SQLite sidecar entries within an archive.
+                 * An unselected archive must retain database names matching its new project name.
+                 * It updates matching ZIP entries, like relabeling files inside a packed case.
+                 * See fray::files::FileManager::renameFolderDatabase for the folder equivalent.
                  * Unreadable non-ZIP, inconsistent or truncated archives are left unchanged and treated as success.
                  * @param path Archive to update.
                  * @param oldName Existing entry stem.
@@ -693,6 +758,9 @@ namespace fray
 
                 /**
                  * @brief Extracts the archive into a newly created workspace, rejecting unsafe or unsupported entries.
+                 * Opening an archive requires a working folder without allowing entries to escape or overwrite paths.
+                 * It validates and copies ZIP entries, like unpacking a case into a fresh workbench.
+                 * See fray::files::FileManager::save for packaging.
                  * Attempts to remove the incomplete workspace on failure.
                  * @return True on successful extraction; false on ZIP, validation or filesystem failure.
                  */
@@ -788,21 +856,32 @@ namespace fray
             public:
                 /**
                  * @brief Constructs a closed file manager.
+                 * A manager starts without ownership of a workspace or lock.
+                 * The default state is an empty workbench. See fray::files::FileManager::open to select a project.
                  */
                 FileManager() = default;
                 /**
                  * @brief Copy construction is disabled; project locks have a single owner.
+                 * Duplicating handles would make lock ownership ambiguous.
+                 * The deleted constructor keeps one claim holder, like issuing only one key.
+                 * See fray::files::FileManager for the owned state.
                  */
                 FileManager(
                     const FileManager&) = delete;
                 /**
                  * @brief Copy assignment is disabled; project locks have a single owner.
+                 * A live manager cannot safely inherit another manager's lock by copying.
+                 * The deleted assignment keeps each claim unique, like refusing to duplicate a key.
+                 * See fray::files::FileManager for the owned state.
                  */
                 FileManager& operator=(
                     const FileManager&) = delete;
 
                 /**
                  * @brief Invalidates the lifetime sentinel and releases project locks.
+                 * Attached state must be warned if its file owner disappears.
+                 * Destruction expires the sentinel and attempts cleanup, like retiring a workbench and returning its keys.
+                 * See fray::files::FileManager::lifetime for the sentinel.
                  * Logs if state managers remain attached; closes lock handles if normal reset fails.
                  */
                 ~FileManager()
@@ -828,14 +907,25 @@ namespace fray
 
                 /**
                  * @brief Returns whether a working directory is associated with this manager.
+                 * Callers need to distinguish a selected workspace from a closed manager.
+                 * The check tests the stored path, like checking whether a workbench has been assigned.
+                 * See fray::files::FileManager::open for selection.
+                 * @return True when the working directory path is nonempty.
                  */
                 bool isOpen() const { return !_workspace.empty(); }
                 /**
                  * @brief Returns a borrowed reference to the current project or database name.
+                 * Consumers need the current name without taking ownership of it.
+                 * The reference exposes the stored label, like reading the workbench label.
+                 * See fray::files::FileManager::databaseFileName for the database filename.
+                 * @return Stored name; valid while the manager and its string remain unchanged.
                  */
                 const std::string& projectName() const { return _name; }
                 /**
                  * @brief Returns the database filename within the open directory.
+                 * State needs the selected filename rather than assuming every store is a project.
+                 * It uses an explicit filename or derives one from the project stem, like choosing the right file label.
+                 * See fray::files::FileManager::openDatabase for explicit filenames.
                  * @return Explicit directory-backed filename, or the project name with a SQLite extension.
                  */
                 std::string databaseFileName() const
@@ -844,20 +934,34 @@ namespace fray
                 }
                 /**
                  * @brief Reports whether state opens must require an existing database.
+                 * Selecting an existing file must not silently create a replacement if it disappears.
+                 * This returns the selection flag, like marking a file as required rather than optional.
+                 * See fray::files::FileManager::openDatabase for that selection.
                  * @return True for a file selected with openDatabase.
                  */
                 bool requiresExistingDatabase() const { return _existingDatabase; }
                 /**
                  * @brief Returns a borrowed reference to the working folder path.
+                 * Owners need the selected folder to access project data.
+                 * It exposes the stored path, like reading a workbench address.
+                 * See fray::files::FileManager::filePath for checked entry paths.
+                 * @return Stored path; valid while the manager and its path remain unchanged.
                  */
                 const std::filesystem::path& workingDirectory() const { return _workspace; }
                 /**
                  * @brief Returns a borrowed reference to the archive path.
+                 * Callers can identify the project's package separately from its working folder.
+                 * It exposes the stored path, like reading the address of the storage case.
+                 * See fray::files::FileManager::save for packaging.
+                 * @return Stored path; valid while the manager and its path remain unchanged.
                  */
                 const std::filesystem::path& archivePath() const { return _archive; }
 
                 /**
                  * @brief Opens an existing directory for a named state database without project archive operations.
+                 * Application state needs a directory-backed store without treating it as a project.
+                 * It validates the directory and claims the database lock, like reserving a cabinet drawer.
+                 * See fray::files::FileManager::openDatabase for selecting an existing file.
                  * @param directory Existing directory in which to store the database.
                  * @param name Database stem and lock name; must be a single safe path component.
                  * @return NONE on success, otherwise FAILED_OPEN_PROJECT.
@@ -890,6 +994,9 @@ namespace fray
 
                 /**
                  * @brief Opens an existing named database file without treating its directory as a project.
+                 * A user-selected database must exist and retain its exact filename.
+                 * It checks the file and parent, claims a lock and marks the database as required.
+                 * This is like reserving an existing cabinet drawer. See fray::files::FileManager::openDirectory for named stores.
                  * @param path Existing regular database file; symbolic links are rejected.
                  * @return NONE on success, otherwise FAILED_OPEN_PROJECT.
                  */
@@ -929,6 +1036,9 @@ namespace fray
 
                 /**
                  * @brief Resolves a safe relative project path without accepting symbolic-link components.
+                 * Project file access must remain inside the working folder.
+                 * It checks each component before returning the path, like inspecting every door along a route.
+                 * See fray::files::FileManager::safeRelative for name validation.
                  * @param name Relative project entry name.
                  * @param result Receives the resolved path on success; the entry need not exist.
                  * @return NONE on success; FAILED_OPEN_PROJECT if closed, invalid or inspection fails.
@@ -961,6 +1071,9 @@ namespace fray
 
                 /**
                  * @brief Opens or creates a project workspace and acquires its nonblocking project lock.
+                 * Project selection must preserve both representations when an archive and folder conflict.
+                 * It locks, resolves the choice and prepares the folder, like selecting and unpacking a guarded case.
+                 * See fray::files::FileManager::save for packaging the workspace.
                  * May extract an archive or rename the unselected representation and its database on conflict.
                  * A deferred conflict retains rollback state and an extra lock for the owner to resolve.
                  * @param path Archive or folder path identifying the project.
@@ -1151,6 +1264,9 @@ namespace fray
 
                 /**
                  * @brief Packages the workspace into its .fry archive without deleting the workspace.
+                 * Packaging creates a portable project while retaining working data if an operation fails.
+                 * It validates and adds folder entries to a ZIP archive, like packing a case from the workbench.
+                 * See fray::files::FileManager::close for releasing the workspace.
                  * Requires an open project and no attached state managers.
                  * @return NONE on success; FAILED_SAVE_PROJECT if closed, in use or archiving fails.
                  */
@@ -1229,6 +1345,9 @@ namespace fray
 
                 /**
                  * @brief Releases locks and forgets the open project without saving or deleting its workspace.
+                 * Closing separates ownership cleanup from the decision to package or delete working files.
+                 * It resets the manager after state users detach, like returning keys while leaving the workbench intact.
+                 * See fray::files::FileManager::save for explicit packaging.
                  * Requires no attached state managers.
                  * @return NONE on success; FAILED_CLOSE_PROJECT if closed, in use or lock release fails.
                  */
@@ -1245,6 +1364,9 @@ namespace fray
             private:
                 /**
                  * @brief Deletes the workspace tree after checking it does not contain protected locations.
+                 * Packaged projects may remove their working copy without risking critical directories.
+                 * It checks protected paths before removal, like clearing a workbench only after checking its location.
+                 * See fray::files::FileManager::save for packaging first.
                  * Requires an open project and no attached state managers; does not release project locks.
                  * @return NONE on success; FAILED_CLOSE_PROJECT if unsafe, in use, closed or removal fails.
                  */
@@ -1312,14 +1434,24 @@ namespace fray
 
                 /**
                  * @brief Registers an attached state manager; callers must balance this with detach().
+                 * Attached state prevents packaging and closing while the database is in use.
+                 * The counter tracks one more user, like recording a borrowed key.
+                 * See fray::files::FileManager::detach for the matching release.
                  */
                 void attach() { ++_users; }
                 /**
                  * @brief Unregisters an attached state manager; requires a prior unmatched attach().
+                 * Releasing state allows the owner to finish closing once all users detach.
+                 * It decrements the attachment counter, like returning a borrowed key.
+                 * See fray::files::FileManager::attach for registration.
                  */
                 void detach() { --_users; }
                 /**
                  * @brief Returns a weak lifetime sentinel that expires when this manager is destroyed.
+                 * State managers can detect when their borrowed file owner no longer exists.
+                 * The weak reference acts like an expiring ownership ticket.
+                 * See fray::files::FileManager::attach for tracking active users.
+                 * @return Weak reference to the manager's lifetime sentinel.
                  */
                 std::weak_ptr<int> lifetime() const { return _lifetime; }
         };

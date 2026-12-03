@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Formats Engine diagnostics and forwards eligible log messages to a configured sink.
+ * @brief Formats Engine and Electron diagnostics and passes eligible lines to a configured local sink.
+ * Shared formatting keeps process labels, severity, and thread context consistent, while the sink lets the
+ * Engine capture lines for persistence and display. The helpers print synchronized terminal output and invoke
+ * a sink snapshot when enabled. Like a mailroom labeling notes before forwarding copies, they keep output
+ * readable and route eligible entries onward. See fray::log::EngineLogSink for startup capture.
  */
 
 #ifndef _FRAY_LOG_MANAGER_HPP_
@@ -21,6 +25,12 @@
 
 namespace fray
 {
+    /**
+     * @brief Groups diagnostic formatting, thread-local log context, and sink control.
+     * A common path gives Engine and Electron diagnostics consistent labels and preserves project context.
+     * The helpers format lines, print them, and call an optional local sink, like a mailroom labeling and
+     * forwarding notes. See fray::log::printf for the shared output path.
+     */
     namespace log
     {
         /**
@@ -144,7 +154,10 @@ namespace fray
         using timeBuffer = F_char[TIME_SIZE];
 
         /**
-         * @brief Write "[HH:MM:SS:mmm] [YY.MM.DD]" into buffer.
+         * @brief Formats a local time and date for a diagnostic timestamp.
+         * A consistent timestamp makes lines easier to correlate across output.
+         * It converts the supplied time point to local time and writes the formatted fields, like adding
+         * a date stamp to a note. See fray::log::getTime for the time-only format.
          * @param timestamp Output buffer (>=32 bytes).
          * @param now Time point formatted in local time; defaults to the current time.
          */
@@ -171,7 +184,10 @@ namespace fray
         }
 
         /**
-         * @brief Write "YY.MM.DD" into buffer.
+         * @brief Formats the current local date for diagnostic output.
+         * A compact date helps label records consistently. It reads the system clock and writes year, month,
+         * and day into the buffer, like adding a date to a journal page.
+         * See fray::log::generateTimestamp for the combined date and time.
          * @param date Output buffer (>=32 bytes).
          */
         inline F_void getDate(
@@ -193,7 +209,10 @@ namespace fray
         }
 
         /**
-         * @brief Write "HH:MM:SS.mmm" into buffer.
+         * @brief Formats a local time with milliseconds for a diagnostic line.
+         * A precise, consistent time helps correlate nearby log messages.
+         * It converts the supplied time point and writes the time fields, like stamping the time on a note.
+         * See fray::log::printf for the line formatter that uses it.
          * @param time Output buffer (>=32 bytes).
          * @param now Time point formatted in local time; defaults to the current time.
          */
@@ -219,7 +238,10 @@ namespace fray
         }
 
         /**
-         * @brief Small sequential id for the calling thread, assigned on its first call (the first caller is 0).
+         * @brief Supplies a stable logging identifier for the calling thread.
+         * Small sequential IDs make thread origins readable without exposing platform thread handles.
+         * An atomic counter assigns an ID on the thread's first call and thread-local storage keeps it,
+         * like giving each worker a numbered badge. See fray::log::printf for its use in output.
          * @return This thread's stable id for the lifetime of the thread.
          */
         inline F_long threadId()
@@ -244,7 +266,11 @@ namespace fray
         using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message, bool consoleVisible)>;
 
         /**
-         * @brief Return the mutex protecting access to the shared sink slot.
+         * @brief Provides the mutex used to protect the shared sink slot.
+         * Synchronizing access lets callers replace or snapshot the sink safely.
+         * A function-local static supplies the common mutex, like a lock on the mailroom's forwarding slot.
+         * See fray::log::setSink for replacement.
+         * @return Mutex guarding sink-slot access.
          */
         inline std::mutex &sinkMutex()
         {
@@ -253,7 +279,13 @@ namespace fray
         }
 
         /**
-         * @brief Return the shared sink slot; callers must hold sinkMutex when accessing it.
+         * @brief Provides the shared slot containing the current sink callback.
+         * A shared owner lets an in-flight logging call retain its snapshot after replacement.
+         * The helper returns the function-local slot, like the mailroom's current forwarding address.
+         * See fray::log::setSink for updates.
+         *
+         * Callers must hold sinkMutex when accessing the slot.
+         * @return Shared sink slot.
          */
         inline std::shared_ptr<Sink> &sinkSlot()
         {
@@ -263,8 +295,12 @@ namespace fray
 
         /**
 
-         * @brief Replace the sink; an empty function removes it.
-         * Locks sinkMutex; an in-flight logging call may still invoke the previous sink.
+         * @brief Replaces or removes the callback used for eligible diagnostic lines.
+         * A replaceable sink lets startup and shutdown attach the recording path at the right time.
+         * It updates the shared slot under its mutex, like changing a mailroom's forwarding address.
+         * See fray::log::EngineLogSink for an installed sink.
+         *
+         * An in-flight logging call may still invoke the previous sink.
          * @param sink Callback to own and invoke after printing, or an empty function to remove it.
 
          */
@@ -277,7 +313,10 @@ namespace fray
 
         /**
 
-         * @brief Return the calling thread's project tag; an empty tag denotes the application.
+         * @brief Provides the calling thread's current project tag for diagnostic entries.
+         * Thread-local context associates lines with a project without passing a tag to every log call.
+         * The helper returns the thread's mutable tag, like a project label carried by each worker.
+         * See fray::log::ProjectScope for temporary tagging.
          * @return Mutable thread-local project identifier used for subsequent log lines.
 
          */
@@ -289,7 +328,11 @@ namespace fray
 
         /**
 
-         * @brief Temporarily tag log lines on the calling thread, then restore its previous tag.
+         * @brief Temporarily applies a project tag to log lines on the calling thread.
+         * Scoped restoration keeps nested operations from leaking their project context into later logs.
+         * The object saves the previous thread-local tag, optionally replaces it, and restores it on destruction,
+         * like wearing a project badge for one task. See fray::log::threadProject for the underlying tag.
+         *
          * Construct and destroy the scope on the same thread.
 
          */
@@ -303,7 +346,10 @@ namespace fray
 
             public:
                 /**
-                 * @brief Save the calling thread's tag and optionally replace it.
+                 * @brief Saves the current log project tag and optionally sets a new one.
+                 * Keeping the previous tag permits nested scopes to restore their caller's context.
+                 * It records the current value and replaces it only for a nonempty project, like changing
+                 * a worker's badge for a task. See fray::log::threadProject for the thread-local tag.
                  * @param project New project tag; empty leaves the current tag unchanged.
                  */
                 explicit ProjectScope(
@@ -315,23 +361,34 @@ namespace fray
                         threadProject() = project;
                 }
                 /**
-                 * @brief Disallow copying a project tag scope.
+                 * @brief Prevents copying a scope responsible for restoring a project tag.
+                 * A single owner avoids conflicting restorations. The copy constructor is deleted,
+                 * like assigning one custodian to a temporary badge. See fray::log::ProjectScope.
                  */
                 ProjectScope(
                     const ProjectScope &) = delete;
                 /**
-                 * @brief Disallow copy assignment of a project tag scope.
+                 * @brief Prevents copy assignment of a project tag scope.
+                 * Unique restoration ownership keeps the saved thread-local context unambiguous.
+                 * The operator is deleted, like refusing to duplicate a badge custodian.
+                 * See fray::log::ProjectScope for scoped tagging.
                  */
                 ProjectScope &operator=(
                     const ProjectScope &) = delete;
                 /**
-                 * @brief Restore the saved tag on the calling thread.
+                 * @brief Restores the project tag saved when the scope began.
+                 * Restoration prevents the temporary tag from leaking into later work.
+                 * The destructor writes the saved thread-local value, like returning a worker's previous badge.
+                 * See fray::log::threadProject for the underlying tag.
                  */
                 ~ProjectScope() { threadProject() = _previous; }
         };
 
         /**
-         * @brief Whether the calling thread's printed lines skip the sink, so they reach stdout only.
+         * @brief Provides the calling thread's sink-suppression flag.
+         * Thread-local suppression keeps selected lines out of the sink without changing other threads.
+         * The helper returns the flag used by the output path, like a per-worker "do not forward" stamp.
+         * See fray::log::SinkSuppression for scoped use.
          * @return Mutable thread-local flag.
          */
         inline bool &sinkSuppressed()
@@ -341,7 +398,11 @@ namespace fray
         }
 
         /**
-         * @brief Keeps the calling thread's printed lines out of the sink while it lives, then restores the previous setting.
+         * @brief Temporarily keeps the calling thread's printed lines out of the sink.
+         * Scoped suppression avoids recording lines again when they already have their own stored identity.
+         * It saves and restores the thread-local flag, like applying a temporary "do not forward" stamp.
+         * See fray::log::sinkSuppressed for the underlying flag.
+         *
          * Used for lines that are recorded elsewhere under their own identity. Construct and destroy on the same thread.
          */
         class SinkSuppression
@@ -351,46 +412,100 @@ namespace fray
                 bool _previous;
 
             public:
-                /** @brief Suppresses the sink on the calling thread. */
+                /**
+                 * @brief Enables sink suppression for the calling thread.
+                 * Saving the previous flag supports nested scopes. It records the old value and sets suppression,
+                 * like applying a temporary "do not forward" stamp. See fray::log::sinkSuppressed.
+                 */
                 SinkSuppression()
                     : _previous(sinkSuppressed())
                 {
                     sinkSuppressed() = true;
                 }
-                /** @brief Disallow copying a suppression scope. */
+                /**
+                 * @brief Prevents copying a scope that restores sink suppression.
+                 * One owner avoids conflicting flag restoration. The constructor is deleted,
+                 * like assigning one custodian to a temporary stamp. See fray::log::SinkSuppression.
+                 */
                 SinkSuppression(
                     const SinkSuppression &) = delete;
-                /** @brief Disallow copy assignment of a suppression scope. */
+                /**
+                 * @brief Prevents copy assignment of the sink-suppression scope.
+                 * One owner preserves the restoration boundary. The operator is deleted,
+                 * like refusing to duplicate a stamp custodian. See fray::log::SinkSuppression.
+                 */
                 SinkSuppression &operator=(
                     const SinkSuppression &) = delete;
-                /** @brief Restores the previous setting on the calling thread. */
+                /**
+                 * @brief Restores the previous sink-suppression flag on scope exit.
+                 * Restoration keeps temporary suppression from affecting later work.
+                 * The destructor resets the saved thread-local value, like removing the temporary stamp.
+                 * See fray::log::sinkSuppressed.
+                 */
                 ~SinkSuppression() { sinkSuppressed() = _previous; }
         };
 
-        /** @brief Whether the calling thread's log entries may be shown in the Console. */
+        /**
+         * @brief Provides the calling thread's Console visibility flag.
+         * Thread-local visibility lets selected entries remain log-only without changing other threads.
+         * The output path reads this flag when invoking the sink, like a per-worker visibility stamp.
+         * See fray::log::ConsoleSuppression for scoped use.
+         * @return Mutable thread-local visibility flag.
+         */
         inline bool &consoleVisible()
         {
             thread_local bool visible = true;
             return visible;
         }
 
-        /** @brief Keeps lines in the persistent log but out of the Console for this thread's scope. */
+        /**
+         * @brief Temporarily marks the calling thread's entries as not Console-visible.
+         * Visibility can be suppressed independently of sink delivery, allowing eligible lines to remain
+         * available for persistence. The scope saves and restores the thread-local flag, like temporarily
+         * marking a note for the archive only. See fray::log::consoleVisible for the flag.
+         *
+         * Construct and destroy the scope on the same thread.
+         */
         class ConsoleSuppression
         {
+            /** Visibility setting restored when the scope ends. */
             bool _previous;
         public:
-            /** @brief Suppresses Console delivery on the calling thread. */
+            /**
+             * @brief Marks subsequent lines on this thread as not Console-visible for this scope.
+             * Saving the old flag supports nested visibility scopes. It stores the previous value and clears
+             * the flag, like marking notes for the archive only. See fray::log::consoleVisible.
+             */
             ConsoleSuppression() : _previous(consoleVisible()) { consoleVisible() = false; }
-            /** @brief Restores the previous Console visibility. */
+            /**
+             * @brief Restores the calling thread's previous Console visibility on scope exit.
+             * Restoration confines the visibility change to the intended operation.
+             * The destructor resets the saved flag, like removing an archive-only stamp.
+             * See fray::log::consoleVisible.
+             */
             ~ConsoleSuppression() { consoleVisible() = _previous; }
+            /**
+             * @brief Prevents copying a scope responsible for restoring Console visibility.
+             * One owner avoids conflicting restoration. The constructor is deleted, like assigning one
+             * custodian to a temporary stamp. See fray::log::ConsoleSuppression.
+             */
             ConsoleSuppression(const ConsoleSuppression &) = delete;
+            /**
+             * @brief Prevents copy assignment of the Console-visibility scope.
+             * One owner preserves the restoration boundary. The operator is deleted, like refusing to
+             * duplicate a stamp custodian. See fray::log::ConsoleSuppression.
+             */
             ConsoleSuppression &operator=(const ConsoleSuppression &) = delete;
         };
 
         /**
-         * @brief Print a formatted log line with PID, level and colors.
-         * Serializes and flushes stdout, then invokes a snapshot of the sink on the calling thread
-         * without holding either mutex. The sink must not log and may run concurrently.
+         * @brief Prints a diagnostic line and passes it to the current sink when enabled.
+         * Shared formatting prevents concurrent terminal output from interleaving and preserves log context.
+         * It builds and flushes the labeled line under an output mutex, then invokes a sink snapshot without
+         * holding the output or sink mutex, like labeling a note before forwarding a copy.
+         * See fray::log::setSink for configuring the callback.
+         *
+         * The sink must not log and may run concurrently on multiple logging threads.
          * @param PID PID label (e.g., "ENG", "ELC").
          * @param PIDColor ANSI color for PID.
          * @param level Level label (e.g., "INF").
@@ -440,7 +555,10 @@ namespace fray
         }
 
         /**
-         * @brief Format up to 1023 message bytes and delegate to printf().
+         * @brief Formats a variadic diagnostic message for the shared output path.
+         * A bounded buffer keeps the formatting operation within fixed storage.
+         * It uses vsnprintf and delegates the resulting text to printf, like preparing a note before labeling it.
+         * See fray::log::printf for printing and sink delivery.
          * @param PID PID label.
          * @param PIDColor ANSI color for PID.
          * @param level Level label.
@@ -462,9 +580,11 @@ namespace fray
         }
 
         /**
-         * @brief Log info for Electron.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Electron-labeled informational diagnostic.
+         * A dedicated severity helper gives informational lines consistent process and level labels.
+         * It formats the arguments through the shared output path, like stamping an ordinary Electron note.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void electronInfo(
             const F_char *fmt,
@@ -477,9 +597,11 @@ namespace fray
         }
 
         /**
-         * @brief Log warning for Electron.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Electron-labeled warning diagnostic.
+         * A warning label distinguishes potentially actionable conditions from informational lines.
+         * It formats the arguments through the shared output path, like stamping an Electron note as a warning.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void electronWarn(
             const F_char *fmt,
@@ -492,9 +614,11 @@ namespace fray
         }
 
         /**
-         * @brief Log error for Electron.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Electron-labeled error diagnostic.
+         * An error label makes failures distinguishable in output and the sink.
+         * It formats the arguments through the shared output path, like stamping an Electron note as an error.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void electronError(
             const F_char *fmt,
@@ -507,9 +631,11 @@ namespace fray
         }
 
         /**
-         * @brief Log fatal for Electron.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Electron-labeled fatal diagnostic.
+         * A fatal label distinguishes severe failures from ordinary errors; this helper does not terminate a process.
+         * It formats the arguments through the shared output path, like marking a note urgent.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void electronFatal(
             const F_char *fmt,
@@ -522,9 +648,11 @@ namespace fray
         }
 
         /**
-         * @brief Log info for Engine.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits a formatted Engine informational diagnostic.
+         * A dedicated helper supplies consistent Engine and informational labels.
+         * It formats the arguments through the shared output path, like stamping an ordinary Engine note.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void engineInfo(
             const F_char *fmt,
@@ -537,8 +665,10 @@ namespace fray
         }
 
         /**
-         * @brief Marks the start of a log session under the calling thread's project tag.
-         * The Engine records it as a session row, which the Console shows as a divider before the session's entries.
+         * @brief Emits an Engine session-start line under the calling thread's project tag.
+         * A session label lets the recording path distinguish a session boundary from ordinary diagnostics.
+         * It sends the supplied name through the shared output path with the session level, like placing a
+         * divider at the start of a journal. See fray::log::printf for printing and sink delivery.
          * @param name "Fray" for the application, or the project's name.
          */
         inline F_void engineSession(
@@ -548,7 +678,10 @@ namespace fray
         }
 
         /**
-         * @brief Print an Engine info line without interpreting the message as a format string.
+         * @brief Emits a preformatted Engine informational line without treating its text as a format string.
+         * A string overload safely passes already formatted messages through the shared output path.
+         * It supplies the Engine and informational labels, like stamping a completed note.
+         * See fray::log::printf for printing and sink delivery.
          * @param message Preformatted message text.
          */
         inline F_void engineInfo(
@@ -558,9 +691,11 @@ namespace fray
         }
 
         /**
-         * @brief Log warning for Engine.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Engine warning diagnostic.
+         * A warning label distinguishes potentially actionable conditions from informational lines.
+         * It formats the arguments through the shared output path, like stamping an Engine note as a warning.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void engineWarn(
             const F_char *fmt,
@@ -573,9 +708,11 @@ namespace fray
         }
 
         /**
-         * @brief Log error for Engine.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Engine error diagnostic.
+         * An error label makes failures distinguishable in output and the sink.
+         * It formats the arguments through the shared output path, like stamping an Engine note as an error.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void engineError(
             const F_char *fmt,
@@ -588,9 +725,11 @@ namespace fray
         }
 
         /**
-         * @brief Log fatal for Engine.
-         * @param fmt Format string.
-         * @param ... Variadic args.
+         * @brief Emits an Engine fatal diagnostic.
+         * A fatal label distinguishes severe failures from ordinary errors; this helper does not terminate a process.
+         * It formats the arguments through the shared output path, like marking a note urgent.
+         * See fray::log::vprintf_helper for the shared formatter.
+         * @param fmt Format string used to interpret the remaining arguments.
          */
         inline F_void engineFatal(
             const F_char *fmt,

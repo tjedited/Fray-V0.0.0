@@ -5,6 +5,7 @@ import { filterReferenceEntries, referenceType } from './reference_filter';
 import { GuideBody } from './GuideBody';
 import { Description } from './Description';
 import { TypeText } from './TypeText';
+import { projectFeatures, type ProjectFeatureGroup } from './project_features';
 import type { TypePart } from './data';
 
 const paths: Record<string,string> = {book:'M4 5h6a3 3 0 0 1 3 3v12a3 3 0 0 0-3-3H4z M20 5h-4a3 3 0 0 0-3 3v12a3 3 0 0 1 3-3h4z',layers:'m12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',terminal:'M4 5h16v14H4z M7 9l3 3-3 3 M13 15h4',cpu:'M7 7h10v10H7z M9 2v5 M15 2v5 M9 17v5 M15 17v5 M2 9h5 M2 15h5 M17 9h5 M17 15h5',code:'m8 6-6 6 6 6 M16 6l6 6-6 6 M14 4l-4 16',window:'M3 4h18v16H3z M3 9h18 M9 9v11',blocks:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',network:'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3H6v3 M12 12h6v3',database:'M4 6c0-4 16-4 16 0s-16 4-16 0z M4 6v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0',check:'M4 4h16v16H4z M8 12l3 3 5-6',search:'M16 16l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',sun:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2',moon:'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11z',arrow:'M4 12h15 M14 7l5 5-5 5',chevron:'m9 6 6 6-6 6',menu:'M3 6h18 M3 12h18 M3 18h18',close:'M6 6l12 12 M18 6 6 18',copy:'M8 8h12v12H8z M16 8V4H4v12h4',external:'M13 4h7v7 M20 4l-9 9 M10 4H4v16h16v-6',github:'M9 19c-4 1-4-2-6-2m12 4v-4c0-1 .1-2-.5-2.5 3-.3 6-1.5 6-6a5 5 0 0 0-1.5-3.5 4.5 4.5 0 0 0-.1-3.5S17.7 2 15 4a12 12 0 0 0-6 0C6.3 2 5 2 5 2a4.5 4.5 0 0 0-.1 3.5A5 5 0 0 0 3.5 9c0 4.5 3 5.7 6 6-.6.5-.6 1.5-.5 2.5V21'};
@@ -127,6 +128,22 @@ function MemberRow({member,doc}:{member:Member;doc:Doc}) {
   {(member.source||member.legacy)&&<div className="member-source">{member.source&&<code>{member.source}</code>}{member.legacy&&<a href={member.legacy}>Original reference <Icon name="external" size={12}/></a>}</div>}
  </div>;
 }
+/** Shows progress through the explicitly listed features.
+ * @param groups Feature groups to count.
+ * @returns A progress summary based on the checklist.
+ */
+export function ProjectProgress({groups}:{groups:ProjectFeatureGroup[]}) {
+ const features=groups.flatMap(group=>group.features);
+ const completed=features.filter(feature=>feature.done).length;
+ const total=features.length;
+ const percent=total?Math.round(completed/total*100):0;
+ return <div className="feature-progress">
+  <div className="feature-progress-heading"><strong>Checklist progress</strong><strong>{percent}%</strong></div>
+  <progress aria-label="Listed features completed" max={total||1} value={completed}/>
+  <p>{completed} completed <span aria-hidden="true">·</span> {total-completed} remaining</p>
+  <small>Progress counts only the items listed below; it is not a measure of Fray's overall completeness. This checklist is maintained as features change.</small>
+ </div>;
+}
 /** Renders a documentation page and filters its linked reference entries by type.
  * @param doc Documentation page to display.
  * @param anchor Current in-page anchor, if any.
@@ -144,11 +161,12 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
  return <>
   <div className="eyebrow"><Icon name={doc.icon} size={15}/>{doc.kind||doc.category.toUpperCase()}</div>
   <h1 className="reference-title">{doc.title}<span className="accent"></span></h1><Description doc={doc}/>
-  {doc.category==='Reference'&&<label className="reference-filter"><span>Filter by type</span><span className="reference-filter-control"><select value={selectedType} onChange={event=>setFilter({docId:doc.id,type:event.target.value,anchor:memberAnchor})} disabled={!entries.length&&!members.length}><option>All types</option>{types.map(type=><option key={type} value={type}>{type}</option>)}</select><Icon name="chevron" size={14}/></span></label>}
+  {doc.id==='state'&&<ProjectProgress groups={projectFeatures}/>}
+  {doc.category==='Reference'&&doc.id!=='state'&&<label className="reference-filter"><span>Filter by type</span><span className="reference-filter-control"><select value={selectedType} onChange={event=>setFilter({docId:doc.id,type:event.target.value,anchor:memberAnchor})} disabled={!entries.length&&!members.length}><option>All types</option>{types.map(type=><option key={type} value={type}>{type}</option>)}</select><Icon name="chevron" size={14}/></span></label>}
   {doc.signature&&<section id="signature" className="doc-section"><h2>Signature</h2><Code code={doc.signature} language={doc.language} parts={doc.signatureParts}/></section>}
   {doc.parameters&&<section id="parameters" className="doc-section"><h2>{doc.language==='protobuf'?'Fields and values':'Parameters'}</h2><div className="param-table">{doc.parameters.map(p=><div className="param" key={p.name+':'+p.type}><div><code>{p.name}</code><small><TypeText text={p.type} parts={p.typeParts}/></small></div><p>{p.detail}</p></div>)}</div></section>}
   {members.length>0&&<section id="members" className="doc-section"><h2>Members <small className="count">{visibleMembers.length}</small></h2><div className="member-list">{visibleMembers.map(member=><MemberRow key={member.id} member={member} doc={doc}/>)}</div></section>}
-  {doc.sections.map(s=><section className="doc-section" id={slug(s.title)} key={s.title}><h2>{s.title}</h2>{s.format==='markdown'?<GuideBody body={s.body}/>:<p className="body-copy">{s.body}</p>}{s.code&&<Code code={s.code} language={s.language}/>} {doc.id==='architecture'&&s.title==='Process boundaries'&&<Architecture/>}{doc.id==='build-frame'&&s.title==='Frame layout'&&<div className="frame-layout">{[['Prefix','23 bytes'],['Header','Variable'],['Payload','Variable']].map(([a,b])=><div key={a}><b>{a}</b><small>{b}</small></div>)}</div>}</section>)}
+  {doc.id==='state'?projectFeatures.map(group=><section className="doc-section" id={slug(group.title)} key={group.title}><h2>{group.title}</h2><ul className="feature-list">{group.features.map(feature=><li key={feature.title}><label><input type="checkbox" checked={feature.done} disabled/><span>{feature.title}</span></label></li>)}</ul></section>):doc.sections.map(s=><section className="doc-section" id={slug(s.title)} key={s.title}><h2>{s.title}</h2>{s.format==='markdown'?<GuideBody body={s.body}/>:<p className="body-copy">{s.body}</p>}{s.code&&<Code code={s.code} language={s.language}/>} {doc.id==='architecture'&&s.title==='Process boundaries'&&<Architecture/>}{doc.id==='build-frame'&&s.title==='Frame layout'&&<div className="frame-layout">{[['Prefix','23 bytes'],['Header','Variable'],['Payload','Variable']].map(([a,b])=><div key={a}><b>{a}</b><small>{b}</small></div>)}</div>}</section>)}
   {entries.length>0&&<section className="doc-section" id="entries"><h2>Reference entries <small className="count">{visible.length}</small></h2><div className="entry-list">{visible.map(target=><a key={target.id} href={'#'+target.id}><Icon name={target.icon} size={15}/><span><b>{target.title}</b><small>{target.kind||target.description}</small></span><Icon name="chevron" size={14}/></a>)}</div></section>}
   {(doc.source||doc.legacy)&&<section className="doc-section" id="source"><h2>Source</h2>{doc.source&&<p className="body-copy"><code>{doc.source}</code></p>}{doc.legacy&&<p className="body-copy"><a className="secondary" href={doc.legacy}>Open original reference <Icon name="external" size={14}/></a></p>}</section>}
  </>;

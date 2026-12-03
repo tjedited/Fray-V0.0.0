@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Reads the selected application database location and atomically writes application-owned files.
+ * @brief Keeps the selected application database location and other application-owned files on disk.
+ * A small location file lets the Engine find the chosen database again, while atomic replacement avoids exposing
+ * partially written application files. The helpers validate paths and content, read the selection, and write through
+ * a temporary file. Like a labeled address card and its protective sleeve, they preserve the application's choice.
+ * See fray::state::readApplicationLocation and fray::state::writeApplicationFile for the two operations.
  */
 #ifndef FRAY_APPLICATION_STATE_LOCATION_HPP
 #define FRAY_APPLICATION_STATE_LOCATION_HPP
@@ -36,7 +40,10 @@ namespace fray
         inline constexpr const char* applicationLocationFile = "Fray.application-database";
 
         /**
-         * @brief Reads the selected application database path, if one has been recorded.
+         * @brief Reads the application's previously selected database path.
+         * A separate location file lets the Engine find a database outside its own directory. The helper checks
+         * the file and reads a bounded, absolute path, like reading an address from a validated card.
+         * See fray::state::writeApplicationLocation for recording the selection.
          * @param directory Engine directory containing the location file.
          * @param result Receives an absolute path, or an empty path when no choice is saved.
          * @return NONE on success, otherwise FAILED_OPEN_STORE.
@@ -85,7 +92,13 @@ namespace fray
         }
 
         /**
-         * @brief Atomically replaces a named application-owned file.
+         * @brief Writes an application-owned file without exposing a partially written replacement.
+         * A uniquely created temporary file and an atomic filesystem operation protect readers from incomplete
+         * contents. The helper validates the name and value, writes and flushes the temporary file, and then
+         * replaces or creates the destination, like preparing a new card before swapping it into its sleeve.
+         * See fray::state::writeApplicationLocation for one caller.
+         *
+         * With replaceExisting false, an already existing destination is left untouched and counts as success.
          * @param directory Existing directory containing the file.
          * @param filename Simple file name within the directory.
          * @param value Complete file contents.
@@ -200,7 +213,10 @@ namespace fray
         }
 
         /**
-         * @brief Atomically records the selected application database path.
+         * @brief Records the chosen application database path for future Engine starts.
+         * Storing an absolute path prevents later working-directory changes from changing its meaning.
+         * The helper validates the path and delegates to the atomic application-file writer, like saving a
+         * full address on a replaceable card. See fray::state::readApplicationLocation for loading it.
          * @param directory Engine directory containing the location file.
          * @param database Absolute application database path.
          * @return NONE on success, otherwise FAILED_SAVE_STATE.

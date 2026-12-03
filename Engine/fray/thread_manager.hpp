@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Provides managed worker threads, cooperative stop tokens, and task queues.
+ * @brief Coordinates Engine worker threads and work posted to their local task queues.
+ * Shared stop tokens and a thread registry make cooperative shutdown and thread ownership explicit.
+ * This header starts and tracks threads, signals stop requests, and runs queued tasks on a designated thread.
+ * Like a workshop coordinator, it assigns work and asks workers to finish before joining them.
+ * See fray::threads::ThreadManager for thread ownership and fray::threads::TaskQueue for posted work.
  */
 #ifndef FRAY_THREAD_MANAGER_HPP
 #define FRAY_THREAD_MANAGER_HPP
@@ -24,27 +28,52 @@
 
 namespace fray
 {
+    /**
+     * @brief Groups the Engine's local worker-thread and task-queue utilities.
+     * Keeping cancellation, work queues, and thread ownership together gives Engine managers a consistent
+     * lifecycle model. The helpers share stop signals and queue tasks without making the posting thread wait
+     * for their execution, like a coordinator leaving jobs for workshop workers.
+     * See fray::threads::ThreadManager for the registry and fray::threads::StopToken for cooperative stops.
+     */
     namespace threads
     {
         /**
-         * @brief Cooperative cancellation shared by every copy of a token.
-         * Copies share one state guarded by an internal mutex, so any thread may use any copy.
+         * @brief Shares a cooperative stop request with a worker and any other token holders.
+         * A shared flag lets a manager request shutdown without forcibly terminating a thread.
+         * Copies refer to the same mutex-protected state and wake condition, like several people watching
+         * the same stop signal. See fray::threads::ThreadManager::requestStop for a registry-level request.
+         *
+         * Any thread may use any copy.
          */
         class StopToken
         {
             private:
-                /** Shared stop flag with its mutex and wake-up condition. */
+                /**
+                 * @brief Holds the stop flag shared by copies of a token.
+                 * Shared ownership keeps the signal alive for each holder. The mutex and condition variable
+                 * protect and announce changes, like a shared stop light and its bell.
+                 * See fray::threads::StopToken::requestStop for setting the flag.
+                 */
                 struct State
                 {
+                    /** Guards the stop flag and wait predicate. */
                     std::mutex mutex;
+                    /** Wakes token waiters when a stop is requested. */
                     std::condition_variable wake;
+                    /** True once a stop has been requested. */
                     bool stop = false;
                 };
                 /** State shared by all copies of this token. */
                 std::shared_ptr<State> _state = std::make_shared<State>();
 
             public:
-                /** @brief True once requestStop() was called on any copy. Briefly takes the token's mutex. */
+                /**
+                 * @brief Checks whether a cooperative stop has been requested.
+                 * A worker can poll the shared flag and decide when to exit safely.
+                 * It reads the flag under the token's mutex, like looking at a shared stop light.
+                 * See fray::threads::StopToken::requestStop for setting the signal.
+                 * @return True once a stop was requested through any copy.
+                 */
                 bool stopRequested() const
                 {
                     std::lock_guard<std::mutex> lock(_state->mutex);
@@ -52,7 +81,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Sleeps for up to `duration`; returns true as soon as a stop is requested.
+                 * @brief Waits locally for a stop request or a time limit.
+                 * A condition variable lets a sleeping worker wake promptly instead of polling continuously.
+                 * It waits on the shared flag for at most the supplied duration, like resting beside a bell
+                 * that rings when it is time to stop. See fray::threads::StopToken::requestStop for waking waiters.
                  * @param duration Maximum time to sleep. The token's mutex is released while sleeping.
                  * @return true if a stop was requested (immediately or during the wait); false if the time ran out.
                  */
@@ -64,7 +96,14 @@ namespace fray
                     return _state->wake.wait_for(lock, duration, [this] { return _state->stop; });
                 }
 
-                /** @brief Requests a stop on all copies and wakes any waitFor() callers. Safe from any thread; idempotent. */
+                /**
+                 * @brief Requests a cooperative stop and wakes threads waiting on the token.
+                 * Sharing the signal lets all token copies observe the same request without forcing a thread to exit.
+                 * It sets the flag under the mutex and notifies waiters, like switching on a stop light and
+                 * ringing its bell. See fray::threads::StopToken::waitFor for the waiting side.
+                 *
+                 * Safe from any thread; repeated requests leave the flag set.
+                 */
                 void requestStop() const
                 {
                     {
@@ -76,8 +115,12 @@ namespace fray
         };
 
         /**
-         * @brief A task loop that runs on one thread. Other threads post work to it.
-         * Tasks run one at a time in posting order. post() and shutdown() are safe from any thread; run() belongs to the one thread that drains it.
+         * @brief Runs posted tasks serially on one designated thread.
+         * A queue lets other threads submit work without waiting for it to execute.
+         * The runner drains tasks in posting order and wakes for new work or shutdown, like one worker
+         * taking jobs from an inbox. See fray::threads::TaskQueue::post for submission.
+         *
+         * post() and shutdown() are safe from any thread; run() belongs to the one thread that drains it.
          */
         class TaskQueue
         {
@@ -93,7 +136,10 @@ namespace fray
 
             public:
                 /**
-                 * @brief Queues a task to run on the queue's thread. Never waits for it to run.
+                 * @brief Submits work to the queue's designated thread without waiting for it to run.
+                 * A protected FIFO keeps callers independent of the worker's execution time.
+                 * It appends the task and wakes the runner unless shutdown has started, like placing a job in
+                 * an inbox. See fray::threads::TaskQueue::run for task execution.
                  * @param task Work to run later.
                  * @return false (and drops the task) once the queue has been shut down; true if queued.
                  */
@@ -110,7 +156,14 @@ namespace fray
                     return true;
                 }
 
-                /** @brief Stops accepting new tasks; run() returns once the queue is empty (and keepAlive is false). Safe from any thread. */
+                /**
+                 * @brief Stops the queue from accepting new tasks and wakes its runner.
+                 * Draining already accepted work lets the owner shut down without abandoning the queue.
+                 * It sets the shutdown flag under the mutex and notifies waiters, like closing an inbox while
+                 * leaving its existing jobs for the worker. See fray::threads::TaskQueue::run for the exit rule.
+                 *
+                 * Safe from any thread; the runner exits after the queue is empty and keepAlive is false.
+                 */
                 void shutdown()
                 {
                     {
@@ -121,8 +174,13 @@ namespace fray
                 }
 
                 /**
-                 * @brief Runs queued tasks until shutdown() was called, the queue is empty and keepAlive() is false.
-                 * Call on the thread that should execute the tasks. Exceptions thrown by a task are logged and do not stop the loop.
+                 * @brief Executes queued work on the calling thread until shutdown conditions are satisfied.
+                 * A single runner preserves task order, while releasing the mutex around execution lets other
+                 * threads post work. It waits for tasks, runs them one at a time, and logs task exceptions,
+                 * like a worker processing an inbox until it is closed and empty.
+                 * See fray::threads::TaskQueue::shutdown for closing the queue.
+                 *
+                 * Call on the thread that should execute the tasks. Task exceptions do not stop the loop.
                  * @param keepAlive Optional predicate; while it returns true the loop keeps running even after shutdown(). Evaluated under the queue's mutex.
                  */
                 void run(
@@ -162,7 +220,11 @@ namespace fray
         };
 
         /**
-         * @brief Registry of the engine's threads: starts them, names them, asks them to stop and joins them.
+         * @brief Owns and tracks Engine threads so their local lifecycle can be managed together.
+         * A registry of named threads and cooperative stop tokens makes shutdown and diagnostics explicit.
+         * It starts threads, records their status, requests stops, and joins them, like a coordinator keeping
+         * a roster of workshop workers. See fray::threads::StopToken for the cooperative stop signal.
+         *
          * Every method is safe from any thread; one internal mutex guards the registry and is never held while joining or running thread bodies.
          * The destructor logs the names of threads still running, requests stop on all, and joins them (blocking).
          * Not copyable.
@@ -174,7 +236,12 @@ namespace fray
                 using Id = std::uint64_t;
 
             private:
-                /** Registry record for one thread. */
+                /**
+                 * @brief Holds the registry's ownership and status for one managed thread.
+                 * Keeping the thread, stop token, name, and completion flag together lets the manager track
+                 * and join it. It is like one worker's row on a roster.
+                 * See fray::threads::ThreadManager::spawn for record creation.
+                 */
                 struct Entry
                 {
                     /** Name shown in logs. */
@@ -194,16 +261,38 @@ namespace fray
                 Id _next = 1;
 
             public:
-                /** @brief Creates an empty manager. */
+                /**
+                 * @brief Creates a thread manager with an empty registry.
+                 * An empty initial roster lets the Engine register only workers it starts.
+                 * Default-initialized state starts the ID sequence and registry, like opening a blank roster.
+                 * See fray::threads::ThreadManager::spawn for registering a worker.
+                 */
                 ThreadManager() = default;
-                /** @brief Not copyable: it owns threads. */
+                /**
+                 * @brief Prevents copying a manager that owns thread handles.
+                 * Unique ownership avoids two registries claiming responsibility for the same threads.
+                 * This constructor is deleted, like a roster that cannot duplicate worker ownership.
+                 * See fray::threads::ThreadManager::spawn for creating owned threads.
+                 */
                 ThreadManager(
                     const ThreadManager&) = delete;
-                /** @brief Not copy-assignable: it owns threads. */
+                /**
+                 * @brief Prevents copy assignment of the thread registry.
+                 * Unique ownership keeps thread handles and shutdown responsibilities with one manager.
+                 * This assignment operator is deleted, like refusing to overwrite one worker roster with another.
+                 * See fray::threads::ThreadManager::joinAll for releasing owned threads.
+                 */
                 ThreadManager& operator=(
                     const ThreadManager&) = delete;
 
-                /** @brief Warns about threads still running, requests stop on all of them, then joins them all (blocks until they end). */
+                /**
+                 * @brief Requests all managed threads to stop and joins them during destruction.
+                 * Joining prevents owned thread handles from outliving the manager.
+                 * It logs still-running names, signals every token, and joins registered threads, like closing
+                 * a workshop after asking the workers to leave. See fray::threads::ThreadManager::joinAll for joining.
+                 *
+                 * This blocks while joined threads finish; a worker that ignores its stop request can delay destruction.
+                 */
                 ~ThreadManager()
                 {
                     const std::vector<std::string> remaining = runningNames();
@@ -219,8 +308,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Starts a new thread running body and registers it.
-                 * Exceptions escaping the body are logged, not propagated.
+                 * @brief Starts and registers a named thread with a cooperative stop token.
+                 * Tracking the handle and completion flag lets the manager inspect and stop the worker later.
+                 * It starts the body, catches and logs escaping exceptions, and records the thread under a new ID,
+                 * like assigning a worker a roster number. See fray::threads::ThreadManager::requestStop for signaling it.
                  * @param name Label used in logs and runningNames().
                  * @param body Function run on the new thread; receives the token it should poll to know when to stop.
                  * @return Id to use with running(), requestStop() and join().
@@ -254,7 +345,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Whether a specific thread is still running.
+                 * @brief Checks whether a registered thread's body has not yet returned.
+                 * The shared completion flag allows a status check without joining the thread.
+                 * It looks up the ID under the registry mutex and reads the flag, like checking one worker's roster row.
+                 * See fray::threads::ThreadManager::runningNames for a list of active names.
                  * @param id Id from spawn().
                  * @return true if it exists and its body has not returned; false if finished, joined or unknown.
                  */
@@ -266,7 +360,13 @@ namespace fray
                     return found != _entries.end() && !found->second.finished->load();
                 }
 
-                /** @brief Number of registered threads whose body has not yet returned. */
+                /**
+                 * @brief Counts registered threads whose bodies have not yet returned.
+                 * A count provides a quick view of active local work without joining threads.
+                 * It scans the completion flags under the registry mutex, like counting active workers on a roster.
+                 * See fray::threads::ThreadManager::runningNames for the corresponding names.
+                 * @return Number of registered threads still running.
+                 */
                 std::size_t running() const
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -277,7 +377,13 @@ namespace fray
                     return count;
                 }
 
-                /** @brief Names of the threads that are still running, to show what is holding up a shutdown. */
+                /**
+                 * @brief Lists the names of registered threads whose bodies have not yet returned.
+                 * Names help identify local workers that may delay shutdown without joining them.
+                 * It checks the registry's completion flags under the mutex, like reading active names from a roster.
+                 * See fray::threads::ThreadManager::joinAll for joining registered threads.
+                 * @return Names of the registered threads still running.
+                 */
                 std::vector<std::string> runningNames() const
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -289,7 +395,12 @@ namespace fray
                 }
 
                 /**
-                 * @brief Asks one thread to stop by triggering its StopToken. Does not wait; the body must poll the token.
+                 * @brief Requests one registered thread to stop without waiting for its body to finish.
+                 * Cooperative signaling lets the worker choose a safe exit point. It finds the ID under the
+                 * registry mutex and sets its token, like asking one worker to finish its shift.
+                 * See fray::threads::StopToken::stopRequested for observing the request.
+                 *
+                 * The body must observe its token.
                  * @param id Id from spawn(); unknown ids are ignored.
                  */
                 void requestStop(
@@ -302,8 +413,13 @@ namespace fray
                 }
 
                 /**
-                 * @brief Blocks until the thread ends, then forgets it. Joining the calling thread is refused.
-                 * The registry mutex is released before blocking.
+                 * @brief Joins one registered thread and removes its handle from the registry.
+                 * Joining gives the owner a way to release a finished worker's thread handle.
+                 * It removes the record under the mutex, then joins outside the lock, like removing a worker
+                 * from the roster before waiting for its shift to end. See fray::threads::ThreadManager::requestStop
+                 * for requesting a cooperative exit first.
+                 *
+                 * This can block until the thread ends; joining the calling thread is refused.
                  * @param id Id from spawn().
                  * @return false if id is the calling thread itself (nothing done); true otherwise, including when the id is unknown or already joined.
                  */
@@ -326,7 +442,12 @@ namespace fray
                     return true;
                 }
 
-                /** @brief Requests stop on every registered thread's token. Does not wait. */
+                /**
+                 * @brief Requests a cooperative stop for every currently registered thread.
+                 * Broadcasting the signal lets workers begin exiting before the owner joins them.
+                 * It walks the registry and sets each token without waiting, like asking everyone on the roster
+                 * to finish their shift. See fray::threads::ThreadManager::joinAll for joining them.
+                 */
                 void stopAll()
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -334,7 +455,14 @@ namespace fray
                         entry.second.token.requestStop();
                 }
 
-                /** @brief Joins every registered thread (blocks until all have ended); a thread cannot join itself, so call from outside the managed threads. */
+                /**
+                 * @brief Attempts to join each thread registered when the ID list is collected.
+                 * Joining releases owned thread handles after workers finish.
+                 * It snapshots IDs under the mutex and joins them individually, like checking workers off a roster.
+                 * See fray::threads::ThreadManager::stopAll for requesting stops before joining.
+                 *
+                 * Joins can block, and a thread cannot join itself; call from outside the managed threads.
+                 */
                 void joinAll()
                 {
                     std::vector<Id> ids;

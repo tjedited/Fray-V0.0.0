@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Stores and restores project undo and redo history across independent domains.
+ * @brief Stores project history so independent domains can navigate undo and redo branches.
+ * Per-domain heads and durable nodes let a project retain history without forcing domains to interpret each
+ * other's payloads. The manager records nodes in the project database and moves heads without deleting branches.
+ * Like separate bookmarks in a branching journal, each domain can revisit its own actions.
+ * See fray::history::HistoryManager for recording and navigation.
  */
 #ifndef FRAY_HISTORY_MANAGER_HPP
 #define FRAY_HISTORY_MANAGER_HPP
@@ -20,11 +24,19 @@
 
 namespace fray
 {
-    /** @brief Project history actions and undo/redo storage across independent domains. */
+    /**
+     * @brief Groups durable project history nodes and operations.
+     * Separate domains keep action payloads independent while sharing one project database.
+     * The manager stores nodes and domain heads, like separate bookmarks in a branching journal.
+     * See fray::history::HistoryManager for recording and looking up actions.
+     */
     namespace history
     {
         /**
-         * @brief One recorded history action with domain-defined opaque payload.
+         * @brief Represents one recorded action in a domain's history.
+         * Keeping the payload opaque lets each domain interpret its own actions.
+         * A node carries its identity, parent, revision, global sequence, domain, and payload, like one dated
+         * entry in a branching journal. See fray::history::HistoryManager::record for creating nodes.
          */
         struct Node
         {
@@ -55,8 +67,12 @@ namespace fray
         };
 
         /**
-         * @brief Accesses project undo/redo trees stored beside state in the project database.
-         * Each domain has a head; recording after undo creates a recoverable branch. The referenced state must outlive this manager. Database operations run on the calling thread under the state mutex.
+         * @brief Records and navigates undo/redo history in the project's state database.
+         * Durable per-domain heads preserve independent branches when a domain records after undo.
+         * The manager queries nodes and moves heads under the state store's database mutex, like moving
+         * bookmarks through a branching journal. See fray::state::StateManager for the database owner.
+         *
+         * The referenced state must outlive this manager. Database operations run on the calling thread under the state mutex.
          */
         class HistoryManager
         {
@@ -71,7 +87,10 @@ namespace fray
                 state::StateManager& _state;
 
                 /**
-                 * @brief Prepares an SQLite statement and logs failures.
+                 * @brief Prepares an SQLite statement for a history operation.
+                 * An owning statement ensures SQLite resources are finalized when the caller finishes.
+                 * The helper prepares the SQL and logs failures, like preparing a query card before consulting
+                 * the journal. See fray::history::HistoryManager::selectNode for a query caller.
                  * @param db Open database connection, protected by its state mutex.
                  * @param sql SQL text to prepare.
                  * @return Owning statement, or a null statement on error.
@@ -91,7 +110,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Binds a copied UTF-8 string to a statement parameter.
+                 * @brief Binds history text to an SQLite statement parameter.
+                 * Copying the text into SQLite keeps the binding valid independently of the caller's string.
+                 * The helper uses a transient UTF-8 binding, like attaching a copy of a search label to a query.
+                 * See fray::history::HistoryManager::selectNode for a caller.
                  * @param statement Prepared statement.
                  * @param index One-based SQLite parameter index.
                  * @param value Text to copy into the binding.
@@ -107,7 +129,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Executes SQL and logs an SQLite failure.
+                 * @brief Executes a history SQL statement and reports failure.
+                 * A shared helper keeps transaction and schema operations consistent. It calls SQLite and logs
+                 * an error when execution fails, like filing a journal instruction and reporting a rejected one.
+                 * See fray::history::HistoryManager::ensureTables for schema setup.
                  * @param db Open database connection, protected by its state mutex.
                  * @param sql SQL text to execute.
                  * @return True on success; false if execution fails.
@@ -123,7 +148,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Creates the history node and head tables if absent.
+                 * @brief Ensures the database has tables for history nodes and domain heads.
+                 * Separate tables preserve the action tree and each domain's current position.
+                 * The helper issues create-if-needed statements, like preparing a journal and its bookmark index.
+                 * See fray::history::HistoryManager::record for inserting a node.
                  * @param db Open database connection, protected by its state mutex.
                  * @return True if both tables exist or were created; false on SQL failure.
                  */
@@ -147,7 +175,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Reads a node from the current row in nodeColumns order.
+                 * @brief Copies a history node from the current SQLite result row.
+                 * A shared column order keeps history queries and node decoding consistent.
+                 * It reads the ID, domain, revision, parent, sequence, and payload, like transcribing
+                 * a journal entry. See fray::history::HistoryManager::selectNode for a caller.
                  * @param statement Statement positioned on a node row.
                  * @return Copied node data.
                  */
@@ -173,7 +204,10 @@ namespace fray
                     "node_id, domain, revision, COALESCE(parent_id, 0), sequence, payload";
 
                 /**
-                 * @brief Ensures history tables and reads at most one node.
+                 * @brief Retrieves at most one history node using a supplied query.
+                 * Centralizing bindings and row decoding keeps navigation queries consistent.
+                 * It ensures the tables exist, prepares and binds the statement, then reads an optional row,
+                 * like looking up one journal entry by its index. See fray::history::HistoryManager::head.
                  * @param db Open database connection, protected by its state mutex.
                  * @param sql Query selecting columns in nodeColumns order.
                  * @param domain Domain bound at parameter 1 when nonempty.
@@ -208,7 +242,10 @@ namespace fray
 
             public:
                 /**
-                 * @brief Borrows the state store that owns the project database.
+                 * @brief Connects history operations to the project state store.
+                 * Borrowing the store keeps history and project state in the same database.
+                 * The manager retains a reference to the owner, like using the journal kept in the project's
+                 * filing cabinet. See fray::state::StateManager for the database owner.
                  * @param state State store that must outlive this manager.
                  */
                 explicit HistoryManager(
@@ -218,8 +255,13 @@ namespace fray
                 }
 
                 /**
-                 * @brief Records a new node under the domain head and advances the head transactionally.
-                 * An existing domain/revision is ignored; recording after moving the head creates a branch. Takes the state mutex on the calling thread.
+                 * @brief Records an action under its domain's current head and advances that head atomically.
+                 * A transaction keeps the new node and bookmark consistent, while preserving branches after undo.
+                 * It rejects invalid input, ignores duplicate domain/revision pairs, inserts a node, and updates
+                 * the head, like adding a journal entry and moving its bookmark together.
+                 * See fray::history::HistoryManager::moveHead for navigating existing nodes.
+                 *
+                 * Database work runs on the calling thread under the state mutex.
                  * @param domain Nonempty owning domain.
                  * @param revision Domain revision, at most INT64_MAX.
                  * @param payload Opaque domain data to store.
@@ -291,7 +333,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Finds the current node for a domain under the state mutex.
+                 * @brief Finds the node currently selected by a domain's head.
+                 * A head identifies the domain's current position without deleting other branches.
+                 * The query looks up the head's node under the state mutex, like reading a bookmark in a journal.
+                 * See fray::history::HistoryManager::moveHead for changing that position.
                  * @param domain Domain to query.
                  * @param node Receives the node, or an empty optional if none exists.
                  * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
@@ -310,7 +355,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Finds a domain node by revision under the state mutex.
+                 * @brief Looks up a domain's node by its revision.
+                 * Domain and revision together identify an action independently of the current head.
+                 * The query selects the matching node under the state mutex, like finding a numbered journal entry.
+                 * See fray::history::HistoryManager::latest for the highest revision.
                  * @param domain Domain to query.
                  * @param revision Revision to look up, converted to an SQLite signed integer.
                  * @param node Receives the node, or an empty optional if not found.
@@ -330,7 +378,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Finds the highest revision in a domain across all branches under the state mutex.
+                 * @brief Finds the highest recorded revision in a domain across its branches.
+                 * The latest revision can differ from the current head after undo.
+                 * The query orders the domain's nodes by revision under the state mutex, like finding the
+                 * highest numbered entry regardless of the bookmark. See fray::history::HistoryManager::head.
                  * @param domain Domain to query.
                  * @param node Receives the node, or an empty optional if none exists.
                  * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
@@ -349,7 +400,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Finds a node’s parent under the state mutex.
+                 * @brief Finds the previous node linked from a history node.
+                 * Following the stored parent supports undo without deleting newer branches.
+                 * The query looks up the parent ID under the state mutex, like turning back to the preceding
+                 * journal entry. See fray::history::HistoryManager::child for forward navigation.
                  * @param node Node whose parent identifier is queried.
                  * @param found Receives the parent, or an empty optional if absent.
                  * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
@@ -367,7 +421,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Finds the most recently recorded child for redo under the state mutex.
+                 * @brief Finds the most recently recorded child of a node for redo.
+                 * Choosing by recording sequence makes the default forward branch deterministic.
+                 * The query selects the newest child under the state mutex, like following the latest
+                 * continuation of a journal entry. See fray::history::HistoryManager::parent for undo navigation.
                  * @param node Parent node to query.
                  * @param found Receives the child, or an empty optional if absent.
                  * @return errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure.
@@ -386,7 +443,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Reads all domain heads under the state mutex.
+                 * @brief Reads the currently selected nodes across domains.
+                 * A combined snapshot lets a caller inspect each domain's current history position.
+                 * The query gathers nodes referenced by head rows under the state mutex, like reading all
+                 * bookmarks in a shared journal. See fray::history::HistoryManager::head for one domain.
                  * @param nodes Cleared then populated with current nodes; may be partial on SQL failure.
                  * @return errors::NONE on success; errors::FAILED_HISTORY on a closed store or SQL failure.
                  */
@@ -410,8 +470,10 @@ namespace fray
                 }
 
                 /**
-                 * @brief Moves a domain head to an existing node without deleting branches.
-                 * Runs on the calling thread under the state mutex.
+                 * @brief Moves a domain's current history position to an existing node.
+                 * Updating the head rather than deleting nodes preserves alternate branches for later navigation.
+                 * The operation checks the node belongs to the domain and updates its head under the state mutex,
+                 * like moving a bookmark without tearing pages out. See fray::history::HistoryManager::head.
                  * @param domain Domain whose head is moved.
                  * @param nodeId Identifier of a node in that domain.
                  * @return errors::NONE on success; errors::FAILED_HISTORY if the store is closed, the node is absent, or SQL fails.

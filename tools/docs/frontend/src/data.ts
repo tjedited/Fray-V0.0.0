@@ -1,4 +1,5 @@
 import { generatedDocs } from './generated';
+import { projectFeatures } from './project_features';
 export type Section = { title: string; body: string; code?: string; language?: string; format?: 'markdown' };
 export type TypePart = { text: string; target?: string; definition?: string };
 export type Parameter = { name: string; type: string; detail: string; typeParts?: TypePart[] };
@@ -20,7 +21,12 @@ export const sampleDocs: Doc[] = [
 ];
 
 export const isGenerated = generatedDocs.length > 0;
-export const docs: Doc[] = isGenerated ? generatedDocs : sampleDocs;
+export const docs: Doc[] = (isGenerated ? generatedDocs : sampleDocs).map(doc => doc.id === 'state' ? {
+  ...doc,
+  description: 'A feature checklist covering Fray’s implemented capabilities and remaining work.',
+  descriptionParts: undefined,
+  sections: projectFeatures.map(group => ({title: group.title, body: group.features.map(feature => feature.title).join(' ')})),
+} : doc);
 export const membersById = new Map(docs.flatMap(doc => (doc.members || []).map(member => [member.id, {doc, member}] as const)));
 export const searchableDocs: Doc[] = docs.flatMap(doc => [
   doc,
