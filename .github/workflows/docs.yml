@@ -1,3 +1,4 @@
+
 name: Documentation
 
 on:
@@ -19,21 +20,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: tools/docs/package-lock.json
+
       - name: Install Doxygen
         run: sudo apt-get update && sudo apt-get install -y doxygen
+
       - name: Install documentation tools
         run: npm --prefix tools/docs ci
+
       - name: Engine reference (Doxygen)
         run: doxygen Doxyfile
+
       - name: Electron reference (TypeDoc)
         run: npm --prefix tools/docs run typedoc
+
       - name: Protocol reference, test index and landing page
         run: node tools/docs/build_docs.mjs --readme
+
       - name: Commit the refreshed README test index
         run: |
           if ! git diff --quiet README.md; then
@@ -43,10 +51,20 @@ jobs:
             git commit -m "Update generated test index [skip ci]"
             git push
           fi
+
       - uses: actions/configure-pages@v5
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs-build
+
+      - name: Upload Cloudflare documentation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-docs
+          path: docs-build
+          include-hidden-files: true
+          retention-days: 1
 
   deploy:
     needs: build
@@ -57,3 +75,22 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-cloudflare:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download documentation artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: cloudflare-docs
+          path: docs-build
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy docs-build --project-name=fray-docs --branch=main
