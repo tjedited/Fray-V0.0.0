@@ -52,3 +52,55 @@ test('descriptions link to related reference pages and retain plain text', async
     await server.close();
   }
 });
+
+test('type targets preserve signature text and source is the final reference section', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { Reference } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs } = await server.ssrLoadModule('/src/data.ts');
+    const build = docs.find((doc) => doc.title === 'fray::message::buildFrame');
+    const html = renderToStaticMarkup(React.createElement(Reference, { doc: build }));
+    assert.match(html, /class="type-trigger[^"]*"[^>]*>F_err<\/button>/);
+    assert.match(html, /class="type-trigger[^"]*"[^>]*>size_t<\/button>/);
+    const signature = html.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)[1]
+      .replace(/<[^>]+>/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
+    assert.equal(signature, build.signature);
+
+    const header = docs.find((doc) => doc.source === 'Engine/fray/message.hpp' && doc.kind === 'C++ · file');
+    const headerHtml = renderToStaticMarkup(React.createElement(Reference, { doc: header }));
+    assert.ok(headerHtml.indexOf('id="entries"') < headerHtml.indexOf('id="source"'));
+    assert.match(headerHtml, /id="source"[\s\S]*Open original reference[\s\S]*<\/section>$/);
+
+    const legacyOnly = renderToStaticMarkup(React.createElement(Reference, { doc: {
+      id: 'legacy-only', title: 'Legacy', category: 'Reference', icon: 'code', description: 'Legacy',
+      sections: [], legacy: 'original.html',
+    } }));
+    assert.match(legacyOnly, /id="source"[\s\S]*href="original.html"[\s\S]*<\/section>$/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('consolidated members render on their parent and old links remain searchable', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { Reference, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs, searchableDocs } = await server.ssrLoadModule('/src/data.ts');
+    for (const kind of ['C++ · struct', 'C++ · class', 'TypeScript · Interface']) {
+      const parent = docs.find((doc) => doc.kind === kind && doc.members?.length);
+      const member = parent.members[0];
+      assert.deepEqual(resolveRoute(`#${member.id}`), { id: parent.id, anchor: member.id });
+      assert.deepEqual(resolveRoute(`#${parent.id}/${member.id}`), { id: parent.id, anchor: member.id });
+      assert.ok(searchableDocs.some((entry) => entry.id === member.id && entry.description === member.description));
+      const html = renderToStaticMarkup(React.createElement(Reference, { doc: parent, anchor: member.id }));
+      assert.ok(html.includes(`id="${member.id}"`));
+      assert.ok(html.includes(`href="#${parent.id}/${member.id}"`));
+      assert.ok(html.includes(`href="${member.legacy}"`));
+      assert.ok(html.indexOf('id="members"') < html.lastIndexOf('id="source"'));
+    }
+  } finally {
+    await server.close();
+  }
+});

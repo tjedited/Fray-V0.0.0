@@ -6,6 +6,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 KINDS = {1:'Project',2:'Module',4:'Namespace',8:'Enum',16:'Enum member',32:'Variable',64:'Function',128:'Class',256:'Interface',512:'Constructor',1024:'Property',2048:'Method',4096:'Call signature',8192:'Index signature',16384:'Constructor signature',32768:'Parameter',65536:'Type literal',131072:'Type parameter',262144:'Accessor',524288:'Get signature',1048576:'Set signature',2097152:'Type alias',4194304:'Reference',8388608:'Document'}
+CPP_STANDARD_TYPES = {
+    'size_t':'Unsigned integer type returned by sizeof, used for object sizes.',
+    'bool':'Boolean type with the values true and false.',
+    'char':'Character type occupying one byte.',
+    'void':'The absence of a value or return type.',
+    'uint64_t':'An unsigned integer type exactly 64 bits wide.',
+    'std::uint32_t':'An unsigned integer type exactly 32 bits wide.',
+    'std::string':'A standard string of char elements.',
+    'std::vector':'A dynamically sized sequence container.',
+    'std::shared_ptr':'A smart pointer that shares ownership of an object.',
+}
+CPP_MESSAGE_PROTO_TYPES = {'Header','ProcessKind','PayloadType','MessageType','MessageCategory'}
+CPP_TYPE_PATTERN = re.compile(r'(?<![\w:])(?:'+'|'.join(re.escape(x) for x in sorted(CPP_STANDARD_TYPES.keys() | CPP_MESSAGE_PROTO_TYPES,key=len,reverse=True))+r')(?![\w:])')
 
 def text(el):
     if el is None: return ''
@@ -51,6 +64,52 @@ def description_parts(el, known_ids):
     return parts if any(part.get('target') for part in parts) else []
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
+def cpp_type_parts(element, known_ids):
+    """Keep resolved type references and known standard types within a C++ type."""
+    value=text(element)
+    if not value: return []
+    parts=description_parts(element,known_ids) or [{'text':value}]
+    result=[]
+    for part in parts:
+        if part.get('target'):
+            result.append(part)
+            continue
+        plain=part['text']; cursor=0
+        for match in CPP_TYPE_PATTERN.finditer(plain):
+            name=match.group(); target=stable('proto',name) if name in CPP_MESSAGE_PROTO_TYPES else None
+            definition=CPP_STANDARD_TYPES.get(name)
+            if not definition and target not in known_ids: continue
+            if match.start()>cursor: result.append({'text':plain[cursor:match.start()]})
+            item={'text':name}
+            if definition: item['definition']=definition
+            if target and target in known_ids: item['target']=target
+            result.append(item); cursor=match.end()
+        if cursor<len(plain): result.append({'text':plain[cursor:]})
+    return result if any(p.get('target') or p.get('definition') for p in result) else []
+def cpp_signature_parts(signature, definition, return_parts, parameters):
+    """Map resolved return and parameter types onto their exact signature positions."""
+    spans=[]
+    def collect(offset, parts):
+        for part in parts:
+            end=offset+len(part['text'])
+            if part.get('target') or part.get('definition'): spans.append((offset,end,part))
+            offset=end
+    return_type=''.join(p['text'] for p in return_parts)
+    position=definition.find(return_type) if return_type else -1
+    if position>=0: collect(position,return_parts)
+    cursor=len(definition)+1
+    for parameter in parameters:
+        typ=parameter['type']; position=signature.find(typ,cursor) if typ else -1
+        if position<0: continue
+        collect(position,parameter.get('typeParts',[]))
+        cursor=position+len(typ)
+    result=[]; cursor=0
+    for start,end,part in sorted(spans,key=lambda span:span[0]):
+        if start<cursor: continue
+        if start>cursor: result.append({'text':signature[cursor:start]})
+        result.append(part); cursor=end
+    if cursor<len(signature): result.append({'text':signature[cursor:]})
+    return result if spans else []
 def section(title, body='', **extra): return dict(title=title,body=body,**extra)
 def cpp_detail_sections(detail, parameter_names):
     """Separate parameter documentation, return values, and additional Doxygen details."""
@@ -121,7 +180,7 @@ def ts_param(p):
     flags=p.get('flags',{}); return ('...' if flags.get('isRest') else '')+p.get('name','')+('?' if flags.get('isOptional') else '')+': '+(ts_type(p.get('type')) or 'unknown')
 
 class Portal:
-    def __init__(self): self.docs=[]; self.by_id={}
+    def __init__(self): self.docs=[]; self.by_id={}; self.message_type_sources=[]
     def add(self,id,title,category='Reference',icon='code',desc='',parent=None,**kw):
         if id in self.by_id: return self.by_id[id]
         d=dict(id=id,title=title,category=category,icon=icon,description=desc or 'No description supplied in the source.',sections=kw.pop('sections',[]),**kw)
@@ -179,6 +238,8 @@ class Portal:
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(brief),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
                 descriptions[id]=brief
+                if loc is not None and loc.get('file')=='Engine/fray/message.hpp':
+                    self.message_type_sources.append((id,m))
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts
@@ -191,6 +252,36 @@ class Portal:
             if entry['id'] not in links: links.append(entry['id'])
         if not count: raise ValueError('Doxygen extraction returned no entries')
         return count
+    def message_types(self):
+        """Attach type hover data to message.hpp references after all targets exist."""
+        for id,member in self.message_type_sources:
+            doc=self.by_id[id]
+            for parameter,element in zip(doc.get('parameters') or [],member.findall('param')):
+                parts=cpp_type_parts(element.find('type'),self.by_id)
+                if parts: parameter['typeParts']=parts
+            signature=doc.get('signature')
+            if signature:
+                parts=cpp_signature_parts(signature,text(member.find('definition')),cpp_type_parts(member.find('type'),self.by_id),doc.get('parameters') or [])
+                if parts: doc['signatureParts']=parts
+    def consolidate_members(self):
+        """Move fields and interface properties onto their owning reference pages."""
+        removed=set()
+        for doc in self.docs:
+            parent=self.by_id.get(doc.get('parent'))
+            if not parent: continue
+            cpp_field=doc.get('kind')=='C++ · variable' and parent.get('kind') in ('C++ · struct','C++ · class')
+            ts_property=doc.get('kind')=='TypeScript · Property' and parent.get('kind')=='TypeScript · Interface'
+            if not (cpp_field or ts_property): continue
+            member={key:value for key,value in doc.items()
+                    if key not in ('category','icon','parent','language') and value is not None and value!=[]}
+            parent.setdefault('members',[]).append(member)
+            parent['links']=[link for link in parent.get('links',[]) if link!=doc['id']]
+            for child_id in doc.get('links',[]):
+                child=self.by_id.get(child_id)
+                if child and child.get('parent')==doc['id']: child['parent']=parent['id']
+            removed.add(doc['id'])
+        self.docs=[doc for doc in self.docs if doc['id'] not in removed]
+        for id in removed: del self.by_id[id]
     def typescript(self, data):
         """Add TypeDoc entries under their top-level process directory."""
         count=0
@@ -246,11 +337,13 @@ def main():
     cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()));
     js="import {parseProto} from './tools/docs/build_docs.mjs'; import {readFileSync} from 'node:fs'; console.log(JSON.stringify(parseProto(readFileSync('Schemas/fray.proto','utf8'))));"
     proto=p.proto(json.loads(subprocess.check_output(['node','--input-type=module','-e',js],cwd=root,text=True)))
+    p.message_types()
     tests=sorted(x for x in (root/'tests').iterdir() if re.search(r'_test\.(cpp|js)$',x.name))
     for f in tests:
         command='node --experimental-strip-types --test tests/'+f.name if f.suffix=='.js' else 'See the README test section for the C++ build command.'
         p.add(stable('test',f.name),f.name,parent='tests',kind='Test · '+('Node' if f.suffix=='.js' else 'C++'),desc='Test source in tests/.',source='tests/'+f.name,sections=[section('How to run',command)],legacy='tests.html')
     if not tests: raise ValueError('No test files were found')
+    p.consolidate_members()
     # Serialize as data rather than a huge TypeScript array literal. This avoids
     # compiler union expansion while retaining the Doc[] type at the API boundary.
     payload = json.dumps(p.docs, ensure_ascii=True, separators=(',', ':'))
@@ -261,5 +354,5 @@ def main():
         "export const generatedDocs: Doc[] = JSON.parse(" + literal + ");\n",
         encoding='utf-8',
     )
-    print(f'Generated {len(p.docs)} pages ({cpp} C++, {ts} TypeScript, {proto} protocol, {len(tests)} tests).')
+    print(f'Generated {len(p.docs)} pages from {cpp} C++, {ts} TypeScript, {proto} protocol, and {len(tests)} test entries.')
 if __name__=='__main__': main()

@@ -24,3 +24,21 @@ h1{font-family:omnium,var(--sans);text-transform:uppercase}
 .markdown-body h4,.markdown-body h5,.markdown-body h6{color:var(--text);line-height:1.35}
 .lead a{color:var(--text);text-decoration:underline;text-underline-offset:3px}
 .lead a:hover{color:var(--accent)}
+.type-trigger{padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;line-height:inherit;text-decoration:underline dotted;text-decoration-color:var(--quiet);text-underline-offset:3px}
+.type-trigger:hover,.type-trigger:focus-visible{color:var(--text);text-decoration-color:currentColor}
+.type-popover{position:fixed;z-index:40;width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--raised);box-shadow:0 12px 35px #0005;color:var(--text);font:13px/1.5 var(--sans)}
+.type-popover strong,.type-popover code{display:block;overflow-wrap:anywhere}
+.type-popover code{margin-top:8px;color:var(--accent);white-space:pre-wrap}
+.type-popover p{margin-top:8px;color:var(--muted)}
+.type-popover a{display:inline-block;margin-top:10px;text-decoration:underline;text-underline-offset:3px}
+.member-list{margin-top:15px;border:1px solid var(--border);border-radius:9px}
+.member-row{padding:15px;scroll-margin-top:calc(var(--header) + 24px)}
+.member-row+.member-row{border-top:1px solid var(--border)}
+.member-name{color:var(--accent);font-weight:600;overflow-wrap:anywhere}
+.member-name:hover{text-decoration:underline;text-underline-offset:3px}
+.member-signature{display:block;margin-top:5px;color:var(--quiet);font-size:12px;overflow-wrap:anywhere}
+.member-description .lead{max-width:none;margin-top:8px;font-size:13px;line-height:1.6}
+.member-detail{margin-top:8px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.member-detail a{text-decoration:underline;text-underline-offset:3px}
+.member-source{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;color:var(--quiet);font-size:11px;overflow-wrap:anywhere}
+.member-source a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}

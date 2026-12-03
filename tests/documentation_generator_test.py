@@ -54,5 +54,66 @@ class CppDetailSectionsTest(unittest.TestCase):
         self.assertEqual(sections, [{'title': 'Details', 'body': 'Take care.'}])
 
 
+class CppTypePartsTest(unittest.TestCase):
+    def test_resolves_doxygen_types_and_standard_types_without_losing_text(self):
+        alias = generator.stable('cpp-member', 'alias-id')
+        typ = ET.fromstring('<type>const <ref refid="alias-id" kindref="member">F_long</ref> * size_t</type>')
+        parts = generator.cpp_type_parts(typ, {alias})
+        self.assertEqual(''.join(part['text'] for part in parts), generator.text(typ))
+        self.assertEqual(next(part for part in parts if part['text'] == 'F_long')['target'], alias)
+        size = next(part for part in parts if part['text'] == 'size_t')
+        self.assertIn('sizeof', size['definition'])
+        self.assertNotIn('target', size)
+
+    def test_only_type_positions_become_signature_targets(self):
+        definition = 'F_long fray::F_long'
+        signature = definition + ' (size_t size_t_value)'
+        alias = generator.stable('cpp-member', 'alias-id')
+        returns = [{'text': 'F_long', 'target': alias}]
+        parameters = [{'type': 'size_t', 'typeParts': [{'text': 'size_t', 'definition': 'size type'}]}]
+        parts = generator.cpp_signature_parts(signature, definition, returns, parameters)
+        self.assertEqual(''.join(part['text'] for part in parts), signature)
+        self.assertEqual([part['text'] for part in parts if part.get('target') or part.get('definition')],
+                         ['F_long', 'size_t'])
+        self.assertIn('fray::F_long', next(part['text'] for part in parts if 'fray::' in part['text']))
+
+
+class ConsolidatedMembersTest(unittest.TestCase):
+    def test_only_selected_members_move_and_keep_their_documentation(self):
+        portal = generator.Portal()
+        portal.group('engine', 'Engine', 'cpu', 'Engine')
+        portal.group('main', 'Main', 'code', 'Main')
+        portal.add('struct', 'Record', parent='engine', kind='C++ · struct')
+        portal.add('class', 'Manager', parent='engine', kind='C++ · class')
+        portal.add('namespace', 'space', parent='engine', kind='C++ · namespace')
+        portal.add('interface', 'Options', parent='main', kind='TypeScript · Interface')
+        portal.add('tsclass', 'Service', parent='main', kind='TypeScript · Class')
+        portal.add('field', 'Record::field', parent='struct', kind='C++ · variable',
+                   desc='Field description', signature='int Record::field',
+                   sections=[generator.section('Details', 'Important detail')], source='record.hpp:4',
+                   legacy='cpp/record.html#field', descriptionParts=[{'text': 'Field description'}])
+        portal.add('classfield', 'Manager::state', parent='class', kind='C++ · variable')
+        portal.add('property', 'Options / mode', parent='interface', kind='TypeScript · Property')
+        portal.add('global', 'space::value', parent='namespace', kind='C++ · variable')
+        portal.add('classproperty', 'Service / property', parent='tsclass', kind='TypeScript · Property')
+        portal.add('method', 'Manager::run', parent='class', kind='C++ · function')
+
+        portal.consolidate_members()
+
+        self.assertNotIn('field', portal.by_id)
+        member = portal.by_id['struct']['members'][0]
+        self.assertEqual(member['id'], 'field')
+        self.assertEqual(member['description'], 'Field description')
+        self.assertEqual(member['signature'], 'int Record::field')
+        self.assertEqual(member['sections'][0]['body'], 'Important detail')
+        self.assertEqual(member['source'], 'record.hpp:4')
+        self.assertEqual(member['legacy'], 'cpp/record.html#field')
+        self.assertEqual(member['descriptionParts'], [{'text': 'Field description'}])
+        self.assertNotIn('field', portal.by_id['struct']['links'])
+        self.assertEqual(portal.by_id['class']['members'][0]['id'], 'classfield')
+        self.assertEqual(portal.by_id['interface']['members'][0]['id'], 'property')
+        self.assertTrue({'global', 'classproperty', 'method'}.issubset(portal.by_id))
+
+
 if __name__ == '__main__':
     unittest.main()

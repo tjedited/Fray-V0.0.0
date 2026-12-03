@@ -1,6 +1,9 @@
 import { generatedDocs } from './generated';
 export type Section = { title: string; body: string; code?: string; language?: string; format?: 'markdown' };
-export type Doc = { id: string; title: string; category: string; icon: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections: Section[]; kind?: string; signature?: string; parameters?: { name: string; type: string; detail: string }[]; parent?: string; links?: string[]; source?: string; legacy?: string; language?: string };
+export type TypePart = { text: string; target?: string; definition?: string };
+export type Parameter = { name: string; type: string; detail: string; typeParts?: TypePart[] };
+export type Member = { id: string; title: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections?: Section[]; kind?: string; signature?: string; signatureParts?: TypePart[]; parameters?: Parameter[]; links?: string[]; source?: string; legacy?: string };
+export type Doc = { id: string; title: string; category: string; icon: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections: Section[]; kind?: string; signature?: string; signatureParts?: TypePart[]; parameters?: Parameter[]; members?: Member[]; parent?: string; links?: string[]; source?: string; legacy?: string; language?: string };
 // Design fixtures, not extracted API documentation. Replace with generator adapters later.
 export const sampleDocs: Doc[] = [
  {id:'overview',title:'Introduction',category:'Getting started',icon:'book',description:'A foundation for extensible creative software.',sections:[]},
@@ -18,3 +21,8 @@ export const sampleDocs: Doc[] = [
 
 export const isGenerated = generatedDocs.length > 0;
 export const docs: Doc[] = isGenerated ? generatedDocs : sampleDocs;
+export const membersById = new Map(docs.flatMap(doc => (doc.members || []).map(member => [member.id, {doc, member}] as const)));
+export const searchableDocs: Doc[] = docs.flatMap(doc => [
+  doc,
+  ...(doc.members || []).map(member => ({...member, sections:member.sections || [], category:doc.category, icon:'code', parent:doc.id, language:doc.language})),
+]);

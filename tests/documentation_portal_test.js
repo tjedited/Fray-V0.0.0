@@ -80,6 +80,35 @@ test('generated portal describes Engine headers and Electron modules', () => {
     'Header must not link to functions from other files');
   assert.equal(new Set(messageHeader.links).size, messageHeader.links.length, 'Header links must not repeat');
 
+  const parseFrame = docs.find((doc) => doc.title === 'fray::message::parseFrame');
+  for (const [doc, name, target] of [
+    [buildFrame, 'F_err', 'F_err'],
+    [buildFrame, 'Header', 'Header'],
+    [parseFrame, 'InData', 'fray::message::InData'],
+  ]) {
+    const part = doc.signatureParts.find((item) => item.text === name && item.target);
+    assert.ok(part, `${doc.title} must resolve ${name} in its signature`);
+    assert.equal(byId.get(part.target)?.title, target);
+  }
+  const size = buildFrame.parameters.find((param) => param.name === 'payloadSize').typeParts[0];
+  assert.equal(size.text, 'size_t');
+  assert.match(size.definition, /sizeof/);
+  assert.equal(size.target, undefined);
+  assert.ok(parseFrame.parameters.find((param) => param.name === 'out').typeParts.some((part) =>
+    part.text === 'InData' && byId.get(part.target)?.title === 'fray::message::InData'));
+  for (const doc of docs) {
+    const inPilot = doc.source?.startsWith('Engine/fray/message.hpp:');
+    if (doc.signatureParts) {
+      assert.ok(inPilot, `${doc.title} must not receive pilot hover data`);
+      assert.equal(doc.signatureParts.map((part) => part.text).join(''), doc.signature);
+    }
+    for (const param of doc.parameters || []) {
+      if (!param.typeParts) continue;
+      assert.ok(inPilot, `${doc.title} must not receive pilot hover data`);
+      assert.equal(param.typeParts.map((part) => part.text).join(''), param.type);
+    }
+  }
+
   const messagingDocs = docs.filter((doc) =>
     (doc.source === 'Engine/fray/message.hpp' || doc.source?.startsWith('Engine/fray/message.hpp:')) &&
     /(?:^|[. ;])see fray::/i.test(doc.description));
@@ -95,6 +124,35 @@ test('generated portal describes Engine headers and Electron modules', () => {
     assert.equal(doc.descriptionParts.map((part) => part.text).join(''), doc.description,
       `${doc.title} must retain its complete description`);
   }
+
+  const memberKinds = new Map([
+    ['C++ · struct', 'C++ · variable'],
+    ['C++ · class', 'C++ · variable'],
+    ['TypeScript · Interface', 'TypeScript · Property'],
+  ]);
+  const memberParents = new Set();
+  for (const doc of docs) {
+    for (const member of doc.members || []) {
+      memberParents.add(doc.kind);
+      assert.equal(member.kind, memberKinds.get(doc.kind));
+      assert.ok(member.id && member.title && member.description);
+      assert.ok(!byId.has(member.id), `${member.title} must not retain its own page`);
+      assert.ok(!doc.links?.includes(member.id), `${member.title} must not be duplicated in the reference list`);
+      if (member.signatureParts) assert.equal(member.signatureParts.map((part) => part.text).join(''), member.signature);
+      if (member.descriptionParts) assert.equal(member.descriptionParts.map((part) => part.text).join(''), member.description);
+    }
+    if (memberKinds.has(byId.get(doc.parent)?.kind)) {
+      assert.notEqual(doc.kind, memberKinds.get(byId.get(doc.parent).kind), `${doc.title} must be consolidated`);
+    }
+  }
+  assert.deepEqual(memberParents, new Set(memberKinds.keys()),
+    'Expected consolidated struct fields, class variables, and interface properties');
+  const prefix = docs.find((doc) => doc.title === 'fray::message::Prefix');
+  assert.ok(prefix.members.some((member) => member.title === 'fray::message::Prefix::length' && member.signatureParts),
+    'Message fields must retain type hover metadata');
+  const tsInterface = docs.find((doc) => doc.kind === 'TypeScript · Interface' && doc.members?.length);
+  assert.ok(tsInterface.members.some((member) => member.source && member.legacy),
+    'Interface properties must retain their source links');
 
   const constructor = docs.find((doc) => doc.title === 'main/ipc_manager / IPCManager / constructor');
   assert.ok(constructor.sections.some((section) => section.title === 'Signature notes'));

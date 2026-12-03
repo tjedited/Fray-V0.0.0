@@ -5,7 +5,7 @@ import type { Doc } from './data';
  * @param doc Documentation entry to describe.
  * @returns The description and any available cross-reference links.
  */
-export function Description({doc}:{doc:Doc}) {
+export function Description({doc}:{doc:Pick<Doc,'description'|'descriptionParts'>}) {
   return <p className="lead">{doc.descriptionParts
     ? doc.descriptionParts.map((part,index)=>part.target
       ? <a href={'#'+part.target} key={index}>{part.text}</a>
