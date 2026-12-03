@@ -45,6 +45,9 @@ jobs:
       - name: Build Fray Developer Portal
         run: bash tools/docs/frontend/build-portal.sh        
 
+      - name: Verify portal references
+        run: node --test tests/documentation_portal_test.js
+
       - name: Commit the refreshed README test index
         run: |
           if ! git diff --quiet README.md; then

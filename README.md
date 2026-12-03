@@ -788,7 +788,7 @@ storage layer exists (see Layout persistence).
 The documentation site is rebuilt from the code by the `Documentation` GitHub Actions workflow (`.github/workflows/docs.yml`) on every push to `main` and published to GitHub Pages. It has four parts:
 
 - **Engine reference** from the Doxygen comments in `Engine/` (`Doxyfile`).
-- **Electron reference** from the JSDoc comments in `Electron/main`, `renderer` and `shared` (`Electron/typedoc.json`, run through `tools/docs` because TypeDoc does not yet support the TypeScript version Electron uses).
+- **Electron reference** from the JSDoc comments in `Electron/main`, `renderer` and `shared` (`Electron/typedoc.json` uses `Electron/tsconfig.docs.json` to include all three; TypeDoc runs through `tools/docs` because it does not yet support the TypeScript version Electron uses).
 - **Message protocol** and **test index** pages, plus the landing page, from `tools/docs/build_docs.mjs`.
 - The generated test index in the Tests section below, which the workflow refreshes and commits.
 
@@ -823,6 +823,7 @@ Document new and changed functions with Doxygen `@brief`/`@param`/`@return` in C
 | `tests/console_list_test.cpp` | C++ | build command in the README test section |
 | `tests/console_scroll_test.js` | Node | `node --experimental-strip-types --test tests/console_scroll_test.js` |
 | `tests/console_selection_test.js` | Node | `node --experimental-strip-types --test tests/console_selection_test.js` |
+| `tests/documentation_portal_test.js` | Node | `node --experimental-strip-types --test tests/documentation_portal_test.js` |
 | `tests/engine_log_sink_test.cpp` | C++ | build command in the README test section |
 | `tests/file_manager_test.cpp` | C++ | build command in the README test section |
 | `tests/frame_builder_test.cpp` | C++ | build command in the README test section |

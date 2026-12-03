@@ -102,6 +102,7 @@ class Portal:
         if not count: raise ValueError('Doxygen extraction returned no entries')
         return count
     def typescript(self, data):
+        """Add TypeDoc entries under their top-level process directory."""
         count=0
         def visit(n,parent,scope):
             nonlocal count
@@ -124,7 +125,7 @@ class Portal:
             for ch in n.get('children',[]): visit(ch,id,[*scope,name])
         for ch in data.get('children',[]):
             name=ch.get('name','').lower(); parts=re.split(r'[/\\.]',name)
-            group=next((g for g in ('main','renderer','shared') if g in parts),'shared')
+            group=parts[0] if parts[0] in ('main','renderer','shared') else 'shared'
             visit(ch,group,[])
         if not count: raise ValueError('TypeDoc extraction returned no entries')
         return count

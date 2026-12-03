@@ -4,7 +4,7 @@
   "entryPoints": ["main", "renderer", "shared"],
   "entryPointStrategy": "expand",
   "exclude": ["**/*.d.ts", "**/node_modules/**"],
-  "tsconfig": "tsconfig.renderer.json",
+  "tsconfig": "tsconfig.docs.json",
   "out": "../docs-build/ts",
   "skipErrorChecking": true,
   "excludeNotDocumented": false,
