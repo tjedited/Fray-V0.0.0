@@ -1,4 +1,8 @@
-/* ipc_manager.js */
+/**
+ * Coordinates Main's network and message-router workers and exposes their events to the application.
+ * The TCP client reconstructs complete frames from the Engine's byte stream and manages connection retries.
+ * @module
+ */
 import * as net from 'node:net';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';

@@ -1,4 +1,8 @@
-/* message_router.js */
+/**
+ * Selects Main, Renderer, and Engine destinations from a decoded routing prefix.
+ * The sender is excluded except when routing to a different renderer instance or broadcasting to renderers.
+ * @module
+ */
 
 import { ProcessKind } from './message';
 import type { Prefix } from '../shared/types';

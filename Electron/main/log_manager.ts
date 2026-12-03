@@ -1,4 +1,8 @@
-/* log_manager.js */
+/**
+ * Formats and prints Main and Engine-labeled diagnostic messages.
+ * Eligible Electron lines can also be forwarded to an installed sink; a guard prevents recursive forwarding.
+ * @module
+ */
 
 /** ANSI sequence that resets terminal formatting. */
 const ANSI_RESET = "\x1b[0m";

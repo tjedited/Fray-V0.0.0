@@ -1,4 +1,8 @@
-/* thread_manager.js */
+/**
+ * Manages Main's named worker threads and tracks their exit events.
+ * Callers can inspect active workers and coordinate their termination during shutdown.
+ * @module
+ */
 import { Worker, type WorkerOptions } from 'node:worker_threads';
 import * as log from './log_manager';
 

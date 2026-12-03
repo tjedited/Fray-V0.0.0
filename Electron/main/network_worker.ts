@@ -1,4 +1,8 @@
-/* network_worker.js */
+/**
+ * Runs the Engine TCP connection on a worker thread.
+ * Complete frames and connection events are sent to the router; errors and lifecycle events are reported to Main.
+ * @module
+ */
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { TCPClient } from './ipc_manager';
 

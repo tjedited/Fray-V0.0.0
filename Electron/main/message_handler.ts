@@ -1,3 +1,8 @@
+/**
+ * Handles protocol messages addressed to Main and connects native project pickers to the renderer.
+ * Prompt requests and their responses are tracked locally and handled independently.
+ * @module
+ */
 import { dialog, type BrowserWindow, type IpcMainEvent } from 'electron';
 import * as path from 'node:path';
 import { lstat, stat } from 'node:fs/promises';

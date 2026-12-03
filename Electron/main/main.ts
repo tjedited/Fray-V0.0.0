@@ -1,4 +1,8 @@
-/* main.js */
+/**
+ * Electron Main's application entry point.
+ * It owns native windows and menus, connects the Engine and renderers, and coordinates their startup and shutdown.
+ * @module
+ */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';

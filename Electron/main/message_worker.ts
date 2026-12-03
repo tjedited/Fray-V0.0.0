@@ -1,4 +1,8 @@
-/* message_worker.js */
+/**
+ * Runs Main's message router on a worker thread.
+ * It tracks neighbor readiness and health, queues outgoing frames, and routes traffic between Main, renderers, and the Engine.
+ * @module
+ */
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import * as message from './message';
 import { routeMessage, type Target } from './message_router';

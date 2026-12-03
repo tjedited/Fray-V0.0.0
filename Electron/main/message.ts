@@ -1,4 +1,8 @@
-/* message.js */
+/**
+ * Encodes and decodes Main's Fray frames and loads protocol types from the shared protobuf schema.
+ * The fixed routing prefix precedes a protobuf header and opaque payload.
+ * @module
+ */
 import * as path from 'node:path';
 import * as protobuf from 'protobufjs';
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';

@@ -1,3 +1,8 @@
+/**
+ * Installs the context-isolated bridge used by renderer windows to communicate with Main.
+ * It exposes a validated window identity, frame transport, lifecycle reporting, and native UI actions.
+ * @module
+ */
 import { contextBridge, ipcRenderer } from 'electron';
 import type { FrayBridge, RendererState } from '../shared/types';
 

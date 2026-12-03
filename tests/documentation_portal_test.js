@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -22,4 +22,14 @@ test('generated portal groups Main, Renderer and shared TypeScript references', 
   }
   assert.ok(docs.some((doc) => doc.title === 'main/thread_manager / ThreadManager'),
     'Main API symbols must be included, not just module names');
+
+  const mainFiles = readdirSync(new URL('../Electron/main/', import.meta.url))
+    .filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
+  for (const file of mainFiles) {
+    const title = `main/${file.slice(0, -3)}`;
+    const module = docs.find((doc) => doc.title === title && doc.parent === 'main');
+    assert.ok(module, `Missing ${title} reference`);
+    assert.ok(module.description && module.description !== 'No description supplied in the source.',
+      `Missing ${title} module description`);
+  }
 });
