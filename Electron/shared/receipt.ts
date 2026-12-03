@@ -1,4 +1,7 @@
-/* receipt.ts */
+/**
+ * Applies shared message-tracking, Engine-stamping, and receipt rules.
+ * @module
+ */
 
 import type { DecodedHeader, Prefix } from './types';
 import { MULTICAST_KIND } from './multicast.ts';

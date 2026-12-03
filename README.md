@@ -803,6 +803,7 @@ open docs-build/index.html
 ```
 
 Document new and changed functions with Doxygen `@brief`/`@param`/`@return` in C++ and JSDoc `@param`/`@returns` in TypeScript, and the reference updates itself. Protocol comments in `Schemas/fray.proto` become the protocol page.
+In the developer portal, use the type filter on reference pages to narrow their linked entries; pages without linked entries show a disabled filter.
 
 ## Tests
 

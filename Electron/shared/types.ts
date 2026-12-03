@@ -1,4 +1,8 @@
-/* Types shared by Electron Main, the preload script and the renderer. Nothing here exists at runtime. */
+/**
+ * Defines protocol, project-picker, and preload bridge types shared by Electron processes.
+ * These declarations have no runtime implementation.
+ * @module
+ */
 
 /** The fixed binary routing prefix that sits in front of every frame. */
 export interface Prefix {
@@ -52,14 +56,23 @@ export interface Recipient {
 
 /** Fields of fray.Header as the application sets them. */
 export interface HeaderFields {
+  /** Protocol header version. */
   protocolVersion?: number;
+  /** Message identifier unique to the sender. */
   messageId?: number | string;
+  /** Sender clock in milliseconds since the Unix epoch. */
   timestamp?: number | string;
+  /** MessageFlag bits controlling Engine logging and Console visibility. */
   flags?: number;
+  /** Human-readable sending process name. */
   senderName?: string;
+  /** Human-readable destination process name. */
   destinationName?: string;
+  /** Target project identifier, when the operation is project-scoped. */
   targetProject?: string;
+  /** Payload encoding identifier. */
   payloadType?: number;
+  /** Payload schema identifier. */
   messageType?: number;
   /** How long a router may hold the message while its destination is not ready, in milliseconds. 0 = forever. */
   ttlMs?: number;
@@ -69,16 +82,27 @@ export interface HeaderFields {
 
 /** A decoded fray.Header (defaults filled in, 64-bit integers as strings). */
 export interface DecodedHeader {
+  /** Protocol header version. */
   protocolVersion: number;
+  /** Sender's message identifier, represented as a decimal string. */
   messageId: string;
+  /** Sender clock in milliseconds since the Unix epoch, represented as a decimal string. */
   timestamp: string;
+  /** MessageFlag bits controlling Engine logging and Console visibility. */
   flags: number;
+  /** Human-readable sending process name. */
   senderName: string;
+  /** Human-readable destination process name. */
   destinationName: string;
+  /** Target project identifier, if present. */
   targetProject?: string;
+  /** Payload encoding identifier. */
   payloadType: number;
+  /** Payload schema identifier. */
   messageType: number;
+  /** Queue lifetime in milliseconds; zero means no expiration. */
   ttlMs: number;
+  /** Explicit recipients for a multicast destination; empty otherwise. */
   recipients: Recipient[];
 }
 
@@ -96,9 +120,19 @@ export interface IncomingMessage<TPayload> {
 export type RendererState = 'starting' | 'ready' | 'stopping' | 'stopped' | 'failed';
 
 /** Project path and whether the selected item is an archive or a working folder. */
-export type ProjectSelection = { path: string; kind: 'archive' | 'folder' };
+export type ProjectSelection = {
+  /** Selected project path. */
+  path: string;
+  /** Whether the selected item is an archive or a working folder. */
+  kind: 'archive' | 'folder';
+};
 /** Native picker result; cancellation has no selection and an error may also be reported. */
-export type ProjectPathResult<T> = { selection: T | null; error?: string };
+export type ProjectPathResult<T> = {
+  /** Selected value, or null when no selection was made. */
+  selection: T | null;
+  /** Error text when the picker failed. */
+  error?: string;
+};
 
 /**
  * API exposed by preload as `window.frayBridge`.
@@ -153,4 +187,9 @@ export interface FrayBridge {
   onConsoleSelectAll(handler: () => void): () => void;
 }
 /** Prompt input value, dismissal, or error reported by the renderer. */
-export type PromptResult = { value: string | null; error?: string };
+export type PromptResult = {
+  /** Selected value, or null on dismissal or error. */
+  value: string | null;
+  /** Error text when the prompt failed. */
+  error?: string;
+};

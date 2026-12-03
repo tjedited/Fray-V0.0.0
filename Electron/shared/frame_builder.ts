@@ -1,18 +1,29 @@
+/**
+ * Builds validated outgoing frames with sender-specific message ID sequences.
+ * @module
+ */
 import type { HeaderFields, PrefixFields, Recipient } from './types';
 import { MULTICAST_KIND, validateRecipients } from './multicast';
 
 /** Routing, payload, and protocol-category fields for an outgoing frame. */
 export interface FrameOptions {
+  /** Process kind addressed by the frame. */
   destination: number;
   /** Operation identifier in the selected category. */
   operation: number;
   /** Operation namespace; defaults to command. */
   category?: number;
+  /** Destination instance ID; defaults to zero. */
   destinationId?: number;
+  /** Encoded payload bytes; defaults to empty. */
   payload?: Uint8Array;
+  /** Payload encoding identifier; required for a nonempty payload. */
   payloadType?: number;
+  /** Schema identifier used to interpret the payload; defaults to none. */
   messageType?: number;
+  /** Project targeted by the operation, if applicable. */
   targetProject?: string;
+  /** Maximum queue time in milliseconds; zero means no expiration. */
   ttlMs?: number;
   /** Header flags (MessageFlag bits); 0 leaves the message logged and shown in the Console. */
   flags?: number;

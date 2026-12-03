@@ -1,7 +1,9 @@
-/* The router thread's single source of truth about which neighbors are ready, plus the messages waiting for them.
+/** The router thread's single source of truth about which neighbors are ready, plus the messages waiting for them.
  * Only the router thread may touch it, and nothing here waits on a neighbor. A message for a neighbor that is not
  * ready stays in its queue until the neighbor says it is ready, its time to live runs out, or the neighbor is declared
- * down and its queue is discarded. Mirrors Engine/fray/outgoing_router.hpp. */
+ * down and its queue is discarded. Mirrors Engine/fray/outgoing_router.hpp.
+ * @module
+ */
 
 interface Entry<TFrame> {
   frame: TFrame;

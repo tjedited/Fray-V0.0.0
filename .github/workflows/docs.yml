@@ -46,7 +46,9 @@ jobs:
         run: bash tools/docs/frontend/build-portal.sh        
 
       - name: Verify portal references
-        run: node --test tests/documentation_portal_test.js
+        run: |
+          node --test tests/documentation_portal_test.js
+          node --experimental-strip-types --test tools/docs/frontend/reference_filter_test.js
 
       - name: Commit the refreshed README test index
         run: |

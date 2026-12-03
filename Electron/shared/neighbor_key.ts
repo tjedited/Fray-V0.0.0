@@ -1,3 +1,7 @@
+/**
+ * Converts process-kind and instance identities to and from numeric router-map keys.
+ * @module
+ */
 /** Combine a process kind and 32-bit instance ID into a safe integer for router maps.
  * @param kind Process kind, represented by one byte.
  * @param id Instance ID from the routing prefix.

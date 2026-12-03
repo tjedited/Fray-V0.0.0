@@ -1,3 +1,7 @@
+/**
+ * Defines the multicast destination and validates explicit recipient identities.
+ * @module
+ */
 import type { Recipient } from './types';
 
 /** Destination-only selector for messages with an explicit recipient list. */

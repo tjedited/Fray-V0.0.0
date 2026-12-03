@@ -1,3 +1,7 @@
+/**
+ * Formats process-instance labels used in readiness and health diagnostics.
+ * @module
+ */
 import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from './window_ids';
 
 /** Formats an instance-aware process name for readiness diagnostics.

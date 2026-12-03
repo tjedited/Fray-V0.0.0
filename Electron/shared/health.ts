@@ -1,3 +1,7 @@
+/**
+ * Validates protocol health reports and converts queue destinations to and from router keys.
+ * @module
+ */
 import type { HealthReport } from './neighbor_monitor';
 import type { QueueHealth } from './outgoing_router';
 import { neighborIdentity, neighborKey } from './neighbor_key';

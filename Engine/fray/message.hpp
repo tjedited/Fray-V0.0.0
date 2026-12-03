@@ -1,6 +1,10 @@
 /**
  * @file
- * @brief Defines Fray frame encoding, decoding, and message metadata for the Engine.
+ * @brief Gives Engine processes a shared way to exchange messages without confusing routing metadata with payload bytes.
+ * A fixed-size prefix lets routers inspect destinations without decoding the entire message, while a protobuf header
+ * carries extensible metadata. The helpers validate, assemble, and parse the prefix, header, and payload as one frame.
+ * Think of a frame as a parcel with an address label, packing slip, and contents. See fray::routing::routeMessage in
+ * message_router.hpp for how the Engine uses the prefix to choose where a message goes.
  */
 
 #ifndef _FRAY_MESSAGE_HPP_
@@ -27,9 +31,11 @@
 namespace fray
 {
     /**
-     * @brief Frame encoding, decoding and routing metadata shared by Engine messaging.
-     * A frame consists of a fixed binary routing prefix, a protobuf Header and opaque payload bytes.
-     * Routers inspect the header for multicast; direct destinations are identified by the prefix.
+     * @brief Provides the Engine's common message format so processes can route and interpret the same bytes.
+     * The fixed binary prefix makes direct routing inexpensive; a protobuf Header supplies extensible metadata and
+     * multicast recipients, followed by opaque payload bytes. Builders and parsers encode and validate those parts.
+     * Like a shipping label and packing slip, the prefix and header tell a router where a parcel belongs.
+     * See fray::message::FrameBuilder for outgoing frames and fray::message::parseFrame for incoming frames.
      */
     namespace message
     {
@@ -47,7 +53,10 @@ namespace fray
         constexpr F_ulong MAX_FRAME_LENGTH = 16 * 1024 * 1024;
 
         /**
-         * @brief Fixed-size routing prefix at the start of every frame; routers read only this.
+         * @brief Stores the fixed routing information needed before a frame's header or payload is parsed.
+         * A fixed layout allows routers to read destinations and lengths without decoding protobuf data.
+         * Fields occupy the byte offsets below and use big-endian integers on the wire. It is the address label
+         * on a message parcel; see fray::message::encodePrefix and fray::message::decodePrefix for its wire format.
          * All integers are big-endian on the wire. Layout:
          *  0 version | 1 destinationKind | 2-5 destinationId | 6 senderKind | 7-10 senderId
          *  11-14 operationId | 15-18 length | 19-22 headerLength | 23-38 uid | 39 category
@@ -76,7 +85,9 @@ namespace fray
         };
 
         /**
-         * @brief Tests whether a prefix identifies a command.
+         * @brief Distinguishes a command from a notification that may use the same numeric identifier.
+         * Checking both fields avoids confusing the two identifier namespaces. It compares the prefix category and
+         * operation ID, like checking both a form's department and its number. See fray::message::isNotice for notifications.
          * @param prefix Decoded routing prefix.
          * @param id Command identifier to match.
          * @return True only for the matching command category and identifier.
@@ -89,7 +100,9 @@ namespace fray
         }
 
         /**
-         * @brief Tests whether a prefix identifies a protocol notification.
+         * @brief Distinguishes a notification from a command that may use the same numeric identifier.
+         * Checking both fields avoids confusing the identifier namespaces. It compares the prefix category and
+         * operation ID, like checking both a form's department and its number. See fray::message::isCommand for commands.
          * @param prefix Decoded routing prefix.
          * @param id Notification identifier to match.
          * @return True only for the matching message category and identifier.
@@ -102,7 +115,10 @@ namespace fray
         }
 
         /**
-         * @brief Identifies readiness and health control frames.
+         * @brief Identifies readiness and health control frames so callers can treat housekeeping separately.
+         * The explicit list keeps control traffic distinct from ordinary commands. It checks readiness announcements,
+         * readiness requests, pings, and pongs, like recognizing maintenance calls before processing regular mail.
+         * See fray::message::isConsoleCommand for one consumer of this classification.
          * @param prefix Decoded routing prefix.
          * @return True for readiness announcements, probes, pings, and pongs.
          */
@@ -114,8 +130,10 @@ namespace fray
         }
 
         /**
-         * @brief Identifies commands the Console shows as entries.
-         * Control traffic and the Console's own log and entry traffic are left out, or every line would produce another entry.
+         * @brief Identifies commands eligible for Console entries without recursively recording Console traffic.
+         * Excluding control, log, notification, and Console commands prevents housekeeping and entry creation from
+         * producing more entries. It checks the category and operation against those exclusions, like a mailroom
+         * keeping its own inventory notes out of the incoming-mail queue. See fray::message::isTracked for flag handling.
          * @param prefix Decoded routing prefix.
          * @return True for commands that get a Console entry and a disk log record under their UID.
          */
@@ -130,7 +148,9 @@ namespace fray
         }
 
         /**
-         * @brief Tests whether a message's header flags leave it in the disk log.
+         * @brief Determines whether a message remains eligible for the disk log.
+         * An opt-out flag lets senders suppress logging without changing routing. The function tests the no-log bit,
+         * like checking a "do not file" stamp. See fray::message::isTracked for how the log and Console choices combine.
          * @param flags Header flags (MessageFlag bits).
          * @return False when MESSAGE_FLAG_NO_LOG is set.
          */
@@ -141,7 +161,9 @@ namespace fray
         }
 
         /**
-         * @brief Tests whether a message's header flags leave it in the Console.
+         * @brief Determines whether a message remains eligible for the Console.
+         * An opt-out flag lets senders suppress display without changing routing. The function tests the no-console bit,
+         * like checking a "do not display" stamp. See fray::message::isTracked for how the log and Console choices combine.
          * @param flags Header flags (MessageFlag bits).
          * @return False when MESSAGE_FLAG_NO_CONSOLE is set.
          */
@@ -152,7 +174,10 @@ namespace fray
         }
 
         /**
-         * @brief Identifies messages the Engine router logs, shows in the Console, or both.
+         * @brief Identifies commands that need either a disk-log record or a Console entry.
+         * Combining eligibility with both opt-out flags keeps unrelated or fully silent traffic out of tracking.
+         * It requires a Console-eligible command and at least one enabled destination, like filing a form if either
+         * of two departments needs it. See fray::message::isConsoleCommand for the excluded command categories.
          * @param prefix Decoded routing prefix.
          * @param flags Header flags (MessageFlag bits).
          * @return True for console commands that have not opted out of both the log and the Console.
@@ -165,8 +190,10 @@ namespace fray
         }
 
         /**
-         * @brief A parsed incoming message.
-         * The payload is a view into the frame, which this keeps alive via shared ownership.
+         * @brief Holds a parsed incoming message while keeping its payload bytes alive.
+         * Shared ownership avoids copying the payload while callers inspect it. The parsed prefix and protobuf header
+         * accompany a shared immutable frame, and the payload accessors point into that frame.
+         * It is like keeping the parcel alongside its opened packing slip. See fray::message::parseFrame for construction.
          */
         struct InData
         {
@@ -177,9 +204,20 @@ namespace fray
             /** The complete raw frame (prefix + header + payload), shared and immutable. */
             std::shared_ptr<const std::vector<F_uchar>> frame;
 
-            /** @brief Pointer to the first payload byte inside frame (valid only while frame is held; frame must be non-null). */
+            /**
+             * @brief Locates the payload without making another copy of the message.
+             * A view avoids allocating for callers that only need to read it. The offset skips the fixed prefix and
+             * serialized header, like finding the contents after a parcel's label and packing slip.
+             * See fray::message::InData::payloadSize for the length of this view.
+             * @return Pointer to the first payload byte; frame must be non-null and held while the pointer is used.
+             */
             const F_uchar *payload() const { return frame->data() + PREFIX_SIZE + prefix.headerLength; }
-            /** @brief Payload length in bytes (prefix.length minus headerLength). */
+            /**
+             * @brief Reports the size of the payload view without decoding the payload.
+             * The prefix already records the required lengths, so subtracting the header length avoids scanning.
+             * It is like subtracting the packing-slip size from a parcel's contents; see fray::message::InData::payload.
+             * @return Payload length in bytes (prefix.length minus headerLength).
+             */
             size_t payloadSize() const { return prefix.length - prefix.headerLength; }
         };
 
@@ -187,7 +225,9 @@ namespace fray
         namespace detail
         {
             /**
-             * @brief Writes a 32-bit value as 4 big-endian bytes.
+             * @brief Writes a 32-bit value in the common byte order required by the frame format.
+             * Explicit shifts avoid depending on the host's byte order. It writes the most significant byte first,
+             * like writing the largest place value first in a number. See fray::message::detail::get32 for decoding.
              * @param out Destination; must have room for 4 bytes.
              * @param v Value to write.
              */
@@ -202,7 +242,9 @@ namespace fray
             }
 
             /**
-             * @brief Reads 4 big-endian bytes as a 32-bit value.
+             * @brief Reads a 32-bit wire value regardless of the host's byte order.
+             * Explicit shifts make the byte order unambiguous. It combines four bytes from most to least significant,
+             * like assembling a number from its place values. See fray::message::detail::put32 for encoding.
              * @param in Source; must hold at least 4 bytes.
              * @return The decoded value.
              */
@@ -215,7 +257,10 @@ namespace fray
         }
 
         /**
-         * @brief Serializes a prefix into its PREFIX_SIZE-byte big-endian wire form.
+         * @brief Writes routing metadata in a form other processes can interpret consistently.
+         * Fixed offsets and big-endian integers make the prefix independent of native struct layout.
+         * It writes each field and copies the UID into the output buffer, like filling a preprinted address label.
+         * See fray::message::decodePrefix for the reverse operation and validation.
          * @param p Prefix to write.
          * @param out Destination buffer; must hold at least PREFIX_SIZE bytes.
          */
@@ -236,7 +281,10 @@ namespace fray
         }
 
         /**
-         * @brief Parses and validates a prefix from received bytes.
+         * @brief Rejects malformed or unsupported routing prefixes before callers use their lengths.
+         * Decoding into a temporary preserves the caller's output on failure. It checks the version, category, and
+         * length bounds before assigning the parsed fields, like checking a shipping label before accepting a parcel.
+         * See fray::message::encodePrefix for the matching wire layout.
          * @param data Start of the received bytes.
          * @param size Number of bytes available at data.
          * @param out Receives the prefix only when NONE is returned; untouched otherwise.
@@ -276,8 +324,10 @@ namespace fray
         }
 
         /**
-         * @brief Assigns a random 128-bit UID to a frame whose prefix does not have one.
-         * Existing UIDs are preserved; input frame bytes remain unchanged.
+         * @brief Gives an unassigned frame a routing identity while preserving an existing identity.
+         * Copying only when needed keeps shared frame bytes immutable. It detects an all-zero UID, generates a UID,
+         * updates the prefix and a frame copy, and otherwise returns the original, like adding a tracking number
+         * only to parcels that lack one. See fray::identity::generate for UID generation.
          * @param frame Complete validated frame.
          * @param prefix Decoded prefix, updated with the assigned UID.
          * @return Original frame if already assigned, otherwise a copy with its new UID.
@@ -296,8 +346,10 @@ namespace fray
         }
 
         /**
-         * @brief Builds a complete frame (prefix + protobuf header + payload) into a byte vector.
-         * The prefix's length and headerLength fields are filled in from the header and payload.
+         * @brief Constructs a complete frame so receivers can separate routing data, metadata, and payload.
+         * Validating sizes and versions before allocation and publishing the result only on success protects callers
+         * from malformed frames. It fills the prefix lengths, serializes the header, and copies the payload,
+         * like packing a parcel after measuring its contents. See fray::message::parseFrame for the inverse operation.
          * @param prefix Routing prefix, taken by value; its length fields are overwritten.
          * @param header Protobuf header to serialize.
          * @param payload Opaque payload bytes; may be null only when payloadSize is 0.
@@ -338,7 +390,10 @@ namespace fray
         }
 
         /**
-         * @brief Human-readable name of a process kind, also used as the header sender/destination name.
+         * @brief Gives a process kind a readable name for message headers and diagnostics.
+         * A shared mapping keeps these labels consistent instead of exposing numeric enum values.
+         * It selects a static name for known kinds and "Unknown" otherwise, like translating a department code
+         * on an address label. See fray::message::processInstanceName for instance-specific labels.
          * @param kind Process kind to name.
          * @return Static string such as "Engine" or "Electron Main"; "Unknown" for unlisted kinds.
          */
@@ -359,7 +414,10 @@ namespace fray
         }
 
         /**
-         * @brief Names a process instance for readiness diagnostics.
+         * @brief Distinguishes process instances in readiness diagnostics.
+         * Including IDs where multiple instances are expected makes reports easier to interpret.
+         * It extends the kind name with renderer or plug-in IDs and labels the two known windows, like adding a
+         * room number to a department name. See fray::message::processName for the underlying kind names.
          * @param kind Process kind.
          * @param id Process instance ID.
          * @return Diagnostic label including IDs for renderers and plug-ins.
@@ -381,9 +439,11 @@ namespace fray
         }
 
         /**
-         * @brief Returns the next message ID. Message IDs are unique per sender, so every engine message takes its ID from here.
-         * Thread-safe (atomic counter); starts at 1.
-         * @return A new, never-reused ID.
+         * @brief Allocates message IDs for Engine messages, whose IDs must be unique within the sender.
+         * A shared atomic counter allows multiple threads to obtain IDs without a separate lock.
+         * It increments a counter starting at one, like issuing numbered tickets from one dispenser.
+         * See fray::message::FrameBuilder::build for where outgoing messages receive an ID.
+         * @return The next counter value, starting at 1.
          */
         inline uint64_t nextMessageId()
         {
@@ -395,7 +455,10 @@ namespace fray
         constexpr std::uint32_t SILENT_FLAGS = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
 
         /**
-         * @brief Everything FrameBuilder needs to build one outgoing Engine message.
+         * @brief Collects the routing, payload, and metadata choices for an outgoing Engine message.
+         * Grouping these options keeps the builder interface manageable as the message format evolves.
+         * Callers fill the fields and FrameBuilder validates and converts them into a frame, like filling out a
+         * shipping form before packing a parcel. See fray::message::FrameBuilder::build for validation and serialization.
          */
         struct FrameOptions
         {
@@ -427,7 +490,10 @@ namespace fray
         };
 
         /**
-         * @brief Validates the explicit destinations of a multicast header.
+         * @brief Rejects empty, invalid, or repeated multicast destinations before sending a frame.
+         * Explicit validation avoids ambiguous or duplicate deliveries. It checks each recipient kind and inserts
+         * each kind-and-ID pair into a set, like checking a mailing list for invalid and repeated addresses.
+         * See fray::message::FrameBuilder::build for the outgoing multicast checks.
          * @param header Decoded header containing the recipient list.
          * @return True when the list is nonempty, contains valid process kinds, and has no duplicates.
          */
@@ -447,14 +513,21 @@ namespace fray
         }
 
         /**
-         * @brief Builds outgoing frames sent by the Engine (sender is always the Engine).
-         * Stateless; safe to use from any thread.
+         * @brief Builds outgoing Engine frames with consistent sender and protocol metadata.
+         * A stateless builder centralizes validation and metadata construction for callers on any thread.
+         * It converts FrameOptions into a prefix and protobuf header, then delegates serialization to buildFrame,
+         * like a shipping desk that fills in the sender's details before packing a parcel.
+         * See fray::message::FrameOptions for the caller-supplied settings.
          */
         class FrameBuilder
         {
         public:
             /**
-             * @brief Builds an Engine frame from the options, stamping the protocol version, a new message id and the current time.
+             * @brief Creates a validated outgoing frame with the Engine identified as its sender.
+             * Centralizing the common metadata avoids inconsistent headers across callers.
+             * It checks the payload and recipients, fills the prefix and header including an ID and timestamp,
+             * and delegates to buildFrame, like a shipping clerk completing a label before sealing a parcel.
+             * See fray::message::FrameOptions for the fields callers can supply.
              * @param options Destination, operation, category, payload and header fields.
              * @param out Receives the shared immutable frame only on success.
              * @return errors::NONE on success; INVALID_MESSAGE if a payload has no payloadType or the frame cannot be built;
@@ -505,7 +578,11 @@ namespace fray
         };
 
         /**
-         * @brief Parses the header of a complete frame. The payload is not read or copied.
+         * @brief Validates and parses a received frame so callers can inspect its metadata and payload safely.
+         * Keeping a shared immutable frame avoids copying opaque payload bytes while preserving their lifetime.
+         * It checks the prefix, exact frame size, protobuf header, and protocol version before publishing InData,
+         * like inspecting a parcel and its packing slip before handing it on.
+         * See fray::message::buildFrame for the corresponding frame construction.
          * @param frame Complete frame (prefix + header + payload); the result shares ownership of it.
          * @param out Receives the parsed message only on success.
          * @return errors::NONE on success; INVALID_MESSAGE if frame is null, the size does not match the prefix length, or the header fails to parse;

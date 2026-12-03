@@ -55,6 +55,7 @@ class Portal:
     def guide(self, id,title,icon,desc,**kw): return self.add(id,title,'Getting started',icon,desc,**kw)
     def group(self,id,title,icon,desc,**kw): return self.add(id,title,icon=icon,desc=desc,**kw)
     def cpp(self, directory):
+        """Extract C++ compounds and link functions to their declaring files."""
         index=ET.parse(directory/'index.xml').getroot(); count=0
         # Doxygen repeats functions in namespace/file compounds; deduplicate by member id.
         compounds=[]
@@ -64,12 +65,13 @@ class Portal:
             el=ET.parse(file).getroot().find('compounddef')
             if el is not None: compounds.append(el)
         compounds.sort(key=lambda c: (c.get('kind') in ('file','dir'),text(c.find('compoundname'))))
-        compound_ids={}
+        compound_ids={}; file_ids={}
         for c in compounds:
             kind=c.get('kind','compound'); ref=c.get('id',''); name=text(c.find('compoundname'))
             if kind=='dir': continue
             id=stable('cpp',ref); compound_ids[ref]=id
             loc=c.find('location'); source=loc.get('file','') if loc is not None else ''
+            if kind=='file' and source: file_ids[source]=id
             secs=[]; details=description(c.find('detaileddescription'))
             if details: secs.append(section('Details',details))
             self.add(id,name,parent='engine',kind='C++ · '+kind,desc=description(c.find('briefdescription')),source=source,sections=secs,legacy='cpp/'+ref+'.html',language='cpp'); count+=1
@@ -99,6 +101,13 @@ class Portal:
                 legacy='cpp/'+c.get('id','')+'.html'; anchor=ref.rsplit('_1',1)
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(m.find('briefdescription')),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
+        for entry in self.docs:
+            if entry.get('kind')!='C++ · function': continue
+            source, separator, line=entry.get('source','').rpartition(':')
+            file_id=file_ids.get(source) if separator and line.isdigit() else None
+            if not file_id: continue
+            links=self.by_id[file_id].setdefault('links',[])
+            if entry['id'] not in links: links.append(entry['id'])
         if not count: raise ValueError('Doxygen extraction returned no entries')
         return count
     def typescript(self, data):
