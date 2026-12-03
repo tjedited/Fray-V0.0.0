@@ -1,0 +1,20 @@
+# Fray documentation interface prototype
+
+Copy the `frontend` directory into `Fray-V0.0.0/tools/docs/`. This is an isolated React + TypeScript + Vite project and does not modify the production documentation workflow.
+
+```sh
+cd tools/docs/frontend
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite. To check a production build, run `npm run build` and `npm run preview`. The build goes to `frontend/dist`, not `docs-build`. Vite uses a relative base and the site uses hash navigation for static hosting at either a root domain or a GitHub Pages subpath. It does not load external fonts or CDNs.
+
+- `src/theme.css`: design tokens, dark and light themes, layout, responsive styles.
+- `src/App.tsx`: navigation shell, search, reference views and overview.
+- `src/data.ts`: typed sample documentation. None of the sample API signatures have been verified against the source. Replace these fixtures with normalized generator outputs in the next phase.
+- `src/main.tsx`: frontend entry point.
+
+Search with Ctrl/Cmd+K; move through results with arrow keys and Enter; Escape closes the palette. The theme is stored locally when storage is available.
+
+This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.

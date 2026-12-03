@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 186.19 51.74">
+  <defs>
+    <style>
+      .cls-1 {
+        font-family: OmniumWide-ExtraBold, 'Omnium Wide';
+        font-size: 48px;
+        font-weight: 700;
+      }
+
+      .cls-1, .cls-2 {
+        fill: #fff;
+      }
+
+      .cls-3 {
+        letter-spacing: -.05em;
+      }
+    </style>
+  </defs>
+  <g id="Layer_1-2" data-name="Layer 1">
+    <rect class="cls-2" x="0" y="7.99" width="8" height="32" rx="4" ry="4"/>
+    <rect class="cls-2" x="12" y="7.99" width="8" height="32" rx="4" ry="4"/>
+    <rect class="cls-2" x="24" y="7.99" width="8" height="32" rx="4" ry="4"/>
+    <rect class="cls-2" x="36" y="7.99" width="8" height="32" rx="4" ry="4"/>
+    <rect class="cls-2" x="48" y="7.99" width="8" height="32" rx="4" ry="4"/>
+    <text class="cls-1" transform="translate(57.81 39.26)"><tspan x="0" y="0">FR</tspan><tspan class="cls-3" x="63.36" y="0">AY</tspan></text>
+  </g>
+</svg>

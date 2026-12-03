@@ -42,6 +42,9 @@ jobs:
       - name: Protocol reference, test index and landing page
         run: node tools/docs/build_docs.mjs --readme
 
+      - name: Build Fray Developer Portal
+        run: bash tools/docs/frontend/build-portal.sh        
+
       - name: Commit the refreshed README test index
         run: |
           if ! git diff --quiet README.md; then

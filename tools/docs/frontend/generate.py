@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Normalize Doxygen XML, TypeDoc JSON and existing protocol parser output into portal data."""
+import argparse, json, re, hashlib, subprocess, xml.etree.ElementTree as ET
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+KINDS = {1:'Project',2:'Module',4:'Namespace',8:'Enum',16:'Enum member',32:'Variable',64:'Function',128:'Class',256:'Interface',512:'Constructor',1024:'Property',2048:'Method',4096:'Call signature',8192:'Index signature',16384:'Constructor signature',32768:'Parameter',65536:'Type literal',131072:'Type parameter',262144:'Accessor',524288:'Get signature',1048576:'Set signature',2097152:'Type alias',4194304:'Reference',8388608:'Document'}
+
+def text(el):
+    if el is None: return ''
+    return ' '.join(''.join(el.itertext()).split())
+def description(el):
+    if el is None: return ''
+    return '\n\n'.join(filter(None,(text(p) for p in el.findall('para')))) or text(el)
+def stable(prefix, value):
+    return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
+def section(title, body='', **extra): return dict(title=title,body=body,**extra)
+def part(comment, key='summary'):
+    return ''.join(x.get('text','') for x in (comment or {}).get(key,[]) if isinstance(x,dict)).strip()
+def tags(comment, tag):
+    return [part(x,'content') for x in (comment or {}).get('blockTags',[]) if x.get('tag')==tag]
+def ts_type(t):
+    if not t: return ''
+    k=t.get('type'); name=t.get('name','')
+    if k in ('intrinsic','unknown','typeParameter'): return name
+    if k=='reference':
+        args=t.get('typeArguments',[]); return name+('<'+', '.join(map(ts_type,args))+'>' if args else '')
+    if k=='literal': return json.dumps(t.get('value'),ensure_ascii=False)
+    if k=='array': return '('+ts_type(t.get('elementType'))+')[]'
+    if k in ('union','intersection'): return (' | ' if k=='union' else ' & ').join(map(ts_type,t.get('types',[])))
+    if k=='tuple': return '['+', '.join(map(ts_type,t.get('elements',[])))+']'
+    if k=='namedTupleMember': return name+('?' if t.get('isOptional') else '')+': '+ts_type(t.get('element'))
+    if k=='query': return 'typeof '+ts_type(t.get('queryType'))
+    if k=='typeOperator': return t.get('operator','')+' '+ts_type(t.get('target'))
+    if k=='indexedAccess': return ts_type(t.get('objectType'))+'['+ts_type(t.get('indexType'))+']'
+    if k=='conditional': return f"{ts_type(t.get('checkType'))} extends {ts_type(t.get('extendsType'))} ? {ts_type(t.get('trueType'))} : {ts_type(t.get('falseType'))}"
+    if k=='reflection':
+        d=t.get('declaration',{}); sigs=d.get('signatures',[])
+        if sigs: return ' | '.join('('+', '.join(ts_param(p) for p in s.get('parameters',[]))+') => '+ts_type(s.get('type')) for s in sigs)
+        return '{ '+'; '.join(c.get('name','')+': '+ts_type(c.get('type')) for c in d.get('children',[]))+' }'
+    if k=='optional': return ts_type(t.get('elementType'))+'?'
+    if k=='rest': return '...'+ts_type(t.get('elementType'))
+    return name or '['+str(k or 'unknown')+'; see original reference]'
+def ts_param(p):
+    flags=p.get('flags',{}); return ('...' if flags.get('isRest') else '')+p.get('name','')+('?' if flags.get('isOptional') else '')+': '+(ts_type(p.get('type')) or 'unknown')
+
+class Portal:
+    def __init__(self): self.docs=[]; self.by_id={}
+    def add(self,id,title,category='Reference',icon='code',desc='',parent=None,**kw):
+        if id in self.by_id: return self.by_id[id]
+        d=dict(id=id,title=title,category=category,icon=icon,description=desc or 'No description supplied in the source.',sections=kw.pop('sections',[]),**kw)
+        if parent: d['parent']=parent; self.by_id[parent].setdefault('links',[]).append(id)
+        self.docs.append(d); self.by_id[id]=d; return d
+    def guide(self, id,title,icon,desc,**kw): return self.add(id,title,'Getting started',icon,desc,**kw)
+    def group(self,id,title,icon,desc,**kw): return self.add(id,title,icon=icon,desc=desc,**kw)
+    def cpp(self, directory):
+        index=ET.parse(directory/'index.xml').getroot(); count=0
+        # Doxygen repeats functions in namespace/file compounds; deduplicate by member id.
+        compounds=[]
+        for c in index.findall('compound'):
+            ref=c.get('refid'); file=directory/(ref+'.xml')
+            if not file.is_file(): raise ValueError(f'Missing XML compound {file}')
+            el=ET.parse(file).getroot().find('compounddef')
+            if el is not None: compounds.append(el)
+        compounds.sort(key=lambda c: (c.get('kind') in ('file','dir'),text(c.find('compoundname'))))
+        compound_ids={}
+        for c in compounds:
+            kind=c.get('kind','compound'); ref=c.get('id',''); name=text(c.find('compoundname'))
+            if kind=='dir': continue
+            id=stable('cpp',ref); compound_ids[ref]=id
+            loc=c.find('location'); source=loc.get('file','') if loc is not None else ''
+            secs=[]; details=description(c.find('detaileddescription'))
+            if details: secs.append(section('Details',details))
+            self.add(id,name,parent='engine',kind='C++ · '+kind,desc=description(c.find('briefdescription')),source=source,sections=secs,legacy='cpp/'+ref+'.html',language='cpp'); count+=1
+        for c in compounds:
+            parent=compound_ids.get(c.get('id',''))
+            if not parent: continue
+            for m in c.findall('sectiondef/memberdef'):
+                ref=m.get('id',''); id=stable('cpp-member',ref); kind=m.get('kind','member'); name=text(m.find('qualifiedname')) or text(m.find('name'))
+                if id in self.by_id:
+                    links=self.by_id[parent].setdefault('links',[])
+                    if id not in links: links.append(id)
+                    continue
+                detail=m.find('detaileddescription'); docs={}
+                if detail is not None:
+                    for item in detail.findall('.//parameteritem'):
+                        for n in item.findall('parameternamelist/parametername'): docs[text(n)]=description(item.find('parameterdescription'))
+                params=[]
+                for x in m.findall('param'):
+                    n=text(x.find('declname')) or text(x.find('defname')); typ=text(x.find('type'))
+                    params.append(dict(name=n or '(unnamed)',type=typ,detail=docs.get(n,'')))
+                secs=[]; body=description(detail)
+                if body: secs.append(section('Details',body))
+                for val in m.findall('enumvalue'):
+                    secs.append(section(text(val.find('name')),description(val.find('briefdescription'))+' '+description(val.find('detaileddescription')),code=text(val.find('initializer')),language='cpp'))
+                signature=(text(m.find('definition'))+' '+text(m.find('argsstring'))).strip() or None
+                loc=m.find('location'); source=(loc.get('file','')+(':'+loc.get('line') if loc.get('line') else '')) if loc is not None else ''
+                legacy='cpp/'+c.get('id','')+'.html'; anchor=ref.rsplit('_1',1)
+                if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
+                self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(m.find('briefdescription')),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
+        if not count: raise ValueError('Doxygen extraction returned no entries')
+        return count
+    def typescript(self, data):
+        count=0
+        def visit(n,parent,scope):
+            nonlocal count
+            name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
+            comment=n.get('comment',{}); secs=[]; signature=None; params=None
+            for j,sig in enumerate(n.get('signatures',[])):
+                p=sig.get('parameters',[]); generics=sig.get('typeParameters',[]); generic='<'+', '.join(g.get('name','') for g in generics)+'>' if generics else ''
+                declaration=name+generic+'('+', '.join(map(ts_param,p))+')'+(': '+ts_type(sig.get('type')) if sig.get('type') else '')
+                if j==0:
+                    signature=declaration; params=[dict(name=x.get('name',''),type=ts_type(x.get('type')),detail=part(x.get('comment'))) for x in p] or None
+                else: secs.append(section('Overload '+str(j+1),part(sig.get('comment')),code=declaration,language='typescript'))
+                if part(sig.get('comment')): secs.append(section('Signature notes '+str(j+1),part(sig.get('comment'))))
+                for result in tags(sig.get('comment'),'@returns'): secs.append(section('Return value '+str(j+1),result))
+            if signature is None and n.get('type'): signature=name+': '+ts_type(n.get('type'))
+            for j,t in enumerate(comment.get('blockTags',[])):
+                body=part(t,'content')
+                if body: secs.append(section(t.get('tag','Notes').lstrip('@')+' '+str(j+1),body))
+            sources=n.get('sources',[]); source='; '.join(str(x.get('fileName',''))+':'+str(x.get('line','')) for x in sources)
+            self.add(id,fullname,parent=parent,kind='TypeScript · '+kind,desc=part(comment) or next((part(x.get('comment')) for x in n.get('signatures',[]) if part(x.get('comment'))),''),sections=secs,signature=signature,parameters=params,source=source,legacy='ts/index.html',language='typescript');count+=1
+            for ch in n.get('children',[]): visit(ch,id,[*scope,name])
+        for ch in data.get('children',[]):
+            name=ch.get('name','').lower(); parts=re.split(r'[/\\.]',name)
+            group=next((g for g in ('main','renderer','shared') if g in parts),'shared')
+            visit(ch,group,[])
+        if not count: raise ValueError('TypeDoc extraction returned no entries')
+        return count
+    def proto(self, decls):
+        for d in decls:
+            rows=[dict(name=m['name'],type=(m.get('type') or d['kind'])+' · '+str(m['number'])+(' · oneof '+m['group'] if m.get('group') else ''),detail=m.get('doc','')) for m in d['members']]
+            self.add(stable('proto',d['name']),d['name'],parent='protocol',kind='Protobuf · '+d['kind'],desc=d.get('doc',''),parameters=rows,source='Schemas/fray.proto',legacy='protocol.html#'+d['name'],language='protobuf')
+        if not decls: raise ValueError('Protocol extraction returned no declarations')
+        return len(decls)
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--xml',type=Path,required=True);parser.add_argument('--typedoc',type=Path,required=True);parser.add_argument('--output',type=Path,default=HERE/'src/generated.ts');args=parser.parse_args();root=args.root.resolve(); p=Portal()
+    p.guide('overview','Introduction','book','A foundation for extensible creative software.')
+    readme=(root/'README.md').read_text(); chunks=re.split(r'^#{2,3}\s+(.+?)\s*$',readme,flags=re.M)
+    guides=[section(title.strip(),body.strip()) for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip() and '<!-- docs:tests:start -->' not in body]
+    p.guide('architecture','Architecture','layers','Process boundaries and responsibilities.',sections=[section('Process boundaries','Engine, Electron Main and Renderer.')]+[g for g in guides if any(x in g['title'].lower() for x in ('messag','frame','readiness','router','health','prompt'))])
+    p.guide('development','Development','terminal','Developer notes from the repository README.',sections=guides)
+    p.group('engine','Engine','cpu','C++ classes, namespaces, files and symbols.',legacy='cpp/index.html')
+    p.group('main','Electron Main','layers','Electron main-process modules.',legacy='ts/index.html')
+    p.group('renderer','Renderer','window','Electron renderer modules.',legacy='ts/index.html')
+    p.group('shared','Electron shared','code','Shared TypeScript modules and unclassified reflections.',legacy='ts/index.html')
+    p.group('protocol','IPC Protocol','network','Messages and enums extracted from fray.proto.',legacy='protocol.html')
+    state=[g for g in guides if any(x in g['title'].lower() for x in ('project','state','persistence','preferences','database','history'))]
+    p.group('state','Project state','database','Project and persistence notes from the README.',sections=state or [section('Repository guide','See Development for the full README notes.')])
+    p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
+    cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()));
+    js="import {parseProto} from './tools/docs/build_docs.mjs'; import {readFileSync} from 'node:fs'; console.log(JSON.stringify(parseProto(readFileSync('Schemas/fray.proto','utf8'))));"
+    proto=p.proto(json.loads(subprocess.check_output(['node','--input-type=module','-e',js],cwd=root,text=True)))
+    tests=sorted(x for x in (root/'tests').iterdir() if re.search(r'_test\.(cpp|js)$',x.name))
+    for f in tests:
+        command='node --experimental-strip-types --test tests/'+f.name if f.suffix=='.js' else 'See the README test section for the C++ build command.'
+        p.add(stable('test',f.name),f.name,parent='tests',kind='Test · '+('Node' if f.suffix=='.js' else 'C++'),desc='Test source in tests/.',source='tests/'+f.name,sections=[section('How to run',command)],legacy='tests.html')
+    if not tests: raise ValueError('No test files were found')
+    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text("import type { Doc } from './data';\nexport const generatedDocs: Doc[] = "+json.dumps(p.docs,ensure_ascii=False,indent=2)+';\n')
+    print(f'Generated {len(p.docs)} pages ({cpp} C++, {ts} TypeScript, {proto} protocol, {len(tests)} tests).')
+if __name__=='__main__': main()
