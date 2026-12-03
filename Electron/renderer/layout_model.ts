@@ -1,3 +1,7 @@
+/**
+ * Defines and validates fixed workspace layouts and computes panel geometry and edits.
+ * @module
+ */
 import { singletonPanelTypes } from './panel_types.ts';
 
 /** Edge of a target panel or layout where another panel is placed. */

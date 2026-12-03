@@ -1,3 +1,7 @@
+/**
+ * Displays a Console command or notification entry with its metadata and status.
+ * @module
+ */
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import CodeIcon from '@mui/icons-material/Code';

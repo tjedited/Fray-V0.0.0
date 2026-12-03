@@ -1,4 +1,7 @@
-/* console_list.hpp */
+/**
+ * @file
+ * @brief Maintains the Engine-owned, revisioned Console entries and their receipt state.
+ */
 
 #ifndef _FRAY_CONSOLE_LIST_HPP_
 #define _FRAY_CONSOLE_LIST_HPP_

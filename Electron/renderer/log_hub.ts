@@ -1,3 +1,7 @@
+/**
+ * Maintains the renderer's live and paged log cache for the Console.
+ * @module
+ */
 /** Renderer-side live and historical log cache; page requests are asynchronous and never block the UI. */
 
 /** One Engine-stamped log entry shown by the renderer console. */

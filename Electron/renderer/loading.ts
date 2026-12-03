@@ -1,3 +1,7 @@
+/**
+ * Runs the loading window interface and presents Engine startup progress.
+ * @module
+ */
 import { IPCManager } from './ipc_manager';
 import { gsap } from 'gsap';
 import { createMessageHandler } from './message_handler';

@@ -1,3 +1,7 @@
+/**
+ * Defines workspace documents and operations for fixed and freeform canvas layouts.
+ * @module
+ */
 import { assertSingletons, measureLayout, parseLayout, type Layout, type LayoutNode, type LayoutPanel } from './layout_model.ts';
 import { consolePanelType, styleEditorPanelType } from './panel_types.ts';
 

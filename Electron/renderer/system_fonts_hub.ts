@@ -1,3 +1,7 @@
+/**
+ * Publishes the Engine-reported installed font families to renderer subscribers.
+ * @module
+ */
 import { useSyncExternalStore } from 'react';
 
 let families: readonly string[] = [];

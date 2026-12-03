@@ -1,4 +1,7 @@
-/* engine_log_sink.hpp */
+/**
+ * @file
+ * @brief Captures Engine logs during startup and forwards them to attached application and IPC managers.
+ */
 
 #ifndef _FRAY_ENGINE_LOG_SINK_HPP_
 #define _FRAY_ENGINE_LOG_SINK_HPP_

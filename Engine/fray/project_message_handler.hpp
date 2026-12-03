@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Handles project-scoped messages and builds project and history response frames.
+ */
 #ifndef FRAY_PROJECT_MESSAGE_HANDLER_HPP
 #define FRAY_PROJECT_MESSAGE_HANDLER_HPP
 

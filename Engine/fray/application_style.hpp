@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Loads and saves the Engine-adjacent application button stylesheet.
+ */
 #ifndef FRAY_APPLICATION_STYLE_HPP
 #define FRAY_APPLICATION_STYLE_HPP
 

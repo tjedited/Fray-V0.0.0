@@ -1,3 +1,7 @@
+/**
+ * Renders a workspace panel, its header controls, and front and back content.
+ * @module
+ */
 import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { FrayIconButton as IconButton } from './basic_components';
 import MenuIcon from '@mui/icons-material/Menu';

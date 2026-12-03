@@ -1,3 +1,7 @@
+/**
+ * Renders and manages the fixed and canvas workspace, including panel and layout interactions.
+ * @module
+ */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { setConsoleRevealer } from './notification_bridge';
 import { flushSync } from 'react-dom';

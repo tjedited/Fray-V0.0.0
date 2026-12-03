@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Stores and restores project undo and redo history across independent domains.
+ */
 #ifndef FRAY_HISTORY_MANAGER_HPP
 #define FRAY_HISTORY_MANAGER_HPP
 

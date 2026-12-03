@@ -1,3 +1,7 @@
+/**
+ * Filters Console log lines and command entries by text, process, and severity.
+ * @module
+ */
 import type { LogLine } from './log_hub';
 import type { ConsoleCommand } from './console_hub';
 

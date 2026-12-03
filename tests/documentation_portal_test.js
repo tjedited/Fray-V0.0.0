@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-test('generated portal groups Main, Renderer and shared TypeScript references', () => {
+test('generated portal describes Engine headers and Electron modules', () => {
   const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
   const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
   assert.ok(match, 'Generated portal data must be present');
@@ -23,13 +23,27 @@ test('generated portal groups Main, Renderer and shared TypeScript references', 
   assert.ok(docs.some((doc) => doc.title === 'main/thread_manager / ThreadManager'),
     'Main API symbols must be included, not just module names');
 
-  const mainFiles = readdirSync(new URL('../Electron/main/', import.meta.url))
-    .filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
-  for (const file of mainFiles) {
-    const title = `main/${file.slice(0, -3)}`;
-    const module = docs.find((doc) => doc.title === title && doc.parent === 'main');
-    assert.ok(module, `Missing ${title} reference`);
-    assert.ok(module.description && module.description !== 'No description supplied in the source.',
-      `Missing ${title} module description`);
+  for (const group of ['main', 'renderer']) {
+    const files = readdirSync(new URL(`../Electron/${group}/`, import.meta.url))
+      .filter((name) => /\.(ts|tsx)$/.test(name) && !name.endsWith('.d.ts'));
+    for (const file of files) {
+      const title = `${group}/${file.replace(/\.(ts|tsx)$/, '')}`;
+      const module = docs.find((doc) => doc.title === title && doc.parent === group);
+      assert.ok(module, `Missing ${title} reference`);
+      assert.ok(module.description && module.description !== 'No description supplied in the source.',
+        `Missing ${title} module description`);
+    }
+  }
+
+  for (const directory of ['Engine', 'Engine/fray']) {
+    const files = readdirSync(new URL(`../${directory}/`, import.meta.url))
+      .filter((name) => name.endsWith('.hpp'));
+    for (const file of files) {
+      const path = `${directory}/${file}`;
+      const header = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === path);
+      assert.ok(header, `Missing ${path} reference`);
+      assert.ok(header.description && header.description !== 'No description supplied in the source.',
+        `Missing ${path} file description`);
+    }
   }
 });

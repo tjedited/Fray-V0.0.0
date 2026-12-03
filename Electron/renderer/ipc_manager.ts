@@ -1,3 +1,7 @@
+/**
+ * Connects the renderer UI thread to its message worker and the preload IPC bridge.
+ * @module
+ */
 import { PREFIX_SIZE } from './message';
 import { ThreadManager } from './thread_manager';
 import type { FrayBridge, IncomingMessage } from '../shared/types';

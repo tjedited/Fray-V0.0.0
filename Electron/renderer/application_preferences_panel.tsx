@@ -1,3 +1,7 @@
+/**
+ * Renders application preference controls and requests native path selection.
+ * @module
+ */
 import React, { useEffect, useState } from 'react';
 import { FrayButton as Button, FrayCheckbox as Checkbox, FrayLink as Link } from './basic_components';
 import { applicationPreferencesHub, type ApplicationPreferenceChange, type ApplicationPreferences } from './application_preferences_hub';

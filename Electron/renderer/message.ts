@@ -1,3 +1,7 @@
+/**
+ * Encodes and decodes renderer frames and exposes routing and protocol helpers.
+ * @module
+ */
 import { Header, ProcessKind, PayloadType, MessageType, Command, MessageCategory, MessageNotice } from './message_schema';
 
 import type { DecodedHeader, HeaderFields, Prefix, PrefixFields } from '../shared/types';

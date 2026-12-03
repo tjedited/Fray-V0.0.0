@@ -1,3 +1,7 @@
+/**
+ * Defines built-in panel type identifiers and the types limited to one instance.
+ * @module
+ */
 /** Built-in console panel type id; plugin panels define their own ids. */
 export const consolePanelType = 'console';
 /** Built-in application preferences panel type id. */

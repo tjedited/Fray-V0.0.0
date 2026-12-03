@@ -1,4 +1,7 @@
-/* fray.hpp */
+/**
+ * @file
+ * @brief Collects Engine support headers and defines the Engine name and version constants.
+ */
 
 #ifndef _FRAY_HPP_
 #define _FRAY_HPP_

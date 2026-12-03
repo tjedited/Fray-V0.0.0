@@ -1,3 +1,7 @@
+/**
+ * Calculates responsive Console metadata and message column sizes.
+ * @module
+ */
 /** Shared metadata columns, ordered by how much room is available. */
 export type ConsoleColumnMode = 'both' | 'source';
 

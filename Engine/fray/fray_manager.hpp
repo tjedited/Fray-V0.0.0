@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Coordinates Engine application state, projects, worker queues, prompts, and logs.
+ */
 #ifndef FRAY_MANAGER_HPP
 #define FRAY_MANAGER_HPP
 

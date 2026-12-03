@@ -1,4 +1,7 @@
-/* message_router.hpp */
+/**
+ * @file
+ * @brief Selects whether the Engine handles, relays, or rejects an incoming frame.
+ */
 
 #ifndef _FRAY_MESSAGE_ROUTER_HPP_
 #define _FRAY_MESSAGE_ROUTER_HPP_

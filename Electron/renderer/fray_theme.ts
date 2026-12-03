@@ -1,3 +1,7 @@
+/**
+ * Creates the MUI theme and component overrides backed by Fray style variables.
+ * @module
+ */
 import { createTheme } from '@mui/material/styles';
 
 const buttonPadding: Record<string, Record<string, string>> = {

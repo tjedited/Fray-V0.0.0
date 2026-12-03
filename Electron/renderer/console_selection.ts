@@ -1,4 +1,8 @@
 /**
+ * Computes Console selection changes for individual and range gestures.
+ * @module
+ */
+/**
  * Collects every entry between two entries in list order, inclusive.
  * @param ids Selectable entry uids in display order.
  * @param from Uid where the selection started.

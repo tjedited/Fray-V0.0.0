@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Enumerates and normalizes installed font family names for the application.
+ */
 #ifndef FRAY_SYSTEM_FONTS_HPP
 #define FRAY_SYSTEM_FONTS_HPP
 

@@ -1,4 +1,7 @@
-/* message_schema.ts */
+/**
+ * Exposes renderer protocol message and enum bindings from the generated protobuf schema.
+ * @module
+ */
 import { fray } from 'virtual:fray-schema';
 
 /** Generated protobuf binding for Header: Wire header schema used to validate and encode message metadata. */

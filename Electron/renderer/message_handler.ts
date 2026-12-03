@@ -1,3 +1,8 @@
+/**
+ * Handles renderer protocol messages and coordinates project, prompt, history, and preference workflows.
+ * Responses arrive independently through messaging.
+ * @module
+ */
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, processInstanceName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,

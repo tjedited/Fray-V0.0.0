@@ -1,3 +1,7 @@
+/**
+ * Provides and renders queued user prompts and returns their selected or dismissed responses.
+ * @module
+ */
 import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
 import { FrayButton as Button, FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
 import CloseIcon from '@mui/icons-material/Close';

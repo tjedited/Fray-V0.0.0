@@ -1,4 +1,7 @@
-/* uid.hpp */
+/**
+ * @file
+ * @brief Generates, formats, and validates 128-bit routing and stored-entry identifiers.
+ */
 
 #ifndef _FRAY_UID_HPP_
 #define _FRAY_UID_HPP_

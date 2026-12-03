@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Reads the selected application database location and atomically writes application-owned files.
+ */
 #ifndef FRAY_APPLICATION_STATE_LOCATION_HPP
 #define FRAY_APPLICATION_STATE_LOCATION_HPP
 

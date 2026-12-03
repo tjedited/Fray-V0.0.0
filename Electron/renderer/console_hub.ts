@@ -1,3 +1,7 @@
+/**
+ * Maintains the renderer's bounded copy of Engine-owned Console entries and their revisions.
+ * @module
+ */
 /** Renderer-side copy of the Engine-owned Console command entries; it only displays what the Engine reports. */
 
 /** One command entry as shown by the Console. */

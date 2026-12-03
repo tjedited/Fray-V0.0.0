@@ -1,3 +1,7 @@
+/**
+ * Connects notification reporting and Console reveal actions without coupling notification cards to the workspace.
+ * @module
+ */
 /** Connects notification cards to the Engine and the workspace without either importing the other. */
 
 /** What the Engine is told about a notification. */

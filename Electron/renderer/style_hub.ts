@@ -1,3 +1,7 @@
+/**
+ * Manages renderer state for application button styles and exchanges stylesheet operations with the Engine.
+ * @module
+ */
 import defaultButtonCss from './Fray Styles/01 Basic Components/fray_button.css?raw';
 import { parseButtonStyle } from './button_style';
 

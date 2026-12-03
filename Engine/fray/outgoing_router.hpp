@@ -1,4 +1,7 @@
-/* outgoing_router.hpp */
+/**
+ * @file
+ * @brief Tracks neighbor readiness and queues outgoing frames until delivery or expiry.
+ */
 
 #ifndef _FRAY_OUTGOING_ROUTER_HPP_
 #define _FRAY_OUTGOING_ROUTER_HPP_

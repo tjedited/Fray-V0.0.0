@@ -1,3 +1,7 @@
+/**
+ * Caches Engine-reported project closing snapshots for renderer subscribers.
+ * @module
+ */
 /** A project whose close has been accepted but has not finished. */
 export interface ClosingProject {
   id: string;

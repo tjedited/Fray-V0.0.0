@@ -1,4 +1,7 @@
-/* message.hpp */
+/**
+ * @file
+ * @brief Defines Fray frame encoding, decoding, and message metadata for the Engine.
+ */
 
 #ifndef _FRAY_MESSAGE_HPP_
 #define _FRAY_MESSAGE_HPP_

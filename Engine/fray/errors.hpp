@@ -1,4 +1,7 @@
-/* error.hpp */
+/**
+ * @file
+ * @brief Defines Engine error codes and their human-readable descriptions.
+ */
 
 #ifndef _FRAY_ERRORS_HPP_
 #define _FRAY_ERRORS_HPP_

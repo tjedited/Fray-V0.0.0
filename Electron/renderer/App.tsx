@@ -1,3 +1,7 @@
+/**
+ * Renders the application shell and connects its controls to workspace state.
+ * @module
+ */
 import React, { useEffect, useState } from 'react';
 import { FrayIconButton as IconButton } from './basic_components';
 import ViewComfyIcon from '@mui/icons-material/ViewComfy';

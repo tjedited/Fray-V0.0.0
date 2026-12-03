@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Defines Engine primitive aliases and platform-detection macros.
+ */
 #ifndef _FRAY_TYPES_HPP_
 #define _FRAY_TYPES_HPP_
 

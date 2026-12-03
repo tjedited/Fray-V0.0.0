@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Provides typed key-value state storage backed by SQLite.
+ */
 #ifndef FRAY_STATE_MANAGER_HPP
 #define FRAY_STATE_MANAGER_HPP
 

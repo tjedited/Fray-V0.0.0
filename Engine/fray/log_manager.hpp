@@ -1,4 +1,7 @@
-/* log_manager.hpp */
+/**
+ * @file
+ * @brief Formats Engine diagnostics and forwards eligible log messages to a configured sink.
+ */
 
 #ifndef _FRAY_LOG_MANAGER_HPP_
 #define _FRAY_LOG_MANAGER_HPP_

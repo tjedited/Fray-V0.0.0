@@ -1,3 +1,7 @@
+/**
+ * Renders preference controls for the active project.
+ * @module
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import { FrayCheckbox as Checkbox, FrayTextField as TextField } from './basic_components';
 import { projectPreferencesHub, type ProjectPreferenceChange, type ProjectPreferences } from './project_preferences_hub';

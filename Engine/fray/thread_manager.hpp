@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Provides managed worker threads, cooperative stop tokens, and task queues.
+ */
 #ifndef FRAY_THREAD_MANAGER_HPP
 #define FRAY_THREAD_MANAGER_HPP
 

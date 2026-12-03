@@ -1,3 +1,7 @@
+/**
+ * Routes renderer messages on a worker thread and tracks neighbor readiness and health.
+ * @module
+ */
 import { buildFrame, decodePrefix, parseFrame, PREFIX_SIZE, processName, processInstanceName, isCommand, isNotice, isControl, TRACKING } from './message';
 import { routeMessage } from './message_router';
 import { Command, HealthReport, LogEntry, MessageCategory, MessageNotice, MessageType, PayloadType, ProcessKind, Receipt } from './message_schema';

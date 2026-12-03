@@ -1,3 +1,7 @@
+/**
+ * Converts clipboard text into assignments for editable style settings.
+ * @module
+ */
 /** A setting a paste may land on, in display order. */
 export interface PasteTarget {
   name: string;

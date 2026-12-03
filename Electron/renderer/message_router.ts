@@ -1,3 +1,7 @@
+/**
+ * Selects local delivery destinations for renderer frames from their routing prefixes.
+ * @module
+ */
 import { ProcessKind } from './message_schema';
 import type { Prefix } from '../shared/types';
 

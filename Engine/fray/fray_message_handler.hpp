@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Handles application-level Engine messages and sends asynchronous results.
+ */
 #ifndef FRAY_MESSAGE_HANDLER_HPP
 #define FRAY_MESSAGE_HANDLER_HPP
 

@@ -1,3 +1,7 @@
+/**
+ * Renders the Console timeline, including filtering, selection, scrolling, and entry presentation.
+ * @module
+ */
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { FrayButton as Button, FrayIconButton as IconButton } from './basic_components';

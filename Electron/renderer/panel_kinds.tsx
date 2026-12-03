@@ -1,3 +1,7 @@
+/**
+ * Maps panel type identifiers to built-in panel presentations and fallback content.
+ * @module
+ */
 import React from 'react';
 import DeveloperBoardIcon from '@mui/icons-material/DeveloperBoard';
 import TerminalIcon from '@mui/icons-material/Terminal';

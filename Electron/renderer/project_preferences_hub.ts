@@ -1,3 +1,7 @@
+/**
+ * Tracks preferences for the active project and forwards changes to the Engine.
+ * @module
+ */
 /** Engine-owned settings for one stable project identity. */
 export interface ProjectPreferences {
   /** Stable project identity, unchanged by renames. */

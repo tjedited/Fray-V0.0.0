@@ -1,4 +1,7 @@
-/* log_store.hpp */
+/**
+ * @file
+ * @brief Persists session log entries and provides filtered, cursor-based history queries.
+ */
 
 #ifndef _FRAY_LOG_STORE_HPP_
 #define _FRAY_LOG_STORE_HPP_

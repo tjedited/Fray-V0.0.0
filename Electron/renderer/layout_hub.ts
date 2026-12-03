@@ -1,3 +1,7 @@
+/**
+ * Connects renderer layout and project state to asynchronous Engine history and layout messages.
+ * @module
+ */
 /** Active project identity and the Engine-saved layout revision announced to the renderer. */
 export interface ActiveProject {
   /** Stable across renames; the path is only the project's current address. */

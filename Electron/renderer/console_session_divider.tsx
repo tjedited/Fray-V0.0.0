@@ -1,3 +1,7 @@
+/**
+ * Renders the Console divider identifying a log session and its start time.
+ * @module
+ */
 import React from 'react';
 
 /** What a session divider names and when the session began. */

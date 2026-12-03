@@ -1,3 +1,7 @@
+/**
+ * Exposes prompt request and result operations through React context.
+ * @module
+ */
 import { createContext, useContext } from 'react';
 import type { PromptOptions } from './prompts';
 import type { PromptResult } from '../shared/types';

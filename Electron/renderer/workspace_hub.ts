@@ -1,3 +1,7 @@
+/**
+ * Shares workspace status and presentation-mode requests between renderer components.
+ * @module
+ */
 import type { WorkspaceMode } from './workspace_model.ts';
 
 /** Current title-bar/workspace mode and whether mode changes are allowed. */

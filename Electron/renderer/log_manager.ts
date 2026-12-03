@@ -1,3 +1,7 @@
+/**
+ * Prints renderer diagnostics and optionally forwards them to the Engine without recursive forwarding.
+ * @module
+ */
 /** Renderer console logging and optional forwarding to the Engine; sink recursion is suppressed. */
 
 /** Callback used to forward a rendered log line to the Engine. */

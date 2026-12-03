@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Watches filesystem entries and reports changes using stable file identities.
+ */
 #ifndef FRAY_FILE_WATCHER_HPP
 #define FRAY_FILE_WATCHER_HPP
 

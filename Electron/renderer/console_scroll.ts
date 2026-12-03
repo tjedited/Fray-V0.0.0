@@ -1,3 +1,7 @@
+/**
+ * Coordinates pending Console scroll requests with the mounted panel.
+ * @module
+ */
 /** Scroll control for the Console. Callers say where to go; the Console panel does it once it is mounted and visible. */
 
 /** A notification as it was shown, used to find its Console entry. */

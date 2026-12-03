@@ -1,3 +1,7 @@
+/**
+ * Provides and renders queued user notifications with severity and dismissal behavior.
+ * @module
+ */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
 import ErrorIcon from '@mui/icons-material/Error';

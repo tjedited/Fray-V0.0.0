@@ -1,3 +1,7 @@
+/**
+ * Tracks renderer-local workspace revisions and applies Engine history results for a project.
+ * @module
+ */
 import { emptyWorkspace, type WorkspaceDocument } from './workspace_model.ts';
 
 /** History-domain key used for workspace-layout undo and redo records. */

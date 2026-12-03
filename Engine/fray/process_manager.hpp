@@ -1,4 +1,7 @@
-/* process_manager.hpp */
+/**
+ * @file
+ * @brief Starts child processes with a chosen working directory and environment.
+ */
 
 #ifndef _FRAY_PROCESS_MANAGER_HPP_
 #define _FRAY_PROCESS_MANAGER_HPP_

@@ -1,3 +1,7 @@
+/**
+ * Renders the Style Editor's controls and stylesheet views for application button styles.
+ * @module
+ */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { gsap } from 'gsap';
 import CssIcon from '@mui/icons-material/Css';

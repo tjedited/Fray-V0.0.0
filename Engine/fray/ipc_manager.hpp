@@ -1,4 +1,7 @@
-/* ipc_manager.hpp */
+/**
+ * @file
+ * @brief Provides Engine TCP transport and inter-process frame routing.
+ */
 
 #ifndef _FRAY_IPC_MANAGER_HPP_
 #define _FRAY_IPC_MANAGER_HPP_

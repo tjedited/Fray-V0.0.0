@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Manages a project's files, state stores, watcher, and worker lifecycle.
+ */
 #ifndef FRAY_PROJECT_MANAGER_HPP
 #define FRAY_PROJECT_MANAGER_HPP
 

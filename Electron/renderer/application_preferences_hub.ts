@@ -1,3 +1,7 @@
+/**
+ * Holds the latest Engine-authoritative application preferences and forwards changes asynchronously.
+ * @module
+ */
 /** An Engine-authoritative application preferences snapshot. */
 export interface ApplicationPreferences {
   /** Default folder offered when creating a project. */

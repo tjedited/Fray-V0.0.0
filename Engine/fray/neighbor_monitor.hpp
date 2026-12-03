@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Monitors neighbor readiness and health using probes, reports, and local timing.
+ */
 #ifndef FRAY_NEIGHBOR_MONITOR_HPP
 #define FRAY_NEIGHBOR_MONITOR_HPP
 

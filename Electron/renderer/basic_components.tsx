@@ -1,3 +1,7 @@
+/**
+ * Wraps basic UI components with Fray styling hooks and exposes their component props.
+ * @module
+ */
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
 import MuiButton, { type ButtonProps } from '@mui/material/Button';

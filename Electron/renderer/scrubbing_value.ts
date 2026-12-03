@@ -1,3 +1,7 @@
+/**
+ * Parses, constrains, and formats numeric scrubbing values with supported units.
+ * @module
+ */
 /** Numeric limits and accepted units for a scrubbing value. */
 export interface ScrubbingRules {
   /** Accepted units; an empty string allows a plain number. */

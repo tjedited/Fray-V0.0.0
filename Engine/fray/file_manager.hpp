@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Manages project working folders, archives, database paths, and file locks.
+ */
 #ifndef FRAY_FILE_MANAGER_HPP
 #define FRAY_FILE_MANAGER_HPP
 

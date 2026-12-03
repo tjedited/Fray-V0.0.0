@@ -1,3 +1,7 @@
+/**
+ * Starts the application renderer and connects its React providers to messaging and lifecycle services.
+ * @module
+ */
 import React, { useEffect, useMemo, useRef } from 'react';
 import ReactDOM from 'react-dom/client';
 import { ThemeProvider } from '@mui/material/styles';

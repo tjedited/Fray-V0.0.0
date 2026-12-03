@@ -1,4 +1,7 @@
-/* main.hpp */
+/**
+ * @file
+ * @brief Application build name and version constants used by the Engine.
+ */
 
 #ifndef _FRAY_MAIN_HPP_
 #define _FRAY_MAIN_HPP_

@@ -1,3 +1,7 @@
+/**
+ * Tracks renderer workers and coordinates their shutdown independently of the UI thread.
+ * @module
+ */
 /** Worker lifecycle record retained by ThreadManager. */
 interface ThreadEntry {
   /** Worker controlled by this registry entry. */

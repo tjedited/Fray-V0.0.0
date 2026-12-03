@@ -1,3 +1,7 @@
+/**
+ * Describes editable button settings and parses, validates, and updates their stylesheet values.
+ * @module
+ */
 import postcss, { type Declaration, type Root } from 'postcss';
 
 /** A CSS-backed button setting exposed by the Style Editor. */
