@@ -158,6 +158,15 @@ def main():
         command='node --experimental-strip-types --test tests/'+f.name if f.suffix=='.js' else 'See the README test section for the C++ build command.'
         p.add(stable('test',f.name),f.name,parent='tests',kind='Test · '+('Node' if f.suffix=='.js' else 'C++'),desc='Test source in tests/.',source='tests/'+f.name,sections=[section('How to run',command)],legacy='tests.html')
     if not tests: raise ValueError('No test files were found')
-    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text("import type { Doc } from './data';\nexport const generatedDocs: Doc[] = "+json.dumps(p.docs,ensure_ascii=False,indent=2)+';\n')
+    # Serialize as data rather than a huge TypeScript array literal. This avoids
+    # compiler union expansion while retaining the Doc[] type at the API boundary.
+    payload = json.dumps(p.docs, ensure_ascii=True, separators=(',', ':'))
+    literal = json.dumps(payload, ensure_ascii=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        "import type { Doc } from './data';\n"
+        "export const generatedDocs: Doc[] = JSON.parse(" + literal + ");\n",
+        encoding='utf-8',
+    )
     print(f'Generated {len(p.docs)} pages ({cpp} C++, {ts} TypeScript, {proto} protocol, {len(tests)} tests).')
 if __name__=='__main__': main()
