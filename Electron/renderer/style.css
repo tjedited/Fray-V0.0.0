@@ -5,6 +5,8 @@
 @import "./Fray Styles/01 Basic Components/fray_text_field.css";
 @import "./Fray Styles/01 Basic Components/fray_link.css";
 @import "./Fray Styles/01 Basic Components/fray_accordion.css";
+@import "./Fray Styles/01 Basic Components/fray_autocomplete.css";
+@import "./Fray Styles/01 Basic Components/fray_color_field.css";
 @import "./Fray Styles/01 Basic Components/fray_paper.css";
 @import "./Fray Styles/01 Basic Components/fray_slider.css";
 @import "./Fray Styles/01 Basic Components/fray_typography.css";

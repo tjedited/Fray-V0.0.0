@@ -783,7 +783,79 @@ Plug-in loading does not yet automatically create state objects.
 Undo/redo and grouped transactions are not implemented; only the history
 storage layer exists (see Layout persistence).
 
+## Documentation
+
+The documentation site is rebuilt from the code by the `Documentation` GitHub Actions workflow (`.github/workflows/docs.yml`) on every push to `main` and published to GitHub Pages. It has four parts:
+
+- **Engine reference** from the Doxygen comments in `Engine/` (`Doxyfile`).
+- **Electron reference** from the JSDoc comments in `Electron/main`, `renderer` and `shared` (`Electron/typedoc.json`, run through `tools/docs` because TypeDoc does not yet support the TypeScript version Electron uses).
+- **Message protocol** and **test index** pages, plus the landing page, from `tools/docs/build_docs.mjs`.
+- The generated test index in the Tests section below, which the workflow refreshes and commits.
+
+To build it locally, from the repository root (needs Doxygen, for example `brew install doxygen`):
+
+```sh
+doxygen Doxyfile
+npm --prefix tools/docs install   # first time only
+npm --prefix tools/docs run typedoc
+node tools/docs/build_docs.mjs --readme
+open docs-build/index.html
+```
+
+Document new and changed functions with Doxygen `@brief`/`@param`/`@return` in C++ and JSDoc `@param`/`@returns` in TypeScript, and the reference updates itself. Protocol comments in `Schemas/fray.proto` become the protocol page.
+
 ## Tests
+
+### Test index
+
+<!-- docs:tests:start -->
+| Test | Kind | How to run |
+| --- | --- | --- |
+| `tests/application_dispatch_link_test.cpp` | C++ | build command in the README test section |
+| `tests/application_dispatch_test.cpp` | C++ | build command in the README test section |
+| `tests/application_style_test.cpp` | C++ | build command in the README test section |
+| `tests/basic_components_test.js` | Node | `node --experimental-strip-types --test tests/basic_components_test.js` |
+| `tests/close_project_test.cpp` | C++ | build command in the README test section |
+| `tests/console_animation_test.js` | Node | `node --experimental-strip-types --test tests/console_animation_test.js` |
+| `tests/console_columns_test.js` | Node | `node --experimental-strip-types --test tests/console_columns_test.js` |
+| `tests/console_filter_test.js` | Node | `node --experimental-strip-types --test tests/console_filter_test.js` |
+| `tests/console_hub_test.js` | Node | `node --experimental-strip-types --test tests/console_hub_test.js` |
+| `tests/console_list_test.cpp` | C++ | build command in the README test section |
+| `tests/console_scroll_test.js` | Node | `node --experimental-strip-types --test tests/console_scroll_test.js` |
+| `tests/console_selection_test.js` | Node | `node --experimental-strip-types --test tests/console_selection_test.js` |
+| `tests/engine_log_sink_test.cpp` | C++ | build command in the README test section |
+| `tests/file_manager_test.cpp` | C++ | build command in the README test section |
+| `tests/frame_builder_test.cpp` | C++ | build command in the README test section |
+| `tests/history_step_test.cpp` | C++ | build command in the README test section |
+| `tests/history_test.cpp` | C++ | build command in the README test section |
+| `tests/ipc_test.js` | Node | `node --experimental-strip-types --test tests/ipc_test.js` |
+| `tests/layout_model_test.js` | Node | `node --experimental-strip-types --test tests/layout_model_test.js` |
+| `tests/log_hub_test.js` | Node | `node --experimental-strip-types --test tests/log_hub_test.js` |
+| `tests/log_manager_test.cpp` | C++ | build command in the README test section |
+| `tests/log_store_test.cpp` | C++ | build command in the README test section |
+| `tests/new_project_test.cpp` | C++ | build command in the README test section |
+| `tests/outgoing_router_test.cpp` | C++ | build command in the README test section |
+| `tests/outgoing_router_test.js` | Node | `node --experimental-strip-types --test tests/outgoing_router_test.js` |
+| `tests/project_closing_hub_test.js` | Node | `node --experimental-strip-types --test tests/project_closing_hub_test.js` |
+| `tests/project_log_queue_test.cpp` | C++ | build command in the README test section |
+| `tests/project_restoration_test.cpp` | C++ | build command in the README test section |
+| `tests/prompt_client_test.js` | Node | `node --experimental-strip-types --test tests/prompt_client_test.js` |
+| `tests/prompt_engine_test.cpp` | C++ | build command in the README test section |
+| `tests/receipt_test.js` | Node | `node --experimental-strip-types --test tests/receipt_test.js` |
+| `tests/rename_test.cpp` | C++ | build command in the README test section |
+| `tests/renderer_ipc_test.js` | Node | `node --experimental-strip-types --test tests/renderer_ipc_test.js` |
+| `tests/renderer_message_handler_test.js` | Node | `node --experimental-strip-types --test tests/renderer_message_handler_test.js` |
+| `tests/renderer_schema_test.js` | Node | `node --experimental-strip-types --test tests/renderer_schema_test.js` |
+| `tests/scrubbing_value_test.js` | Node | `node --experimental-strip-types --test tests/scrubbing_value_test.js` |
+| `tests/shutdown_queue_test.cpp` | C++ | build command in the README test section |
+| `tests/startup_transition_test.cpp` | C++ | build command in the README test section |
+| `tests/state_manager_link_test.cpp` | C++ | build command in the README test section |
+| `tests/store_test.cpp` | C++ | build command in the README test section |
+| `tests/style_clipboard_test.js` | Node | `node --experimental-strip-types --test tests/style_clipboard_test.js` |
+| `tests/system_fonts_test.cpp` | C++ | build command in the README test section |
+<!-- docs:tests:end -->
+
+### Running the tests
 
 The engine requires SQLite and libzip (for example, Homebrew `sqlite` and
 `libzip` on macOS, or the corresponding vcpkg packages on Windows). On macOS,
@@ -804,6 +876,12 @@ mkdir "$test_dir/history" && "$test_dir/history-test" "$test_dir/history"
 ```
 
 The application-dispatch and history tests use the protobuf files generated by the Engine build.
+
+To test the installed-font scan (the Engine reads it during startup and the loading screen waits for it) on macOS:
+
+```sh
+g++ -std=c++17 -IEngine tests/system_fonts_test.cpp -framework CoreFoundation -framework CoreText -o "$test_dir/fonts-test" && "$test_dir/fonts-test"
+```
 
 To test startup milestones with those same generated files:
 

@@ -1252,12 +1252,7 @@ namespace fray
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     std::error_code error;
-                    /**
-                     * @brief Tests whether one path is a component-wise prefix of another.
-                     * @param parent Candidate containing path.
-                     * @param child Path to test.
-                     * @return True if every parent component matches the start of child.
-                     */
+                    // Tests whether parent is a component-wise prefix of child.
                     const auto contains = [](const std::filesystem::path& parent, const std::filesystem::path& child)
                     {
                         auto part = parent.begin();

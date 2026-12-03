@@ -214,8 +214,6 @@ namespace fray
     /**
      * @brief Handles a close, layout change, or history step on the project queue.
      * May close the project, record layout history, or resume a pending step; rejects protocol notifications.
-     * @param incoming Parsed project message.
-     * @return Status and optional reply; invalid messages return INVALID_MESSAGE, and history failures return FAILED_HISTORY or the underlying history error.
      */
     inline ProjectMessageResult ProjectManager::handleProjectMessage(
         const message::InData& incoming)
@@ -442,8 +440,6 @@ namespace fray
     /**
      * @brief Validates and posts a project message to the selected project queue.
      * Close failures receive a reply; failed layout dispatch triggers an active-project resync.
-     * @param incoming Parsed message, including target and sender.
-     * @param ipc IPC manager for asynchronous replies; must outlive queued work.
      */
     inline void FrayManager::handleProjectMessage(
         const message::InData& incoming,

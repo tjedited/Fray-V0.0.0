@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
 import MuiButton, { type ButtonProps } from '@mui/material/Button';
 import MuiIconButton, { type IconButtonProps } from '@mui/material/IconButton';
@@ -13,6 +13,7 @@ import MuiAccordionSummary from '@mui/material/AccordionSummary';
 import MuiAccordionDetails from '@mui/material/AccordionDetails';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { ColorField, type ColorFieldProps } from '@orshot/colorshot/react';
+import MuiAutocomplete, { createFilterOptions, type AutocompleteProps } from '@mui/material/Autocomplete';
 import MuiSnackbar, { type SnackbarProps } from '@mui/material/Snackbar';
 
 /** Joins a component's stable style hook with the caller's classes. @param hook Fray class. @param className Caller classes. @returns Combined classes. */
@@ -254,4 +255,147 @@ export function FrayTypography<C extends React.ElementType = 'span'>({ className
 /** Renders an MUI snackbar with Fray's style hook. @param props MUI snackbar props. @returns the snackbar. */
 export function FraySnackbar({ className, ...props }: SnackbarProps): React.JSX.Element {
   return <MuiSnackbar {...props} className={classes('fray-snackbar', className)} />;
+}
+
+/** Row height shared by the windowed list and its CSS, in pixels. */
+const AUTOCOMPLETE_ROW_HEIGHT = 28;
+/** Rows rendered beyond each edge of the visible window. */
+const AUTOCOMPLETE_OVERSCAN = 6;
+/** Row height the windowed listbox lays out with. */
+const RowHeightContext = createContext(AUTOCOMPLETE_ROW_HEIGHT);
+
+/**
+ * Listbox that mounts only the options in view, so thousands of options stay cheap.
+ * Skipped rows are replaced by padding so the scrollbar still spans the whole list.
+ */
+const WindowedListbox = React.forwardRef<HTMLUListElement, React.HTMLAttributes<HTMLElement> & { ownerState?: unknown }>(function WindowedListbox(
+  // ownerState is MUI-internal and must not reach the DOM.
+  { children, style, onScroll, ownerState: _ownerState, ...props },
+  ref
+) {
+  const rowHeight = useContext(RowHeightContext);
+  const rows = React.Children.toArray(children);
+  const element = useRef<HTMLUListElement | null>(null);
+  const [view, setView] = useState({ top: 0, height: 400 });
+
+  /** Records the scroll position and viewport height, updating state only when they changed. */
+  const measure = React.useCallback((): void => {
+    const list = element.current;
+    if (!list) return;
+    const next = { top: list.scrollTop, height: Math.min(list.clientHeight || 400, globalThis.innerHeight) };
+    setView((old) => (old.top === next.top && old.height === next.height ? old : next));
+  }, []);
+  useLayoutEffect(() => {
+    const list = element.current;
+    if (!list) return undefined;
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  // The ref must keep its identity: MUI resets the list's scroll position to the top whenever its ref callback is called again.
+  const setRef = React.useCallback((node: HTMLUListElement | null) => {
+    element.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  }, [ref]);
+
+  const first = Math.max(0, Math.floor(view.top / rowHeight) - AUTOCOMPLETE_OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / rowHeight) + AUTOCOMPLETE_OVERSCAN);
+  // Spacer rows stand in for the skipped options so the scrollbar spans the whole list without padding that would distort the measured height.
+  return (
+    <ul
+      {...props}
+      ref={setRef}
+      onScroll={(event) => { measure(); onScroll?.(event as React.UIEvent<HTMLElement>); }}
+      style={{ maxHeight: 'var(--fray-autocomplete-available, 40vh)', overflow: 'auto', ...style }}
+    >
+      <li role="presentation" aria-hidden="true" data-spacer="top" style={{ height: first * rowHeight }} />
+      {rows.slice(first, last)}
+      <li role="presentation" aria-hidden="true" data-spacer="bottom" style={{ height: (rows.length - last) * rowHeight }} />
+    </ul>
+  );
+});
+
+/** Props for FrayAutocomplete: MUI Autocomplete with plain string options. Only listed options can be chosen; typed text searches the list and reverts to the chosen option on blur. */
+export type FrayAutocompleteProps = Omit<AutocompleteProps<string, false, false, false>, 'options' | 'freeSolo' | 'renderInput' | 'multiple'> & {
+  /** Choices offered while typing. */
+  options: readonly string[];
+  /** Label shown on the text field. */
+  label?: string;
+  /** Placeholder shown while empty. */
+  placeholder?: string;
+  /** Attributes for the text input, such as aria-label. */
+  inputProps?: React.InputHTMLAttributes<HTMLInputElement>;
+  /** Mounts only visible rows; turn off for short lists. Defaults to true. */
+  windowed?: boolean;
+  /** Height of each row in pixels when windowed. Defaults to 28. */
+  rowHeight?: number;
+};
+
+/**
+ * Renders an MUI Autocomplete combo box with Fray's style hook. Only listed options can be chosen.
+ * @param props Autocomplete props plus options, label, placeholder, windowed and rowHeight.
+ * @returns The combo box.
+ */
+export function FrayAutocomplete({
+  options, label, placeholder, inputProps, windowed = true, rowHeight = AUTOCOMPLETE_ROW_HEIGHT,
+  className, slotProps, onHighlightChange, ...props
+}: FrayAutocompleteProps): React.JSX.Element {
+  const listbox = useRef<HTMLElement | null>(null);
+  const shown = useRef<readonly string[]>(options);
+  const filter = useRef(createFilterOptions<string>()).current;
+  return (
+    <RowHeightContext.Provider value={rowHeight}>
+      <MuiAutocomplete<string, false, false, false>
+        {...props}
+        options={options as string[]}
+        className={classes('fray-autocomplete', className)}
+        filterOptions={(all, state) => (shown.current = (props.filterOptions ?? filter)(all, state))}
+        slots={windowed ? { listbox: WindowedListbox, ...props.slots } : props.slots}
+        slotProps={{
+          ...slotProps,
+          popper: {
+            placement: 'bottom-start',
+            className: 'fray-autocomplete-popper',
+            modifiers: [
+              // The list always opens below the field and is capped to the space left beneath it.
+              { name: 'flip', enabled: false },
+              {
+                name: 'fray-available-height',
+                enabled: true,
+                phase: 'beforeWrite',
+                requires: ['computeStyles'],
+                fn: ({ state }: { state: { rects: { reference: { y: number; height: number } }; elements: { popper: HTMLElement } } }) => {
+                  const below = globalThis.innerHeight - state.rects.reference.y - state.rects.reference.height - 8;
+                  state.elements.popper.style.setProperty('--fray-autocomplete-available', `${Math.max(below, AUTOCOMPLETE_ROW_HEIGHT * 3)}px`);
+                },
+              },
+            ],
+            ...(typeof slotProps?.popper === 'object' ? slotProps.popper : {}),
+          } as object,
+          listbox: {
+            ...(typeof slotProps?.listbox === 'object' ? slotProps.listbox : {}),
+            ref: listbox,
+            className: 'fray-autocomplete-listbox',
+            style: { ['--fray-autocomplete-row-height' as string]: `${rowHeight}px` },
+          } as object,
+        }}
+        onHighlightChange={(event, option, reason) => {
+          onHighlightChange?.(event, option, reason);
+          // Keyboard navigation cannot scroll to rows that are not mounted, so scroll to the row by position.
+          const list = listbox.current;
+          const index = option === null ? -1 : shown.current.indexOf(option);
+          if (windowed && reason === 'keyboard' && list && index >= 0) {
+            const top = index * rowHeight;
+            if (top < list.scrollTop) list.scrollTop = top;
+            else if (top + rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + rowHeight - list.clientHeight;
+          }
+        }}
+        renderInput={(params) => <FrayTextField {...params} label={label} placeholder={placeholder} size={props.size}
+          slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, ...inputProps } }} />}
+      />
+    </RowHeightContext.Provider>
+  );
 }

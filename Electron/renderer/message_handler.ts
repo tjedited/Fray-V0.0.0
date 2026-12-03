@@ -2,8 +2,9 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ApplicationStyle, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ApplicationStyle, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
+import { systemFontsHub } from './system_fonts_hub';
 import { styleHub, type ButtonStyleOperation } from './style_hub';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
 import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
@@ -883,6 +884,18 @@ export function createMessageHandler(
           if (result.error) setStatus(`Application stylesheet: ${result.error}`);
         } catch (error) {
           const status = `Application stylesheet: ${(error as Error).message}`;
+          log.electronError(status);
+          setStatus(status);
+        }
+      }
+      if (prefix.operationId === Command.COMMAND_SYSTEM_FONTS && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_SYSTEM_FONTS)
+            throw new Error('Unexpected system fonts format.');
+          systemFontsHub.receive(SystemFonts.decode(payload).families);
+        } catch (error) {
+          const status = `System fonts: ${(error as Error).message}`;
           log.electronError(status);
           setStatus(status);
         }

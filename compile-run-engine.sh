@@ -10,7 +10,7 @@ if [[ "$UNAME_OUT" == "Darwin" ]]; then
     BREW_INCLUDE=/opt/homebrew/include
     BREW_LIB=/opt/homebrew/lib
     INCLUDE_FLAGS="-I$BREW_INCLUDE"
-    LIB_FLAGS="-L$BREW_LIB $(pkg-config --libs protobuf)"
+    LIB_FLAGS="-L$BREW_LIB $(pkg-config --libs protobuf) -framework CoreFoundation -framework CoreText"
     INCLUDE_FLAGS="$INCLUDE_FLAGS $(pkg-config --cflags protobuf)"
     OUT_DIR="build/Darwin"
     OUT_BIN="$OUT_DIR/engine"
@@ -18,7 +18,7 @@ elif [[ "$UNAME_OUT" == MINGW* || "$UNAME_OUT" == MSYS* || "$UNAME_OUT" == CYGWI
     VCPKG_INCLUDE="C:/vcpkg/installed/x64-windows/include"
     VCPKG_LIB="C:/vcpkg/installed/x64-windows/lib"
     INCLUDE_FLAGS="-I$VCPKG_INCLUDE"
-    LIB_FLAGS="-L$VCPKG_LIB -lws2_32 -lprotobuf"
+    LIB_FLAGS="-L$VCPKG_LIB -lws2_32 -lprotobuf -lgdi32"
     OUT_DIR="build/Windows"
     OUT_BIN="$OUT_DIR/engine.exe"
 else

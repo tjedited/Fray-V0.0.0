@@ -5,7 +5,7 @@
   scrollbar-width: none;
   padding: 8px 18px 24px;
   color: rgb(255 255 255 / 85%);
-  font: 13px/1.5 system-ui, sans-serif;
+  font: 12px/1.35 system-ui, sans-serif;
 }
 
 .style-editor h3,
@@ -54,7 +54,7 @@
 /* Every table row shares one column template so titles and values line up down the page. */
 .style-editor-row {
   display: grid;
-  grid-template-columns: minmax(110px, 1.2fr) repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(160px, 1.6fr) repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 8px;
   margin: 8px 0;
@@ -63,13 +63,34 @@
 
 /* Parameter rows are inset 12px like the preview's padding, and reach 12px past their content so a selection outline spans the header's width. */
 .style-editor-controls .style-editor-row {
-  margin: 8px -12px;
-  padding: 4px 12px;
+  --entry-line-height: calc(12px * 1.35);
+  box-sizing: border-box;
+  min-height: calc(var(--entry-line-height) + 18px);
+  margin: 0 -12px 8px;
+  padding: 8px 12px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 8px;
+  /* Like a Console entry, a parameter stays dim until hovered, then fades back slowly. */
+  filter: opacity(.55);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
+  transition: filter 3s ease, box-shadow 3s ease, border-color 3s ease;
 }
 
-/* Parameter titles line up with the group's title text, which follows the 24px chevron and its 4px gap. */
+.style-editor-controls .style-editor-row:hover,
+.style-editor-controls .style-editor-row:focus-within {
+  filter: opacity(1);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
+  transition: filter .1s ease, box-shadow .1s ease, border-color .1s ease;
+}
+
+/* Parameter titles line up with the group's title text, which follows the 16px chevron and its 4px gap. */
 .style-editor-controls .fray-accordion-details .style-editor-row {
-  padding-left: 40px;
+  padding-left: 32px;
+}
+
+/* The accordion's own 8px gap separates groups, so the last row adds none. */
+.style-editor-controls .fray-accordion-details .style-editor-row:last-child {
+  margin-bottom: 0;
 }
 
 .style-editor-columns {
@@ -97,7 +118,7 @@
 
 .style-editor-cell {
   min-width: 0;
-  padding: 2px 4px;
+  padding: 0 4px;
   border-radius: 4px;
 }
 
@@ -107,8 +128,10 @@
 
 /* A selected parameter lightens its whole row, title included, with a white outline like a selected Console entry. */
 .style-editor-row[data-selected="true"] {
-  background: rgb(255 255 255 / 8%);
-  box-shadow: inset 0 0 0 1px #fff;
+  filter: opacity(1);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
+  border-color: #fff;
+  transition: filter .1s ease, box-shadow .1s ease, border-color .1s ease;
 }
 
 .style-editor-setting {
@@ -143,8 +166,14 @@
 /* Outline icon while graphical controls are shown, filled icon while custom CSS is shown. */
 .style-editor-css-toggle.MuiIconButton-root {
   flex: none;
-  padding: 4px;
+  /* One Console line tall, so the toggle never stretches its row. */
+  height: calc(12px * 1.35);
+  padding: 0 4px;
   color: rgb(255 255 255 / 55%);
+}
+
+.style-editor-css-toggle.MuiIconButton-root .MuiSvgIcon-root {
+  font-size: 18px;
 }
 
 .style-editor-css-toggle.MuiIconButton-root[aria-pressed="true"] {
@@ -164,7 +193,6 @@
   background: #262626;
   border: 1px solid rgb(255 255 255 / 35%);
   border-radius: 4px;
-  padding: 8px;
 }
 
 .style-editor-raw {
@@ -217,12 +245,120 @@
 }
 
 
-/* Raw CSS is edited in the platform's coding font. */
+/* Controls inside a row share the Console's line height so a row stays as tall as a Console entry. */
+.style-editor-setting .fray-scrubbing-value {
+  line-height: calc(12px * 1.35);
+}
+
+.style-editor-setting .fray-text-field-bare.MuiTextField-root {
+  box-sizing: border-box;
+  height: calc(12px * 1.35);
+}
+
+.style-editor-setting .fray-text-field-bare .MuiInputBase-root {
+  line-height: calc(12px * 1.35 - 1px);
+}
+
+.style-editor-setting select {
+  box-sizing: border-box;
+  height: calc(12px * 1.35);
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: calc(12px * 1.35 - 2px);
+}
+
+.style-editor-setting .MuiOutlinedInput-input {
+  font-size: 12px;
+  height: auto;
+  padding: 0;
+  line-height: calc(12px * 1.35);
+}
+
+/* The color trigger shrinks to one Console line, so a color row stays as tall as a Console entry. */
+.style-editor-setting .fray-color-field {
+  --cs-field-font-size: 12px;
+  height: calc(12px * 1.35);
+  gap: 6px;
+  padding: 0 6px 0 2px;
+  border-radius: 4px;
+  line-height: 1;
+}
+
+/* The trigger sits at the right of its cell, and is only as wide as the hex code, an 8px space and the opacity number. */
+.style-editor-setting .fray-color-field {
+  justify-self: end;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.style-editor-setting .fray-color-field [data-part="field-text"] {
+  flex: none;
+}
+
+.style-editor-setting .fray-color-field [data-part="field-alpha"] {
+  margin-left: 2px;
+}
+
+.style-editor-setting .fray-color-field [data-part="field-swatch"] {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+/* Raw CSS is edited in the platform's coding font, one Console line tall. */
 .style-editor-css-field .MuiInputBase-input {
+  height: auto;
+  padding: 0;
+  line-height: calc(12px * 1.35);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 /* The raw CSS field has no underline. */
 .style-editor-css-field.fray-text-field-bare.MuiTextField-root {
   border-bottom: 0;
+}
+
+/* The font family combo box keeps the one-line height; MUI's Autocomplete otherwise pads its input root. */
+.style-editor-setting .fray-autocomplete .MuiAutocomplete-inputRoot.MuiOutlinedInput-root.MuiInputBase-root {
+  padding: 0 4px;
+}
+
+.style-editor-setting .fray-autocomplete .MuiAutocomplete-inputRoot.MuiOutlinedInput-root.MuiInputBase-root .MuiAutocomplete-input.MuiOutlinedInput-input {
+  padding: 0;
+}
+
+/* The combo box takes a third of the row, right aligned. Its CSS toggle grows out of the empty space on its left, so the box never resizes. */
+.style-editor-setting-combo {
+  justify-content: flex-end;
+}
+
+.style-editor-setting-combo .style-editor-setting-control {
+  flex: 0 0 33%;
+  min-width: 140px;
+}
+
+.style-editor-setting .fray-autocomplete {
+  width: 100%;
+  font-family: system-ui, sans-serif;
+}
+
+.style-editor-setting .fray-autocomplete .MuiInputBase-root.MuiOutlinedInput-root,
+.style-editor-setting .fray-autocomplete .MuiInputBase-input {
+  font-family: system-ui, sans-serif;
+}
+
+/* The caret stays small enough to keep the row one Console line tall. */
+.style-editor-setting .fray-autocomplete .MuiAutocomplete-endAdornment {
+  right: 2px;
+}
+
+.style-editor-setting .fray-autocomplete .MuiAutocomplete-popupIndicator {
+  padding: 0;
+  width: 16px;
+  height: 16px;
+}
+
+/* A font is always chosen from the list, so there is no clear button. */
+.style-editor-setting .fray-autocomplete .MuiAutocomplete-clearIndicator {
+  display: none;
 }

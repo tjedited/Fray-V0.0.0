@@ -67,6 +67,7 @@ F_err main(
         return stateResult;
     }
 
+    ipc.setFontReader(fray::fonts::installedFamilies);
     const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
     const F_err restoreResult = app.restoreProjects(ipc);

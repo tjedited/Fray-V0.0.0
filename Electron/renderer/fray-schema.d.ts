@@ -67,6 +67,13 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): ApplicationStyleMessage;
   }
 
+  interface SystemFontsMessage {
+    families: string[];
+  }
+  interface SystemFontsStatic {
+    decode(bytes: Uint8Array): SystemFontsMessage;
+  }
+
   interface ProjectPreferencesMessage {
     id: string;
     name: string;
@@ -287,6 +294,7 @@ declare module 'virtual:fray-schema' {
     const ApplicationPreferences: ApplicationPreferencesStatic;
     const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
     const ApplicationStyle: ApplicationStyleStatic;
+    const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;
     const ProjectPreferenceChange: ProjectPreferenceChangeStatic;
     const ProjectPreferences: ProjectPreferencesStatic;

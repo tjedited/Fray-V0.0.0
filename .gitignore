@@ -38,3 +38,6 @@ electron-packager/
 *.deb
 *.rpm
 dist-electron/
+
+# Generated documentation
+docs-build/

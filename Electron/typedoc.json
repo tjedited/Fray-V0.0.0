@@ -1,0 +1,12 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "Fray Electron",
+  "entryPoints": ["main", "renderer", "shared"],
+  "entryPointStrategy": "expand",
+  "exclude": ["**/*.d.ts", "**/node_modules/**"],
+  "tsconfig": "tsconfig.renderer.json",
+  "out": "../docs-build/ts",
+  "skipErrorChecking": true,
+  "excludeNotDocumented": false,
+  "readme": "none"
+}

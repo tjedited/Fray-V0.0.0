@@ -87,6 +87,7 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE = 31;
   MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
   MESSAGE_TYPE_APPLICATION_STYLE = 33;
+  MESSAGE_TYPE_SYSTEM_FONTS = 34;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -168,6 +169,8 @@ enum Command {
   // Renderer requests or saves a button stylesheet; Engine sends a separate result.
   COMMAND_APPLICATION_STYLE_REQUEST = 47;
   COMMAND_APPLICATION_STYLE = 48;
+  // Engine to the application Renderer: the font families installed on this computer, sent unprompted.
+  COMMAND_SYSTEM_FONTS = 49;
 }
 
 message ApplicationStyle {
@@ -177,6 +180,11 @@ message ApplicationStyle {
   bool save = 2;
   string error = 3;
   uint64 edit = 4;
+}
+
+// The font families installed on this computer, sorted and without duplicates. Read once at startup.
+message SystemFonts {
+  repeated string families = 1;
 }
 
 message ApplicationPreferences {

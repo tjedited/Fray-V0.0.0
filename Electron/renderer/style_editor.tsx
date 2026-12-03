@@ -3,7 +3,8 @@ import { gsap } from 'gsap';
 import CssIcon from '@mui/icons-material/Css';
 import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
 import { isGradient, parseColor } from '@orshot/colorshot';
-import { FrayAccordion, FrayButton, FrayColorField, FrayIconButton, FraySlider, FrayTextField } from './basic_components';
+import { FrayAccordion, FrayButton, FrayColorField, FrayIconButton, FraySlider, FrayTextField, FrayAutocomplete } from './basic_components';
+import { useSystemFonts } from './system_fonts_hub';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { buttonStyleSettings, buttonStyleValue, parseButtonStyle, updateButtonStyle, type ButtonStyleSetting } from './button_style';
 import { clipboardValues, pasteAssignments } from './style_clipboard';
@@ -25,6 +26,11 @@ function Setting({ setting, value, disabled, onChange }: {
   disabled: boolean;
   onChange: (value: string) => void;
 }): React.JSX.Element {
+  const systemFonts = useSystemFonts();
+  const fontOptions = [defaultFont, ...systemFonts];
+  // The installed font that starts the current font-family list, or none when it names no installed font.
+  const firstFamily = value.split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+  const installedFont = fontOptions.find((name) => name.toLowerCase() === firstFamily) ?? defaultFont;
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState('');
   const [custom, setCustom] = useState(false);
@@ -46,6 +52,11 @@ function Setting({ setting, value, disabled, onChange }: {
       setError(`Enter a valid ${setting.property} value.`);
       return;
     }
+    const unknown = setting.property === 'font-family' ? unknownFamily(next, systemFonts) : null;
+    if (unknown !== null) {
+      setError(`${unknown} is not an installed font or a generic family.`);
+      return;
+    }
     setError('');
     onChange(next);
   }
@@ -55,13 +66,15 @@ function Setting({ setting, value, disabled, onChange }: {
   const scrubbing = scrubbingSettings[setting.name] ?? null;
   const scrubRules = scrubbing?.rules ?? null;
   const isColor = setting.group === 'Colors';
-  const hasGraphical = isTransform || scrubRules !== null || isColor;
+  const isFont = setting.property === 'font-family';
+  const hasGraphical = isTransform || scrubRules !== null || isColor || isFont;
   // A value the graphical control cannot show can only be edited as CSS.
   const representable = isTransform ? transforms.includes(draft)
     : isColor ? parseColor(draft) !== null && !isGradient(draft)
+    : isFont ? true
     : scrubRules !== null && parseScrubbingText(draft, scrubRules) !== null;
   const showCss = !hasGraphical || custom || !representable;
-  const compact = scrubRules !== null && (showCss || scrubbing?.variant === 'value');
+  const compact = (scrubRules !== null && (showCss || scrubbing?.variant === 'value')) || (isColor && !showCss);
   // The last value the graphical control could show, restored when leaving custom CSS that it cannot.
   const lastGraphical = useRef(representable ? draft : '');
   if (representable) lastGraphical.current = draft;
@@ -119,11 +132,13 @@ function Setting({ setting, value, disabled, onChange }: {
   );
 
   return (
-    <div className={`style-editor-setting${scrubRules ? ' style-editor-setting-scrubbing' : ''}${compact ? ' style-editor-setting-compact' : ''}`}
+    <div className={`style-editor-setting${scrubRules ? ' style-editor-setting-scrubbing' : ''}${compact ? ' style-editor-setting-compact' : ''}${isFont ? ' style-editor-setting-combo' : ''}`}
       onFocus={(event) => setFocused(event.target.matches(':focus-visible'))} onBlur={() => setFocused(false)}>
       {inside ? null : toggle}
       <div className="style-editor-setting-control"
-        onMouseEnter={() => setOverInput(true)} onMouseLeave={() => setOverInput(false)}>
+        onMouseEnter={() => { if (!inside) setOverInput(true); }}
+        onMouseOver={(event) => { if (inside) setOverInput((event.target as Element).closest('.fray-scrubbing-value') !== null); }}
+        onMouseLeave={() => setOverInput(false)}>
         {isTransform && !showCss ? (
           <select id={`style-${setting.name}`} aria-label={setting.title} value={draft} disabled={disabled}
             onChange={(event) => change(event.target.value)}>
@@ -134,9 +149,15 @@ function Setting({ setting, value, disabled, onChange }: {
             adornment={scrubbing?.variant === 'bar-value' ? toggle : undefined} onValueChange={change} />
         ) : isColor && !showCss ? (
           <FrayColorField label={setting.title} value={draft} modes={['solid']} disabled={disabled} onChange={change} />
+        ) : isFont && !showCss ? (
+          <FrayAutocomplete id={`style-${setting.name}`} size="small" disabled={disabled}
+            options={fontOptions} value={installedFont} placeholder="Not set" selectOnFocus
+            isOptionEqualToValue={(option, chosen) => option.toLowerCase() === chosen.toLowerCase()}
+            onChange={(_event, picked) => { if (picked !== null) change(familyToCss(picked)); }}
+            inputProps={{ 'aria-label': setting.title, title: error || undefined }} />
         ) : (
           <FrayTextField id={`style-${setting.name}`} className="style-editor-css-field" value={draft} size="small" bare={!!scrubRules} fullWidth={!scrubRules} disabled={disabled}
-            placeholder="Not set" error={!!error} helperText={scrubRules ? undefined : error || undefined}
+            placeholder="Not set" error={!!error}
             slotProps={{ htmlInput: { 'aria-label': setting.title, title: error || undefined } }}
             onChange={(event) => change(event.target.value)}
             onBlur={() => { if (!draft.trim()) { setDraft(value); setError(''); } }} />
@@ -144,6 +165,41 @@ function Setting({ setting, value, disabled, onChange }: {
       </div>
     </div>
   );
+}
+
+/** Family names CSS reads as generic families, which must be quoted to mean an installed font. */
+const genericFamilies = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif',
+  'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', 'inherit', 'initial', 'unset', 'revert', 'default']);
+
+/** Font the application itself uses, always offered first so the font box is never empty. */
+const defaultFont = 'system-ui';
+
+/**
+ * Finds the first family in a font-family value that is neither installed nor a generic family.
+ * @param css Font-family value.
+ * @param installed Installed family names; an empty list means they are not known yet, so nothing is rejected.
+ * @returns The unknown family's name, or null when every family is valid.
+ */
+function unknownFamily(css: string, installed: readonly string[]): string | null {
+  if (installed.length === 0) return null;
+  const known = new Set(installed.map((name) => name.toLowerCase()));
+  for (const part of css.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,]+/g) ?? []) {
+    const name = part.trim().replace(/^["']|["']$/g, '').replace(/\\(.)/g, '$1');
+    if (name && !known.has(name.toLowerCase()) && !genericFamilies.has(name.toLowerCase())) return name;
+  }
+  return null;
+}
+
+/**
+ * Writes an installed family name as a CSS font-family value. A name made only of identifiers, such as Helvetica Neue, needs no quotes; others, such as names with digits or punctuation first, are quoted.
+ * @param name Family name.
+ * @returns CSS value naming that family.
+ */
+function familyToCss(name: string): string {
+  const identifier = /^-?[A-Za-z_\u00A0-\uFFFF][\w\u00A0-\uFFFF-]*$/;
+  const plain = name.split(/\s+/).every((word) => identifier.test(word)) && !genericFamilies.has(name.toLowerCase());
+  if (name === defaultFont) return name;
+  return plain ? name.split(/\s+/).join(' ') : `"${name.replace(/(["\\])/g, '\\$1')}"`;
 }
 
 /**
@@ -166,6 +222,8 @@ const scrubbingSettings: Record<string, { variant: 'value' | 'bar-value'; rules:
   '--fray-button-min-width': { variant: 'value', rules: { units: ['px', '%'], min: 0, step: 1, decimals: 2 } },
   '--fray-button-border-radius': { variant: 'value', rules: { units: ['px', '%'], min: 0, step: 1, decimals: 2 } },
   '--fray-button-border-width': { variant: 'value', rules: { units: ['px'], min: 0, step: 1, decimals: 2 } },
+  '--fray-button-font-weight': { variant: 'value', rules: { units: [''], min: 1, max: 1000, step: 1, decimals: 0 } },
+  '--fray-button-line-height': { variant: 'value', rules: { units: ['', 'px', '%'], min: 0, step: 0.05, decimals: 2 } },
 };
 
 const sizes = ['small', 'medium', 'large'] as const;

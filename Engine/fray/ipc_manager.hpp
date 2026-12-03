@@ -208,8 +208,20 @@ namespace fray
             enum StartupMilestone : unsigned
             {
                 engineStarted = 1, mainConnected = 2, loadingReady = 4,
-                rendererConnected = 8, mainFrameReady = 16
+                rendererConnected = 8, mainFrameReady = 16, systemFontsReady = 32
             };
+            /** Every milestone that must be recorded before the loading window gives way to the application window. */
+            static constexpr unsigned allStartupMilestones =
+                engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady | systemFontsReady;
+            static constexpr unsigned startupMilestoneCount = 6;
+            /** Reads the installed font families in the background during startup. */
+            threads::ThreadManager::Id _fontsThread = 0;
+            /** Lists the installed font families; replaced before startLoading(). Reports none by default so tests need no platform font libraries. */
+            std::function<std::vector<std::string>()> _fontReader = [] { return std::vector<std::string>(); };
+            /** The installed font families once read; message thread only. */
+            std::vector<std::string> _systemFonts;
+            /** Whether _systemFonts has been read, even if the computer has none; message thread only. */
+            bool _systemFontsLoaded = false;
             /** @brief Keeps the initial startup queue until Main first announces readiness. */
             std::atomic<bool> _startupMainPending{false};
             /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
@@ -498,6 +510,52 @@ namespace fray
                     scheduleStartupWarning();
                 }))
                     fray::log::engineError("Cannot check startup Main readiness: message thread is stopped.");
+                readSystemFonts();
+            }
+
+            /**
+             * @brief Sets how installed font families are listed during startup. Call before startLoading().
+             * @param reader Function returning the family names; it runs on a worker thread.
+             */
+            F_void setFontReader(
+                std::function<std::vector<std::string>()> reader)
+            {
+                _fontReader = std::move(reader);
+            }
+
+            /**
+             * @brief Reads the installed font families on a worker thread, then hands them to the message thread, which records the startup milestone and delivers them to the application Renderer. Nothing waits for the scan.
+             */
+            F_void readSystemFonts()
+            {
+                _fontsThread = _threads->spawn("system-fonts", [this](threads::StopToken)
+                {
+                    auto families = std::make_shared<std::vector<std::string>>(_fontReader());
+                    if (!_messages.post([this, families]
+                    {
+                        _systemFonts = std::move(*families);
+                        _systemFontsLoaded = true;
+                        fray::log::engineInfo("Read %zu installed font families.", _systemFonts.size());
+                        if (_outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}))
+                            sendSystemFonts();
+                        recordStartupMilestone(systemFontsReady);
+                    }))
+                        fray::log::engineError("Cannot publish system fonts: message thread is stopped.");
+                });
+            }
+
+            /** @brief Message thread only. Sends the installed font families to the application Renderer, which keeps them for the session. */
+            F_void sendSystemFonts()
+            {
+                SystemFonts fontList;
+                for (const auto &family : _systemFonts)
+                    fontList.add_families(family);
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_SYSTEM_FONTS, message::MAIN_WINDOW_ID};
+                options.payload = fontList.SerializeAsString();
+                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                options.messageType = MESSAGE_TYPE_SYSTEM_FONTS;
+                options.flags = MESSAGE_FLAG_NO_CONSOLE;
+                sendBuilt(options);
             }
 
             /**
@@ -550,13 +608,15 @@ namespace fray
                 const std::string &status = "")
             {
                 unsigned completed = 0;
-                for (unsigned bit = engineStarted; bit <= mainFrameReady; bit <<= 1)
+                for (unsigned bit = engineStarted; bit <= systemFontsReady; bit <<= 1)
                     if (_startupMilestones & bit) ++completed;
                 StartupProgress progress;
                 const bool ready = !_startupFailed &&
                     _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
                     _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
-                _startupPercent = std::max(_startupPercent, completed == 5 && !ready ? 80u : completed * 20);
+                // The last step is held back until both windows are ready, so a full bar means the transition is happening.
+                _startupPercent = std::max(_startupPercent, completed == startupMilestoneCount && !ready ? 80u :
+                    completed * 100 / startupMilestoneCount);
                 progress.set_percent(_startupPercent);
                 progress.set_status(status);
                 message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_STARTUP_PROGRESS,
@@ -580,12 +640,10 @@ namespace fray
                     return;
                 const bool changed = !(_startupMilestones & milestone);
                 _startupMilestones |= milestone;
-                const bool complete = _startupMilestones ==
-                    (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady) &&
+                const bool complete = _startupMilestones == allStartupMilestones &&
                     _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
                     _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
-                if (complete || (changed && _startupMilestones !=
-                    (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady)))
+                if (complete || (changed && _startupMilestones != allStartupMilestones))
                     sendStartupProgress();
                 finishStartupIfReady();
             }
@@ -595,8 +653,7 @@ namespace fray
             {
                 if (!_startupActive || _startupFailed || !_loadingIntroElapsed ||
                     _application.shutdownPhase() != FrayManager::ShutdownPhase::running ||
-                    _startupMilestones !=
-                        (engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady) ||
+                    _startupMilestones != allStartupMilestones ||
                     !_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) ||
                     !_outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}))
                     return;
@@ -791,6 +848,7 @@ namespace fray
                     }
                 }
                 _threads->join(_networkThread);
+                _threads->join(_fontsThread);
                 _application.stopConsoleDelivery();
                 _messages.shutdown();
                 _threads->join(_messageThread);
@@ -1067,6 +1125,9 @@ namespace fray
                     if (sender.first == PROCESS_KIND_ELECTRON_RENDERER &&
                         sender.second == message::MAIN_WINDOW_ID && _outgoing.isReady(sender))
                         recordStartupMilestone(rendererConnected);
+                    if (!wasReady && _outgoing.isReady(sender) && _systemFontsLoaded &&
+                        sender.first == PROCESS_KIND_ELECTRON_RENDERER && sender.second == message::MAIN_WINDOW_ID)
+                        sendSystemFonts();
                     if (!wasReady && _outgoing.isReady(sender))
                     {
                         fray::log::engineInfo("%s is connected to the Engine.",

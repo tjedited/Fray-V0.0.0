@@ -216,7 +216,7 @@ int main(int argc, char* argv[])
             std::chrono::steady_clock::now() - started >= (earlyFrame ? 600ms : failStartup ? 2s : lateLoading ? 18s : 5s))
         {
             assert(commands.size() == 3);
-            assert(!startupProgress.empty() && startupProgress.back() == (earlyFrame ? 60 : 80));
+            assert(!startupProgress.empty() && startupProgress.back() == (earlyFrame ? 66 : 83));
             auto framePrefix = prefix;
             framePrefix.category = fray::MESSAGE_CATEGORY_COMMAND;
             framePrefix.operationId = fray::COMMAND_MAIN_FRAME_READY;
@@ -419,7 +419,7 @@ int main(int argc, char* argv[])
     {
         assert(commands == startupCommands);
         assert(failStartup ? failureReported : stallReported);
-        assert(!startupProgress.empty() && startupProgress.back() == (failDuringIntro ? 100 : 80));
+        assert(!startupProgress.empty() && startupProgress.back() == (failDuringIntro ? 100 : 83));
     }
     else
     {

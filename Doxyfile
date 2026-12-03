@@ -1,0 +1,18 @@
+# Doxygen configuration for the Engine (C++). Run from the repository root: doxygen Doxyfile
+PROJECT_NAME           = "Fray Engine"
+OUTPUT_DIRECTORY       = docs-build
+HTML_OUTPUT            = cpp
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+INPUT                  = Engine
+FILE_PATTERNS          = *.hpp *.cpp
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */build/* */generated/*
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+JAVADOC_AUTOBRIEF      = NO
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+HAVE_DOT               = NO
+SOURCE_BROWSER         = YES

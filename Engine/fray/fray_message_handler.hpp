@@ -13,11 +13,6 @@ namespace fray
 {
     /**
      * @brief Builds a project preference snapshot or operation error.
-     * @param id Stable project identity.
-     * @param name Current project name, or empty for an error-only update.
-     * @param packageOnClose Current packaging preference.
-     * @param error Error text, or empty on success.
-     * @return Serialized frame for the main renderer.
      */
     inline message::FrameOptions projectPreferencesFrame(
         const std::string& id,
@@ -193,10 +188,6 @@ namespace fray
     /**
      * @brief Validates and sends a prompt to the renderer, tracking its eventual response.
      * Takes _promptMutex while registering and sending; does not wait for a response.
-     * @param ipc IPC manager used for the send.
-     * @param request Prompt with a nonblank title and nonblank labeled buttons.
-     * @param requestId Receives the generated message ID only on success.
-     * @return True if sent, false for invalid input, shutdown, frame construction failure, or send failure.
      */
     inline bool FrayManager::requestPrompt(
         ipc::IPCManager& ipc,
@@ -246,8 +237,6 @@ namespace fray
     /**
      * @brief Routes an Engine application message, dispatching project work asynchronously.
      * Runs on the Engine message thread; quit starts local shutdown, prompts update under _promptMutex, and create work is posted to the application queue.
-     * @param incoming Parsed message to route.
-     * @param ipc IPC manager for sends; must outlive queued work.
      */
     inline void FrayManager::handleApplicationMessage(
         const message::InData& incoming,
@@ -341,9 +330,7 @@ namespace fray
                 return;
             }
             const auto renderer = prefix.senderId;
-            /** @brief Delivers an independent stylesheet result.
-             * @param style Engine result to publish.
-             */
+            // Delivers an independent stylesheet result to the requesting renderer.
             const auto deliver = [&ipc, renderer](const ApplicationStyle& style)
             {
                 message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_APPLICATION_STYLE, renderer};
@@ -894,9 +881,6 @@ namespace fray
 
     /**
      * @brief Sends a prepared log entry to the renderer with a five-second lifetime.
-     * @param entry Prepared entry to serialize.
-     * @param ipc IPC manager used to send the frame.
-     * @param includeLoading Whether this line belongs in the startup window.
      */
     inline void FrayManager::forwardLogEntry(
         const logs::Entry& entry,
@@ -923,8 +907,6 @@ namespace fray
     /**
      * @brief Stores and forwards external log entries or sends filtered log pages to the renderer.
      * Invalid payloads and unsupported senders are ignored.
-     * @param incoming Parsed log entry or page request.
-     * @param ipc IPC manager used for renderer sends.
      */
     inline void FrayManager::handleLogMessage(
         const message::InData& incoming,

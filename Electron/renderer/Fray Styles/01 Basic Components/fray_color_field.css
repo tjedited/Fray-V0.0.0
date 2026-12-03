@@ -1,0 +1,6 @@
+/* Global color field overrides. Colorshot's picker is portaled to the page, so it gets the app font explicitly. */
+.fray-color-field,
+[data-colorshot],
+[data-colorshot] :where(button, input, select, textarea) {
+  font-family: system-ui, sans-serif;
+}

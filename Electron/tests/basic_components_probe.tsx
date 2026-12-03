@@ -14,7 +14,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import {
   FrayButton, FrayIconButton, FrayCheckbox, FrayTextField, FrayLink,
-  FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar,
+  FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar, FrayAutocomplete,
 } from '../renderer/basic_components';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
@@ -223,6 +223,25 @@ export async function testBasicComponents(): Promise<void> {
     const promptButton = host.querySelector('.prompt-buttons .fray-button');
     check(promptButton && getComputedStyle(promptButton).color === 'rgb(230, 230, 230)',
       'App component styling no longer takes precedence over basic styling');
+
+    const fonts = Array.from({ length: 5000 }, (_, index) => `Font ${index}`);
+    let chosen = '';
+    flushSync(() => root.render(
+      <FrayAutocomplete open options={fonts} value="" onInputChange={(_event, value) => { chosen = value; }} />));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const listbox = document.querySelector<HTMLElement>('.fray-autocomplete-listbox');
+    check(listbox, 'Autocomplete listbox did not open');
+    const mounted = listbox.querySelectorAll('[role="option"]').length;
+    check(mounted > 0 && mounted < 100, `Windowed list mounted ${mounted} of 5000 options`);
+    const spanned = Number.parseFloat(listbox.querySelector<HTMLElement>('[data-spacer="bottom"]')!.style.height) + mounted * 28;
+    check(Math.abs(spanned - 5000 * 28) < 28 * 8, `Windowed list does not span all options: ${spanned}`);
+    check(chosen === '', 'Autocomplete reported unexpected input');
+    listbox.scrollTop = 28 * 2500;
+    listbox.dispatchEvent(new Event('scroll'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const middle = listbox.querySelector('[role="option"]')?.textContent ?? '';
+    check(listbox.scrollHeight > 28 * 4900 && /^Font 24\d\d$/.test(middle), `Windowed list did not follow scrolling: scrollHeight=${listbox.scrollHeight} first=${middle}`);
+
   } finally {
     for (const { sheet, rule } of insertedRules) {
       const index = Array.from(sheet.cssRules).indexOf(rule);

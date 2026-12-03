@@ -10,8 +10,11 @@
 }
 
 .fray-accordion .fray-accordion-summary.MuiAccordionSummary-root {
-  padding: 0;
-  min-height: 0;
+  box-sizing: border-box;
+  /* Matches a Console entry: 12px * 1.35 line, 8px padding and a 1px border. */
+  min-height: calc(12px * 1.35 + 18px);
+  padding: 8px 1px;
+  border-radius: 8px;
   font-weight: 600;
   /* The chevron leads the title. */
   flex-direction: row-reverse;
@@ -20,13 +23,31 @@
 }
 
 .fray-accordion .MuiAccordionSummary-content {
-  margin: 8px 0;
+  margin: 0;
+}
+
+.fray-accordion .MuiAccordionSummary-content.Mui-expanded {
+  margin: 0;
+}
+
+.fray-accordion .MuiAccordionSummary-root.Mui-expanded {
+  min-height: calc(12px * 1.35 + 18px);
+}
+
+.fray-accordion.MuiAccordion-root,
+.fray-accordion.MuiAccordion-root.Mui-expanded,
+.fray-accordion.MuiAccordion-root:not(:first-of-type) {
+  margin: 0 0 8px;
 }
 
 .fray-accordion .MuiAccordionSummary-expandIconWrapper {
   color: rgb(255 255 255 / 55%);
   /* Points right while collapsed and down while expanded. */
   transform: rotate(-90deg);
+}
+
+.fray-accordion .MuiAccordionSummary-expandIconWrapper .MuiSvgIcon-root {
+  font-size: 16px;
 }
 
 .fray-accordion .MuiAccordionSummary-expandIconWrapper.Mui-expanded {

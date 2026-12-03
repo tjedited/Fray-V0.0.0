@@ -572,7 +572,7 @@ namespace fray
 
                 /**
                  * @brief Open a new project log session and flush buffered opening lines.
-                 * Creates <workingFolder>/logs and a session file. Falls back to the application log if creation fails.
+                 * Creates `<workingFolder>/logs` and a session file. Falls back to the application log if creation fails.
                  * @param id Project identifier assigned to buffered entries.
                  * @param workingFolder Project working directory.
                  * @param openingTag Tag whose buffered lines should be transferred, if present.

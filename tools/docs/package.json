@@ -1,0 +1,12 @@
+{
+  "name": "fray-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typedoc": "typedoc --options ../../Electron/typedoc.json"
+  },
+  "devDependencies": {
+    "typedoc": "^0.28.0",
+    "typescript": "~6.0.0"
+  }
+}
