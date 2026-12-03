@@ -65,4 +65,28 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(functionLinks.every((doc) => doc.source.startsWith('Engine/fray/message.hpp:')),
     'Header must not link to functions from other files');
   assert.equal(new Set(messageHeader.links).size, messageHeader.links.length, 'Header links must not repeat');
+
+  const messagingDocs = docs.filter((doc) =>
+    (doc.source === 'Engine/fray/message.hpp' || doc.source?.startsWith('Engine/fray/message.hpp:')) &&
+    /(?:^|[. ;])see fray::/i.test(doc.description));
+  assert.ok(messagingDocs.length > 20, 'Expected messaging descriptions with related-code suggestions');
+  for (const doc of messagingDocs) {
+    const suggestion = doc.description.slice(doc.description.search(/\bsee fray::/i));
+    const names = suggestion.match(/fray::[A-Za-z0-9_:]+/g) || [];
+    for (const name of names) {
+      const link = doc.descriptionParts?.find((part) => part.text === name && part.target);
+      assert.ok(link, `${doc.title} must link its suggestion ${name}`);
+      assert.equal(byId.get(link.target)?.title, name, `${name} must point to its own reference page`);
+    }
+    assert.equal(doc.descriptionParts.map((part) => part.text).join(''), doc.description,
+      `${doc.title} must retain its complete description`);
+  }
+
+  const constructor = docs.find((doc) => doc.title === 'main/ipc_manager / IPCManager / constructor');
+  assert.ok(constructor.sections.some((section) => section.title === 'Signature notes'));
+  assert.ok(constructor.sections.some((section) => section.title === 'Return value'));
+  assert.ok(!constructor.sections.some((section) => /^(Signature notes|Return value) \d/.test(section.title)));
+  const overloadedButton = docs.find((doc) => doc.title === 'renderer/basic_components / FrayButton');
+  assert.ok(overloadedButton.sections.some((section) => section.title === 'Signature notes (overload 1)'));
+  assert.ok(overloadedButton.sections.some((section) => section.title === 'Return value (overload 2)'));
 });

@@ -1,6 +1,6 @@
 import { generatedDocs } from './generated';
-export type Section = { title: string; body: string; code?: string; language?: string };
-export type Doc = { id: string; title: string; category: string; icon: string; description: string; sections: Section[]; kind?: string; signature?: string; parameters?: { name: string; type: string; detail: string }[]; parent?: string; links?: string[]; source?: string; legacy?: string; language?: string };
+export type Section = { title: string; body: string; code?: string; language?: string; format?: 'markdown' };
+export type Doc = { id: string; title: string; category: string; icon: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections: Section[]; kind?: string; signature?: string; parameters?: { name: string; type: string; detail: string }[]; parent?: string; links?: string[]; source?: string; legacy?: string; language?: string };
 // Design fixtures, not extracted API documentation. Replace with generator adapters later.
 export const sampleDocs: Doc[] = [
  {id:'overview',title:'Introduction',category:'Getting started',icon:'book',description:'A foundation for extensible creative software.',sections:[]},

@@ -13,6 +13,42 @@ def text(el):
 def description(el):
     if el is None: return ''
     return '\n\n'.join(filter(None,(text(p) for p in el.findall('para')))) or text(el)
+def description_parts(el, known_ids):
+    """Preserve resolvable Doxygen references in a normalized description."""
+    if el is None: return []
+    paragraphs=el.findall('para') or [el]
+    parts=[]
+    def append(value, target=None):
+        if not value: return
+        if parts and parts[-1].get('target')==target:
+            parts[-1]['text']+=value
+        else:
+            item={'text':value}
+            if target: item['target']=target
+            parts.append(item)
+    def chunks(node, target=None):
+        if node.tag=='ref' and node.get('refid') and node.get('kindref') in ('compound','member'):
+            candidate=stable('cpp' if node.get('kindref')=='compound' else 'cpp-member',node.get('refid'))
+            target=candidate if candidate in known_ids else None
+        if node.text: yield node.text,target
+        for child in node:
+            yield from chunks(child,target)
+            if child.tail: yield child.tail,target
+    for paragraph in paragraphs:
+        if not text(paragraph): continue
+        if parts: append('\n\n')
+        started=False; pending=False; previous=None
+        for value,target in chunks(paragraph):
+            for char in value:
+                if char.isspace():
+                    pending=True
+                else:
+                    if pending and started: append(' ',target if target==previous else None)
+                    append(char,target)
+                    started=True; pending=False; previous=target
+    if ''.join(part['text'] for part in parts)!=description(el):
+        raise ValueError('Doxygen description text changed while preserving references')
+    return parts if any(part.get('target') for part in parts) else []
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
 def section(title, body='', **extra): return dict(title=title,body=body,**extra)
@@ -65,7 +101,7 @@ class Portal:
             el=ET.parse(file).getroot().find('compounddef')
             if el is not None: compounds.append(el)
         compounds.sort(key=lambda c: (c.get('kind') in ('file','dir'),text(c.find('compoundname'))))
-        compound_ids={}; file_ids={}
+        compound_ids={}; file_ids={}; descriptions={}
         for c in compounds:
             kind=c.get('kind','compound'); ref=c.get('id',''); name=text(c.find('compoundname'))
             if kind=='dir': continue
@@ -75,6 +111,7 @@ class Portal:
             secs=[]; details=description(c.find('detaileddescription'))
             if details: secs.append(section('Details',details))
             self.add(id,name,parent='engine',kind='C++ · '+kind,desc=description(c.find('briefdescription')),source=source,sections=secs,legacy='cpp/'+ref+'.html',language='cpp'); count+=1
+            descriptions[id]=c.find('briefdescription')
         for c in compounds:
             parent=compound_ids.get(c.get('id',''))
             if not parent: continue
@@ -101,6 +138,10 @@ class Portal:
                 legacy='cpp/'+c.get('id','')+'.html'; anchor=ref.rsplit('_1',1)
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(m.find('briefdescription')),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
+                descriptions[id]=m.find('briefdescription')
+        for id,brief in descriptions.items():
+            parts=description_parts(brief,self.by_id)
+            if parts: self.by_id[id]['descriptionParts']=parts
         for entry in self.docs:
             if entry.get('kind')!='C++ · function': continue
             source, separator, line=entry.get('source','').rpartition(':')
@@ -117,14 +158,16 @@ class Portal:
             nonlocal count
             name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
             comment=n.get('comment',{}); secs=[]; signature=None; params=None
-            for j,sig in enumerate(n.get('signatures',[])):
+            signatures=n.get('signatures',[])
+            for j,sig in enumerate(signatures):
                 p=sig.get('parameters',[]); generics=sig.get('typeParameters',[]); generic='<'+', '.join(g.get('name','') for g in generics)+'>' if generics else ''
                 declaration=name+generic+'('+', '.join(map(ts_param,p))+')'+(': '+ts_type(sig.get('type')) if sig.get('type') else '')
                 if j==0:
                     signature=declaration; params=[dict(name=x.get('name',''),type=ts_type(x.get('type')),detail=part(x.get('comment'))) for x in p] or None
                 else: secs.append(section('Overload '+str(j+1),part(sig.get('comment')),code=declaration,language='typescript'))
-                if part(sig.get('comment')): secs.append(section('Signature notes '+str(j+1),part(sig.get('comment'))))
-                for result in tags(sig.get('comment'),'@returns'): secs.append(section('Return value '+str(j+1),result))
+                suffix=' (overload '+str(j+1)+')' if len(signatures)>1 else ''
+                if part(sig.get('comment')): secs.append(section('Signature notes'+suffix,part(sig.get('comment'))))
+                for result in tags(sig.get('comment'),'@returns'): secs.append(section('Return value'+suffix,result))
             if signature is None and n.get('type'): signature=name+': '+ts_type(n.get('type'))
             for j,t in enumerate(comment.get('blockTags',[])):
                 body=part(t,'content')
@@ -149,7 +192,7 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--xml',type=Path,required=True);parser.add_argument('--typedoc',type=Path,required=True);parser.add_argument('--output',type=Path,default=HERE/'src/generated.ts');args=parser.parse_args();root=args.root.resolve(); p=Portal()
     p.guide('overview','Introduction','book','A foundation for extensible creative software.')
     readme=(root/'README.md').read_text(); chunks=re.split(r'^#{2,3}\s+(.+?)\s*$',readme,flags=re.M)
-    guides=[section(title.strip(),body.strip()) for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip() and '<!-- docs:tests:start -->' not in body]
+    guides=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip() and '<!-- docs:tests:start -->' not in body]
     p.guide('architecture','Architecture','layers','Process boundaries and responsibilities.',sections=[section('Process boundaries','Engine, Electron Main and Renderer.')]+[g for g in guides if any(x in g['title'].lower() for x in ('messag','frame','readiness','router','health','prompt'))])
     p.guide('development','Development','terminal','Developer notes from the repository README.',sections=guides)
     p.group('engine','Engine','cpu','C++ classes, namespaces, files and symbols.',legacy='cpp/index.html')

@@ -49,6 +49,7 @@ jobs:
         run: |
           node --test tests/documentation_portal_test.js
           node --experimental-strip-types --test tools/docs/frontend/reference_filter_test.js
+          node --test tools/docs/frontend/guide_body_test.js
 
       - name: Commit the refreshed README test index
         run: |
