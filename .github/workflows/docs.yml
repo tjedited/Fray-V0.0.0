@@ -48,6 +48,7 @@ jobs:
       - name: Verify portal references
         run: |
           node --test tests/documentation_portal_test.js
+          python3 -m unittest discover -s tests -p documentation_generator_test.py
           node --experimental-strip-types --test tools/docs/frontend/reference_filter_test.js
           node --test tools/docs/frontend/guide_body_test.js
 

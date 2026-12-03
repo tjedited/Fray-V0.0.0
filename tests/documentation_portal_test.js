@@ -61,6 +61,20 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(messageHeader.links?.includes(isCommand.id), 'Header must link to its namespace functions');
   const build = docs.find((doc) => doc.kind === 'C++ · function' && doc.title === 'fray::message::FrameBuilder::build');
   assert.ok(build && messageHeader.links.includes(build.id), 'Header must link to its class methods');
+  const buildFrame = docs.find((doc) => doc.title === 'fray::message::buildFrame');
+  assert.ok(buildFrame.parameters.some((param) => param.name === 'payload' && param.detail),
+    'Parameter documentation must remain in the Parameters table');
+  assert.ok(!buildFrame.sections.some((section) => section.title === 'Details'),
+    'Parameter and return documentation must not be repeated in Details');
+  assert.ok(buildFrame.sections.some((section) => section.title === 'Return value' && section.body.includes('MESSAGE_TOO_LARGE')),
+    'Return documentation must remain available');
+  const encodePrefix = docs.find((doc) => doc.title === 'fray::message::encodePrefix');
+  assert.ok(!encodePrefix.sections.some((section) => section.title === 'Details'),
+    'A function with only parameter documentation should not have a Details section');
+  const silentFlags = docs.find((doc) => doc.title === 'fray::message::SILENT_FLAGS');
+  assert.match(silentFlags.description, /neither logged nor shown in the Console/);
+  assert.ok(!silentFlags.sections.some((section) => section.title === 'Details'),
+    'A sole description should not be repeated in Details');
   const functionLinks = messageHeader.links.map((id) => byId.get(id)).filter((doc) => doc.kind === 'C++ · function');
   assert.ok(functionLinks.every((doc) => doc.source.startsWith('Engine/fray/message.hpp:')),
     'Header must not link to functions from other files');

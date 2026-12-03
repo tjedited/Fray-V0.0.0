@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Normalize Doxygen XML, TypeDoc JSON and existing protocol parser output into portal data."""
-import argparse, json, re, hashlib, subprocess, xml.etree.ElementTree as ET
+import argparse, copy, json, re, hashlib, subprocess, xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,6 +52,45 @@ def description_parts(el, known_ids):
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
 def section(title, body='', **extra): return dict(title=title,body=body,**extra)
+def cpp_detail_sections(detail, parameter_names):
+    """Separate parameter documentation, return values, and additional Doxygen details."""
+    if detail is None: return []
+    detail=copy.deepcopy(detail)
+    returns=[]
+    def remove(parent, child):
+        children=list(parent); index=children.index(child)
+        if child.tail:
+            if index: children[index-1].tail=(children[index-1].tail or '')+child.tail
+            else: parent.text=(parent.text or '')+child.tail
+        parent.remove(child)
+    for parent in detail.iter():
+        for child in list(parent):
+            if child.tag=='parameterlist' and child.get('kind')=='param':
+                for item in list(child):
+                    if item.tag!='parameteritem': continue
+                    names={text(n) for n in item.findall('parameternamelist/parametername')}
+                    if names and names.issubset(parameter_names): remove(child,item)
+                if not child.findall('parameteritem'): remove(parent,child)
+            elif child.tag=='simplesect' and child.get('kind')=='return':
+                result=description(child)
+                if result: returns.append(result)
+                remove(parent,child)
+    sections=[]
+    body=description(detail)
+    if body: sections.append(section('Details',body))
+    if returns: sections.append(section('Return value','\n\n'.join(returns)))
+    return sections
+def cpp_brief(brief, detail, sections):
+    """Use a standalone prose detail as the description when no brief exists."""
+    if description(brief) or detail is None: return brief
+    paragraphs=detail.findall('para')
+    inline={'para','ref','computeroutput','bold','emphasis','ulink'}
+    if len(paragraphs)!=1 or any(el.tag not in inline for el in paragraphs[0].iter()): return brief
+    for item in sections:
+        if item['title']=='Details' and item['body']==description(detail) and item['body']:
+            sections.remove(item)
+            return detail
+    return brief
 def part(comment, key='summary'):
     return ''.join(x.get('text','') for x in (comment or {}).get(key,[]) if isinstance(x,dict)).strip()
 def tags(comment, tag):
@@ -110,8 +149,9 @@ class Portal:
             if kind=='file' and source: file_ids[source]=id
             secs=[]; details=description(c.find('detaileddescription'))
             if details: secs.append(section('Details',details))
-            self.add(id,name,parent='engine',kind='C++ · '+kind,desc=description(c.find('briefdescription')),source=source,sections=secs,legacy='cpp/'+ref+'.html',language='cpp'); count+=1
-            descriptions[id]=c.find('briefdescription')
+            brief=cpp_brief(c.find('briefdescription'),c.find('detaileddescription'),secs)
+            self.add(id,name,parent='engine',kind='C++ · '+kind,desc=description(brief),source=source,sections=secs,legacy='cpp/'+ref+'.html',language='cpp'); count+=1
+            descriptions[id]=brief
         for c in compounds:
             parent=compound_ids.get(c.get('id',''))
             if not parent: continue
@@ -129,16 +169,16 @@ class Portal:
                 for x in m.findall('param'):
                     n=text(x.find('declname')) or text(x.find('defname')); typ=text(x.find('type'))
                     params.append(dict(name=n or '(unnamed)',type=typ,detail=docs.get(n,'')))
-                secs=[]; body=description(detail)
-                if body: secs.append(section('Details',body))
+                secs=cpp_detail_sections(detail,{p['name'] for p in params if p['detail']})
+                brief=cpp_brief(m.find('briefdescription'),detail,secs)
                 for val in m.findall('enumvalue'):
                     secs.append(section(text(val.find('name')),description(val.find('briefdescription'))+' '+description(val.find('detaileddescription')),code=text(val.find('initializer')),language='cpp'))
                 signature=(text(m.find('definition'))+' '+text(m.find('argsstring'))).strip() or None
                 loc=m.find('location'); source=(loc.get('file','')+(':'+loc.get('line') if loc.get('line') else '')) if loc is not None else ''
                 legacy='cpp/'+c.get('id','')+'.html'; anchor=ref.rsplit('_1',1)
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
-                self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(m.find('briefdescription')),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
-                descriptions[id]=m.find('briefdescription')
+                self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(brief),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
+                descriptions[id]=brief
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts
