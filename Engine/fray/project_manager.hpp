@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Manages a project's files, state stores, watcher, and worker lifecycle.
+ * A project needs one owner to coordinate its working files and persistent state through opening and closing.
+ * This manager brings those services together, like a coordinator looking after a project workbench.
+ * See fray::ProjectManager for the lifecycle interface.
  */
 #ifndef FRAY_PROJECT_MANAGER_HPP
 #define FRAY_PROJECT_MANAGER_HPP
@@ -38,6 +41,9 @@ namespace fray
 
     /**
      * @brief Chooses an existing candidate database or a new database when opening is ambiguous.
+     * Multiple possible databases require an explicit choice instead of silently adopting one.
+     * This record carries the selection, like a marked choice on an opening form.
+     * See fray::ProjectManager::resolveDatabase for applying it.
      */
     struct DatabaseChoice
     {
@@ -52,6 +58,9 @@ namespace fray
 
         /**
          * @brief Selects an existing database candidate.
+         * The caller can identify which discovered database to adopt.
+         * This stores the candidate stem in a choice record, like selecting a file on a form.
+         * See fray::ProjectManager::databaseCandidates for the offered names.
          * @param candidate Candidate file stem without .sqlite.
          * @return Choice to adopt the candidate.
          */
@@ -59,12 +68,19 @@ namespace fray
             const std::string& candidate) { return {false, candidate}; }
         /**
          * @brief Returns a choice to create a new database.
+         * A caller may prefer a new store rather than adopting a discovered candidate.
+         * The choice sets the creation flag, like selecting a blank form.
+         * See fray::ProjectManager::resolveDatabase for applying it.
+         * @return Choice requesting a new database.
          */
         static DatabaseChoice create() { return {true, ""}; }
     };
 
     /**
      * @brief Owns a project’s files, state stores, watcher and registered threads.
+     * These resources must remain coordinated as the project opens, changes name and closes.
+     * The manager orchestrates their lifecycle, like a coordinator looking after a project workbench.
+     * See fray::ProjectManager::open to begin an opening attempt.
      * Public operations synchronize their own mutable state unless they return a reference or expose queue-owned pendingStep. Opening, closing and file-change handling are intended for the project’s own thread; callers must keep borrowed references valid and coordinate their use.
      */
     class ProjectManager
@@ -72,22 +88,39 @@ namespace fray
         friend class FrayManager;
 
         public:
-            /** @brief The latest queued close and its result, once finished. */
+            /**
+             * @brief The latest queued close and its result, once finished.
+             * Callers need to observe close progress without waiting for the worker.
+             * This snapshot pairs the in-progress flag with an optional result, like a work-order status.
+             * See fray::ProjectManager::closeStatus for retrieval.
+             */
             struct CloseStatus
             {
+                /** @brief True while the close is pending. */
                 bool closing;
+                /** @brief Close result once available. */
                 std::optional<F_err> result;
             };
 
-            /** @brief The latest queued rename and its result, once finished. */
+            /**
+             * @brief The latest queued rename and its result, once finished.
+             * A managed rename may finish after the requesting call returns.
+             * This snapshot pairs the in-progress flag with an optional result, like a work-order status.
+             * See fray::ProjectManager::renameStatus for retrieval.
+             */
             struct RenameStatus
             {
+                /** @brief True while the rename is pending. */
                 bool renaming;
+                /** @brief Rename result once available. */
                 std::optional<F_err> result;
             };
 
             /**
              * @brief Checks whether a project name is a safe single relative component without a .fry suffix.
+             * Project names become folder, archive and database names and must not escape their parent directory.
+             * It checks the component and suffix, like validating a label before using it on a set of files.
+             * See fray::ProjectManager::rename for a caller.
              * @param name Proposed project name.
              * @return True if valid; false otherwise.
              */
@@ -195,12 +228,21 @@ namespace fray
             std::function<void()> _onClosing;
             /** @brief Coordinates the owned log session before project files are closed or packaged. */
             std::function<bool()> _prepareLogClose;
-            /** @brief Rename arguments captured before the log worker suspends its session. */
+            /**
+             * @brief Rename arguments captured before the log worker suspends its session.
+             * Queued rename work needs the intended name and the observed file locations together.
+             * This record carries that snapshot, like a work order for moving a project.
+             * See fray::ProjectManager::refreshRenameRequest for updates after external changes.
+             */
             struct RenameRequest
             {
+                /** @brief Desired project name. */
                 std::string name;
+                /** @brief Current or externally renamed working folder. */
                 std::filesystem::path workspace;
+                /** @brief Whether the project folder must be renamed. */
                 bool renameFolder;
+                /** @brief Observed database stem, or empty to locate it by identity. */
                 std::string databaseStem;
             };
             /** @brief Dispatches a managed rename to its log and project queues. */
@@ -226,6 +268,9 @@ namespace fray
 
             /**
              * @brief Checks read-only for the current Fray state table and its key, type and value columns.
+             * Opening an existing project must distinguish likely Fray databases from unrelated SQLite files.
+             * It attempts to prepare a query against the expected columns, like checking a form for required fields.
+             * This does not inspect rows or validate column types. See fray::ProjectManager::prepareDatabase.
              * @param path Database file to inspect.
              * @return True if the query prepares successfully; false if opening or validation fails.
              */
@@ -250,6 +295,9 @@ namespace fray
 
             /**
              * @brief Lists sorted stems of nonsymlink regular .sqlite files in a folder.
+             * Database discovery needs a deterministic list without treating symbolic links as candidates.
+             * It scans the folder and sorts matching stems, like preparing an ordered list of possible records.
+             * See fray::ProjectManager::prepareDatabase for candidate selection.
              * @param folder Directory to inspect.
              * @return Sorted stems collected before any directory iteration error.
              */
@@ -274,6 +322,9 @@ namespace fray
 
             /**
              * @brief Finds the database by its recorded file identity, including after a rename.
+             * A renamed database can no longer be found reliably by its old filename.
+             * It checks the current name and candidate identities, like finding a moved file by its serial number.
+             * See fray::watch::fileId for identity lookup.
              * Caller must hold _mutex.
              * @param folder Current project working folder.
              * @return Database file stem, or an empty string if no match exists.
@@ -293,6 +344,9 @@ namespace fray
 
             /**
              * @brief Selects, snapshots or adopts a project database before opening state.
+             * Opening must preserve existing data and avoid guessing when several candidates are valid.
+             * It snapshots an existing choice, adopts a sole candidate or leaves a selection pending.
+             * This is like preparing a file before opening it. See fray::ProjectManager::resolveDatabase for conflicts.
              * Caller must hold _mutex; multiple valid candidates leave a choice pending.
              * @return errors::NONE if ready; errors::DATABASE_CONFLICT for multiple candidates; errors::FAILED_OPEN_PROJECT on file failure.
              */
@@ -322,6 +376,9 @@ namespace fray
 
             /**
              * @brief Rolls back an unsuccessful open, releases files and clears pending state.
+             * Failed opening should not leave a project claim or unresolved conflict behind.
+             * It attempts folder cleanup, conflict rollback and file release, like returning resources after a failed setup.
+             * See fray::ProjectManager::cancelOpen for a caller.
              * Caller must hold _mutex; cleanup failures are logged.
              * @param removeExtracted Whether to remove an extracted working folder.
              */
@@ -342,6 +399,9 @@ namespace fray
 
             /**
              * @brief Writes a default only if the state key is absent.
+             * Initial settings must not overwrite values already saved by the user.
+             * It checks for the key before writing, like filling only blank fields on a form.
+             * See fray::ProjectManager::applyDefaults for the opening defaults.
              * Runs on the opening thread through the state manager.
              * @tparam T Type of the default value.
              * @param state Open state store.
@@ -364,6 +424,9 @@ namespace fray
 
             /**
              * @brief Generates a hexadecimal project identifier from random-device values.
+             * A project needs an identity that can remain stable when its path changes.
+             * The helper formats random-device values as hexadecimal, like issuing a new project label.
+             * See fray::ProjectManager::finishOpen for persistence.
              * @return Generated identifier string.
              */
             static std::string newProjectId()
@@ -378,6 +441,9 @@ namespace fray
 
             /**
              * @brief Persists a replacement identity for an open copied project.
+             * A copied project may need a distinct identity to avoid colliding with an already open project.
+             * It saves the reserved identity before updating the cached value, like replacing a duplicate label.
+             * See fray::ProjectManager::id for the current identity.
              * @param id New reserved project identity.
              * @return NONE on success, otherwise a state error.
              */
@@ -398,6 +464,9 @@ namespace fray
 
             /**
              * @brief Adds missing application and project defaults without replacing existing settings.
+             * Newly initialized stores need usable values while existing preferences must survive reopening.
+             * It applies defaults one key at a time until an error occurs, like filling blank fields on a form.
+             * See fray::ProjectManager::setDefault for the individual check.
              * Caller must hold _mutex.
              * @param state Open Fray state store.
              * @return errors::NONE on success, otherwise the first state error.
@@ -433,6 +502,9 @@ namespace fray
 
             /**
              * @brief Opens Fray state, applies defaults, commits conflict resolution and starts watching.
+             * The project is not ready until its state and selected files have been reconciled.
+             * This completes initialization and marks the project open, like signing off a prepared workbench.
+             * See fray::ProjectManager::prepareDatabase for the preceding selection.
              * Caller must hold _mutex; failure abandons the open attempt.
              * @return errors::NONE on success, errors::FAILED_OPEN_PROJECT on conflict commit failure, or a state error.
              */
@@ -483,6 +555,9 @@ namespace fray
 
             /**
              * @brief Watches the project folder and, when configured, starts a watcher thread that posts to the project queue.
+             * External folder and database changes need to reach the project owner.
+             * The watcher establishes a baseline and posts work when a thread manager is available, like an inspector
+             * sending notices to a project desk. See fray::watch::FileWatcher for scanning.
              * Caller must hold _mutex; watch failures are logged.
              */
             void startWatching()
@@ -513,6 +588,9 @@ namespace fray
 
             /**
              * @brief Stops and joins the watcher thread, removes its subscription and unwatches the folder.
+             * Project shutdown must stop observation before releasing the files it watches.
+             * It requests and joins the local watcher thread, then clears its callbacks and watch.
+             * This is like ending an inspection before closing the workbench. See fray::ProjectManager::startWatching.
              * Called during close under _mutex; joining waits for the watcher thread to exit.
              */
             void stopWatching()
@@ -533,6 +611,9 @@ namespace fray
 
             /**
              * @brief Starts a rename while holding _mutex, or applies it directly for a standalone project.
+             * Managed projects coordinate their file move with the log worker; standalone projects can apply it locally.
+             * It validates and dispatches the captured request or performs the rename, like issuing a moving order.
+             * See fray::ProjectManager::finishRename for the recorded outcome.
              * @param request Captured project and filesystem rename details.
              * @return Dispatch result for managed projects, or the standalone rename result.
              */
@@ -579,6 +660,9 @@ namespace fray
 
             /**
              * @brief Records the result of a queued rename.
+             * Observers need to see completion independently of the original request.
+             * It stores the result and clears the pending flag, like updating a work order's status.
+             * See fray::ProjectManager::renameStatus for the snapshot.
              * @param result Rename or dispatch result.
              */
             void finishRename(
@@ -589,7 +673,12 @@ namespace fray
                 _renamePending = false;
             }
 
-            /** @brief Replays watcher changes received while a rename was in progress. */
+            /**
+             * @brief Replays watcher changes received while a rename was in progress.
+             * External moves observed during a managed rename must not be lost.
+             * It drains the saved changes through the normal handler, like processing deferred notices.
+             * See fray::ProjectManager::onChange for handling.
+             */
             void replayRenameChanges()
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
@@ -601,6 +690,9 @@ namespace fray
 
             /**
              * @brief Updates a queued rename for folder moves observed while its log was suspended.
+             * Paths may change externally while the log worker prepares for a rename.
+             * It polls and incorporates relevant root and database moves, like updating an address on a pending order.
+             * See fray::ProjectManager::replayRenameChanges for later event processing.
              * Caller holds _mutex.
              * @param request Original rename request.
              * @return Request targeting the latest observed location.
@@ -638,6 +730,9 @@ namespace fray
 
             /**
              * @brief Handles project folder and database rename events on the dispatching thread.
+             * External changes to a project's folder or database may require the remaining resources to follow.
+             * It filters watcher notices and starts or defers rename work, like reconciling changes reported by an inspector.
+             * See fray::ProjectManager::startRename for dispatch.
              * Takes _mutex and may rename project resources.
              * @param change Watcher event to inspect.
              */
@@ -688,7 +783,11 @@ namespace fray
 
             /**
              * @brief Coordinates project folder, database, lock, archive and stored-name changes.
-             * Caller must hold _mutex; locks each state store, closes and reopens connections, holds the watcher, and invokes the rename callback under _mutex. File failures trigger rollback attempts.
+             * A rename must keep related project resources aligned and avoid overwriting existing destinations.
+             * It closes state connections, moves files, transfers the lock and reopens state, like moving a coordinated set of records.
+             * Filesystem failures trigger rollback attempts before the move is committed; reopen or state-write failures can
+             * occur after paths change. See fray::ProjectManager::startRename for dispatch.
+             * Caller must hold _mutex; the watcher and state-store locks remain held during the move and the rename callback runs under _mutex.
              * @param newName Desired project name.
              * @param workspace Current folder path, including an externally renamed folder.
              * @param renameFolder True to rename the folder; false if it was already renamed externally.
@@ -805,21 +904,33 @@ namespace fray
         public:
             /**
              * @brief Constructs an initially closed project manager.
+             * A new manager has no open project or active project resources.
+             * It starts with an empty lifecycle state, like an unassigned workbench.
+             * See fray::ProjectManager::open to assign a project.
              */
             ProjectManager() = default;
             /**
              * @brief Project managers cannot be copied.
+             * Files, state connections and thread ownership must not be duplicated by copying.
+             * The deleted constructor keeps a single owner, like issuing one workbench key.
+             * See fray::ProjectManager for the owned resources.
              */
             ProjectManager(
                 const ProjectManager&) = delete;
             /**
              * @brief Project managers cannot be copy-assigned.
+             * Copy assignment would make ownership of active resources ambiguous.
+             * The deleted operation preserves one owner, like refusing to duplicate a workbench key.
+             * See fray::ProjectManager for the owned resources.
              */
             ProjectManager& operator=(
                 const ProjectManager&) = delete;
 
             /**
              * @brief Closes an open project or cancels a pending database choice, logging close failures.
+             * Destruction must clean up owned project resources and any standalone close worker.
+             * It shuts down and joins that worker before attempting remaining cleanup, like closing a workbench after its worker exits.
+             * The join can wait for an in-progress standalone close. See fray::ProjectManager::close for asynchronous requests.
              */
             ~ProjectManager()
             {
@@ -835,6 +946,9 @@ namespace fray
 
             /**
              * @brief Opens or creates a project and its Fray state on the calling thread.
+             * Opening must coordinate project files, database selection, state and watching before reporting readiness.
+             * It prepares the selected files and initializes state or leaves a database choice pending, like setting up a workbench.
+             * See fray::ProjectManager::resolveDatabase for a pending choice.
              * Intended for the project thread; takes _mutex, acquires project files and may start watching. A database conflict leaves an open attempt pending for resolveDatabase or cancelOpen.
              * @param path Project path to open or create.
              * @param applicationId Application identifier stored with state.
@@ -988,6 +1102,10 @@ namespace fray
 
             /**
              * @brief Returns a locked copy of database stems offered after DATABASE_CONFLICT.
+             * The caller needs the candidate names before resolving an ambiguous open.
+             * The method copies the current list under the mutex, like handing over a list of possible records.
+             * See fray::ProjectManager::resolveDatabase for choosing one.
+             * @return Copy of the pending candidate stems.
              */
             std::vector<std::string> databaseCandidates() const
             {
@@ -997,6 +1115,9 @@ namespace fray
 
             /**
              * @brief Resolves a pending database conflict and finishes opening under _mutex.
+             * A project with several candidate databases cannot safely choose one on the user's behalf.
+             * It validates and snapshots a selected candidate, or creates new state, then finishes opening.
+             * This is like completing a selection form. See fray::ProjectManager::databaseCandidates for options.
              * @param choice Candidate to adopt or instruction to create a new database.
              * @return errors::NONE on success; errors::FAILED_OPEN_PROJECT for no pending choice, invalid candidate or file failure; otherwise a finish-open state error.
              */
@@ -1028,6 +1149,9 @@ namespace fray
 
             /**
              * @brief Abandons a pending database choice under _mutex, removing an extracted folder but leaving the archive untouched.
+             * A cancelled choice should release the open attempt without replacing the original archive.
+             * It invokes the shared cleanup path, like returning an unopened case to storage.
+             * See fray::ProjectManager::abandon for cleanup.
              * @return errors::NONE if cancelled; errors::FAILED_OPEN_PROJECT if no choice is pending.
              */
             F_err cancelOpen()
@@ -1044,15 +1168,25 @@ namespace fray
 
             /**
              * @brief Marks the project as opening using an atomic flag.
+             * The owner can expose an opening attempt before project work starts.
+             * It sets the flag, like marking a work order as in progress.
+             * See fray::ProjectManager::isOpening for observation.
              */
             void beginOpening() { _opening = true; }
             /**
              * @brief Returns whether the atomic opening flag is set.
+             * Other threads can inspect opening state without acquiring the project mutex.
+             * This reads the flag, like checking whether a work order is in progress.
+             * See fray::ProjectManager::beginOpening for the initial mark.
+             * @return True while the opening flag is set.
              */
             bool isOpening() const { return _opening; }
 
             /**
              * @brief Registers and starts a project-owned thread under _threadMutex.
+             * Project workers need cooperative stop tracking and project-scoped logging.
+             * It spawns and records the worker with its project identity, like adding a named worker to a roster.
+             * See fray::ProjectManager::requestStopThreads for cooperative shutdown.
              * The thread is tagged with the project ID for logging; the project thread remains alive while registered threads run.
              * @param name Thread name suffix, prefixed with the project name.
              * @param body Owned thread function receiving its stop token.
@@ -1077,6 +1211,9 @@ namespace fray
 
             /**
              * @brief Removes a thread from registration, requests its stop and joins it.
+             * An individually stopped worker must release its resources before the caller proceeds.
+             * It removes the roster entry, signals stop and joins the local thread, like signing out a worker after it exits.
+             * See fray::ProjectManager::requestStopThreads for non-joining stop requests.
              * Releases _threadMutex before joining; do not call from the thread being joined or while holding a lock that thread needs to exit.
              * @param id Registered thread ID to stop and join.
              */
@@ -1095,7 +1232,12 @@ namespace fray
                 threads->join(id);
             }
 
-            /** @brief Requests cooperative termination of registered project threads without joining them. */
+            /**
+             * @brief Requests cooperative termination of registered project threads without joining them.
+             * Shutdown can signal workers while observing their eventual completion separately.
+             * It sends stop requests to registered threads, like asking the roster to finish work.
+             * See fray::ProjectManager::hasThreads for observation.
+             */
             void requestStopThreads()
             {
                 std::lock_guard<std::mutex> lock(_threadMutex);
@@ -1106,6 +1248,10 @@ namespace fray
 
             /**
              * @brief Returns whether any registered project thread is running, under _threadMutex.
+             * Owners need to observe whether project workers remain active after stop is requested.
+             * It checks the registered IDs, like checking a roster for workers still on duty.
+             * See fray::ProjectManager::requestStopThreads for the stop request.
+             * @return True if a registered thread is running; false otherwise.
              */
             bool hasThreads() const
             {
@@ -1120,6 +1266,9 @@ namespace fray
 
             /**
              * @brief Replaces the callback invoked with the new working path after a rename.
+             * Owners can update their project path when a rename completes.
+             * The manager stores a callback and invokes it synchronously, like notifying a desk of an address change.
+             * See fray::ProjectManager::applyName for invocation.
              * Takes _mutex; the callback runs synchronously under _mutex and must not wait for work requiring it.
              * @param callback Owned callback, or empty to disable notification.
              */
@@ -1132,6 +1281,9 @@ namespace fray
 
             /**
              * @brief Replaces the callback invoked at close start before packaging or deletion.
+             * Owners may need to react before the working files are packaged or removed.
+             * The callback is stored for the close path, like notifying a desk before closing a workbench.
+             * See fray::ProjectManager::closeNow for invocation.
              * Takes _mutex; the callback runs synchronously under _mutex and must not wait for work requiring it.
              * @param callback Owned callback, or empty to disable notification.
              */
@@ -1144,6 +1296,9 @@ namespace fray
 
             /**
              * @brief Installs the owner-provided asynchronous close dispatcher.
+             * A managed project delegates close scheduling to its owner instead of starting a standalone worker.
+             * The callback accepts the packaging choice, like forwarding a close order to the owner's queue.
+             * See fray::ProjectManager::close for dispatch.
              * @param dispatcher Function accepting the forced-package flag and returning the dispatch result.
              */
             void setCloseDispatcher(
@@ -1155,6 +1310,9 @@ namespace fray
 
             /**
              * @brief Installs the owner-provided project-log close barrier.
+             * Project logs must be safely closed before files are packaged or released.
+             * The close path checks this callback's result, like confirming a ledger is closed before packing it.
+             * See fray::ProjectManager::closeNow for the check.
              * @param callback Function returning true only when the log session is safely closed.
              */
             void setLogCloseBarrier(
@@ -1166,11 +1324,18 @@ namespace fray
 
             /**
              * @brief Returns a borrowed watcher reference; its lifetime is bounded by this manager.
+             * Owners can interact with the project's filesystem observer without taking ownership.
+             * The reference exposes the existing watcher, like borrowing the project's inspection register.
+             * See fray::watch::FileWatcher for its operations.
+             * @return Borrowed reference to the project watcher.
              */
             watch::FileWatcher& watcher() { return _watcher; }
 
             /**
-             * @brief Recreates a renamed or deleted project lock while open, under _mutex.
+             * @brief Attempts to restore a renamed or deleted project lock while open, under _mutex.
+             * An externally removed ownership marker may need to be restored while the project remains open.
+             * On POSIX the file manager attempts to reacquire it; on Windows this is a no-op, like checking a claim ticket.
+             * See fray::files::FileManager::restoreLock for the recovery attempt.
              */
             void restoreLock()
             {
@@ -1181,6 +1346,9 @@ namespace fray
 
             /**
              * @brief Dispatches queued watcher events on the calling thread while open, under _mutex.
+             * Scanning and event delivery are separate so project changes can be handled on the owner thread.
+             * This drains the watcher's notices while the project is available, like processing an inspection inbox.
+             * See fray::ProjectManager::onChange for handling.
              */
             void pump()
             {
@@ -1191,6 +1359,9 @@ namespace fray
 
             /**
              * @brief Polls the watcher and dispatches changes on the calling thread.
+             * Standalone callers can explicitly refresh filesystem observations.
+             * The method scans and then pumps queued notices, like inspecting and processing a workbench in one pass.
+             * See fray::ProjectManager::pump for dispatch.
              * @return errors::NONE; watcher handling logs errors independently.
              */
             F_err refreshFiles()
@@ -1202,6 +1373,9 @@ namespace fray
 
             /**
              * @brief Requests a project rename; managed projects complete it on their queues.
+             * The project name also determines its working folder and database names.
+             * The method validates lifecycle state and starts a coordinated rename, like submitting a moving order.
+             * See fray::ProjectManager::renameStatus for the eventual result.
              * @param newName Desired project name.
              * @return NONE when queued or unchanged; otherwise a validation, dispatch, or standalone rename error.
              */
@@ -1230,6 +1404,9 @@ namespace fray
 
             /**
              * @brief Reads the most recent rename state without waiting for its work.
+             * Queue acceptance does not mean a managed rename has completed.
+             * This returns a locked status snapshot, like checking a work order after submitting it.
+             * See fray::ProjectManager::rename for the request.
              * @return Rename state, or nullopt if no rename has been started.
              */
             std::optional<RenameStatus> renameStatus() const
@@ -1240,10 +1417,18 @@ namespace fray
 
             /**
              * @brief Returns whether the atomic open flag is set.
+             * Other threads can inspect whether the project is open without acquiring the project mutex.
+             * This reads the lifecycle flag, like checking whether a workbench is assigned.
+             * See fray::ProjectManager::open for initialization.
+             * @return True when the open flag is set.
              */
             bool isOpen() const { return _open; }
             /**
              * @brief Returns a copy of the current project name under _mutex.
+             * Callers need the current name without borrowing mutable file-manager state.
+             * This copies the stored name, like reading the current label on a project case.
+             * See fray::ProjectManager::rename for changing the name.
+             * @return Current project name.
              */
             std::string name() const
             {
@@ -1252,6 +1437,10 @@ namespace fray
             }
             /**
              * @brief Returns a copy of the persistent project ID under _mutex.
+             * Project consumers need a stable identity independent of its path.
+             * This copies the cached identifier, like reading a project case's serial label.
+             * See fray::ProjectManager::reassignProjectId for copied-project collision handling.
+             * @return Cached project identity.
              */
             std::string id() const
             {
@@ -1261,6 +1450,9 @@ namespace fray
 
             /**
              * @brief Undo/redo request waiting asynchronously for renderer-supplied revisions; used only on the project queue.
+             * A history step can need revisions the Engine has not yet recorded.
+             * This preserves the request until those revisions arrive, like holding a bookmark request for missing pages.
+             * See fray::stepHistory for processing.
              */
             struct PendingStep
             {
@@ -1286,6 +1478,10 @@ namespace fray
 
             /**
              * @brief Returns a copy of the application identifier under _mutex.
+             * Callers can identify the application associated with the project's stores.
+             * This copies the stored identifier, like reading the owner label from a work order.
+             * See fray::ProjectManager::open for initialization.
+             * @return Current application identifier.
              */
             std::string applicationId() const
             {
@@ -1294,11 +1490,18 @@ namespace fray
             }
             /**
              * @brief Returns a borrowed file manager reference; callers must coordinate access and lifetime.
+             * Project collaborators can access files without transferring ownership.
+             * The reference exposes the existing manager, like borrowing the workbench's file register.
+             * See fray::files::FileManager for its operations.
+             * @return Borrowed reference to the project file manager.
              */
             files::FileManager& fileManager() { return _files; }
 
             /**
              * @brief Opens a named state store if not already open, under _mutex.
+             * Project components can keep their state in separate named tables.
+             * The manager opens or reuses the requested store, like assigning a labeled drawer in the project cabinet.
+             * See fray::ProjectManager::state for access to an open store.
              * @param name State namespace to open.
              * @return errors::NONE on success or if already open; errors::FAILED_OPEN_STORE if closed or closing, otherwise the state open error.
              */
@@ -1324,6 +1527,9 @@ namespace fray
 
             /**
              * @brief Returns a borrowed reference to an open named state store under _mutex.
+             * Consumers need access to the named store without taking ownership of it.
+             * The lookup returns the existing manager, like borrowing a drawer's key.
+             * See fray::ProjectManager::openState for opening a store.
              * The reference is invalidated when its store is replaced or the project closes; coordinate its lifetime with project operations.
              * @param name State namespace to look up.
              * @return Open state manager reference.
@@ -1341,6 +1547,10 @@ namespace fray
 
             /**
              * @brief Returns a history manager borrowing the open Fray state store.
+             * Project history needs the same database connection as the core state store.
+             * It constructs a lightweight manager around that borrowed store, like opening a journal in the project cabinet.
+             * See fray::history::HistoryManager for history operations.
+             * @return History manager borrowing the Fray state store.
              * @throws std::out_of_range If Fray state is not open; the returned manager must not outlive that store.
              */
             history::HistoryManager history()
@@ -1350,6 +1560,9 @@ namespace fray
 
             /**
              * @brief Writes Fray state under _mutex; project.info.name instead requests a project rename.
+             * Most project settings are stored directly, while the name must stay aligned with project files.
+             * The method routes the name to rename and other keys to state storage, like sending a move request instead of
+             * merely changing an address label. See fray::ProjectManager::rename for the coordinated operation.
              * @tparam T Value type supported by the state store.
              * @param key State key to write.
              * @param value Value to persist; project.info.name requires a string-convertible value.
@@ -1380,6 +1593,9 @@ namespace fray
 
             /**
              * @brief Reads Fray state under _mutex.
+             * Callers need typed access to the core project's persisted settings.
+             * The method delegates to the open Fray store, like retrieving a value from the project's cabinet.
+             * See fray::state::StateManager::read for type validation.
              * @tparam T Expected value type.
              * @param key State key to read.
              * @param value Output receiving the decoded value.
@@ -1413,6 +1629,9 @@ namespace fray
 
             /**
              * @brief Requests a project close without waiting for it to finish.
+             * Closing may involve queued work and must not make the requester wait for completion.
+             * It dispatches the request to the owner or a standalone worker, like submitting a close order.
+             * See fray::ProjectManager::closeStatus for the observed result.
              * Keep a standalone project alive until closeStatus() reports completion.
              * @param forcePackage Force packaging regardless of the stored preference.
              * @return NONE when queued, or FAILED_CLOSE_PROJECT if dispatch is rejected.
@@ -1466,6 +1685,9 @@ namespace fray
 
             /**
              * @brief Reads the most recent direct or managed close state.
+             * Queue acceptance alone does not mean a project has finished closing.
+             * This copies the latest status under its mutex, like checking a close order after submission.
+             * See fray::ProjectManager::close for the request.
              * @return The close state, or nullopt if no close has been queued.
              */
             std::optional<CloseStatus> closeStatus() const
@@ -1477,6 +1699,9 @@ namespace fray
         private:
             /**
              * @brief Stops watching, closes stores and releases or packages the project under _mutex.
+             * Closing must coordinate state, logs and project files while preserving work if packaging fails.
+             * The method stops the watcher, closes stores and optionally archives before releasing files.
+             * It is like packing and closing a workbench in order. See fray::ProjectManager::close for asynchronous dispatch.
              * Intended for the project thread; invokes the closing callback before packaging or deletion. Failed closes can be retried.
              * @param forcePackage Force packaging regardless of the stored preference.
              * @param packaged Optional output set on success to whether packaging occurred.

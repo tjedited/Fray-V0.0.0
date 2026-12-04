@@ -352,3 +352,87 @@ test('message handler headers expose their defined methods and related reference
   const prompt = byTitle.get('fray::FrayManager::requestPrompt');
   assert.match(prompt.description, /independently/);
 });
+
+test('state manager reference explains typed storage, ownership, and conversion limits', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/state_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · function', 'C++ · typedef'].includes(doc.kind));
+  const namespace = docs.find((doc) => doc.title === 'fray::state' && doc.kind === 'C++ · namespace');
+  assert.ok(namespace);
+  pages.push(namespace);
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+  }
+  const find = (title) => pages.find((doc) => doc.title === `fray::state::StateManager::${title}`);
+  const header = pages.find((doc) => doc.kind === 'C++ · file');
+  for (const doc of pages.filter((entry) => entry.kind === 'C++ · function')) {
+    assert.ok(header.links?.includes(doc.id), `Header must link ${doc.signature}`);
+  }
+  assert.match(find('open').description, /transactionally/);
+  assert.match(find('projectAvailable').description, /weak lifetime token/i);
+  assert.match(find('read').description, /output is changed only on a successful read/);
+  assert.match(find('write').description, /recreate a missing table once/);
+  assert.match(find('withDatabase').description, /mutex.*held/i);
+  const floatRead = pages.find((doc) => doc.title === 'fray::state::StateManager::get' &&
+    doc.parameters?.some((parameter) => parameter.name === 'value' && parameter.type === 'float &'));
+  assert.ok(floatRead);
+  assert.match(floatRead.sections.find((section) => section.title === 'Return value').body, /STATE_VALUE_OUT_OF_RANGE/);
+  const binaryWrite = pages.find((doc) => doc.title === 'fray::state::StateManager::set' &&
+    doc.parameters?.some((parameter) => parameter.name === 'value' && parameter.type === 'const Binary &'));
+  assert.ok(binaryWrite);
+  assert.match(binaryWrite.description, /empty blob/);
+  assert.ok(!binaryWrite.sections.some((section) => section.title === 'Details'),
+    'Parameters must not be repeated in Details');
+});
+
+test('project manager reference documents asynchronous lifecycle and coordinated resources', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/project_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
+  const header = pages.find((doc) => doc.kind === 'C++ · file');
+  assert.ok(header);
+  const find = (name) => pages.find((doc) => doc.title === `fray::ProjectManager::${name}`);
+  for (const name of ['open', 'resolveDatabase', 'applyName', 'rename', 'close', 'closeNow', 'handleProjectMessage']) {
+    assert.ok(find(name), `Missing project manager reference: ${name}`);
+  }
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+    if (doc.kind === 'C++ · function') assert.ok(header.links?.includes(doc.id), `Header must link ${doc.title}`);
+  }
+  for (const [name, members] of [
+    ['CloseStatus', ['closing', 'result']],
+    ['RenameStatus', ['renaming', 'result']],
+    ['RenameRequest', ['name', 'workspace', 'renameFolder', 'databaseStem']],
+  ]) {
+    const parent = find(name);
+    for (const member of members) {
+      const field = parent.members?.find((item) => item.title.endsWith(`::${member}`));
+      assert.ok(field && field.description !== 'No description supplied in the source.', `${name}::${member} needs a description`);
+    }
+  }
+  assert.match(find('rename').sections.find((section) => section.title === 'Return value').body, /queued/);
+  assert.match(find('close').description, /without waiting/);
+  assert.match(find('stopThread').description, /join/i);
+  assert.match(find('requestStopThreads').description, /without joining/);
+  assert.match(find('applyName').description, /reopen or state-write failures can occur after paths change/);
+  assert.match(find('state').description, /reference is invalidated/);
+  assert.match(find('looksLikeFrayDatabase').description, /does not inspect rows or validate column types/);
+});
