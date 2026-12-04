@@ -88,6 +88,48 @@ class CppTypePartsTest(unittest.TestCase):
 
 
 class CppFileLinksTest(unittest.TestCase):
+    def test_links_nested_types_and_aliases_to_their_owners_and_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'index.xml').write_text('''<doxygenindex>
+              <compound refid="owner"/><compound refid="state"/><compound refid="header"/>
+              <compound refid="other"/>
+            </doxygenindex>''')
+            (root / 'owner.xml').write_text('''<doxygen><compounddef id="owner" kind="class">
+              <compoundname>Owner</compoundname><innerclass refid="state">Owner::State</innerclass>
+              <location file="Engine/owner.hpp"/><sectiondef>
+                <memberdef id="alias" kind="typedef"><qualifiedname>Owner::Id</qualifiedname>
+                  <definition>using Owner::Id = int</definition><location file="Engine/owner.hpp" line="5"/>
+                </memberdef>
+              </sectiondef>
+            </compounddef></doxygen>''')
+            (root / 'state.xml').write_text('''<doxygen><compounddef id="state" kind="struct">
+              <compoundname>Owner::State</compoundname><location file="Engine/owner.hpp"/>
+            </compounddef></doxygen>''')
+            (root / 'header.xml').write_text('''<doxygen><compounddef id="header" kind="file">
+              <compoundname>owner.hpp</compoundname><location file="Engine/owner.hpp"/>
+              <innerclass refid="owner">Owner</innerclass><innerclass refid="state">Owner::State</innerclass>
+              <innerclass refid="missing">Missing</innerclass>
+            </compounddef></doxygen>''')
+            (root / 'other.xml').write_text('''<doxygen><compounddef id="other" kind="file">
+              <compoundname>other.hpp</compoundname><location file="Engine/other.hpp"/>
+              <innerclass refid="owner">Owner</innerclass>
+            </compounddef></doxygen>''')
+            portal = generator.Portal()
+            portal.group('engine', 'Engine', 'cpu', 'Engine')
+            portal.cpp(root)
+            owner = portal.by_id[generator.stable('cpp', 'owner')]
+            state = portal.by_id[generator.stable('cpp', 'state')]
+            alias = portal.by_id[generator.stable('cpp-member', 'alias')]
+            header = portal.by_id[generator.stable('cpp', 'header')]
+            other = portal.by_id[generator.stable('cpp', 'other')]
+            self.assertEqual(state['parent'], owner['id'])
+            self.assertIn(state['id'], owner['links'])
+            self.assertNotIn(state['id'], portal.by_id['engine']['links'])
+            self.assertTrue({owner['id'], state['id'], alias['id']}.issubset(header['links']))
+            self.assertNotIn(owner['id'], other.get('links', []))
+            self.assertEqual(alias['parent'], owner['id'])
+
     def test_links_declaration_and_definition_files_without_duplicate_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -215,7 +257,8 @@ class TypeScriptReferencesTest(unittest.TestCase):
         portal.group('main', 'Main', 'code', 'Main')
         portal.typescript({'children': [{
             'id': 1, 'name': 'main/example', 'kind': 2, 'children': [{
-                'id': 2, 'name': 'Manager', 'kind': 128, 'children': [
+                'id': 2, 'name': 'Manager', 'kind': 128,
+                'comment': {'summary': [{'kind': 'text', 'text': 'Starts with an empty registry.'}]}, 'children': [
                     {'id': 3, 'name': 'constructor', 'kind': 512, 'signatures': [{'id': 4}]},
                     {'id': 5, 'name': 'run', 'kind': 2048, 'signatures': [{
                         'id': 6, 'comment': {'summary': [{'kind': 'text', 'text': 'Runs work.'}],
@@ -230,6 +273,7 @@ class TypeScriptReferencesTest(unittest.TestCase):
         constructor = next(doc for doc in portal.docs if doc.get('kind') == 'TypeScript · Constructor')
         method = next(doc for doc in portal.docs if doc['title'].endswith(' / run'))
         self.assertIn('implicit default constructor', constructor['description'])
+        self.assertIn('Starts with an empty registry.', constructor['description'])
         self.assertEqual(method['description'], 'Runs work.')
         self.assertEqual(method['sections'], [
             {'title': 'Return value', 'body': 'The result.'},

@@ -80,6 +80,42 @@ test('generated portal describes Engine headers and Electron modules', () => {
     'Header must not link to functions from other files');
   assert.equal(new Set(messageHeader.links).size, messageHeader.links.length, 'Header links must not repeat');
 
+  const threadHeader = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === 'Engine/fray/thread_manager.hpp');
+  const threadType = (title) => {
+    const doc = docs.find((entry) => entry.title === title);
+    assert.ok(doc, `Missing ${title}`);
+    return doc;
+  };
+  const stopToken = threadType('fray::threads::StopToken');
+  const state = threadType('fray::threads::StopToken::State');
+  const queue = threadType('fray::threads::TaskQueue');
+  const threadManager = threadType('fray::threads::ThreadManager');
+  const record = threadType('fray::threads::ThreadManager::Entry');
+  const alias = threadType('fray::threads::ThreadManager::Id');
+  for (const doc of [stopToken, state, queue, threadManager, record, alias]) {
+    assert.ok(threadHeader.links.includes(doc.id), `Thread header must list ${doc.title}`);
+  }
+  assert.equal(state.parent, stopToken.id);
+  assert.ok(stopToken.links.includes(state.id));
+  assert.match(stopToken.sections.find((section) => section.title === 'Details').body, /implicit destructor releases/i);
+  assert.match(queue.sections.find((section) => section.title === 'Details').body, /does not shut down or join a runner/i);
+  assert.deepEqual(new Set(state.members.map((member) => member.title.split('::').at(-1))),
+    new Set(['mutex', 'wake', 'stop']));
+  assert.equal(record.parent, threadManager.id);
+  assert.ok(threadManager.links.includes(record.id) && threadManager.links.includes(alias.id));
+  for (const method of ['post', 'shutdown', 'run']) {
+    assert.ok(queue.links.includes(threadType(`fray::threads::TaskQueue::${method}`).id));
+  }
+  for (const method of ['stopRequested', 'waitFor', 'requestStop']) {
+    assert.ok(stopToken.links.includes(threadType(`fray::threads::StopToken::${method}`).id));
+  }
+  const constructors = docs.filter((doc) => doc.title === 'fray::threads::ThreadManager::ThreadManager');
+  assert.ok(constructors.some((doc) => /empty registry/i.test(doc.description)));
+  const destructor = threadType('fray::threads::ThreadManager::~ThreadManager');
+  assert.ok(threadManager.links.includes(destructor.id) && threadHeader.links.includes(destructor.id));
+  assert.match(destructor.description, /stop and joins/i);
+  assert.match(destructor.sections.find((section) => section.title === 'Details').body, /blocks/i);
+
   const parseFrame = docs.find((doc) => doc.title === 'fray::message::parseFrame');
   for (const [doc, name, target] of [
     [buildFrame, 'F_err', 'F_err'],
@@ -220,7 +256,12 @@ test('Main thread manager and Engine entry point have linked lifecycle documenta
   related(spawn, 'ThreadManager.wait', `${prefix} / wait`);
   related(wait, 'ThreadManager.terminate', `${prefix} / terminate`);
   related(terminate, 'ThreadManager.wait', `${prefix} / wait`);
-  assert.match(find(`${prefix} / constructor`).description, /implicit default constructor/);
+  const constructor = find(`${prefix} / constructor`);
+  assert.match(constructor.description, /implicit default constructor/);
+  assert.match(constructor.description, /empty registry; it does not start any workers/);
+  assert.match(constructor.description, /no destructor or automatic worker cleanup/);
+  assert.equal(constructor.descriptionParts.map((part) => part.text).join(''), constructor.description);
+  related(constructor, 'ThreadManager.spawn', `${prefix} / spawn`);
   assert.match(spawn.description, /does not confirm that any\s+message was received or executed/);
   assert.match(spawn.sections.find((section) => section.title === 'Throws').body, /name is already registered/);
   assert.match(wait.description, /workers registered later are not included/);

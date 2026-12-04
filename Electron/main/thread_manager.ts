@@ -22,6 +22,8 @@ interface ThreadEntry {
  * Each name identifies one registered local worker, allowing Main to inspect or stop specific workers
  * without making assumptions about other processes. The registry acts like a staff roster: an exit
  * event removes the worker and resolves its stored completion promise.
+ * The implicit constructor creates an empty registry; it does not start any workers.
+ * This class has no destructor or automatic worker cleanup; callers coordinate shutdown explicitly.
  * See {@link ThreadManager.spawn} for registration.
  */
 export class ThreadManager {

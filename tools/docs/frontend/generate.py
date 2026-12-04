@@ -285,7 +285,7 @@ class Portal:
     def guide(self, id,title,icon,desc,**kw): return self.add(id,title,'Getting started',icon,desc,**kw)
     def group(self,id,title,icon,desc,**kw): return self.add(id,title,icon=icon,desc=desc,**kw)
     def cpp(self, directory):
-        """Extract C++ compounds and link functions to their declaration and definition files."""
+        """Extract C++ compounds and link declarations to their owning types and files."""
         index=ET.parse(directory/'index.xml').getroot(); count=0
         # Doxygen repeats functions in namespace/file compounds; deduplicate by member id.
         compounds=[]
@@ -295,7 +295,7 @@ class Portal:
             el=ET.parse(file).getroot().find('compounddef')
             if el is not None: compounds.append(el)
         compounds.sort(key=lambda c: (c.get('kind') in ('file','dir'),text(c.find('compoundname'))))
-        compound_ids={}; file_ids={}; descriptions={}; function_files={}
+        compound_ids={}; file_ids={}; descriptions={}; declaration_files={}
         for c in compounds:
             kind=c.get('kind','compound'); ref=c.get('id',''); name=text(c.find('compoundname'))
             if kind=='dir': continue
@@ -313,8 +313,8 @@ class Portal:
             for m in c.findall('sectiondef/memberdef'):
                 ref=m.get('id',''); id=stable('cpp-member',ref); kind=m.get('kind','member'); name=text(m.find('qualifiedname')) or text(m.find('name'))
                 loc=m.find('location')
-                if kind=='function' and loc is not None:
-                    function_files.setdefault(id,set()).update(filter(None,(loc.get('file'),loc.get('declfile'),loc.get('bodyfile'))))
+                if kind in ('function','typedef') and loc is not None:
+                    declaration_files.setdefault(id,set()).update(filter(None,(loc.get('file'),loc.get('declfile'),loc.get('bodyfile'))))
                 if id in self.by_id:
                     links=self.by_id[parent].setdefault('links',[])
                     if id not in links: links.append(id)
@@ -342,7 +342,26 @@ class Portal:
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts
-        for id,paths in function_files.items():
+        for c in compounds:
+            owner_id=compound_ids.get(c.get('id',''))
+            if not owner_id: continue
+            owner=self.by_id[owner_id]
+            for inner in c.findall('innerclass'):
+                child_id=compound_ids.get(inner.get('refid'))
+                if not child_id: continue
+                child=self.by_id[child_id]
+                if c.get('kind')=='file' and child.get('source')==owner.get('source'):
+                    links=owner.setdefault('links',[])
+                    if child_id not in links: links.append(child_id)
+                elif c.get('kind') in ('class','struct','union') and child['title'].startswith(owner['title']+'::'):
+                    remainder=child['title'][len(owner['title'])+2:]
+                    if '::' in remainder: continue
+                    old_parent=self.by_id[child['parent']]
+                    old_parent['links'].remove(child_id)
+                    child['parent']=owner_id
+                    links=owner.setdefault('links',[])
+                    if child_id not in links: links.append(child_id)
+        for id,paths in declaration_files.items():
             for path in sorted(paths):
                 file_id=file_ids.get(path)
                 if not file_id: continue
@@ -387,7 +406,7 @@ class Portal:
                     if piece.get('target') in member_targets: piece['target']=member_targets[piece['target']]
     def typescript(self, data, definitions=None):
         """Add TypeDoc entries under their top-level process directory."""
-        count=0; targets={}; descriptions={}; type_sources={}
+        count=0; targets={}; descriptions={}; description_prefixes={}; type_sources={}
         def visit(n,parent,scope):
             nonlocal count
             name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
@@ -396,7 +415,13 @@ class Portal:
             summary=comment if part(comment) else next((sig.get('comment') for sig in signatures if part(sig.get('comment'))),{})
             desc=part(summary)
             if kind=='Constructor' and not desc and not n.get('sources') and len(signatures)==1 and not signatures[0].get('sources') and not signatures[0].get('parameters'):
-                desc='Constructs an instance using the implicit default constructor.'
+                owner=self.by_id[parent]
+                prefix='Constructs an instance of '+scope[-1]+' using the implicit default constructor.'
+                desc=prefix
+                if owner['description']!='No description supplied in the source.':
+                    desc+=' '+owner['description']
+                    summary=descriptions[parent]
+                    description_prefixes[id]=prefix+' '
             for j,sig in enumerate(signatures):
                 p=sig.get('parameters',[]); generics=sig.get('typeParameters',[]); generic='<'+', '.join(g.get('name','') for g in generics)+'>' if generics else ''
                 declaration=name+generic+'('+', '.join(map(ts_param,p))+')'+(': '+ts_type(sig.get('type')) if sig.get('type') else '')
@@ -431,7 +456,9 @@ class Portal:
             visit(ch,group,[])
         for id,comment in descriptions.items():
             parts=ts_description_parts(comment,targets)
-            if parts: self.by_id[id]['descriptionParts']=parts
+            if parts:
+                prefix=description_prefixes.get(id)
+                self.by_id[id]['descriptionParts']=([{'text':prefix}] if prefix else [])+parts
         for id,node in type_sources.items():
             doc=self.by_id[id]; sigs=node.get('signatures',[])
             if sigs:

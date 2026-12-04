@@ -43,6 +43,10 @@ namespace fray
          * Copies refer to the same mutex-protected state and wake condition, like several people watching
          * the same stop signal. See fray::threads::ThreadManager::requestStop for a registry-level request.
          *
+         * Default construction creates a fresh, unset shared State. The implicit destructor releases this
+         * token's ownership; it does not request a stop or wake waiters. The state remains alive while
+         * another token copy owns it.
+         *
          * Any thread may use any copy.
          */
         class StopToken
@@ -119,6 +123,10 @@ namespace fray
          * A queue lets other threads submit work without waiting for it to execute.
          * The runner drains tasks in posting order and wakes for new work or shutdown, like one worker
          * taking jobs from an inbox. See fray::threads::TaskQueue::post for submission.
+         *
+         * Default construction creates an empty queue that accepts tasks. The implicit destructor does
+         * not shut down or join a runner; the owner must stop the runner and ensure it has exited before
+         * destroying the queue.
          *
          * post() and shutdown() are safe from any thread; run() belongs to the one thread that drains it.
          */

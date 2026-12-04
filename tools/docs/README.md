@@ -23,7 +23,7 @@ The Reference sidebar follows each page's canonical parent hierarchy. Ancestors 
 The sidebar uses a wider desktop column for reference names; on narrow screens its drawer stays within the viewport and leaves room to dismiss it.
 
 In the generated reference, C++ struct/class variables and TypeScript interface properties appear in their parent page's Members section. Search and existing member links navigate to the corresponding member.
-Engine header pages link to functions declared or defined in each file, including out-of-class definitions; each function retains its canonical reference page.
+Engine header pages link to their classes, structs, typedefs, and functions, including out-of-class function definitions. Nested classes and structs appear under their owning type; each declaration retains its canonical reference page.
 TypeDoc `@link` references in descriptions link to generated reference pages or consolidated members when their targets are available.
 The reviewed `main/thread_manager` reference includes non-exported interfaces and type aliases without exporting them. Interface properties are shown as members, and its signature and parameter types open definitions on click, focus, or delayed hover. External declarations are taken from the installed TypeScript and Node typings.
 
