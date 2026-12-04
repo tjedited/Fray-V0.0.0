@@ -377,8 +377,9 @@ test('Project State derives progress, search and section navigation from the fea
       assert.ok(app.includes(`href="#state/${anchor}"`));
       assert.deepEqual(resolveRoute(`#state/${anchor}`), { id: 'state', anchor });
       const done = group.features.filter(feature => feature.done).length;
-      assert.ok(html.includes(`aria-expanded="true" aria-controls="${anchor}-features"`));
-      assert.ok(html.includes(`aria-label="${group.title} features completed" max="${group.features.length || 1}" value="${done}"`));
+      assert.ok(html.includes(`aria-expanded="false" aria-controls="${anchor}-features"`));
+      assert.ok(html.includes(`id="${anchor}-features" hidden=""`));
+      assert.ok(html.includes(`aria-label="${group.title} features completed" max="${group.features.length || 1}" value="${done}"></progress><span>${done} / ${group.features.length}</span>`));
     }
 
     const empty = renderToStaticMarkup(React.createElement(ProjectProgress, { groups: [] }));

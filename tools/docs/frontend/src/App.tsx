@@ -264,7 +264,7 @@ export function ProjectProgress({groups}:{groups:ProjectFeatureGroup[]}) {
 export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
  const memberAnchor=doc.members?.some(member=>member.id===anchor)?anchor:undefined;
  const [filter,setFilter]=React.useState<{docId:string;type:string;anchor?:string}>({docId:doc.id,type:'All types',anchor:memberAnchor});
- const [collapsedGroups,setCollapsedGroups]=React.useState<Set<string>>(()=>new Set());
+ const [collapsedGroups,setCollapsedGroups]=React.useState<Set<string>>(()=>new Set(projectFeatures.map(group=>slug(group.title))));
  React.useEffect(()=>{
   if(doc.id==='state'&&anchor)setCollapsedGroups(current=>{
    if(!current.has(anchor))return current;
@@ -290,7 +290,7 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
    return <section className="doc-section feature-group" id={id} key={group.title}>
     <div className="feature-group-heading">
      <h2><button type="button" aria-expanded={open} aria-controls={id+'-features'} onClick={()=>setCollapsedGroups(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;})}><Icon name="chevron" size={15}/><span>{group.title}</span></button></h2>
-     <div className="feature-group-progress"><progress aria-label={group.title+' features completed'} max={total||1} value={completed}/><span>{total?Math.round(completed/total*100):0}%</span></div>
+     <div className="feature-group-progress"><progress aria-label={group.title+' features completed'} max={total||1} value={completed}/><span>{completed} / {total}</span></div>
     </div>
     <ul className="feature-list" id={id+'-features'} hidden={!open}>{group.features.map(feature=><li key={feature.title}><label><input type="checkbox" checked={feature.done} disabled/><span>{feature.title}</span></label></li>)}</ul>
    </section>;
