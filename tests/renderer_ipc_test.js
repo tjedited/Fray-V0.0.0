@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const net = require('node:net');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
@@ -452,6 +452,54 @@ test(`${mode}${reducedMotion ? ' reduced-motion' : ''} loading window precedes t
     }
 });
 
+test('Electron uses the Fray name, process title and Dock icon', { timeout: 15000 }, async () => {
+    const tcp = net.createServer();
+    let child;
+    let socket;
+    try {
+        tcp.listen(0, '127.0.0.1');
+        await once(tcp, 'listening');
+        const connection = once(tcp, 'connection');
+        const env = { ...process.env, FRAY_ENGINE_PORT: String(tcp.address().port) };
+        delete env.ELECTRON_RUN_AS_NODE;
+        const executable = require('../Electron/scripts/launch-electron.cjs').electronExecutable();
+        child = spawn(executable,
+            [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        let output = '';
+        const identityOutput = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`Timed out waiting for identity:\n${output}`)), 10000);
+            for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => {
+                output += data.toString();
+                const match = output.match(/IDENTITY:(.+):IDENTITY_END/);
+                if (match) { clearTimeout(timer); resolve(JSON.parse(match[1])); }
+            });
+            child.once('exit', () => { clearTimeout(timer); reject(new Error(`Electron exited early:\n${output}`)); });
+        });
+        [socket] = await Promise.race([connection, identityOutput]);
+        child.stdin.write('identity\n');
+        const identity = await identityOutput;
+        assert.equal(identity.name, 'Fray');
+        assert.equal(identity.title, 'Fray');
+        assert.equal(identity.iconMatches, true);
+        assert.equal(identity.executable, executable);
+        if (process.platform === 'darwin') {
+            assert.equal(identity.menu, 'Fray');
+            assert.equal(execFileSync('ps', ['-p', String(child.pid), '-o', 'comm='], { encoding: 'utf8' }).trim(), 'Fray');
+            const plist = path.resolve(executable, '../../../Contents/Info.plist');
+            assert.equal(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleDisplayName', plist], { encoding: 'utf8' }).trim(), 'Fray');
+            assert.equal(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleName', plist], { encoding: 'utf8' }).trim(), 'Fray');
+        }
+    } finally {
+        if (child && child.exitCode === null && child.signalCode === null) {
+            const exited = once(child, 'exit');
+            child.kill('SIGKILL');
+            await exited;
+        }
+        if (socket) socket.destroy();
+        if (tcp.listening) await new Promise((resolve) => tcp.close(resolve));
+    }
+});
+
 for (const mode of ['development', 'production']) test(`real ${mode} renderer exchanges framed messages and stops its worker`, { timeout: 180000 }, async () => {
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const configFile = path.join(__dirname, '../Electron/vite.config.ts');
@@ -877,7 +925,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
     const vite = await import(pathToFileURL(require.resolve('../Electron/node_modules/vite')).href);
     const server = await vite.createServer({
         configFile: path.join(__dirname, '../Electron/vite.config.ts'),
-        logLevel: 'silent', server: { port: 5173, strictPort: true },
+        logLevel: 'silent', server: { host: '127.0.0.1', port: 0 },
     });
     const engineSource = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
     const startupArgument = `--console-startup-${require('node:crypto').randomUUID()}`;
@@ -921,7 +969,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
             engineFailed,
         ]);
         const port = engineOutput.match(/Constructed server on port (\d+)\./)[1];
-        const env = { ...process.env, FRAY_ENGINE_PORT: port };
+        const env = { ...process.env, FRAY_ENGINE_PORT: port, FRAY_TEST_RENDERER_URL: server.resolvedUrls.local[0] };
         delete env.ELECTRON_RUN_AS_NODE;
         electron = spawn(require('../Electron/node_modules/electron'),
             [path.join(__dirname, '../Electron/tests/ipc_probe_runner.cjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });

@@ -19,6 +19,10 @@ export interface ButtonStyleSetting {
 /** Button properties exposed by the first Style Editor page. */
 export const buttonStyleSettings: readonly ButtonStyleSetting[] = [
   { name: '--fray-button-min-width', title: 'Minimum width', property: 'min-width', group: 'General' },
+  ...(['small', 'medium', 'large', 'disabled'] as const).map((column) => ({
+    name: `--fray-button-${column}-min-width`, title: `${column} minimum width`,
+    property: 'min-width', group: 'Column minimum widths',
+  })),
   { name: '--fray-button-border-radius', title: 'Corner radius', property: 'border-radius', group: 'General' },
   { name: '--fray-button-border-width', title: 'Border width', property: 'border-width', group: 'General' },
   { name: '--fray-button-disabled-opacity', title: 'Disabled opacity', property: 'opacity', group: 'General' },

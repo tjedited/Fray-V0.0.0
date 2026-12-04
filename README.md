@@ -359,6 +359,13 @@ both. `npm run start` builds Main first, so rerun it after editing Main code.
 mode; Vite itself only strips types and does not check them). The editor
 discovers Main and renderer settings through their `tsconfig.json` files.
 
+Electron uses `Electron/assets/fray-icon.png` for its windows and a rounded
+`Electron/assets/fray-icon-macos.png` for its macOS windows and Dock.
+Main identifies the application and its process title as Fray. On macOS, the
+development launcher caches a separately named Fray app bundle under
+`Electron/build/electron-development/` so the Dock label also reads Fray,
+without modifying the installed Electron package.
+
 The renderer loads `Electron/renderer/style.css` as an ordered entry point for
 the files under `Electron/renderer/Fray Styles/`. Styles are grouped into global,
 basic component, app component, and built-in panel styles. The basic component
@@ -368,7 +375,7 @@ radius, typography, and padding for each standard variant and size are CSS
 variables in `fray_button.css`. Text buttons are borderless, outlined buttons
 use the Console buttons' dark background and light border, and contained buttons
 use a contrasting fill. Sizes differ in typography and padding; disabled buttons
-are dimmed. The Style Editor exposes these colors, sizes, and disabled opacity.
+are dimmed. The Style Editor previews these button styles.
 The renderer's MUI theme consumes these variables so MUI `sx` can still override
 them per instance. MUI continues to handle button behavior and other unexposed
 styles. Existing saved stylesheets retain their customized values. The other basic component
@@ -377,18 +384,22 @@ more specific styling. The Panel menu opens the Style Editor even without a proj
 The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.
-Its first page previews Button variants and sizes and edits the application Button
-variables; flip the panel to edit the complete CSS. Valid edits apply immediately
+Its front previews Button variants and sizes above four independent minimum-width controls.
+Drag a value or click it to type, or use the CSS toggle revealed at the status circle
+to edit free-form CSS. Existing shared minimum widths remain
+the fallback until a column is edited. Flip the panel to edit the complete CSS. Valid edits apply immediately
 and are saved by the Engine in `Fray Styles/01 Basic Components/fray_button.css`
 next to the Engine. Invalid drafts remain in the editor while the last valid
 stylesheet stays applied. Storage errors and conflicting reloads are reported
-without discarding the draft. The graphical controls edit top-level `:root`
-variables; other rules can override them. Source-map comments are preserved, but
+without discarding the draft. Source-map comments are preserved, but
 the editor does not load source maps. App and panel rules can also override
 basic component rules, subject to CSS specificity and inline styles. The other
 style editor pages, plug-in panel styles, and project overrides remain future work.
 Panel flipping, including access to the raw CSS side, is currently available
 only in the fixed workspace mode.
+
+Narrow Style Editor panels stack the button previews and controls vertically. The preview
+header grows to fit its buttons, and the editor scrolls when necessary.
 
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit has Undo and Redo, which drive project history, followed by the

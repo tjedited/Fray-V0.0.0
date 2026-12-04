@@ -6,7 +6,7 @@
  * See {@link connectToEngine} for IPC startup and {@link beginShutdown} for local teardown.
  * @module
  */
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as log from './log_manager';
@@ -26,8 +26,15 @@ const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 /** Startup announcements do not create Console or log entries. */
 const SILENT_FLAGS = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
 
+/** Fray's application icon, shared by its windows and macOS Dock. */
+const applicationIcon = nativeImage.createFromPath(path.join(__dirname, '..', 'assets',
+  process.platform === 'darwin' ? 'fray-icon-macos.png' : 'fray-icon.png'));
+app.setName('Fray');
+process.title = 'Fray';
+
 /** Startup diagnostic emitted before the Engine IPC connection is established. */
 log.electronInfo("Starting Electron.");
+if (applicationIcon.isEmpty()) log.electronError('Cannot load the Fray application icon.');
 
 // The engine spawns Electron and passes the port it is listening on.
 /** Engine TCP port supplied by the Engine process at launch. */
@@ -598,6 +605,7 @@ function createLoadingWindow(): void {
     closable: false,
     show: false,
     backgroundColor: '#000000',
+    icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [`--fray-window-id=${LOADING_WINDOW_ID}`],
@@ -640,6 +648,7 @@ function createMainWindow(): void {
     frame: false,
     backgroundColor: '#000000',
     show: false,
+    icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [`--fray-window-id=${MAIN_WINDOW_ID}`],
@@ -814,6 +823,10 @@ const sendHistoryStep = (direction: 'undo' | 'redo'): void => {
  * @returns Nothing from the callback; Electron invokes it after its readiness promise resolves.
  */
 app.whenReady().then(() => {
+  if (process.platform === 'darwin') {
+    if (!app.dock) log.electronError('Cannot set the Fray Dock icon: Dock is unavailable.');
+    else if (!applicationIcon.isEmpty()) app.dock.setIcon(applicationIcon);
+  }
   /** Native application menu entries that forward project/history/panel commands to Renderer. */
   const menu: Electron.MenuItemConstructorOptions[] = [
     {

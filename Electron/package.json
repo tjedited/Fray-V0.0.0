@@ -9,7 +9,7 @@
     "build:main": "vite build -c vite.main.config.ts && vite build -c vite.preload.config.ts",
     "build:renderer": "vite build",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json",
-    "electron": "wait-on http://localhost:5173 && electron .",
+    "electron": "wait-on http://localhost:5173 && node scripts/launch-electron.cjs .",
     "start": "npm run build:main && concurrently --kill-others \"npm run vite\" \"npm run electron\""
   },
   "repository": {

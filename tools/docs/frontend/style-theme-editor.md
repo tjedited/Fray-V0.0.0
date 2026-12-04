@@ -4,9 +4,7 @@ Use **Panel > Style Editor** to open the built-in editor, even when no project i
 
 ## Previewing and editing buttons
 
-The editor previews text, outlined and contained buttons in multiple sizes, including disabled buttons. Adjust the exposed settings for size, shape, colors, typography and disabled opacity to see valid changes applied to the application.
-
-Controls include numeric values, sliders, color fields and font choices. A setting's custom CSS control allows a CSS value to be entered directly. The graphical controls edit top-level CSS variables; more specific rules can override them.
+The editor previews text, outlined and contained buttons in multiple sizes, including disabled buttons. Under **Minimum Width**, drag a value or click it to type. Hover or focus the status circle to reveal the CSS toggle, which switches between the scrubbing value and a free-form CSS field. The four controls independently edit the small, medium, large and disabled button columns and stack vertically in narrow panels. Until a column is edited, it inherits the shared minimum width; disabled buttons also inherit their size's minimum width unless given a disabled override.
 
 ## Editing the stylesheet
 

@@ -1,4 +1,11 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage } = require('electron');
+const path = require('node:path');
+
+let dockIcon;
+if (process.platform === 'darwin') {
+    const setIcon = app.dock.setIcon.bind(app.dock);
+    app.dock.setIcon = (image) => { dockIcon = image; setIcon(image); };
+}
 
 if (process.env.FRAY_TEST_REDUCED_MOTION === '1') {
     app.commandLine.appendSwitch('force-prefers-reduced-motion');
@@ -516,9 +523,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const deadline = Date.now() + 5000;
                 let field;
                 while (Date.now() < deadline) {
-                    field = document.querySelector('#style---fray-button-min-width');
-                    const toggle = document.querySelector('[aria-label="Custom CSS for Minimum width"]');
-                    if (!field && toggle && !toggle.disabled) toggle.click();
+                    field = document.querySelector('#style-editor-css');
                     if (styleHub.current().ready && field && !field.disabled) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 }
@@ -528,13 +533,15 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                         panels: [...document.querySelectorAll('.panel')].map((panel) => panel.getAttribute('aria-label')),
                     }));
                 if (${JSON.stringify(change)}) {
-                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+                    const css = field.value.replace(/(--fray-button-min-width:\\s*)[^;]+/, '$1' + ${JSON.stringify(value)});
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, css);
                     field.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-                while (Date.now() < deadline && field.value !== ${JSON.stringify(value)})
+                while (Date.now() < deadline && !field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 const preview = document.querySelector('.style-editor-preview .fray-button');
-                if (field.value !== ${JSON.stringify(value)} || getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
+                if (!field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}) ||
+                    getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
                     !styleHub.current().css.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
                     throw new Error('Style Editor value, preview, or raw CSS did not match.');
             })()`);
@@ -568,11 +575,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 if (styleHub.current().validationError || !styleHub.current().css.includes('--fray-button-min-width: 91px'))
                     throw new Error('Corrected raw CSS was not applied.');
                 await new Promise((resolve) => setTimeout(resolve, 450));
-                document.querySelector('[aria-label="Show style controls"]').click();
-                while (Date.now() < deadline && document.querySelector('#style---fray-button-min-width')?.closest('[hidden]'))
+                document.querySelector('[aria-label="Show button preview"]').click();
+                while (Date.now() < deadline && document.querySelector('.style-editor-front')?.closest('[hidden]'))
                     await new Promise((resolve) => setTimeout(resolve, 20));
-                if (document.querySelector('#style---fray-button-min-width')?.value !== '91px')
-                    throw new Error('Raw CSS did not update graphical controls.');
+                if (getComputedStyle(document.querySelector('.style-editor-preview .fray-button')).minWidth !== '91px')
+                    throw new Error('Raw CSS did not update the button preview.');
             })()`);
             console.log('STYLE_EDITOR_RAW_CHECKED');
         } catch (error) {
@@ -2249,6 +2256,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             imageSize: size, barPixel: pixel(page.viewportWidth / 2, page.barHeight / 2),
             bodyPixel: pixel(page.viewportWidth / 2, page.barHeight + 10),
         })}:WINDOW_END`);
+    } else if (command === 'identity') {
+        const expected = nativeImage.createFromPath(path.join(__dirname, '../assets',
+            process.platform === 'darwin' ? 'fray-icon-macos.png' : 'fray-icon.png'));
+        const iconMatches = process.platform !== 'darwin' || (dockIcon && !dockIcon.isEmpty() &&
+            dockIcon.toPNG().equals(expected.toPNG()));
+        console.log(`IDENTITY:${JSON.stringify({ name: app.getName(), title: process.title, executable: app.getPath('exe'),
+            menu: Menu.getApplicationMenu().items[0].label, iconMatches })}:IDENTITY_END`);
     } else if (command === 'menu') {
         const items = Menu.getApplicationMenu().items.map((item) => ({
             label: item.label,

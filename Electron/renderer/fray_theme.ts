@@ -36,7 +36,9 @@ export const frayTheme = createTheme({
           const hoverBackground = variant === 'text' ? 'var(--fray-button-text-hover-background, rgb(255 255 255 / 8%))' : variant === 'contained'
             ? 'var(--fray-button-contained-hover-background, #ddd)' : background;
           return {
-            minWidth: 'var(--fray-button-min-width, 0px)',
+            minWidth: ownerState.disabled
+              ? `var(--fray-button-disabled-min-width, var(--fray-button-${size}-min-width, var(--fray-button-min-width, 0px)))`
+              : `var(--fray-button-${size}-min-width, var(--fray-button-min-width, 0px))`,
             borderRadius: 'var(--fray-button-border-radius, 5px)',
             border: `var(--fray-button-border-width, 1px) solid ${borderColor}`,
             background,

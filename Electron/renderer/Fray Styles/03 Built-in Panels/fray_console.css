@@ -3,6 +3,16 @@
   height: 100%;
 }
 
+.panel-header-slot:has(.console-header) {
+  left: 80px;
+}
+
+.panel-header-slot:has(.console-header) + .panel-title {
+  visibility: visible;
+  width: fit-content;
+  padding-right: 0;
+}
+
 .console-terminal {
   display: flex;
   flex-direction: column;

@@ -2,7 +2,7 @@
  * Renders the Style Editor's controls and stylesheet views for application button styles.
  * @module
  */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { gsap } from 'gsap';
 import CssIcon from '@mui/icons-material/Css';
 import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
@@ -22,13 +22,15 @@ import { useNotifications } from './notifications';
  * @param value Current stylesheet value.
  * @param disabled Whether editing is unavailable.
  * @param onChange Applies a validated setting value.
+ * @param statusToggle Whether the CSS toggle replaces a status circle.
  * @returns A setting control.
  */
-function Setting({ setting, value, disabled, onChange }: {
+function Setting({ setting, value, disabled, onChange, statusToggle = false }: {
   setting: ButtonStyleSetting;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
+  statusToggle?: boolean;
 }): React.JSX.Element {
   const systemFonts = useSystemFonts();
   const fontOptions = [defaultFont, ...systemFonts];
@@ -67,7 +69,7 @@ function Setting({ setting, value, disabled, onChange }: {
 
   const transforms = ['none', 'capitalize', 'uppercase', 'lowercase', 'full-width'];
   const isTransform = setting.property === 'text-transform';
-  const scrubbing = scrubbingSettings[setting.name] ?? null;
+  const scrubbing = scrubbingSettings[setting.name] ?? (statusToggle ? scrubbingSettings['--fray-button-min-width'] : null);
   const scrubRules = scrubbing?.rules ?? null;
   const isColor = setting.group === 'Colors';
   const isFont = setting.property === 'font-family';
@@ -102,6 +104,7 @@ function Setting({ setting, value, disabled, onChange }: {
   // Only keyboard or text-entry focus keeps the toggle revealed, so a clicked toggle still furls when the pointer leaves.
   // The CSS toggle fades in as its slot widens, while its input is hovered or focused; hovering the toggle keeps it revealed so it can be reached.
   useLayoutEffect(() => {
+    if (statusToggle) return;
     const timeline = gsap.timeline({
       paused: true,
       defaults: { duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.25, ease: 'power2.out' },
@@ -117,12 +120,39 @@ function Setting({ setting, value, disabled, onChange }: {
     if (revealedNow.current) timeline.progress(1);
     unfurl.current = timeline;
     return () => { unfurl.current = null; timeline.kill(); };
-  }, [inside]);
+  }, [inside, statusToggle]);
 
   useEffect(() => {
     if (revealed) unfurl.current?.play();
     else unfurl.current?.reverse();
   }, [revealed]);
+
+  if (statusToggle && scrubRules) {
+    return (
+      <>
+        <span className="style-editor-min-width-value">
+          {!showCss ? (
+            <FraySlider variant="value" aria-label={setting.title} value={draft} rules={scrubRules} disabled={disabled}
+              onValueChange={change} />
+          ) : (
+            <FrayTextField className="style-editor-css-field" value={draft} size="small" bare disabled={disabled}
+              placeholder="Not set" error={!!error}
+              slotProps={{ htmlInput: { 'aria-label': setting.title, title: error || undefined } }}
+              onChange={(event) => change(event.target.value)}
+              onBlur={() => { if (!draft.trim()) { setDraft(value); setError(''); } }} />
+          )}
+        </span>
+        <span className="style-editor-status-toggle">
+          <span className="console-command-status" aria-hidden="true" />
+          <FrayIconButton className="style-editor-css-toggle" size="small" aria-label={`Custom CSS for ${setting.title}`}
+            aria-pressed={showCss} disabled={disabled || (showCss && !representable && !lastGraphical.current)} disableRipple
+            onClick={toggleCss}>
+            {showCss ? <CssIcon /> : <CssOutlinedIcon />}
+          </FrayIconButton>
+        </span>
+      </>
+    );
+  }
 
   const toggle = (
     <span ref={slotRef} className="style-editor-css-toggle-slot" data-revealed={revealed}
@@ -259,27 +289,34 @@ function groupRows(group: string): StyleRow[] {
   return [...rows.values()];
 }
 
-/** Renders the shared column titles. @returns The column heading row. */
-function ColumnHeadings(): React.JSX.Element {
-  return (
-    <div className="style-editor-row style-editor-columns" aria-hidden="true">
-      <span />
-      {columns.map((column) => <span key={column}>{column}</span>)}
-    </div>
-  );
-}
-
 /**
- * Renders the button preview and graphical controls on the Style Editor's front.
- * @returns Button style settings.
+ * Renders the previous graphical controls, retained for the Style Editor redesign.
+ * The current panel uses a smaller set of controls while its editing workflow is reconsidered.
+ * These controls preserve the existing selection and editing behavior, like a set of tools kept aside for reuse.
+ * See {@link StyleEditorBack} for the currently available stylesheet editor.
+ * @returns Button style controls.
  */
-export function StyleEditorFront(): React.JSX.Element {
+export function StyleEditorControls(): React.JSX.Element {
   const snapshot = useSyncExternalStore(styleHub.subscribe, styleHub.current);
   const parsed = useMemo(() => parseButtonStyle(snapshot.css), [snapshot.css]);
   const notify = useNotifications();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const previousSelection = useRef<ReadonlySet<string>>(selected);
   const anchor = useRef<string | undefined>(undefined);
   const controls = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousSelection.current;
+    previousSelection.current = selected;
+    if (!previous.size || !controls.current) return;
+    const deselected = Array.from(controls.current.querySelectorAll<HTMLElement>('.style-editor-row[data-selected="false"]'))
+      .filter((row) => Array.from(row.querySelectorAll<HTMLElement>('[data-setting]'))
+        .some((cell) => cell.dataset.setting !== undefined && previous.has(cell.dataset.setting)));
+    if (!deselected.length) return;
+    deselected.forEach((row) => row.classList.add('style-editor-row-deselecting'));
+    getComputedStyle(deselected[0]).filter;
+    deselected.forEach((row) => row.classList.remove('style-editor-row-deselecting'));
+  }, [selected]);
 
   /** Lists the settings on screen in display order, skipping those inside collapsed groups. @returns Setting names. */
   function visibleNames(): string[] {
@@ -288,19 +325,22 @@ export function StyleEditorFront(): React.JSX.Element {
   }
 
   /**
-   * Selects settings by clicking a row's title (all of that row's settings), with Shift for a range and Command/Control to toggle; clicking elsewhere outside a control clears the selection.
+   * Selects a row by its title, or anywhere on a row once selection has begun.
+   * Shift extends a range and Command/Control toggles; clicking elsewhere outside a control clears selection.
    * @param event Pointer press in the controls.
    */
   function onControlsPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const row = event.target.closest('.style-editor-controls .style-editor-row');
     const title = event.target.closest('.style-editor-row-title');
-    if (!title) {
+    if (!row || (!title && !selected.size)) {
       if (!event.target.closest('button, input, select, textarea, a, [role="slider"], [data-setting], .MuiAccordionSummary-root')) setSelected(new Set());
       return;
     }
-    const names = Array.from(title.parentElement?.querySelectorAll<HTMLElement>('[data-setting]') ?? []).map((item) => item.dataset.setting!);
+    const names = Array.from(row.querySelectorAll<HTMLElement>('[data-setting]')).map((item) => item.dataset.setting!);
     if (!names.length) return;
-    event.currentTarget.focus({ preventScroll: true });
+    if (!event.target.closest('button, input, select, textarea, a, [role="slider"]'))
+      event.currentTarget.focus({ preventScroll: true });
     const toggle = event.metaKey || event.ctrlKey;
     if (toggle && !event.shiftKey) {
       const next = new Set(selected);
@@ -321,12 +361,16 @@ export function StyleEditorFront(): React.JSX.Element {
    * @param event Key press in the controls.
    */
   function onControlsKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'Escape') {
+      setSelected(new Set());
+      anchor.current = undefined;
+      return;
+    }
     if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
     const command = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     const chosen = visibleNames().filter((name) => selected.has(name));
-    if (event.key === 'Escape') setSelected(new Set());
-    else if (command && key === 'c' && chosen.length) {
+    if (command && key === 'c' && chosen.length) {
       event.preventDefault();
       const values = chosen.map((name) => parsed.root ? buttonStyleValue(parsed.root, name) : '').filter((value) => value.trim());
       if (values.length) void navigator.clipboard.writeText(values.join('\n'));
@@ -374,20 +418,6 @@ export function StyleEditorFront(): React.JSX.Element {
   }
 
   return (
-    <div className="style-editor style-editor-front">
-      <div className="style-editor-header">
-      <h3>Application / Basic Components / Button</h3>
-      <ColumnHeadings />
-      <div className="style-editor-preview" aria-label="Button preview">
-        {variants.map((variant) => (
-          <div className="style-editor-row style-editor-preview-row" key={variant}>
-            <span className="style-editor-row-title">{variant}</span>
-            {sizes.map((size) => <FrayButton key={size} variant={variant} size={size}>Button</FrayButton>)}
-            <FrayButton variant={variant} disabled>Button</FrayButton>
-          </div>
-        ))}
-      </div>
-      </div>
       <div className="style-editor-controls" ref={controls} tabIndex={-1}
         onPointerDown={onControlsPointerDown} onKeyDown={onControlsKeyDown}>
       {!snapshot.ready && <p role="status">Loading application stylesheet...</p>}
@@ -395,15 +425,16 @@ export function StyleEditorFront(): React.JSX.Element {
       {snapshot.validationError && <p className="style-editor-error" role="alert">
         Fix the CSS on the back of this panel before editing controls. The last valid style remains applied.
       </p>}
-      <p>These controls edit top-level <code>:root</code> variables. Other CSS rules may override them.</p>
       {['General', 'Colors', 'Typography', 'Sizes', 'Padding'].map((group) => (
-        <FrayAccordion key={group} title={group} defaultExpanded>
+        <FrayAccordion key={group} title={group} onChange={() => { setSelected(new Set()); anchor.current = undefined; }}>
           {groupRows(group).map((row) => (
-            <div className="style-editor-row" key={row.title} data-selected={row.cells.some(({ setting }) => selected.has(setting.name))}>
+            <div className="style-editor-row" key={row.title} data-selected={row.cells.some(({ setting }) => selected.has(setting.name))}
+              data-inline={row.cells.length === 1 && (group === 'Colors' || row.cells[0].setting.property === 'font-family' ||
+                scrubbingSettings[row.cells[0].setting.name]?.variant === 'value') || undefined}>
               <span className="style-editor-row-title">{row.title}</span>
               {row.cells.map(({ setting, column }) => (
-                <div key={setting.name} className="style-editor-cell" data-setting={setting.name}
-                  style={{ gridColumn: column ? columns.indexOf(column) + 2 : '2 / -1' }}>
+                <div key={setting.name} className="style-editor-cell" data-setting={setting.name} data-column={column ?? undefined}>
+                  {column && <span className="style-editor-cell-label" aria-hidden="true">{column}</span>}
                   <Setting setting={setting} value={parsed.root ? buttonStyleValue(parsed.root, setting.name) : ''}
                     disabled={!snapshot.ready || !!snapshot.validationError}
                     onChange={(value) => change(setting, value)} />
@@ -413,6 +444,89 @@ export function StyleEditorFront(): React.JSX.Element {
           ))}
         </FrayAccordion>
       ))}
+      </div>
+  );
+}
+
+/**
+ * Renders button samples shared by the current panel and the retained control fixture.
+ * A live preview is needed to see the stylesheet's effects without opening another panel.
+ * It displays each variant and size like a sample rack.
+ * See {@link StyleEditorBack} for the stylesheet editor.
+ * @returns The preview header.
+ */
+export function StyleEditorHeader(): React.JSX.Element {
+  return (
+    <div className="style-editor-header">
+      <div className="style-editor-preview" aria-label="Button preview">
+        {variants.map((variant) => (
+          <div className="style-editor-row style-editor-preview-row" key={variant}>
+            {sizes.map((size) => <FrayButton key={size} variant={variant} size={size}
+              aria-label={`${variant} ${size} button preview`}>Button</FrayButton>)}
+            <FrayButton variant={variant} disabled aria-label={`${variant} disabled button preview`}>Button</FrayButton>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Renders the preview and independent minimum-width controls for each button column.
+ * Shared stylesheet values remain the fallback until a column is edited.
+ * The grouped controls act like adjustable values beneath a sample rack.
+ * See {@link StyleEditorHeader} for the samples.
+ * @returns The Style Editor front.
+ */
+export function StyleEditorFront(): React.JSX.Element {
+  const snapshot = useSyncExternalStore(styleHub.subscribe, styleHub.current);
+  const parsed = useMemo(() => parseButtonStyle(snapshot.css), [snapshot.css]);
+  const lastValidRoot = useRef(parsed.root);
+  if (parsed.root) lastValidRoot.current = parsed.root;
+  const root = parsed.root ?? lastValidRoot.current;
+  const notify = useNotifications();
+  const titleId = useId();
+
+  /**
+   * Saves a column's minimum width without changing the other columns.
+   * @param setting Column setting.
+   * @param value Valid CSS minimum width.
+   */
+  function change(setting: ButtonStyleSetting, value: string): void {
+    if (!parsed.root) return;
+    try {
+      styleHub.change(updateButtonStyle(parsed.root, setting, value));
+    } catch (error) {
+      notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  return (
+    <div className="style-editor style-editor-front">
+      <StyleEditorHeader />
+      {!snapshot.ready && <p role="status">Loading application stylesheet...</p>}
+      {snapshot.storageError && <p className="style-editor-error" role="alert">{snapshot.storageError}</p>}
+      {snapshot.validationError && <p className="style-editor-error" role="alert">
+        Fix the CSS on the back of this panel before editing controls. The last valid style remains applied.
+      </p>}
+      <div className="style-editor-min-width-group" role="group" aria-labelledby={titleId}>
+        <div id={titleId} className="style-editor-min-width-title">Minimum Width</div>
+        <div className="style-editor-placeholder-row">
+          {columns.map((column) => {
+            const setting = buttonStyleSettings.find((candidate) => candidate.name === `--fray-button-${column}-min-width`)!;
+            const shared = root ? buttonStyleValue(root, '--fray-button-min-width') || '0px' : '';
+            const sizeFallback = column === 'disabled' && root
+              ? buttonStyleValue(root, '--fray-button-medium-min-width') || shared : shared;
+            const value = root ? buttonStyleValue(root, setting.name) || sizeFallback : '';
+            return (
+              <div key={column} className="console-command style-editor-placeholder">
+                <Setting setting={setting} value={value} statusToggle
+                  disabled={!snapshot.ready || !!snapshot.validationError}
+                  onChange={(next) => change(setting, next)} />
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

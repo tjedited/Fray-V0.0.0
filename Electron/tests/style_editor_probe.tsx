@@ -4,10 +4,13 @@ import { flushSync } from 'react-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider } from '../renderer/notifications';
-import { StyleEditorBack, StyleEditorFront } from '../renderer/style_editor';
+import { StyleEditorBack, StyleEditorControls, StyleEditorHeader } from '../renderer/style_editor';
 import { styleHub, type ButtonStyleOperation } from '../renderer/style_hub';
 import { logHub } from '../renderer/log_hub';
 import { systemFontsHub } from '../renderer/system_fonts_hub';
+import Panel from '../renderer/panel';
+import { panelKindOf } from '../renderer/panel_kinds';
+import { styleEditorPanelType } from '../renderer/panel_types';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
 function check(condition: unknown, message: string): asserts condition {
@@ -29,7 +32,13 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
-/** Exercises live button editing, raw CSS synchronization, invalid drafts and stale results. @returns Probe completion. */
+/**
+ * Exercises Style Editor layout, selection, live editing and stylesheet synchronization.
+ * The editor must keep its panel chrome and controls usable while sharing a stylesheet between views.
+ * This mounts real components and checks their behavior like a small interactive workspace.
+ * See {@link StyleEditorControls} for the retained controls under test.
+ * @returns Probe completion.
+ */
 export async function testStyleEditor(): Promise<void> {
   const host = document.createElement('div');
   host.style.height = '300px';
@@ -41,7 +50,7 @@ export async function testStyleEditor(): Promise<void> {
   styleHub.receive({ ...original, css: `${original.css}\n/* retained */\n.example { color: red; }\n/*# sourceMappingURL=example.css.map */\n`, error: '' });
   try {
     flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
-      <StyleEditorFront /><StyleEditorBack />
+      <div className="style-editor style-editor-front"><StyleEditorHeader /><StyleEditorControls /></div><StyleEditorBack />
     </NotificationProvider></ThemeProvider>));
     const raw = host.querySelector<HTMLTextAreaElement>('#style-editor-css');
     const preview = host.querySelector<HTMLElement>('.style-editor-preview .fray-button');
@@ -50,6 +59,219 @@ export async function testStyleEditor(): Promise<void> {
     const older = document.querySelector<HTMLElement>('.console-older:not(.console-scroll-down)');
     const scrollDown = document.querySelector<HTMLElement>('.console-scroll-down');
     check(raw && preview && previewArea && editor, 'Style Editor controls or preview are missing');
+    const summaries = Array.from(editor.querySelectorAll<HTMLElement>('.fray-accordion-summary'));
+    check(summaries.length === 5 && summaries.every((summary) => summary.getAttribute('aria-expanded') === 'false'),
+      'Style Editor groups should start collapsed');
+    flushSync(() => summaries.forEach((summary) => summary.click()));
+    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
+    const panelHost = document.createElement('div');
+    panelHost.style.cssText = 'height: 300px; width: 480px;';
+    document.body.appendChild(panelHost);
+    const panelRoot = createRoot(panelHost);
+    try {
+      const kind = panelKindOf(styleEditorPanelType);
+      flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
+        <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu}
+          front={kind.front} back={kind.back} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+          onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
+      </NotificationProvider></ThemeProvider>));
+      const panel = panelHost.querySelector<HTMLElement>('.panel')!;
+      const header = panel.querySelector<HTMLElement>('.style-editor-header')!;
+      const handle = panel.querySelector<HTMLElement>('.panel-handle')!;
+      const firstButton = header.querySelector<HTMLElement>('.style-editor-preview-row .fray-button')!;
+      const panelBox = panel.getBoundingClientRect();
+      const headerBox = header.getBoundingClientRect();
+      const style = getComputedStyle(header);
+      const title = panel.querySelector<HTMLElement>('.panel-title');
+      check(title?.textContent === 'Style Editor' && getComputedStyle(title).visibility === 'visible' &&
+        !header.querySelector('h3'), 'Style Editor title is missing or its navigation line returned');
+      const placeholders = panel.querySelector<HTMLElement>('.style-editor-placeholder-row');
+      const group = panel.querySelector<HTMLElement>('.style-editor-min-width-group');
+      const groupTitle = group?.querySelector<HTMLElement>('.style-editor-min-width-title');
+      check(placeholders && !placeholders.hasAttribute('aria-hidden') &&
+        placeholders.children.length === 4 && !panel.querySelector('.style-editor-controls') &&
+        group && groupTitle?.textContent === 'Minimum Width' &&
+        group.getAttribute('aria-labelledby') === groupTitle.id &&
+        panel.querySelectorAll('.style-editor-min-width-title').length === 1,
+        'Style Editor body should contain four accessible minimum-width controls');
+      const reference = document.createElement('div');
+      reference.className = 'console-command';
+      reference.style.animation = 'none';
+      const sample = document.createElement('div');
+      sample.className = 'console-command-type';
+      reference.appendChild(sample);
+      const sampleState = document.createElement('div');
+      sampleState.className = 'console-command-state';
+      const sampleStatus = document.createElement('span');
+      sampleStatus.className = 'console-command-status';
+      sampleState.appendChild(sampleStatus);
+      reference.appendChild(sampleState);
+      panelHost.appendChild(reference);
+      try {
+        const referenceStyle = getComputedStyle(reference);
+        const statusStyle = getComputedStyle(sampleStatus);
+        for (const placeholder of Array.from(placeholders.children) as HTMLElement[]) {
+          const placeholderStyle = getComputedStyle(placeholder);
+          const status = placeholder.querySelector<HTMLElement>('.console-command-status');
+          const box = placeholder.getBoundingClientRect();
+          const statusBox = status?.getBoundingClientRect();
+          check(placeholder.classList.contains('console-command') &&
+            !placeholder.textContent?.includes('Minimum Width') && status && statusBox &&
+            Math.abs(placeholder.getBoundingClientRect().height - reference.getBoundingClientRect().height) < 1 &&
+            ['border', 'border-radius', 'padding', 'background-color', 'filter', 'box-shadow'].every((property) =>
+              placeholderStyle.getPropertyValue(property) === referenceStyle.getPropertyValue(property)) &&
+            ['width', 'height', 'border-radius', 'background-color'].every((property) =>
+              getComputedStyle(status).getPropertyValue(property) === statusStyle.getPropertyValue(property)) &&
+            Math.abs((statusBox.top + statusBox.bottom) / 2 - (box.top + box.bottom) / 2) < 1 &&
+            Math.abs(box.right - statusBox.right - 9) < 1,
+            'Placeholder or centered status circle does not match the Console styling');
+        }
+      } finally {
+        reference.remove();
+      }
+      for (const width of [300, 480, 562, 563, 700]) {
+        panelHost.style.width = `${width}px`;
+        const narrow = panel.querySelector<HTMLElement>('.style-editor-front')!.clientWidth <= 560;
+        const boxes = Array.from(placeholders.children, (element) => element.getBoundingClientRect());
+        const titleBox = groupTitle.getBoundingClientRect();
+        check(boxes.every((box, index) => Math.abs(box.width - boxes[0].width) < 1 &&
+          (narrow
+            ? Math.abs(box.left - boxes[0].left) < 1 &&
+              (index === 0 || Math.abs(box.top - boxes[index - 1].bottom - 8) < 1)
+            : Math.abs(box.top - boxes[0].top) < 1 &&
+              (index === 0 || Math.abs(box.left - boxes[index - 1].right - 8) < 1))) &&
+          boxes[0].top >= titleBox.bottom && Math.abs(boxes[0].left - titleBox.left) < 1 &&
+          titleBox.top >= header.getBoundingClientRect().bottom + 15,
+          `Placeholders should ${narrow ? 'stack' : 'form a row'} below the header at ${width}px`);
+      }
+      panelHost.style.width = '480px';
+      check(!/\b(small|medium|large|disabled)\b/i.test(header.textContent ?? ''),
+        'Preview size labels should not be displayed');
+      check(Array.from(header.querySelectorAll('.style-editor-preview-row')).every((row) =>
+        row.children.length === 4 && Array.from(row.children).every((child) =>
+          child.matches('button.fray-button') && child.hasAttribute('aria-label'))),
+        'Preview rows should contain only four individually labeled buttons');
+      check(Math.abs(headerBox.top - panelBox.top - 33) < 1 &&
+        Math.abs(headerBox.left - panelBox.left - 1) < 1 && Math.abs(headerBox.right - panelBox.right + 1) < 1,
+        'Preview header does not begin below the title and reach the panel sides');
+      check(style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' &&
+        style.borderLeftWidth === '0px' && style.borderRightWidth === '0px' &&
+        style.borderBottomWidth === '1px' && style.borderBottomColor === getComputedStyle(panel).borderColor &&
+        style.borderTopLeftRadius === '0px' && style.borderBottomLeftRadius === '6px',
+        'Preview header is not transparent with a bottom-rounded grey outline');
+      check(['padding-top', 'padding-left', 'padding-right'].every((property) =>
+        style.getPropertyValue(property) === '16px'), 'Preview header padding changed');
+      const titleStyle = getComputedStyle(title);
+      const titleBox = title.getBoundingClientRect();
+      const row = header.querySelector<HTMLElement>('.style-editor-preview-row')!;
+      check(Math.abs(row.getBoundingClientRect().left - titleBox.left - parseFloat(titleStyle.paddingLeft)) < 1 &&
+        Math.abs(row.getBoundingClientRect().top - titleBox.top - parseFloat(titleStyle.paddingTop) -
+          parseFloat(titleStyle.lineHeight) - parseFloat(style.paddingTop)) < 1,
+        'Preview spacing does not align with the title');
+      check(firstButton.getBoundingClientRect().top >= handle.getBoundingClientRect().bottom - 1,
+        'Panel controls obstruct the button previews');
+
+      const beforeColumns = styleHub.current().css;
+      const columns = ['small', 'medium', 'large', 'disabled'];
+      for (const [index, column] of columns.entries()) {
+        const container = placeholders.children[index] as HTMLElement;
+        const value = container.querySelector<HTMLElement>('.style-editor-min-width-value')!;
+        const control = container.querySelector<HTMLButtonElement>(`button[aria-label="${column} minimum width"]`);
+        check(control && control.textContent === (column === 'disabled' ? '22px' : '0px') &&
+          getComputedStyle(value).opacity === '1',
+          `${column} minimum width should show the inherited value`);
+        flushSync(() => control.focus());
+        check(document.activeElement === control, `${column} minimum width is not keyboard focusable`);
+        flushSync(() => control.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+        const input = container.querySelector<HTMLInputElement>('input');
+        check(input, `${column} minimum width is not editable`);
+        editText(input, `${(index + 1) * 11}px`);
+        flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+        for (const [otherIndex, other] of columns.entries()) {
+          const button = header.querySelector<HTMLElement>(`[aria-label="text ${other} button preview"]`)!;
+          const expected = otherIndex <= index ? `${(otherIndex + 1) * 11}px`
+            : other === 'disabled' && index >= 1 ? '22px' : '0px';
+          check(getComputedStyle(button).minWidth === expected, `${column} edit changed ${other} minimum width`);
+        }
+      }
+      check(columns.every((column, index) =>
+        styleHub.current().css.includes(`--fray-button-${column}-min-width: ${(index + 1) * 11}px`)),
+      'Column minimum widths were not persisted independently');
+      const small = placeholders.querySelector<HTMLButtonElement>('button[aria-label="small minimum width"]')!;
+      small.setPointerCapture = () => {};
+      flushSync(() => {
+        small.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 10 }));
+        small.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 15 }));
+        small.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 15 }));
+      });
+      check(styleHub.current().css.includes('--fray-button-small-min-width: 16px') &&
+        getComputedStyle(header.querySelector('[aria-label="text small button preview"]')!).minWidth === '16px',
+      'Dragging the minimum-width value did not update its column');
+      const smallBox = placeholders.children[0] as HTMLElement;
+      const rowHeight = smallBox.getBoundingClientRect().height;
+      const status = smallBox.querySelector<HTMLElement>('.console-command-status')!;
+      const toggle = smallBox.querySelector<HTMLButtonElement>('[aria-label="Custom CSS for small minimum width"]');
+      check(toggle && toggle.getAttribute('aria-pressed') === 'false' &&
+        toggle.querySelector('[data-testid="CssOutlinedIcon"]') && getComputedStyle(toggle).opacity === '0',
+      'Status should initially show the circle instead of the outlined CSS toggle');
+      flushSync(() => toggle.focus());
+      check(getComputedStyle(toggle).opacity === '1' && getComputedStyle(status).opacity === '0',
+        'Focusing the status did not reveal the CSS toggle');
+      flushSync(() => toggle.click());
+      const cssField = smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]');
+      check(cssField?.value === '16px' && toggle.getAttribute('aria-pressed') === 'true' &&
+        toggle.querySelector('[data-testid="CssIcon"]') &&
+        !smallBox.querySelector('button[aria-label="small minimum width"]'),
+      'CSS toggle did not replace the scrubbing value with a text field');
+      editText(cssField, 'invalid');
+      check(String(cssField.value) === 'invalid' && cssField.getAttribute('aria-invalid') === 'true' &&
+        styleHub.current().css.includes('--fray-button-small-min-width: 16px'),
+      'Invalid CSS should remain in the field without changing the saved value');
+      editText(cssField, 'calc(20px + 5px)');
+      check(styleHub.current().css.includes('--fray-button-small-min-width: calc(20px + 5px)') &&
+        getComputedStyle(header.querySelector('[aria-label="text small button preview"]')!).minWidth === '25px' &&
+        getComputedStyle(header.querySelector('[aria-label="text medium button preview"]')!).minWidth === '22px',
+      'Custom CSS did not update only the selected column');
+      panelHost.style.width = '700px';
+      const cssBox = cssField.getBoundingClientRect();
+      const toggleBox = toggle.getBoundingClientRect();
+      check(cssBox.right <= toggleBox.left + 1 &&
+        Math.abs(smallBox.getBoundingClientRect().height - rowHeight) < 1,
+      'CSS field overlaps the status toggle or changes the entry height');
+      panelHost.style.width = '480px';
+      flushSync(() => toggle.click());
+      check(smallBox.querySelector('button[aria-label="small minimum width"]')?.textContent === '16px' &&
+        styleHub.current().css.includes('--fray-button-small-min-width: 16px'),
+      'Leaving non-numeric CSS did not restore the last scrubbable value');
+      flushSync(() => toggle.click());
+      check(smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]')?.value === 'calc(20px + 5px)' &&
+        styleHub.current().css.includes('--fray-button-small-min-width: calc(20px + 5px)'),
+      'Returning to CSS did not restore the remembered value');
+      flushSync(() => styleHub.change(beforeColumns.replace('--fray-button-min-width: 0px', '--fray-button-min-width: calc(10px + 5px)')));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const customWidth = placeholders.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]');
+      check(customWidth?.value === 'calc(10px + 5px)' &&
+        getComputedStyle(header.querySelector('[aria-label="text small button preview"]')!).minWidth === '15px',
+      'Non-numeric shared minimum widths should remain editable and apply to the preview');
+      flushSync(() => styleHub.change(`${beforeColumns}\n:root { --fray-button-small-min-width: invalid; }`));
+      check(styleHub.current().validationError && placeholders.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]')?.disabled,
+        'Invalid column minimum widths should disable editing and report an error');
+      flushSync(() => styleHub.change(beforeColumns));
+      operations.length = 0;
+    } finally {
+      flushSync(() => panelRoot.unmount());
+      panelHost.remove();
+    }
+
+    const consolePanel = document.querySelector<HTMLElement>('.panel:has(.console-header)')!;
+    const consoleTitle = consolePanel.querySelector<HTMLElement>('.panel-title')!;
+    const consoleSearch = consolePanel.querySelector<HTMLElement>('[aria-label="Search console"]')!;
+    check(consoleTitle.textContent === 'Console' && getComputedStyle(consoleTitle).visibility === 'visible' &&
+      consoleTitle.getBoundingClientRect().right <= consoleSearch.getBoundingClientRect().left,
+      'Console title is missing or overlaps the search field');
+    check(getComputedStyle(editor.querySelector<HTMLElement>('.style-editor-row-title')!).cursor === 'pointer',
+      'Selectable parameter titles should use a pointer cursor');
     check(editor.scrollHeight > editor.clientHeight + 300, 'Style Editor fixture is not scrollable');
     editor.scrollTop = 100;
     const firstTop = previewArea.getBoundingClientRect().top;
@@ -243,9 +465,39 @@ export async function testStyleEditor(): Promise<void> {
     press(cellOf('--fray-button-contained-background'), {});
     check(cellOf('--fray-button-contained-background').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'false', 'Pressing a setting itself should not select it');
     press(titleOf('--fray-button-contained-background'), {});
-    press(titleOf('--fray-button-hover-color'), { metaKey: true });
+    press(previewArea, {});
+    check(cellOf('--fray-button-contained-background').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true',
+      'Clicking the preview changed parameter selection');
+    press(cellOf('--fray-button-hover-color'), { metaKey: true });
     check(['--fray-button-contained-background', '--fray-button-hover-color'].every((name) => cellOf(name).closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true'),
-      'Command-click did not select a second setting');
+      'Command-clicking another setting did not extend the selection');
+    keyDown('Escape');
+    check(host.querySelectorAll('.style-editor-controls .style-editor-row[data-selected="true"]').length === 0,
+      'Escape did not clear all selected settings');
+    check(getComputedStyle(cellOf('--fray-button-hover-color').closest<HTMLElement>('.style-editor-row')!).borderTopColor === 'rgba(0, 0, 0, 0)',
+      'Escape did not immediately remove the selected outline');
+    press(titleOf('--fray-button-contained-background'), {});
+    press(cellOf('--fray-button-hover-color').querySelector<HTMLElement>('.fray-color-field')!, {});
+    check(cellOf('--fray-button-hover-color').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true' &&
+      cellOf('--fray-button-contained-background').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'false',
+      'Clicking another setting did not replace the selection');
+    const colorGroup = cellOf('--fray-button-hover-color').closest('.fray-accordion')!;
+    flushSync(() => colorGroup.querySelector<HTMLElement>('.fray-accordion-summary')!.click());
+    check(host.querySelectorAll('.style-editor-controls .style-editor-row[data-selected="true"]').length === 0,
+      'Closing a group did not clear the selection');
+    press(titleOf('--fray-button-min-width'), {});
+    flushSync(() => colorGroup.querySelector<HTMLElement>('.fray-accordion-summary')!.click());
+    check(host.querySelectorAll('.style-editor-controls .style-editor-row[data-selected="true"]').length === 0,
+      'Opening a group did not clear the selection');
+    press(titleOf('--fray-button-hover-color'), {});
+    press(containedColor, {});
+    check(cellOf('--fray-button-contained-background').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true',
+      'Clicking another editable control did not select its row');
+    flushSync(() => containedColor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })));
+    check(host.querySelectorAll('.style-editor-controls .style-editor-row[data-selected="true"]').length === 0,
+      'Escape in an editable control did not clear selection');
+    press(titleOf('--fray-button-contained-background'), {});
+    press(titleOf('--fray-button-hover-color'), { metaKey: true });
     keyDown('c');
     check(clip.split('\n').length === 2, 'Copy did not write both selected values');
     clip = 'rgb(1, 2, 3)\n12px\n#abc';
@@ -259,6 +511,114 @@ export async function testStyleEditor(): Promise<void> {
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     // Values go by display position, so the colour lands on whichever selected setting comes first and the length is refused by the other.
     check(!/--fray-button-(contained-background|hover-color): 12px/.test(styleHub.current().css), 'Paste applied a value to a setting that cannot take it');
+    check(getComputedStyle(cellOf('--fray-button-min-width').closest<HTMLElement>('.style-editor-row')!).borderTopColor === 'rgba(0, 0, 0, 0)',
+      'Unselected parameter outline should be transparent without hover');
+    flushSync(() => fontToggle.click());
+    for (const width of [700, 561, 560, 480, 340, 300]) {
+      host.style.width = `${width}px`;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const narrow = width <= 560;
+      const previewItems = Array.from(previewArea.querySelectorAll<HTMLElement>('.style-editor-preview-row > *'));
+      const sizeRow = cellOf('--fray-button-small-font-size').closest<HTMLElement>('.style-editor-row')!;
+      const sizeItems = Array.from(sizeRow.children) as HTMLElement[];
+      if (narrow) {
+        check(previewItems.every((item, index) => index === 0 ||
+          item.getBoundingClientRect().top >= previewItems[index - 1].getBoundingClientRect().bottom - 1),
+          `Button previews do not stack at ${width}px`);
+        check(Array.from(previewArea.querySelectorAll<HTMLElement>('.fray-button')).every((button) => {
+          const box = button.getBoundingClientRect();
+          const row = button.parentElement!.getBoundingClientRect();
+          return Math.abs(box.left - row.left) < 1 && Math.abs(box.right - row.right) < 1;
+        }), `Stacked preview buttons do not fill the width at ${width}px`);
+        check(sizeItems.every((item, index) => index === 0 ||
+          item.getBoundingClientRect().top >= sizeItems[index - 1].getBoundingClientRect().bottom - 1),
+          `Parameter title and values do not stack at ${width}px`);
+        check(getComputedStyle(sizeItems[0]).justifySelf === 'start', 'Parameter title is not left aligned');
+        for (const [name, selector] of [
+          ['--fray-button-font-weight', '.fray-scrubbing-value'],
+          ['--fray-button-min-width', '.style-editor-css-field'],
+          ['--fray-button-hover-color', '.fray-color-field'],
+          ['--fray-button-font-family', '.fray-autocomplete'],
+        ]) {
+          const cell = cellOf(name);
+          const title = titleOf(name).getBoundingClientRect();
+          const control = cell.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+          check(title.right <= control.left + 1 &&
+            Math.abs((title.top + title.bottom) / 2 - (control.top + control.bottom) / 2) < 1 &&
+            Math.abs(cell.getBoundingClientRect().right - control.right - 4) < 2,
+            `${name} should remain beside its title and right aligned at ${width}px`);
+        }
+        const opacityTitle = titleOf('--fray-button-disabled-opacity').getBoundingClientRect();
+        const opacityBox = cellOf('--fray-button-disabled-opacity').getBoundingClientRect();
+        check(opacityBox.top >= opacityTitle.bottom - 1, 'The full slider should remain below its title');
+        const labels = Array.from(sizeRow.querySelectorAll<HTMLElement>('.style-editor-cell-label'));
+        check(labels.map((label) => label.textContent).join('|') === 'small|medium|large' &&
+          labels.every((label) => getComputedStyle(label).display !== 'none'),
+          'Stacked size settings must remain identifiable');
+        const header = previewArea.parentElement!;
+        const front = previewArea.closest<HTMLElement>('.style-editor-front')!;
+        const lastPreview = previewItems[previewItems.length - 1];
+        check(getComputedStyle(header).overflowY === 'visible' &&
+          lastPreview.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom + 1,
+          'The preview header does not grow to fit its buttons');
+        check(front.scrollHeight > front.clientHeight && editor.scrollHeight <= editor.clientHeight + 1,
+          'A short narrow editor should scroll as a whole');
+        front.scrollTop += Math.max(0, lastPreview.getBoundingClientRect().bottom - front.getBoundingClientRect().bottom + 1);
+        check(front.scrollTop > 0 && lastPreview.getBoundingClientRect().bottom <= front.getBoundingClientRect().bottom + 1,
+          'The last stacked preview cannot be reached');
+        front.scrollTop = front.scrollHeight;
+        const lastSetting = editor.querySelectorAll<HTMLElement>('.style-editor-row[data-selected]')!;
+        const lastBox = lastSetting[lastSetting.length - 1].getBoundingClientRect();
+        check(lastBox.bottom <= front.getBoundingClientRect().bottom + 1 && lastBox.bottom > front.getBoundingClientRect().top,
+          'Settings below the expanded preview cannot be reached');
+        front.scrollTop = 0;
+      } else {
+        check(Math.abs(previewItems[0].getBoundingClientRect().top - previewItems[1].getBoundingClientRect().top) <
+          Math.max(previewItems[0].getBoundingClientRect().height, previewItems[1].getBoundingClientRect().height),
+          `Button previews unexpectedly stack at ${width}px`);
+        const previewRow = previewItems[0].parentElement!.getBoundingClientRect();
+        check(Math.abs(previewItems[0].getBoundingClientRect().left - previewRow.left) < 1 &&
+          Math.abs(previewItems[3].getBoundingClientRect().right - previewRow.right) < 1,
+          `Preview columns do not fill the row at ${width}px`);
+        check(sizeItems[1].getBoundingClientRect().left > sizeItems[0].getBoundingClientRect().left &&
+          getComputedStyle(sizeRow.querySelector<HTMLElement>('.style-editor-cell-label')!).display === 'none',
+          `Wide parameter columns were not preserved at ${width}px`);
+      }
+      for (const [name, selector] of [
+        ['--fray-button-disabled-opacity', '.fray-slider-with-value'],
+        ['--fray-button-font-family', '.fray-autocomplete'],
+        ['--fray-button-min-width', '.style-editor-css-field'],
+        ['--fray-button-hover-color', '.fray-color-field'],
+      ]) {
+        const cell = cellOf(name);
+        const control = cell.querySelector<HTMLElement>(selector);
+        check(control, `${name} control is missing`);
+        const box = control.getBoundingClientRect();
+        const bounds = cell.getBoundingClientRect();
+        check(getComputedStyle(cell).overflowX === 'hidden' && box.width > 0 &&
+          box.right <= bounds.right + 1 && box.left >= bounds.left - 1,
+          `${name} control extends outside its value column at ${width}px: ${box.left}, ${box.right} vs ${bounds.left}, ${bounds.right}`);
+        if (narrow && name !== '--fray-button-disabled-opacity') {
+          check(Math.abs(bounds.right - box.right - 4) < 2,
+            `${name} is not right aligned at ${width}px`);
+        }
+      }
+    }
+    press(titleOf('--fray-button-small-font-size'), {});
+    keyDown('c');
+    check(clip.split('\n').length === 3, 'Stacked multi-size row did not copy all its values');
+    const narrowField = cellOf('--fray-button-min-width').querySelector<HTMLInputElement>('input')!;
+    const previousValue = narrowField.value;
+    editText(narrowField, '101px');
+    check(styleHub.current().css.includes('--fray-button-min-width: 101px') &&
+      getComputedStyle(preview).minWidth === '101px', 'A stacked setting did not update its preview');
+    editText(narrowField, previousValue);
+    host.style.width = '700px';
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    check(cellOf('--fray-button-small-font-size').closest<HTMLElement>('.style-editor-row')!.dataset.selected === 'true',
+      'Resizing discarded the selected settings');
+    keyDown('Escape');
+    host.style.width = '';
     let requested = false;
     const requestOlder = logHub.requestOlder;
     logHub.requestOlder = () => { requested = true; };

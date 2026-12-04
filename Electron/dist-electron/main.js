@@ -31,7 +31,16 @@ const path__namespace = /* @__PURE__ */ _interopNamespaceDefault(path);
 const { ProcessKind } = message;
 const SELF = ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 const SILENT_FLAGS = receipt.MESSAGE_FLAG_NO_LOG | receipt.MESSAGE_FLAG_NO_CONSOLE;
+const applicationIcon = electron.nativeImage.createFromPath(path__namespace.join(
+  __dirname,
+  "..",
+  "assets",
+  process.platform === "darwin" ? "fray-icon-macos.png" : "fray-icon.png"
+));
+electron.app.setName("Fray");
+process.title = "Fray";
 log_manager.electronInfo("Starting Electron.");
+if (applicationIcon.isEmpty()) log_manager.electronError("Cannot load the Fray application icon.");
 const enginePort = Number(process.env.FRAY_ENGINE_PORT);
 const threads = new thread_manager.ThreadManager();
 let ipc = null;
@@ -447,6 +456,7 @@ function createLoadingWindow() {
     closable: false,
     show: false,
     backgroundColor: "#000000",
+    icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
       additionalArguments: [`--fray-window-id=${window_ids.LOADING_WINDOW_ID}`],
@@ -485,6 +495,7 @@ function createMainWindow() {
     frame: false,
     backgroundColor: "#000000",
     show: false,
+    icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
       additionalArguments: [`--fray-window-id=${window_ids.MAIN_WINDOW_ID}`],
@@ -608,6 +619,10 @@ const sendHistoryStep = (direction) => {
   window.webContents.send("fray:history-step", direction);
 };
 electron.app.whenReady().then(() => {
+  if (process.platform === "darwin") {
+    if (!electron.app.dock) log_manager.electronError("Cannot set the Fray Dock icon: Dock is unavailable.");
+    else if (!applicationIcon.isEmpty()) electron.app.dock.setIcon(applicationIcon);
+  }
   const menu = [
     {
       label: "File",

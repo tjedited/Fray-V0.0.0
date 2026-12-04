@@ -18,37 +18,115 @@
   margin-top: 20px;
 }
 
-/* The header stays put like the Console's; only the controls beneath it scroll. */
+/* Start content after the title's 14px top padding and 18px line. */
+.panel-side:has(> .style-editor-front) {
+  inset-block-start: 32px;
+}
+
+/* Wide layouts keep the preview in place while the controls scroll. */
 .style-editor-front {
+  --style-editor-content-padding: 16px;
+  --style-editor-idle-opacity: .55;
+  container: style-editor / inline-size;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   box-sizing: border-box;
-  padding-bottom: 0;
+  padding: 0;
 }
 
 .style-editor-header {
+  box-sizing: border-box;
   flex: none;
-  max-height: 45%;
-  overflow: auto;
-  scrollbar-width: none;
+  padding: var(--style-editor-content-padding);
+  border-bottom: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 0 0 6px 6px;
 }
 
 .style-editor-controls {
   flex: 1;
-  min-height: 0;
+  min-height: 100px;
   overflow: auto;
   scrollbar-width: none;
-  padding: 0 12px 24px;
+  padding: var(--style-editor-content-padding) var(--style-editor-content-padding) 24px;
 }
 
 .style-editor-preview {
   box-sizing: border-box;
   display: grid;
   gap: 8px;
-  padding: 12px;
-  background: #1a1a1a;
-  border-radius: 6px;
+  padding: 0;
+}
+
+.style-editor-min-width-group {
+  flex: none;
+  padding: var(--style-editor-content-padding);
+}
+
+.style-editor-min-width-title {
+  margin-bottom: 8px;
+}
+
+.style-editor-placeholder-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.style-editor-placeholder {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: calc(var(--entry-title-line-height) + var(--entry-inset) + var(--entry-inset) + 2px);
+  animation: none;
+}
+
+.style-editor-min-width-value {
+  min-width: 0;
+  flex: 1;
+}
+
+.style-editor-min-width-value .fray-scrubbing-value {
+  line-height: var(--entry-title-line-height);
+}
+
+.style-editor-min-width-value .fray-text-field-bare.MuiTextField-root {
+  width: 100%;
+  height: var(--entry-title-line-height);
+}
+
+.style-editor-status-toggle {
+  position: relative;
+  flex: none;
+  width: 9.5px;
+  height: 9.5px;
+}
+
+.style-editor-status-toggle .console-command-status {
+  display: block;
+}
+
+.style-editor-status-toggle .style-editor-css-toggle.MuiIconButton-root {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+
+.style-editor-status-toggle:hover .console-command-status,
+.style-editor-status-toggle:focus-within .console-command-status {
+  opacity: 0;
+}
+
+.style-editor-status-toggle:hover .style-editor-css-toggle.MuiIconButton-root,
+.style-editor-status-toggle:focus-within .style-editor-css-toggle.MuiIconButton-root {
+  opacity: 1;
 }
 
 /* Every table row shares one column template so titles and values line up down the page. */
@@ -61,17 +139,17 @@
   border-radius: 4px;
 }
 
-/* Parameter rows are inset 12px like the preview's padding, and reach 12px past their content so a selection outline spans the header's width. */
+/* Parameter rows extend through the body padding so their selection outlines span the header's width. */
 .style-editor-controls .style-editor-row {
   --entry-line-height: calc(12px * 1.35);
   box-sizing: border-box;
   min-height: calc(var(--entry-line-height) + 18px);
-  margin: 0 -12px 8px;
-  padding: 8px 12px;
-  border: 1px solid rgb(255 255 255 / 22%);
+  margin: 0 calc(-1 * var(--style-editor-content-padding)) 8px;
+  padding: 8px var(--style-editor-content-padding);
+  border: 1px solid transparent;
   border-radius: 8px;
   /* Like a Console entry, a parameter stays dim until hovered, then fades back slowly. */
-  filter: opacity(.55);
+  filter: opacity(var(--style-editor-idle-opacity));
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
   transition: filter 3s ease, box-shadow 3s ease, border-color 3s ease;
 }
@@ -83,9 +161,13 @@
   transition: filter .1s ease, box-shadow .1s ease, border-color .1s ease;
 }
 
+.style-editor-controls .style-editor-row:hover {
+  border-color: rgb(255 255 255 / 22%);
+}
+
 /* Parameter titles line up with the group's title text, which follows the 16px chevron and its 4px gap. */
 .style-editor-controls .fray-accordion-details .style-editor-row {
-  padding-left: 32px;
+  padding-left: calc(var(--style-editor-content-padding) + 20px);
 }
 
 /* The accordion's own 8px gap separates groups, so the last row adds none. */
@@ -93,33 +175,37 @@
   margin-bottom: 0;
 }
 
-.style-editor-columns {
-  margin: 8px 12px 0;
-  color: rgb(255 255 255 / 55%);
-  text-transform: capitalize;
-}
-
-.style-editor-preview {
-  margin-top: 4px;
-}
-
 .style-editor-preview .style-editor-row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
 }
 
 .style-editor-row-title {
-  /* The title is the selection toggle, so its box hugs the text instead of filling the column. */
   justify-self: start;
   user-select: none;
-  cursor: pointer;
   text-transform: capitalize;
   overflow-wrap: anywhere;
 }
 
+.style-editor-controls .style-editor-row-title {
+  cursor: pointer;
+}
+
 .style-editor-cell {
+  grid-column: 2 / -1;
   min-width: 0;
+  overflow: hidden;
   padding: 0 4px;
   border-radius: 4px;
+}
+
+.style-editor-cell[data-column="small"] { grid-column: 2; }
+.style-editor-cell[data-column="medium"] { grid-column: 3; }
+.style-editor-cell[data-column="large"] { grid-column: 4; }
+.style-editor-cell[data-column="disabled"] { grid-column: 5; }
+
+.style-editor-cell-label {
+  display: none;
 }
 
 .style-editor-controls:focus {
@@ -127,24 +213,36 @@
 }
 
 /* A selected parameter lightens its whole row, title included, with a white outline like a selected Console entry. */
-.style-editor-row[data-selected="true"] {
+.style-editor-controls .style-editor-row[data-selected="true"] {
   filter: opacity(1);
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
   border-color: #fff;
   transition: filter .1s ease, box-shadow .1s ease, border-color .1s ease;
 }
 
+.style-editor-controls .style-editor-row.style-editor-row-deselecting {
+  transition: filter 0s, box-shadow 0s, border-color 0s;
+}
+
 .style-editor-setting {
   display: flex;
   align-items: flex-start;
   gap: 4px;
+  min-width: 0;
 }
 
 .style-editor-setting-control {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   gap: 4px;
   min-width: 0;
+}
+
+.style-editor-setting-control .fray-slider-with-value {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 /* Clips the toggle while it is slid out of view. */
@@ -234,7 +332,7 @@
 }
 
 .style-editor-setting-compact .style-editor-setting-control {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .style-editor-setting-control .fray-scrubbing-value {
@@ -333,8 +431,8 @@
 }
 
 .style-editor-setting-combo .style-editor-setting-control {
-  flex: 0 0 33%;
-  min-width: 140px;
+  flex: 0 1 max(33%, 140px);
+  min-width: 0;
 }
 
 .style-editor-setting .fray-autocomplete {
@@ -361,4 +459,53 @@
 /* A font is always chosen from the list, so there is no clear button. */
 .style-editor-setting .fray-autocomplete .MuiAutocomplete-clearIndicator {
   display: none;
+}
+
+/* Preserve usable controls when the panel is too narrow for four value columns. */
+@container style-editor (max-width: 560px) {
+  .style-editor-placeholder-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .style-editor-controls {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .style-editor-preview .style-editor-row,
+  .style-editor-controls .style-editor-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .style-editor-preview .fray-button {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  .style-editor-cell,
+  .style-editor-cell[data-column] {
+    grid-column: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .style-editor-cell-label {
+    display: block;
+    color: rgb(255 255 255 / 55%);
+    text-transform: capitalize;
+  }
+
+  .style-editor-controls .style-editor-row[data-inline="true"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 45%);
+  }
+
+  .style-editor-controls .style-editor-row[data-inline="true"] > .style-editor-cell {
+    grid-column: 2;
+  }
+
+  .style-editor-setting-combo .style-editor-setting-control {
+    flex: 0 1 200px;
+  }
 }

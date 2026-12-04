@@ -72,6 +72,7 @@ export async function testBasicComponents(): Promise<void> {
       <div data-button-case="inherit"><MuiButton color="inherit">Inherit</MuiButton><ThemeProvider theme={frayTheme}><FrayButton color="inherit">Inherit</FrayButton></ThemeProvider></div>
       <ThemeProvider theme={frayTheme}>
         <FrayButton data-sx-button sx={{ minWidth: '100px', borderRadius: '12px', fontWeight: 700, lineHeight: 2, letterSpacing: '1px', textTransform: 'lowercase', fontSize: '21px', padding: '1px 2px', color: 'rgb(1, 2, 3)', background: 'rgb(4, 5, 6)', borderColor: 'rgb(7, 8, 9)' }}>Custom</FrayButton>
+        <FrayButton data-sx-disabled disabled sx={{ minWidth: '100px' }}>Custom disabled</FrayButton>
         <div className="prompt-buttons"><FrayButton>Prompt</FrayButton></div>
       </ThemeProvider>
     </>));
@@ -161,6 +162,9 @@ export async function testBasicComponents(): Promise<void> {
       ['font-size', '21px'], ['padding', '1px 2px'],
       ['color', 'rgb(1, 2, 3)'], ['background-color', 'rgb(4, 5, 6)'], ['border-color', 'rgb(7, 8, 9)'],
     ]) check(customStyle.getPropertyValue(property) === value, `Button sx did not override ${property}`);
+    host.style.setProperty('--fray-button-disabled-min-width', '120px');
+    check(getComputedStyle(host.querySelector('[data-sx-disabled]')!).minWidth === '100px',
+      'Disabled button minimum width should still respect sx overrides');
     const promptStyle = getComputedStyle(host.querySelector('.prompt-buttons .fray-button')!);
     check(promptStyle.fontWeight === '500' && promptStyle.textTransform === 'none',
       'Prompt styling no longer overrides global button defaults');
