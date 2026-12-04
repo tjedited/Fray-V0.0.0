@@ -1,17 +1,16 @@
-import ts from 'typescript';
+import { createRequire } from 'node:module';
 import { Converter, ReflectionKind } from 'typedoc';
 
-// Internal coverage is expanded module by module as their documentation is reviewed.
-const reviewedModules = new Set(['main/thread_manager']);
+const ts = createRequire(new URL('../package.json', import.meta.url))('typescript');
 
 /**
- * Includes non-exported top-level types from reviewed modules in the portal's TypeDoc output.
+ * Includes non-exported top-level declarations from Main in the portal's TypeDoc output.
  * @param app TypeDoc application loading this plugin.
  */
 export function load(app) {
   const pending = [];
   app.converter.on(Converter.EVENT_CREATE_DECLARATION, (context, reflection) => {
-    if (reflection.kind !== ReflectionKind.Module || !reviewedModules.has(reflection.name)) return;
+    if (reflection.kind !== ReflectionKind.Module || !reflection.name.startsWith('main/')) return;
     const source = context.program.getSourceFiles().find(file =>
       file.fileName.replaceAll('\\', '/').endsWith(`/Electron/${reflection.name}.ts`));
     if (!source) throw new Error(`Missing source for TypeDoc module ${reflection.name}`);
@@ -21,9 +20,14 @@ export function load(app) {
     pending.push(() => {
       const scope = context.withScope(reflection);
       for (const statement of source.statements) {
-        if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue;
-        const declaration = context.getSymbolAtLocation(statement.name);
-        if (declaration && !exported.has(declaration)) app.converter.convertSymbol(scope, declaration);
+        const nodes = ts.isVariableStatement(statement) ? statement.declarationList.declarations :
+          ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
+          ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement) ? [statement] : [];
+        for (const node of nodes) {
+          if (!node.name || !ts.isIdentifier(node.name)) continue;
+          const declaration = context.getSymbolAtLocation(node.name);
+          if (declaration && !exported.has(declaration)) app.converter.convertSymbol(scope, declaration);
+        }
       }
     });
   });

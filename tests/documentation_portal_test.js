@@ -134,14 +134,14 @@ test('generated portal describes Engine headers and Electron modules', () => {
     part.text === 'InData' && byId.get(part.target)?.title === 'fray::message::InData'));
   for (const doc of docs) {
     const inHeader = /^Engine\/.*\.hpp:\d+$/.test(doc.source || '');
-    const inThreadManager = doc.title.startsWith('main/thread_manager / ');
+    const inMain = doc.title.startsWith('main/') && doc.title.includes(' / ');
     if (doc.signatureParts) {
-      assert.ok(inHeader || inThreadManager, `${doc.title} must be in a reviewed source`);
+      assert.ok(inHeader || inMain, `${doc.title} must be in a reviewed source`);
       assert.equal(doc.signatureParts.map((part) => part.text).join(''), doc.signature);
     }
     for (const param of doc.parameters || []) {
       if (!param.typeParts) continue;
-      assert.ok(inHeader || inThreadManager, `${doc.title} must be in a reviewed source`);
+      assert.ok(inHeader || inMain, `${doc.title} must be in a reviewed source`);
       assert.equal(param.typeParts.map((part) => part.text).join(''), param.type);
     }
     const uidHex = docs.find((doc) => doc.title === 'fray::identity::hex');
@@ -183,6 +183,7 @@ test('generated portal describes Engine headers and Electron modules', () => {
     ['C++ · struct', 'C++ · variable'],
     ['C++ · class', 'C++ · variable'],
     ['TypeScript · Interface', 'TypeScript · Property'],
+    ['TypeScript · Class', 'TypeScript · Property'],
   ]);
   const memberParents = new Set();
   for (const doc of docs) {
@@ -195,7 +196,8 @@ test('generated portal describes Engine headers and Electron modules', () => {
       if (member.signatureParts) assert.equal(member.signatureParts.map((part) => part.text).join(''), member.signature);
       if (member.descriptionParts) assert.equal(member.descriptionParts.map((part) => part.text).join(''), member.description);
     }
-    if (memberKinds.has(byId.get(doc.parent)?.kind)) {
+    if (memberKinds.has(byId.get(doc.parent)?.kind) &&
+        (byId.get(doc.parent).kind !== 'TypeScript · Class' || doc.title.startsWith('main/'))) {
       assert.notEqual(doc.kind, memberKinds.get(byId.get(doc.parent).kind), `${doc.title} must be consolidated`);
     }
   }
@@ -207,6 +209,16 @@ test('generated portal describes Engine headers and Electron modules', () => {
   const tsInterface = docs.find((doc) => doc.kind === 'TypeScript · Interface' && doc.members?.length);
   assert.ok(tsInterface.members.some((member) => member.source && member.legacy),
     'Interface properties must retain their source links');
+  const ipc = docs.find((doc) => doc.title === 'main/ipc_manager / IPCManager');
+  assert.ok(ipc.members.some((member) => member.title.endsWith(' / threads')),
+    'Private Main class state must be included');
+  assert.ok(docs.some((doc) => doc.title === 'main/ipc_manager / TCPClient / tryConnect'),
+    'Private Main methods must be included');
+  for (const title of ['main/preload / frayBridge', 'main/preload / windowId', 'main/main / finishShutdown']) {
+    const entry = docs.find((doc) => doc.title === title);
+    assert.ok(entry && entry.description !== 'No description supplied in the source.', `Missing ${title}`);
+    assert.match(entry.source, /^main\/.+\.ts:\d+$/);
+  }
 
   const constructor = docs.find((doc) => doc.title === 'main/ipc_manager / IPCManager / constructor');
   assert.ok(!constructor.sections.some((section) => section.title === 'Signature notes'),

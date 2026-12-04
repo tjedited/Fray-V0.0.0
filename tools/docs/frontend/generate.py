@@ -387,7 +387,9 @@ class Portal:
             parent=self.by_id.get(doc.get('parent'))
             if not parent: continue
             cpp_field=doc.get('kind')=='C++ · variable' and parent.get('kind') in ('C++ · struct','C++ · class')
-            ts_property=doc.get('kind')=='TypeScript · Property' and parent.get('kind')=='TypeScript · Interface'
+            ts_property=doc.get('kind')=='TypeScript · Property' and (
+                parent.get('kind')=='TypeScript · Interface' or
+                (parent.get('kind')=='TypeScript · Class' and parent.get('title','').startswith('main/')))
             if not (cpp_field or ts_property): continue
             member={key:value for key,value in doc.items()
                     if key not in ('category','icon','parent','language') and value is not None and value!=[]}
@@ -409,6 +411,7 @@ class Portal:
         count=0; targets={}; descriptions={}; description_prefixes={}; type_sources={}
         def visit(n,parent,scope):
             nonlocal count
+            if scope and not scope[0].startswith('main/') and n.get('flags',{}).get('isPrivate'): return
             name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
             comment=n.get('comment',{}); secs=[]; signature=None; params=None
             signatures=n.get('signatures',[])
@@ -441,14 +444,14 @@ class Portal:
             def source_location(item):
                 """Normalize TypeDoc source paths for reviewed internal declarations."""
                 filename=Path(item.get('fileName',''))
-                if scope and scope[0]=='main/thread_manager' and filename.is_absolute():
+                if scope and scope[0].startswith('main/') and filename.is_absolute():
                     filename=filename.relative_to(ROOT/'Electron')
                 return filename.as_posix()+':'+str(item.get('line',''))
             source='; '.join(source_location(item) for item in sources)
             self.add(id,fullname,parent=parent,kind='TypeScript · '+kind,desc=desc,sections=secs,signature=signature,parameters=params,source=source,legacy='ts/index.html',language='typescript');count+=1
             if isinstance(n.get('id'),int): targets[n['id']]=id
             descriptions[id]=summary
-            if scope and scope[0]=='main/thread_manager': type_sources[id]=n
+            if scope and scope[0].startswith('main/'): type_sources[id]=n
             for ch in n.get('children',[]): visit(ch,id,[*scope,name])
         for ch in data.get('children',[]):
             name=ch.get('name','').lower(); parts=re.split(r'[/\\.]',name)
@@ -485,15 +488,33 @@ def main():
     p.guide('overview','Introduction','book','A foundation for extensible creative software.')
     readme=(root/'README.md').read_text(); chunks=re.split(r'^#{2,3}\s+(.+?)\s*$',readme,flags=re.M)
     guides=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip() and '<!-- docs:tests:start -->' not in body]
-    p.guide('architecture','Architecture','layers','Process boundaries and responsibilities.',sections=[section('Process boundaries','Engine, Electron Main and Renderer.')]+[g for g in guides if any(x in g['title'].lower() for x in ('messag','frame','readiness','router','health','prompt'))])
-    p.guide('development','Development','terminal','Developer notes from the repository README.',sections=guides)
+    architecture=(root/'tools/docs/frontend/architecture.md').read_text()
+    architecture_chunks=re.split(r'^##\s+(.+?)\s*$',architecture,flags=re.M)
+    architecture_sections=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(architecture_chunks[1::2],architecture_chunks[2::2]) if body.strip()]
+    if not architecture_sections: raise ValueError('Architecture guide has no sections')
+    p.guide('architecture','Architecture','layers','How Fray’s design supports creative work.',sections=architecture_sections)
+    p.guide('development','Core Features','terminal','Explore what Fray can do today, from application and project management to its workspace tools.',sections=[
+        section('About these guides','These guides describe features that are already available in Fray. Pages marked as not yet written are reserved for later documentation.\n\nFor planned and remaining work, see [Project State](#state).',format='markdown'),
+    ])
+    application=(root/'tools/docs/frontend/application-management.md').read_text()
+    application_chunks=re.split(r'^##\s+(.+?)\s*$',application,flags=re.M)
+    application_sections=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(application_chunks[1::2],application_chunks[2::2]) if body.strip()]
+    if not application_sections: raise ValueError('Application Management guide has no sections')
+    p.guide('application-management','Application Management','window','Manage Fray’s startup, application preferences, session and shutdown.',parent='development',sections=application_sections)
+    for id,title,icon in [
+        ('project-management','Project Management','database'),
+        ('panel-layout-system','Panel Layout System','layers'),
+        ('console','Console','terminal'),
+        ('style-theme-editor','Style & Theme Editor','blocks'),
+    ]:
+        p.guide(id,title,icon,'This feature guide has not been written yet.',parent='development')
+    state=[g for g in guides if any(x in g['title'].lower() for x in ('project','state','persistence','preferences','database','history'))]
+    p.group('state','Project state','database','Project and persistence notes from the README.',sections=state or [section('Repository guide','See the README for project and persistence notes.')])
     p.group('engine','Engine','cpu','C++ classes, namespaces, files and symbols.',legacy='cpp/index.html')
     p.group('main','Electron Main','layers','Electron main-process modules.',legacy='ts/index.html')
     p.group('renderer','Renderer','window','Electron renderer modules.',legacy='ts/index.html')
     p.group('shared','Electron shared','code','Shared TypeScript modules and unclassified reflections.',legacy='ts/index.html')
     p.group('protocol','IPC Protocol','network','Messages and enums extracted from fray.proto.',legacy='protocol.html')
-    state=[g for g in guides if any(x in g['title'].lower() for x in ('project','state','persistence','preferences','database','history'))]
-    p.group('state','Project state','database','Project and persistence notes from the README.',sections=state or [section('Repository guide','See Development for the full README notes.')])
     p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
     external=json.loads(subprocess.check_output(['node',str(HERE/'external-types.mjs'),str(args.typedoc)],cwd=root,text=True))
     cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()),external);

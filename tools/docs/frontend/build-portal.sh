@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Use existing Doxyfile, requesting extra XML only for this build.
 { cat Doxyfile; printf '\nGENERATE_XML = YES\nXML_OUTPUT = %s/xml\nGENERATE_HTML = NO\n' "$tmp"; } | doxygen -
 # Keep existing TypeDoc HTML, emit structured JSON for the portal separately.
-npm --prefix tools/docs run typedoc -- --plugin "$FRONTEND/typedoc-internals.mjs" --json "$tmp/typedoc.json"
+npm --prefix tools/docs run typedoc -- --excludePrivate false --plugin "$FRONTEND/typedoc-internals.mjs" --json "$tmp/typedoc.json"
 python3 "$FRONTEND/generate.py" --root "$ROOT" --xml "$tmp/xml" --typedoc "$tmp/typedoc.json"
 cd "$FRONTEND"
 # Use the lockfile if created during local install; otherwise bootstrap it.

@@ -1,6 +1,8 @@
 /**
  * Formats and prints Main and Engine-labeled diagnostic messages.
- * Eligible Electron lines can also be forwarded to an installed sink; a guard prevents recursive forwarding.
+ * Local diagnostics must remain visible while eligible Electron lines are also forwarded to the Engine.
+ * The formatter prints labeled lines and invokes an installed sink under a recursion guard, like a clerk
+ * writing a local copy before handing another to a central archive. See {@link setSink} and {@link printf}.
  * @module
  */
 
@@ -44,6 +46,8 @@ let sink: Sink | undefined;
 let inSink = false;
 
 /** Set the optional destination for Electron logs after local printing.
+ * Main installs a sink after it can create Engine log frames; the logger stores the callback locally,
+ * like adding a forwarding address. See {@link printf} for guarded invocation.
  * @param next Forwarding callback to install, or undefined to disable forwarding.
  * @returns Nothing; forwarding runs synchronously when an eligible line is printed.
  */
@@ -52,6 +56,9 @@ function setSink(next: Sink | undefined): void {
 }
 
 /** Run work without forwarding its log lines, restoring the previous guard afterward.
+ * Messages already forwarded elsewhere must not create duplicates or recursive logs.
+ * It temporarily sets the same guard used by the sink, like marking a copy as already delivered.
+ * See {@link printf} for ordinary forwarding.
  * @param run Work whose output has already reached the Engine by another route.
  * @returns Nothing; exceptions propagate after the guard is restored.
  */
@@ -67,6 +74,9 @@ function withoutSink(run: () => void): void {
 
 /**
  * Print a timestamped, colored line and forward eligible Electron output to its sink.
+ * One formatter keeps local diagnostics and forwarded content consistent.
+ * It prints first and invokes the sink only for Electron lines outside the guard, like keeping a
+ * local receipt before forwarding a copy. See {@link withoutSink} for suppressing forwarding.
  * @param PID Process identifier shown in the label.
  * @param PIDColor ANSI color sequence for the process label.
  * @param level Short severity label shown in the line and passed to the sink.

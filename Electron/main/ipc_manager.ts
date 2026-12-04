@@ -1,6 +1,9 @@
 /**
  * Coordinates Main's network and message-router workers and exposes their events to the application.
- * The TCP client reconstructs complete frames from the Engine's byte stream and manages connection retries.
+ * Main needs to route traffic without tying socket work to the application event loop.
+ * IPCManager owns the local router and network workers, while TCPClient reconstructs complete frames
+ * from the Engine byte stream and retries initial connections, like a dispatcher and a separate courier.
+ * See {@link IPCManager} for worker lifecycle and {@link TCPClient} for stream handling.
  * @module
  */
 import * as net from 'node:net';
@@ -12,7 +15,12 @@ import * as message from './message';
 import { ThreadManager } from './thread_manager';
 import type { DecodedHeader, IncomingMessage, Prefix } from '../shared/types';
 
-/** Optional callbacks for TCPClient connection and frame lifecycle events. */
+/**
+ * Supplies optional callbacks for the TCP client's connection and frame lifecycle.
+ * These hooks separate socket reconstruction from the worker's routing decisions.
+ * The client invokes each configured callback on its local event loop, like a courier reporting
+ * arrivals and connection changes. See {@link TCPClient} for registration and retry behavior.
+ */
 export interface TCPClientHandlers {
     /** Receives each complete frame reconstructed from the TCP byte stream. */
     onFrame?: (frame: Buffer) => void;
@@ -24,7 +32,12 @@ export interface TCPClientHandlers {
     onError?: (error: string) => void;
 }
 
-/** Events emitted in Electron Main by IPCManager as worker messages arrive. */
+/**
+ * Defines local events emitted by IPCManager as its workers report state and frames.
+ * Typed event arguments give the application a consistent boundary for worker notifications.
+ * The router's messages are translated into these events, like a dispatcher sorting incoming notices.
+ * See {@link IPCManager} for the worker-to-event bridge.
+ */
 export interface IPCManagerEvents {
     /** Emitted when the Engine TCP connection becomes active. */
     connected: [];
@@ -40,7 +53,13 @@ export interface IPCManagerEvents {
     'peer-unavailable': [number, number];
 }
 
-/** Reconstructs and sends complete Fray frames over a reconnecting TCP socket in the network worker. */
+/**
+ * Reconstructs and sends Fray frames over the Engine TCP socket in the network worker.
+ * TCP is a byte stream, so prefixes and payloads may arrive in pieces or several frames per chunk.
+ * The client validates each completed prefix before allocating its frame and retries refused initial
+ * connections within a deadline, like assembling parcels from a conveyor belt.
+ * See {@link IPCManager} for the application-facing worker coordinator.
+ */
 export class TCPClient {
     /** Underlying Node socket, exposed for worker-level invalid-frame teardown. */
     readonly client = new net.Socket();
@@ -219,7 +238,13 @@ export class TCPClient {
     }
 }
 
-/** Coordinates the Main-process message router and TCP network workers; frame submissions never wait for delivery. */
+/**
+ * Coordinates Main's message-router and TCP network workers and reports their events.
+ * Separating routing and network work keeps Main responsive and lets local routing survive network loss.
+ * The constructor connects workers through a message channel and relays their events, like a dispatcher
+ * linking an office to a courier. Frame submission does not confirm delivery or execution.
+ * See {@link ThreadManager} for local worker ownership and {@link IPCManager.close} for shutdown.
+ */
 export class IPCManager extends EventEmitter<IPCManagerEvents> {
     /** Whether the network worker has reported an active Engine connection. */
     connected = false;

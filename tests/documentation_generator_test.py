@@ -198,6 +198,30 @@ class ConsolidatedMembersTest(unittest.TestCase):
         self.assertEqual(portal.by_id['interface']['members'][0]['id'], 'property')
         self.assertTrue({'global', 'classproperty', 'method'}.issubset(portal.by_id))
 
+    def test_main_class_properties_are_consolidated_without_changing_other_classes(self):
+        portal = generator.Portal()
+        portal.group('main', 'Main', 'code', 'Main')
+        portal.add('manager', 'main/example / Manager', parent='main', kind='TypeScript · Class')
+        portal.add('field', 'main/example / Manager / state', parent='manager',
+                   kind='TypeScript · Property', desc='Private state.')
+        portal.consolidate_members()
+        self.assertNotIn('field', portal.by_id)
+        self.assertEqual(portal.by_id['manager']['members'][0]['description'], 'Private state.')
+
+    def test_private_members_are_limited_to_main(self):
+        portal = generator.Portal()
+        portal.group('main', 'Main', 'code', 'Main')
+        portal.group('renderer', 'Renderer', 'code', 'Renderer')
+        portal.typescript({'children': [
+            {'id': 1, 'name': 'main/example', 'kind': 2, 'children': [
+                {'id': 2, 'name': 'hidden', 'kind': 2048, 'flags': {'isPrivate': True}}]},
+            {'id': 3, 'name': 'renderer/example', 'kind': 2, 'children': [
+                {'id': 4, 'name': 'hidden', 'kind': 2048, 'flags': {'isPrivate': True}}]},
+        ]})
+        titles = {doc['title'] for doc in portal.docs}
+        self.assertIn('main/example / hidden', titles)
+        self.assertNotIn('renderer/example / hidden', titles)
+
 
 class TypeScriptReferencesTest(unittest.TestCase):
     def test_type_definitions_keep_nested_types_and_signature_positions(self):

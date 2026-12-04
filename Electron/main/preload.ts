@@ -1,6 +1,9 @@
 /**
  * Installs the context-isolated bridge used by renderer windows to communicate with Main.
- * It exposes a validated window identity, frame transport, lifecycle reporting, and native UI actions.
+ * Renderer code needs a narrow IPC boundary without direct access to Electron or Node internals.
+ * The preload validates its window ID and publishes frame transport, lifecycle reporting, and native
+ * UI actions through context isolation, like a controlled service window between two rooms.
+ * See {@link frayBridge} for the exposed operations.
  * @module
  */
 import { contextBridge, ipcRenderer } from 'electron';
@@ -10,6 +13,7 @@ import type { FrayBridge, RendererState } from '../shared/types';
 const windowArgument = process.argv.find((argument) => argument.startsWith('--fray-window-id='));
 if (!windowArgument || !/^--fray-window-id=(0|[1-9]\d*)$/.test(windowArgument))
   throw new Error('Renderer window ID is missing or invalid.');
+/** Numeric window identity validated before the bridge is exposed. */
 const windowId = Number(windowArgument.slice('--fray-window-id='.length));
 if (!Number.isSafeInteger(windowId) || windowId > 0xffffffff)
   throw new Error('Renderer window ID is out of range.');
@@ -33,7 +37,12 @@ contextBridge.exposeInMainWorld('versions', {
   electron: () => process.versions.electron
 });
 
-/** Narrow IPC facade exposed to the renderer through context isolation. */
+/**
+ * Provides the narrow IPC facade exposed to the renderer through context isolation.
+ * Each method sends a named request or installs a listener without exposing Electron events directly.
+ * It acts like a service window with a fixed set of forms and unsubscribe handles.
+ * See {@link FrayBridge} for the shared contract.
+ */
 const frayBridge: FrayBridge = {
   windowId,
   /** Send a frame from Renderer to Main without waiting for routing.

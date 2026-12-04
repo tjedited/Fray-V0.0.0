@@ -1,6 +1,9 @@
 /**
  * Handles protocol messages addressed to Main and connects native project pickers to the renderer.
- * Prompt requests and their responses are tracked locally and handled independently.
+ * Main must validate renderer and Engine input without waiting for another process to execute a request.
+ * The handlers track prompts locally, dispatch protocol actions, and run native pickers asynchronously,
+ * like a reception desk recording requests and handling responses when they arrive.
+ * See {@link createPromptClient} and {@link createMessageHandler}.
  * @module
  */
 import { dialog, type BrowserWindow, type IpcMainEvent } from 'electron';
@@ -15,7 +18,12 @@ import { MAIN_WINDOW_ID } from '../shared/window_ids';
 /** Process identity attached to Electron Main's outgoing frames. */
 const SELF = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
 
-/** Renderer prompt definition validated and encoded by Main before dispatch. */
+/**
+ * Describes a Renderer prompt validated and encoded by Main before dispatch.
+ * Keeping allowed choices beside the request lets a later response be checked against the original.
+ * The title, buttons, and dismissal policy form a local checklist, like a form with permitted answers.
+ * See {@link createPromptClient} for request and response tracking.
+ */
 export interface PromptRequest {
   /** Short title shown above the prompt choices. */
   title: string;
@@ -29,6 +37,10 @@ export interface PromptRequest {
 }
 
 /** Create Main-process tracking for prompt requests and validated Renderer responses.
+ * A prompt must not block a process while a user considers it.
+ * The client stores each request by message ID, validates later replies, and exposes completed results
+ * for polling, like a numbered ticket desk. Failed sends remove pending state.
+ * See {@link createMessageHandler} for the surrounding protocol handlers.
  * @param frames Builder that assigns routing/header metadata to outgoing frames.
  * @param send Callback that submits a prompt frame to the Renderer; it may throw if IPC is unavailable.
  * @returns Request, response, and cancellation operations backed by Main-local pending state.
@@ -118,6 +130,10 @@ export function createPromptClient(
 }
 
 /** Bind Main's protocol, prompt, and project-picker handlers to its IPC dependencies.
+ * The application needs testable handlers that use its current window, frame builder, and lifecycle state.
+ * This factory binds those dependencies to validation, asynchronous picker, prompt, and readiness
+ * operations, like assembling a reception desk from supplied services.
+ * See {@link createPromptClient} for local prompt tracking.
  * @param frames Builder for Main-originated protocol frames.
  * @param send Callback that routes ordinary frames through Main's IPC manager.
  * @param sendPrompt Callback for prompt frames, defaulting to the ordinary sender.

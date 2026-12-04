@@ -1,6 +1,8 @@
 /**
  * Encodes and decodes Main's Fray frames and loads protocol types from the shared protobuf schema.
- * The fixed routing prefix precedes a protobuf header and opaque payload.
+ * Main needs the same frame and protobuf contract as the Engine while routers inspect only routing fields.
+ * This module validates and encodes a fixed prefix, protobuf header, and opaque payload, like packing
+ * an addressed parcel with a label and contents. See {@link buildFrame} and {@link parseFrame}.
  * @module
  */
 import * as path from 'node:path';
@@ -113,8 +115,12 @@ export function processInstanceName(kind: number, id: number): string {
 }
 
 /** Encode the fixed routing prefix with all integer fields in big-endian order.
+ * Routers need stable routing metadata without parsing the payload.
+ * This writes the fixed field layout and validates the UID and category, like filling out a parcel label.
+ * See {@link decodePrefix} for the reverse operation.
  * @param p Prefix fields plus the encoded total and header lengths.
  * @returns A buffer containing exactly one encoded routing prefix.
+ * @throws If the UID or category is invalid, or a numeric field cannot be written.
  */
 export function encodePrefix(p: PrefixFields & { length: number; headerLength: number }): Buffer {
     const buf = Buffer.alloc(PREFIX_SIZE);
@@ -139,6 +145,9 @@ export function encodePrefix(p: PrefixFields & { length: number; headerLength: n
 
 /**
  * Decode and validate the routing prefix at the start of a buffer.
+ * Before allocating or routing a frame, callers need to reject unsupported versions and unsafe lengths.
+ * It reads the big-endian fields and checks category and bounds, like inspecting the parcel label first.
+ * See {@link encodePrefix} for the corresponding layout.
  * @param buf Buffer whose first bytes contain a routing prefix.
  * @returns The decoded prefix fields.
  * @throws If the buffer is too short, the version is unsupported, or the lengths are inconsistent.
@@ -169,6 +178,9 @@ export function decodePrefix(buf: Buffer): Prefix {
 }
 
 /** Encode a protobuf header and opaque payload into a complete frame.
+ * Callers need an interoperable frame with validated metadata and a bounded body.
+ * The function verifies the header, encodes it, checks the combined size, and concatenates the parts,
+ * like packing a parcel after checking its label. See {@link parseFrame} for decoding.
  * @param prefix Routing and sender fields for the frame.
  * @param header Header fields to validate and encode.
  * @param payload Opaque body bytes appended after the header; defaults to empty.
@@ -193,6 +205,9 @@ export function buildFrame(prefix: PrefixFields, header: HeaderFields, payload: 
 }
 
 /** Validate and decode a complete frame; the returned payload is a view, not a copy.
+ * The receiving process needs verified lengths and protocol metadata before reading a payload.
+ * It checks the prefix, decodes the protobuf header, and returns a slice of the original buffer,
+ * like opening a parcel while retaining the original wrapping. See {@link buildFrame} for encoding.
  * @param frame Complete frame buffer to parse.
  * @returns The decoded routing prefix, header, and payload view.
  * @throws If frame lengths, the encoded header, or its protocol version are invalid.

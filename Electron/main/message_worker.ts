@@ -1,6 +1,9 @@
 /**
  * Runs Main's message router on a worker thread.
- * It tracks neighbor readiness and health, queues outgoing frames, and routes traffic between Main, renderers, and the Engine.
+ * Routing and peer health must remain independent of Main's UI event loop and remote execution.
+ * This worker tracks neighbors, queues outgoing frames, validates and routes traffic between Main,
+ * renderers, and the Engine, like a dispatch desk holding parcels until a route is ready.
+ * See {@link routeFrame} for routing and {@link routeMulticast} for multicast handling.
  * @module
  */
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
@@ -274,6 +277,11 @@ function noteReadiness(prefix: Prefix, source: Source): void {
 }
 
 /** Validate, inspect, queue, and dispatch one frame in the router worker.
+ * A single routing path enforces the same length, readiness, and Engine-stamping rules for each source.
+ * It validates the prefix, handles multicast and local control messages, and transfers or queues frames,
+ * like inspecting and sorting parcels before placing them on outgoing routes.
+ * Network-origin errors can invalidate the network connection; a queued or transferred frame is not an
+ * acknowledgement of delivery. See {@link redirectsToEngine} and {@link routeMulticast}.
  * @param bytes Complete frame bytes received from Main, Renderer, or network worker.
  * @param source Origin category used for validation and loop prevention.
  * @returns Nothing; dispatch is posted asynchronously to the relevant process/worker.

@@ -1,6 +1,9 @@
 /**
  * Electron Main's application entry point.
- * It owns native windows and menus, connects the Engine and renderers, and coordinates their startup and shutdown.
+ * The desktop shell must keep native window lifecycle separate from the Engine's application authority.
+ * Main owns windows and menus, starts IPC workers, validates renderer requests, and reacts to Engine
+ * lifecycle commands, like a front desk coordinating a workshop without directing its internal work.
+ * See {@link connectToEngine} for IPC startup and {@link beginShutdown} for local teardown.
  * @module
  */
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
@@ -45,9 +48,13 @@ let window: BrowserWindow | null = null;
 let loadingWindow: BrowserWindow | null = null;
 /** Loading renderer lifecycle and bounded shutdown state. */
 let loadingState: RendererState | 'gone' = 'starting';
+/** Worker names most recently reported by the loading renderer. */
 let loadingThreads: string[] = [];
+/** Whether shutdown was requested from the loading renderer. */
 let loadingShutdownRequested = false;
+/** Whether loading-window teardown has finished. */
 let loadingShutdownFinished = false;
+/** Deadline for forcing the loading window closed during shutdown. */
 let loadingShutdownTimer: NodeJS.Timeout | undefined;
 /** Whether the Engine has commanded the main window to be shown. */
 let mainShowRequested = false;
@@ -71,6 +78,9 @@ let ipcShutdownFinished = false;
 let rendererShutdownTimer: NodeJS.Timeout | undefined;
 
 /** Quit Electron only after both renderer and IPC shutdown paths have completed.
+ * The application must keep its local resources alive while their shutdown is in progress.
+ * It checks the loading, application renderer, and IPC completion flags before quitting, like
+ * closing the front desk after each local team has signed out. See {@link beginShutdown}.
  * @returns Nothing; app.quit is called only after both completion flags are set.
  */
 function finishShutdown(): void {
@@ -329,6 +339,10 @@ export const requestPrompt = messages.requestPrompt;
 export const takePromptResult = messages.takePromptResult;
 
 /** Start worker-backed IPC, then announce Main readiness after the network connects.
+ * Main needs to receive local events without treating a submitted message as remote execution.
+ * It constructs IPCManager, drains buffered logs, and registers connection, readiness, message, and
+ * forwarding handlers, like opening a dispatch desk before announcing it is available.
+ * See {@link sendToRenderer} for renderer delivery.
  * @returns Nothing; connection and readiness notifications arrive asynchronously.
  */
 function connectToEngine(): void {
@@ -726,6 +740,9 @@ function createMainWindow(): void {
 }
 
 /** Start Main's local teardown after receiving the Engine's independent close command.
+ * Main must close its own windows and workers while keeping the Engine in charge of application shutdown.
+ * It requests renderer shutdown, installs a one-second force-close deadline, and closes IPC asynchronously,
+ * like closing a front desk after local staff have left or a deadline expires. See {@link finishShutdown}.
  * @returns Nothing; renderer and worker shutdown proceed asynchronously.
  */
 function beginShutdown(): void {

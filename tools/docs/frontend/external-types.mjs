@@ -1,21 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import ts from 'typescript';
 
 const requireFromDocs = createRequire(new URL('../package.json', import.meta.url));
 const requireFromElectron = createRequire(new URL('../../../Electron/package.json', import.meta.url));
+const ts = requireFromDocs('typescript');
 const packages = new Map([
   ['typescript', path.dirname(requireFromDocs.resolve('typescript/package.json'))],
   ['@types/node', path.dirname(requireFromElectron.resolve('@types/node/package.json'))],
 ]);
 const data = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const module = data.children.find(child => child.name === 'main/thread_manager');
-if (!module) throw new Error('TypeDoc output is missing main/thread_manager');
+const modules = data.children.filter(child => child.name.startsWith('main/'));
+if (!modules.length) throw new Error('TypeDoc output is missing Main modules');
 const definitions = {};
 
 /**
- * Collects definitions for external types referenced by the reviewed module.
+ * Collects definitions for external types referenced by Main modules.
  * @param value TypeDoc reflection or type to inspect.
  */
 function collect(value) {
@@ -46,5 +46,5 @@ function collect(value) {
     else if (child && typeof child === 'object') collect(child);
   }
 }
-collect(module);
+modules.forEach(collect);
 process.stdout.write(JSON.stringify(definitions));

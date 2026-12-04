@@ -15,17 +15,14 @@ test('guide sections render paragraphs, lists, and code without raw HTML', async
     const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
     assert.ok(match);
     const docs = JSON.parse(JSON.parse(match[1]));
-    const development = docs.find((doc) => doc.id === 'development');
-    const readiness = development.sections.find((section) => section.title === 'Readiness');
-    const projects = development.sections.find((section) => section.title === 'Project and state management');
-    assert.equal(readiness.format, 'markdown');
-    assert.equal(projects.format, 'markdown');
+    const application = docs.find((doc) => doc.id === 'application-management');
+    const preferences = application.sections.find((section) => section.title === 'Application preferences');
+    assert.equal(preferences.format, 'markdown');
     const render = (body) => renderToStaticMarkup(React.createElement(GuideBody, { body }));
-    const readinessHtml = render(readiness.body);
-    assert.match(readinessHtml, /<p>No process assumes a startup order\.[\s\S]*?only after it has said so/);
-    assert.match(readinessHtml, /<ul>[\s\S]*<li>Requests are sent/);
-    assert.match(readinessHtml, /<code>MSG_READY<\/code>/);
-    assert.match(render(projects.body), /<pre><code class="language-cpp">[\s\S]*\n[\s\S]*<\/code><\/pre>/);
+    const preferencesHtml = render(preferences.body);
+    assert.match(preferencesHtml, /<strong>File &gt; Application Preferences<\/strong>/);
+    assert.match(preferencesHtml, /<ul>[\s\S]*<li><strong>Default project folder<\/strong>/);
+    assert.match(render('```cpp\nfirst();\nsecond();\n```'), /<pre><code class="language-cpp">[\s\S]*\n[\s\S]*<\/code><\/pre>/);
     assert.doesNotMatch(render('Text\n<script>alert(1)</script>'), /<script>/);
   } finally {
     await server.close();
@@ -154,8 +151,15 @@ test('reference navigation places active pages beneath their canonical ancestors
   const root = fileURLToPath(new URL('.', import.meta.url));
   const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   try {
-    const { ReferenceNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
+    const { PrimaryNavigation, ReferenceNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
     const { docs } = await server.ssrLoadModule('/src/data.ts');
+    const primary = renderToStaticMarkup(React.createElement(PrimaryNavigation, { activeId: 'state' }));
+    assert.match(primary, /href="#development"[\s\S]*href="#state" aria-current="page"/);
+    assert.ok(!primary.includes('href="#overview"'));
+    assert.ok(!primary.includes('<h3>'), 'Primary navigation has no section heading');
+    const reference = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: 'state' }));
+    assert.ok(reference.includes('<h3>Reference</h3>'));
+    assert.ok(!reference.includes('href="#state"'), 'Project State must not be duplicated in Reference');
     const header = docs.find((doc) => doc.title === 'message.hpp' && doc.parent === 'engine');
     const functionDoc = docs.find((doc) => doc.title === 'fray::message::parseFrame');
     const mainDoc = docs.find((doc) => doc.parent === 'main');
@@ -166,6 +170,7 @@ test('reference navigation places active pages beneath their canonical ancestors
       const activeId = page === memberParent ? resolveRoute(`#${page.members[0].id}`).id : page.id;
       assert.equal(activeId, page.id);
       const html = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId }));
+      if (page === functionDoc) assert.match(html, /<div class="nav-row"><span class="nav-toggle-spacer" aria-hidden="true"><\/span><a /);
       const current = html.indexOf(`href="#${page.id}" aria-current="page"`);
       assert.notEqual(current, -1, page.title);
       let ancestor = docs.find((doc) => doc.id === page.parent);
@@ -174,12 +179,138 @@ test('reference navigation places active pages beneath their canonical ancestors
         assert.ok(branch >= 0 && branch < current, `${ancestor.title} should contain ${page.title}`);
         ancestor = docs.find((doc) => doc.id === ancestor.parent);
       }
-      for (const rootId of ['engine', 'main', 'renderer', 'protocol']) {
-        assert.ok(html.includes(`href="#${rootId}"`), `${rootId} remains available`);
-      }
+      assert.match(html, /aria-expanded="true" aria-controls="nav-group-(engine|electron|schemas)"/);
       assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
     }
+    const groups = [
+      ['engine', 'Engine', ['Engine Plug-in Wrapper', 'Engine Plug-in', 'Shared Infrastructure']],
+      ['main', 'Main', ['UI Plug-in Wrapper', 'UI Plug-in']],
+      ['protocol', 'Protobuf', ['SQLite', 'JSON']],
+    ];
+    for (const [id, label, disabled] of groups) {
+      const html = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: id }));
+      assert.match(html, new RegExp(`href="#${id}" aria-current="page"[^>]*>[^]*?<span>${label}</span>`));
+      for (const title of disabled) {
+        assert.match(html, new RegExp(`<button class="nav-link child nav-disabled" type="button" disabled="">[^]*?<span>${title}</span>`));
+      }
+      assert.ok(html.includes('href="#tests"'));
+    }
+    const electron = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: 'renderer' }));
+    assert.match(electron, /href="#renderer" aria-current="page"[^>]*>[\s\S]*?<span>Renderer<\/span>/);
+    assert.match(electron, /href="#shared"[^>]*>[\s\S]*?<span>Shared Infrastructure<\/span>/);
   } finally {
+    await server.close();
+  }
+});
+
+test('Architecture keeps its process model and a concise UX-focused guide', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  try {
+    const { Reference } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs } = await server.ssrLoadModule('/src/data.ts');
+    const architecture = docs.find((doc) => doc.id === 'architecture');
+    assert.equal(architecture.sections[0].title, 'Process boundaries');
+    assert.ok(architecture.sections.reduce((total, section) => total + section.body.length, 0) < 4000);
+    const html = renderToStaticMarkup(React.createElement(Reference, { doc: architecture }));
+    assert.ok(html.includes('class="architecture"'));
+    assert.match(html, /<b>Fray Engine<\/b>[\s\S]*<b>Engine<\/b>[\s\S]*TCP \/ Protobuf[\s\S]*Engine Plug-in Wrapper[\s\S]*Executable[\s\S]*<b>Engine Plug-in<\/b><em>Shared Library<\/em><\/div><p>User-developed<\/p>[\s\S]*TCP \/ Protobuf[\s\S]*Electron[\s\S]*Main[\s\S]*Electron IPC[\s\S]*<b>Renderer<\/b><em>TS<\/em>[\s\S]*<b>User Interface<\/b><em>TS \/ TSX<\/em>[\s\S]*React Context[\s\S]*<b>UI Plug-in Wrapper<\/b><em>TS<\/em><\/div><p>Manages plug-in lifecycle &amp; UI IPC<\/p><div class="process-box nested"><div class="process-heading"><b>UI Plug-in<\/b><em>HTML \/ CSS \/ JS<\/em><\/div><p>User-developed<\/p>/);
+    assert.match(html, /class="process-box nested"><div class="process-heading"><b>Engine<\/b>/);
+    assert.match(html, /class="process-box nested"><div class="process-heading"><b>User Interface<\/b><em>TS \/ TSX<\/em>/);
+    for (const label of ['Engine Plug-in Wrapper, planned', 'UI Plug-in Wrapper, planned']) {
+      assert.ok(html.includes(`class="process-box nested is-planned" role="group" aria-label="${label}"`));
+    }
+    assert.ok(html.indexOf('class="architecture"') < html.indexOf('A platform for creative tools'));
+    assert.match(html, /href="#state"/);
+    assert.match(html, /planned, not guarantees of the current implementation/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('primary pages omit breadcrumb categories without changing reference breadcrumbs', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const previousLocation = globalThis.location;
+  try {
+    const { App } = await server.ssrLoadModule('/src/App.tsx');
+    globalThis.location = { hash: '#overview' };
+    assert.doesNotMatch(renderToStaticMarkup(React.createElement(App)), /class="breadcrumb"/);
+    for (const [id, title] of [['architecture', 'Architecture'],
+      ['development', 'Core Features'], ['state', 'Project state']]) {
+      globalThis.location = { hash: `#${id}` };
+      const breadcrumb = renderToStaticMarkup(React.createElement(App)).match(/<div class="breadcrumb">.*?<\/div>/)[0];
+      assert.match(breadcrumb, new RegExp(`<span>Documentation</span>.*<b>${title}</b>`));
+      assert.doesNotMatch(breadcrumb, /Getting started|Reference/);
+    }
+    globalThis.location = { hash: '#engine' };
+    const breadcrumb = renderToStaticMarkup(React.createElement(App)).match(/<div class="breadcrumb">.*?<\/div>/)[0];
+    assert.match(breadcrumb, /<span>Reference<\/span>.*<b>Engine<\/b>/);
+  } finally {
+    globalThis.location = previousLocation;
+    await server.close();
+  }
+});
+
+test('Core Features groups implemented application management and reserved guides', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const previousLocation = globalThis.location;
+  try {
+    const { App, PrimaryNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs } = await server.ssrLoadModule('/src/data.ts');
+    const features = docs.filter(doc => doc.parent === 'development');
+    assert.deepEqual(features.map(doc => doc.title), ['Application Management', 'Project Management', 'Panel Layout System', 'Console', 'Style & Theme Editor']);
+    const application = features[0];
+    assert.deepEqual(application.sections.map(section => section.title), ['Starting Fray', 'Application preferences', 'Restoring a session', 'Closing Fray', 'Keeping application settings']);
+    assert.ok(application.sections.every(section => section.format === 'markdown' && section.body.length > 0));
+    assert.ok(features.slice(1).every(doc => doc.sections.length === 0 && doc.description.includes('not been written yet')));
+    const navigation = renderToStaticMarkup(React.createElement(PrimaryNavigation, { activeId: application.id }));
+    assert.match(navigation, /aria-expanded="true" aria-controls="nav-core-features"/);
+    for (const doc of features) assert.ok(navigation.includes(`href="#${doc.id}"`));
+    assert.equal(resolveRoute('#development').id, 'development');
+    globalThis.location = { hash: '#development' };
+    const landing = renderToStaticMarkup(React.createElement(App));
+    assert.match(landing, /<h1 class="reference-title">Core Features/);
+    assert.match(landing, /<h2>About these guides<\/h2>/);
+    assert.match(landing, /id="entries"><h2>Core features/);
+    assert.match(landing, /href="#development\/entries">Core features/);
+    globalThis.location = { hash: '#application-management' };
+    const page = renderToStaticMarkup(React.createElement(App));
+    assert.match(page, /href="#development">Core Features<\/a>/);
+    assert.match(page, /<h2>Application preferences<\/h2>/);
+    assert.doesNotMatch(page, /class="eyebrow"/);
+    globalThis.location = { hash: '#project-management' };
+    const placeholder = renderToStaticMarkup(React.createElement(App));
+    assert.match(placeholder, /This feature guide has not been written yet/);
+    assert.doesNotMatch(placeholder, /ON THIS PAGE/);
+  } finally {
+    globalThis.location = previousLocation;
+    await server.close();
+  }
+});
+
+test('page navigation uses the sidebar titles for reference roots', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const previousLocation = globalThis.location;
+  try {
+    const { App } = await server.ssrLoadModule('/src/App.tsx');
+    const { docs } = await server.ssrLoadModule('/src/data.ts');
+    for (const [id, label] of [['main', 'Main'], ['shared', 'Shared Infrastructure'], ['protocol', 'Protobuf']]) {
+      const index = docs.findIndex(doc => doc.id === id);
+      assert.ok(index > 0 && index < docs.length - 1);
+      for (const [neighbor, direction] of [[docs[index - 1], 'Next'], [docs[index + 1], 'Previous']]) {
+        globalThis.location = { hash: `#${neighbor.id}` };
+        const html = renderToStaticMarkup(React.createElement(App));
+        assert.ok(html.includes(`href="#${id}" aria-label="${direction}: ${label}"`), `${direction} link to ${id}`);
+      }
+    }
+    const mainChild = docs.find(doc => doc.parent === 'main');
+    globalThis.location = { hash: `#${mainChild.id}` };
+    assert.match(renderToStaticMarkup(React.createElement(App)), /href="#main">Main<\/a>/);
+  } finally {
+    globalThis.location = previousLocation;
     await server.close();
   }
 });
@@ -192,6 +323,25 @@ test('Project State derives progress, search and section navigation from the fea
     const { App, ProjectProgress, Reference, resolveRoute, searchReference } = await server.ssrLoadModule('/src/App.tsx');
     const { docs, searchableDocs } = await server.ssrLoadModule('/src/data.ts');
     const { projectFeatures } = await server.ssrLoadModule('/src/project_features.ts');
+    for (const rootDoc of docs.filter((entry) => !entry.parent && entry.id !== 'overview')) {
+      const rootHtml = renderToStaticMarkup(React.createElement(Reference, { doc: rootDoc }));
+      assert.ok(!rootHtml.includes('class="eyebrow"'), `${rootDoc.title} must not have a title label`);
+    }
+    const child = docs.find((entry) => entry.parent && entry.kind);
+    assert.ok(renderToStaticMarkup(React.createElement(Reference, { doc: child })).includes('class="eyebrow"'));
+    globalThis.location = { hash: '#overview' };
+    const overview = renderToStaticMarkup(React.createElement(App));
+    assert.ok(!overview.includes('class="eyebrow"'));
+    assert.doesNotMatch(overview, /Explore the reference|#overview\/explore|id="explore"/);
+    assert.doesNotMatch(overview, /class="diagram process-model"|#overview\/architecture|ON THIS PAGE/);
+    assert.doesNotMatch(overview, /<footer>/);
+    assert.doesNotMatch(overview, /class="pagination"/);
+    assert.doesNotMatch(overview, /class="sidebar|aria-label="Toggle navigation"/);
+    globalThis.location = { hash: '#architecture' };
+    const architecture = renderToStaticMarkup(React.createElement(App));
+    assert.match(architecture, /<footer>/);
+    assert.match(architecture, /class="sidebar/);
+    assert.match(architecture, /aria-label="Toggle navigation"/);
     const features = projectFeatures.flatMap((group) => group.features);
     const completed = features.filter((feature) => feature.done).length;
     const doc = docs.find((entry) => entry.id === 'state');
@@ -207,6 +357,10 @@ test('Project State derives progress, search and section navigation from the fea
 
     globalThis.location = { hash: '#state' };
     const app = renderToStaticMarkup(React.createElement(App));
+    assert.match(app, /aria-label="Previous: [^"]+"/);
+    assert.match(app, /aria-label="Next: [^"]+"/);
+    assert.ok(app.includes('class="pagination-back-arrow"'));
+    assert.doesNotMatch(app, /<small>(PREVIOUS|NEXT)<\/small>/);
     for (const group of projectFeatures) {
       const anchor = group.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       assert.ok(html.includes(`id="${anchor}"`));

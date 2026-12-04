@@ -1,6 +1,9 @@
 /**
  * Runs the Engine TCP connection on a worker thread.
- * Complete frames and connection events are sent to the router; errors and lifecycle events are reported to Main.
+ * Socket retries and stream assembly must not block Main's application event loop.
+ * The worker uses TCPClient and relays complete frames and connection events to the router, while
+ * reporting errors to Main, like a courier connecting the dispatcher to the Engine.
+ * See {@link TCPClient} for framing and connection behavior.
  * @module
  */
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
@@ -22,6 +25,9 @@ let stopped = false;
 let retryTimer: NodeJS.Timeout | undefined;
 
 /** Close worker ports once and let the worker event loop finish.
+ * Shutdown must not close ports repeatedly after multiple socket events.
+ * A local guard closes both channels once, like closing both ends of a courier's desk.
+ * See {@link connect} for the close callback that invokes this operation.
  * @returns Nothing; port closure causes the worker to exit naturally.
  */
 function finish(): void {
@@ -32,6 +38,9 @@ function finish(): void {
 }
 
 /** Create a TCP client; its callbacks relay connection events and frames to the router.
+ * Network work needs to report independently to the router and Main.
+ * The callbacks transfer frames, signal connectivity, report errors, and schedule reconnects unless
+ * stopping, like a courier reopening a route after a break. See {@link finish} for final cleanup.
  * @returns Nothing; TCP connection and retries proceed asynchronously.
  */
 function connect(): void {
