@@ -157,5 +157,61 @@ class ConsolidatedMembersTest(unittest.TestCase):
         self.assertTrue({'global', 'classproperty', 'method'}.issubset(portal.by_id))
 
 
+class TypeScriptReferencesTest(unittest.TestCase):
+    def test_links_forward_references_and_consolidated_properties(self):
+        portal = generator.Portal()
+        portal.group('main', 'Main', 'code', 'Main')
+        summary = [
+            {'kind': 'text', 'text': '  See '},
+            {'kind': 'inline-tag', 'tag': '@link', 'text': 'mode', 'target': 4},
+            {'kind': 'text', 'text': ' and '},
+            {'kind': 'inline-tag', 'tag': '@link', 'text': 'external', 'target': {'packageName': 'node'}},
+            {'kind': 'text', 'text': '.  '},
+        ]
+        portal.typescript({'children': [{
+            'id': 1, 'name': 'main/example', 'kind': 2, 'comment': {'summary': summary},
+            'children': [{'id': 3, 'name': 'Options', 'kind': 256, 'children': [
+                {'id': 4, 'name': 'mode', 'kind': 1024, 'comment': {'summary': [
+                    {'kind': 'text', 'text': 'Operating mode.'},
+                ]}},
+            ]}],
+        }]})
+        module = next(doc for doc in portal.docs if doc['title'] == 'main/example')
+        interface = next(doc for doc in portal.docs if doc['title'] == 'main/example / Options')
+        member = next(doc for doc in portal.docs if doc['title'] == 'main/example / Options / mode')
+        portal.consolidate_members()
+        self.assertEqual(module['description'], 'See mode and external.')
+        self.assertEqual(''.join(piece['text'] for piece in module['descriptionParts']), module['description'])
+        self.assertEqual(next(piece for piece in module['descriptionParts'] if piece['text'] == 'mode')['target'],
+                         interface['id'] + '/' + member['id'])
+        self.assertNotIn('target', next(piece for piece in module['descriptionParts'] if piece['text'] == 'external'))
+
+    def test_implicit_constructor_and_signature_details(self):
+        portal = generator.Portal()
+        portal.group('main', 'Main', 'code', 'Main')
+        portal.typescript({'children': [{
+            'id': 1, 'name': 'main/example', 'kind': 2, 'children': [{
+                'id': 2, 'name': 'Manager', 'kind': 128, 'children': [
+                    {'id': 3, 'name': 'constructor', 'kind': 512, 'signatures': [{'id': 4}]},
+                    {'id': 5, 'name': 'run', 'kind': 2048, 'signatures': [{
+                        'id': 6, 'comment': {'summary': [{'kind': 'text', 'text': 'Runs work.'}],
+                            'blockTags': [
+                                {'tag': '@returns', 'content': [{'kind': 'text', 'text': 'The result.'}]},
+                                {'tag': '@throws', 'content': [{'kind': 'text', 'text': 'On failure.'}]},
+                            ]},
+                    }]},
+                ],
+            }],
+        }]})
+        constructor = next(doc for doc in portal.docs if doc.get('kind') == 'TypeScript · Constructor')
+        method = next(doc for doc in portal.docs if doc['title'].endswith(' / run'))
+        self.assertIn('implicit default constructor', constructor['description'])
+        self.assertEqual(method['description'], 'Runs work.')
+        self.assertEqual(method['sections'], [
+            {'title': 'Return value', 'body': 'The result.'},
+            {'title': 'Throws', 'body': 'On failure.'},
+        ])
+
+
 if __name__ == '__main__':
     unittest.main()

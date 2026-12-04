@@ -152,6 +152,28 @@ def cpp_brief(brief, detail, sections):
     return brief
 def part(comment, key='summary'):
     return ''.join(x.get('text','') for x in (comment or {}).get(key,[]) if isinstance(x,dict)).strip()
+def ts_description_parts(comment, targets):
+    """Preserve resolvable TypeDoc inline links without changing description text."""
+    pieces=[]
+    for item in (comment or {}).get('summary',[]):
+        if not isinstance(item,dict) or not item.get('text'): continue
+        piece={'text':item['text']}
+        if item.get('kind')=='inline-tag' and item.get('tag') in ('@link','@linkcode','@linkplain'):
+            target=item.get('target')
+            if isinstance(target,int) and target in targets: piece['target']=targets[target]
+        pieces.append(piece)
+    if not pieces: return []
+    while pieces:
+        pieces[0]['text']=pieces[0]['text'].lstrip()
+        if pieces[0]['text']: break
+        pieces.pop(0)
+    while pieces:
+        pieces[-1]['text']=pieces[-1]['text'].rstrip()
+        if pieces[-1]['text']: break
+        pieces.pop()
+    if ''.join(piece['text'] for piece in pieces)!=part(comment):
+        raise ValueError('TypeDoc description text changed while preserving references')
+    return pieces if any(piece.get('target') for piece in pieces) else []
 def tags(comment, tag):
     return [part(x,'content') for x in (comment or {}).get('blockTags',[]) if x.get('tag')==tag]
 def ts_type(t):
@@ -267,7 +289,7 @@ class Portal:
                 if parts: doc['signatureParts']=parts
     def consolidate_members(self):
         """Move fields and interface properties onto their owning reference pages."""
-        removed=set()
+        removed=set(); member_targets={}
         for doc in self.docs:
             parent=self.by_id.get(doc.get('parent'))
             if not parent: continue
@@ -277,6 +299,7 @@ class Portal:
             member={key:value for key,value in doc.items()
                     if key not in ('category','icon','parent','language') and value is not None and value!=[]}
             parent.setdefault('members',[]).append(member)
+            member_targets[doc['id']]=parent['id']+'/'+doc['id']
             parent['links']=[link for link in parent.get('links',[]) if link!=doc['id']]
             for child_id in doc.get('links',[]):
                 child=self.by_id.get(child_id)
@@ -284,14 +307,22 @@ class Portal:
             removed.add(doc['id'])
         self.docs=[doc for doc in self.docs if doc['id'] not in removed]
         for id in removed: del self.by_id[id]
+        for doc in self.docs:
+            for entry in [doc,*doc.get('members',[])]:
+                for piece in entry.get('descriptionParts',[]):
+                    if piece.get('target') in member_targets: piece['target']=member_targets[piece['target']]
     def typescript(self, data):
         """Add TypeDoc entries under their top-level process directory."""
-        count=0
+        count=0; targets={}; descriptions={}
         def visit(n,parent,scope):
             nonlocal count
             name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
             comment=n.get('comment',{}); secs=[]; signature=None; params=None
             signatures=n.get('signatures',[])
+            summary=comment if part(comment) else next((sig.get('comment') for sig in signatures if part(sig.get('comment'))),{})
+            desc=part(summary)
+            if kind=='Constructor' and not desc and not n.get('sources') and len(signatures)==1 and not signatures[0].get('sources') and not signatures[0].get('parameters'):
+                desc='Constructs an instance using the implicit default constructor.'
             for j,sig in enumerate(signatures):
                 p=sig.get('parameters',[]); generics=sig.get('typeParameters',[]); generic='<'+', '.join(g.get('name','') for g in generics)+'>' if generics else ''
                 declaration=name+generic+'('+', '.join(map(ts_param,p))+')'+(': '+ts_type(sig.get('type')) if sig.get('type') else '')
@@ -299,19 +330,26 @@ class Portal:
                     signature=declaration; params=[dict(name=x.get('name',''),type=ts_type(x.get('type')),detail=part(x.get('comment'))) for x in p] or None
                 else: secs.append(section('Overload '+str(j+1),part(sig.get('comment')),code=declaration,language='typescript'))
                 suffix=' (overload '+str(j+1)+')' if len(signatures)>1 else ''
-                if part(sig.get('comment')): secs.append(section('Signature notes'+suffix,part(sig.get('comment'))))
+                if part(sig.get('comment')) and (len(signatures)>1 or part(sig.get('comment'))!=desc):
+                    secs.append(section('Signature notes'+suffix,part(sig.get('comment'))))
                 for result in tags(sig.get('comment'),'@returns'): secs.append(section('Return value'+suffix,result))
+                for error in tags(sig.get('comment'),'@throws'): secs.append(section('Throws'+suffix,error))
             if signature is None and n.get('type'): signature=name+': '+ts_type(n.get('type'))
             for j,t in enumerate(comment.get('blockTags',[])):
                 body=part(t,'content')
                 if body: secs.append(section(t.get('tag','Notes').lstrip('@')+' '+str(j+1),body))
             sources=n.get('sources',[]); source='; '.join(str(x.get('fileName',''))+':'+str(x.get('line','')) for x in sources)
-            self.add(id,fullname,parent=parent,kind='TypeScript · '+kind,desc=part(comment) or next((part(x.get('comment')) for x in n.get('signatures',[]) if part(x.get('comment'))),''),sections=secs,signature=signature,parameters=params,source=source,legacy='ts/index.html',language='typescript');count+=1
+            self.add(id,fullname,parent=parent,kind='TypeScript · '+kind,desc=desc,sections=secs,signature=signature,parameters=params,source=source,legacy='ts/index.html',language='typescript');count+=1
+            if isinstance(n.get('id'),int): targets[n['id']]=id
+            descriptions[id]=summary
             for ch in n.get('children',[]): visit(ch,id,[*scope,name])
         for ch in data.get('children',[]):
             name=ch.get('name','').lower(); parts=re.split(r'[/\\.]',name)
             group=parts[0] if parts[0] in ('main','renderer','shared') else 'shared'
             visit(ch,group,[])
+        for id,comment in descriptions.items():
+            parts=ts_description_parts(comment,targets)
+            if parts: self.by_id[id]['descriptionParts']=parts
         if not count: raise ValueError('TypeDoc extraction returned no entries')
         return count
     def proto(self, decls):

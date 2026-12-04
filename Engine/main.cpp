@@ -1,4 +1,10 @@
-/* main.cpp */
+/**
+ * @file
+ * @brief Starts the Engine and coordinates its local startup and shutdown.
+ * The executable needs to assemble application state, logging, transport and workers in a safe lifetime order.
+ * It builds the managers, starts IPC and optionally launches Electron, like opening an office before admitting visitors.
+ * See fray::ipc::IPCManager for transport and worker coordination.
+ */
 #include "main.hpp"
 
 #include <filesystem>
@@ -6,11 +12,16 @@
 
 /**
  * @brief Starts the Electron UI (`npm run start` in the Electron folder) without waiting for it.
+ * The UI needs the Engine's selected TCP port while remaining an independent process.
+ * This resolves the Electron directory and passes the port in the child environment, like sending an office address with a launch order.
+ * A successful spawn does not confirm that Electron started successfully or connected.
+ * See fray::process::spawn for process creation.
  * The Electron folder is located relative to the Engine executable (three directories up, then "Electron").
  * The UI is told the engine's TCP port through the FRAY_ENGINE_PORT environment variable.
  * @param executable Path of the running Engine executable (argv[0]).
  * @param port TCP port the engine server is listening on.
  * @return fray::errors::NONE on success, otherwise the error from fray::process::spawn (FAILED_SPAWN_PROCESS).
+ * @throws std::filesystem::filesystem_error If resolving the executable's absolute path fails.
  */
 static F_err launchElectron(
     const char* executable,
@@ -23,12 +34,17 @@ static F_err launchElectron(
 }
 
 /**
- * @brief Engine entry point: builds the managers, starts the TCP server and message threads, then blocks until quit.
+ * @brief Engine entry point: builds the managers, starts IPC, and waits for local network shutdown.
+ * Application state, logs and worker resources must be initialized and released in a coordinated order.
+ * The entry point attaches buffered logging, opens state, starts transport and optionally launches the UI,
+ * like opening an office, staffing its desks and closing them after local work ends.
+ * See fray::ipc::IPCManager::wait for the controlling thread's local wait and joins.
  * Runs on the main thread. Pass `--no-ui` to skip launching Electron. Engine startup logs are buffered
  * until managers are ready, and shutdown logs are stored until the application log worker stops.
+ * With `--no-ui`, another client or local shutdown path must stop IPC for the wait to finish.
  * @param argc Number of command-line arguments.
  * @param argv Command-line arguments; argv[0] locates the logs folder and the Electron folder.
- * @return fray::errors::NONE on a normal exit, or the error returned when launching the UI fails.
+ * @return fray::errors::NONE on a normal exit, the application-state error on startup failure, or the UI spawn error.
  */
 F_err main(
     F_long argc,

@@ -172,12 +172,64 @@ test('generated portal describes Engine headers and Electron modules', () => {
     'Interface properties must retain their source links');
 
   const constructor = docs.find((doc) => doc.title === 'main/ipc_manager / IPCManager / constructor');
-  assert.ok(constructor.sections.some((section) => section.title === 'Signature notes'));
+  assert.ok(!constructor.sections.some((section) => section.title === 'Signature notes'),
+    'A single signature summary must not be repeated in Details');
   assert.ok(constructor.sections.some((section) => section.title === 'Return value'));
   assert.ok(!constructor.sections.some((section) => /^(Signature notes|Return value) \d/.test(section.title)));
   const overloadedButton = docs.find((doc) => doc.title === 'renderer/basic_components / FrayButton');
   assert.ok(overloadedButton.sections.some((section) => section.title === 'Signature notes (overload 1)'));
   assert.ok(overloadedButton.sections.some((section) => section.title === 'Return value (overload 2)'));
+});
+
+test('Main thread manager and Engine entry point have linked lifecycle documentation', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const find = (title) => {
+    const doc = docs.find((entry) => entry.title === title);
+    assert.ok(doc, `Missing reference ${title}`);
+    return doc;
+  };
+  const related = (doc, text, target) => {
+    const link = doc.descriptionParts?.find((part) => part.text === text && part.target);
+    assert.ok(link, `${doc.title} must link ${text}`);
+    assert.equal(byId.get(link.target)?.title, target);
+    assert.equal(doc.descriptionParts.map((part) => part.text).join(''), doc.description);
+  };
+  const prefix = 'main/thread_manager / ThreadManager';
+  const module = find('main/thread_manager');
+  const manager = find(prefix);
+  const spawn = find(`${prefix} / spawn`);
+  const wait = find(`${prefix} / wait`);
+  const terminate = find(`${prefix} / terminate`);
+  related(module, 'ThreadManager', prefix);
+  related(manager, 'ThreadManager.spawn', `${prefix} / spawn`);
+  related(spawn, 'ThreadManager.wait', `${prefix} / wait`);
+  related(wait, 'ThreadManager.terminate', `${prefix} / terminate`);
+  related(terminate, 'ThreadManager.wait', `${prefix} / wait`);
+  assert.match(find(`${prefix} / constructor`).description, /implicit default constructor/);
+  assert.match(spawn.description, /does not confirm that any\s+message was received or executed/);
+  assert.match(spawn.sections.find((section) => section.title === 'Throws').body, /name is already registered/);
+  assert.match(wait.description, /workers registered later are not included/);
+  assert.match(wait.description, /no timeout/);
+  assert.match(terminate.description, /termination failure rejects/);
+  for (const doc of [spawn, wait, terminate]) {
+    assert.ok(doc.parameters?.every((parameter) => parameter.detail), `${doc.title} needs parameter descriptions`);
+    assert.ok(!doc.sections.some((section) => section.title === 'Signature notes'), `${doc.title} must not repeat its summary`);
+  }
+  const file = find('main.cpp');
+  const launch = find('launchElectron');
+  const main = find('main');
+  for (const doc of [file, launch, main]) {
+    const link = doc.descriptionParts?.find((part) => part.target);
+    assert.ok(link && byId.has(link.target), `${doc.title} must link related code`);
+  }
+  assert.ok(file.links.includes(launch.id) && file.links.includes(main.id));
+  assert.match(launch.description, /does not confirm that Electron started successfully or connected/);
+  assert.match(main.description, /--no-ui.*must stop IPC/);
+  assert.match(main.sections.find((section) => section.title === 'Return value').body, /application-state error/);
 });
 
 test('routing and readiness documentation links related code without duplicating parameters', () => {

@@ -46,6 +46,10 @@ test('descriptions link to related reference pages and retain plain text', async
     const html = renderToStaticMarkup(React.createElement(Description, { doc: build }));
     assert.ok(html.includes(`<a href="#${parse.id}">fray::message::parseFrame</a>`));
     assert.match(html, /like packing a parcel/);
+    const manager = docs.find((doc) => doc.title === 'main/thread_manager / ThreadManager');
+    const spawn = docs.find((doc) => doc.title === 'main/thread_manager / ThreadManager / spawn');
+    const tsHtml = renderToStaticMarkup(React.createElement(Description, { doc: manager }));
+    assert.ok(tsHtml.includes(`<a href="#${spawn.id}">ThreadManager.spawn</a>`));
     const plain = renderToStaticMarkup(React.createElement(Description, { doc: { description: 'Plain text' } }));
     assert.equal(plain, '<p class="lead">Plain text</p>');
   } finally {

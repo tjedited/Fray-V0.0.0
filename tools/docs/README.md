@@ -18,9 +18,11 @@ Open the local URL printed by Vite. To check a production build, run `npm run bu
 Search with Ctrl/Cmd+K; move through results with arrow keys and Enter; Escape closes the palette. The theme is stored locally when storage is available.
 
 The Reference sidebar follows each page's canonical parent hierarchy. Ancestors of the current page open automatically, and their branches can also be expanded or collapsed manually.
+The sidebar uses a wider desktop column for reference names; on narrow screens its drawer stays within the viewport and leaves room to dismiss it.
 
 In the generated reference, C++ struct/class variables and TypeScript interface properties appear in their parent page's Members section. Search and existing member links navigate to the corresponding member.
 Engine header pages link to functions declared or defined in each file, including out-of-class definitions; each function retains its canonical reference page.
+TypeDoc `@link` references in descriptions link to generated reference pages or consolidated members when their targets are available.
 
 Project State is a manually maintained checklist of Fray features, not a generated inventory. Update `frontend/src/project_features.ts` whenever features or planned work change; split partially implemented capabilities into separate precise items. The page derives its completed/remaining counts, progress bar, section navigation and searchable feature text from that list. Its percentage describes only the listed items, not overall product completeness.
 
