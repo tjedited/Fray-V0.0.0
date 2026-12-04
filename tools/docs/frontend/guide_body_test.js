@@ -252,7 +252,7 @@ test('primary pages omit breadcrumb categories without changing reference breadc
   }
 });
 
-test('Core Features groups implemented application management and reserved guides', async () => {
+test('Core Features groups the implemented feature guides', async () => {
   const root = fileURLToPath(new URL('.', import.meta.url));
   const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   const previousLocation = globalThis.location;
@@ -264,7 +264,21 @@ test('Core Features groups implemented application management and reserved guide
     const application = features[0];
     assert.deepEqual(application.sections.map(section => section.title), ['Starting Fray', 'Application preferences', 'Restoring a session', 'Closing Fray', 'Keeping application settings']);
     assert.ok(application.sections.every(section => section.format === 'markdown' && section.body.length > 0));
-    assert.ok(features.slice(1).every(doc => doc.sections.length === 0 && doc.description.includes('not been written yet')));
+    const headings = [
+      ['Creating and opening projects', 'Project preferences', 'Closing and packaging', 'Protecting project data'],
+      ['Working with panels', 'Fixed workspace', 'Canvas workspace', 'Saving and revisiting layouts'],
+      ['Opening the Console', 'Reading activity', 'Searching, filtering and history', 'Selecting entries and notifications'],
+      ['Opening the Style Editor', 'Previewing and editing buttons', 'Editing the stylesheet'],
+    ];
+    for (const [index, doc] of features.slice(1).entries()) {
+      assert.deepEqual(doc.sections.map(section => section.title), headings[index]);
+      assert.ok(doc.sections.every(section => section.format === 'markdown' && section.body.length > 0));
+      globalThis.location = { hash: `#${doc.id}` };
+      const html = renderToStaticMarkup(React.createElement(App));
+      assert.ok(html.includes(`<h2>${headings[index][0]}</h2>`));
+      assert.match(html, /ON THIS PAGE/);
+      assert.doesNotMatch(html, /This feature guide has not been written yet/);
+    }
     const navigation = renderToStaticMarkup(React.createElement(PrimaryNavigation, { activeId: application.id }));
     assert.match(navigation, /aria-expanded="true" aria-controls="nav-core-features"/);
     for (const doc of features) assert.ok(navigation.includes(`href="#${doc.id}"`));
@@ -280,10 +294,6 @@ test('Core Features groups implemented application management and reserved guide
     assert.match(page, /href="#development">Core Features<\/a>/);
     assert.match(page, /<h2>Application preferences<\/h2>/);
     assert.doesNotMatch(page, /class="eyebrow"/);
-    globalThis.location = { hash: '#project-management' };
-    const placeholder = renderToStaticMarkup(React.createElement(App));
-    assert.match(placeholder, /This feature guide has not been written yet/);
-    assert.doesNotMatch(placeholder, /ON THIS PAGE/);
   } finally {
     globalThis.location = previousLocation;
     await server.close();
@@ -366,6 +376,9 @@ test('Project State derives progress, search and section navigation from the fea
       assert.ok(html.includes(`id="${anchor}"`));
       assert.ok(app.includes(`href="#state/${anchor}"`));
       assert.deepEqual(resolveRoute(`#state/${anchor}`), { id: 'state', anchor });
+      const done = group.features.filter(feature => feature.done).length;
+      assert.ok(html.includes(`aria-expanded="true" aria-controls="${anchor}-features"`));
+      assert.ok(html.includes(`aria-label="${group.title} features completed" max="${group.features.length || 1}" value="${done}"`));
     }
 
     const empty = renderToStaticMarkup(React.createElement(ProjectProgress, { groups: [] }));

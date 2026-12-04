@@ -96,6 +96,15 @@ h1{font-family:omnium,var(--sans);text-transform:uppercase}
 .feature-progress progress{display:block;width:100%;height:10px;margin:12px 0;accent-color:var(--accent)}
 .feature-progress p{font-size:13px;color:var(--text)}
 .feature-progress small{display:block;margin-top:8px;color:var(--muted);line-height:1.5}
+.feature-group-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.feature-group-heading h2{min-width:0;font-size:15px;font-weight:700;letter-spacing:0;text-transform:capitalize}
+.feature-group-heading button{display:flex;align-items:center;gap:8px;padding:0;text-align:left;font:inherit;letter-spacing:inherit;text-transform:inherit}
+.feature-group-heading button:hover{color:var(--accent)}
+.feature-group-heading button svg{color:var(--quiet);transition:transform .15s}
+.feature-group-heading button[aria-expanded=true] svg{transform:rotate(90deg)}
+.feature-group-progress{display:flex;align-items:center;gap:8px;flex:0 1 165px;min-width:85px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.feature-group-progress progress{width:100%;min-width:35px;height:7px;accent-color:var(--accent)}
+.feature-group-progress span{min-width:3em;text-align:right}
 .feature-list{list-style:none;padding:0;margin:15px 0 0;border:1px solid var(--border);border-radius:9px;overflow:hidden}
 .feature-list li+li{border-top:1px solid var(--border)}
 .feature-list label{display:flex;align-items:flex-start;gap:11px;padding:11px 14px;color:var(--text);overflow-wrap:anywhere}

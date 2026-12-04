@@ -494,20 +494,20 @@ def main():
     if not architecture_sections: raise ValueError('Architecture guide has no sections')
     p.guide('architecture','Architecture','layers','How Fray’s design supports creative work.',sections=architecture_sections)
     p.guide('development','Core Features','terminal','Explore what Fray can do today, from application and project management to its workspace tools.',sections=[
-        section('About these guides','These guides describe features that are already available in Fray. Pages marked as not yet written are reserved for later documentation.\n\nFor planned and remaining work, see [Project State](#state).',format='markdown'),
+        section('About these guides','These guides describe features that are already available in Fray.\n\nFor planned and remaining work, see [Project State](#state).',format='markdown'),
     ])
-    application=(root/'tools/docs/frontend/application-management.md').read_text()
-    application_chunks=re.split(r'^##\s+(.+?)\s*$',application,flags=re.M)
-    application_sections=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(application_chunks[1::2],application_chunks[2::2]) if body.strip()]
-    if not application_sections: raise ValueError('Application Management guide has no sections')
-    p.guide('application-management','Application Management','window','Manage Fray’s startup, application preferences, session and shutdown.',parent='development',sections=application_sections)
-    for id,title,icon in [
-        ('project-management','Project Management','database'),
-        ('panel-layout-system','Panel Layout System','layers'),
-        ('console','Console','terminal'),
-        ('style-theme-editor','Style & Theme Editor','blocks'),
+    for id,title,icon,desc in [
+        ('application-management','Application Management','window','Manage Fray’s startup, application preferences, session and shutdown.'),
+        ('project-management','Project Management','database','Create, open and manage projects and their files.'),
+        ('panel-layout-system','Panel Layout System','layers','Arrange panels in fixed and canvas workspaces.'),
+        ('console','Console','terminal','Review application activity, project logs and notifications.'),
+        ('style-theme-editor','Style & Theme Editor','blocks','Preview and customize application button styles.'),
     ]:
-        p.guide(id,title,icon,'This feature guide has not been written yet.',parent='development')
+        guide=(root/'tools/docs/frontend'/f'{id}.md').read_text()
+        chunks=re.split(r'^##\s+(.+?)\s*$',guide,flags=re.M)
+        sections=[section(heading.strip(),body.strip(),format='markdown') for heading,body in zip(chunks[1::2],chunks[2::2]) if body.strip()]
+        if not sections: raise ValueError(f'{title} guide has no sections')
+        p.guide(id,title,icon,desc,parent='development',sections=sections)
     state=[g for g in guides if any(x in g['title'].lower() for x in ('project','state','persistence','preferences','database','history'))]
     p.group('state','Project state','database','Project and persistence notes from the README.',sections=state or [section('Repository guide','See the README for project and persistence notes.')])
     p.group('engine','Engine','cpu','C++ classes, namespaces, files and symbols.',legacy='cpp/index.html')

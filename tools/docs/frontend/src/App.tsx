@@ -264,6 +264,13 @@ export function ProjectProgress({groups}:{groups:ProjectFeatureGroup[]}) {
 export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
  const memberAnchor=doc.members?.some(member=>member.id===anchor)?anchor:undefined;
  const [filter,setFilter]=React.useState<{docId:string;type:string;anchor?:string}>({docId:doc.id,type:'All types',anchor:memberAnchor});
+ const [collapsedGroups,setCollapsedGroups]=React.useState<Set<string>>(()=>new Set());
+ React.useEffect(()=>{
+  if(doc.id==='state'&&anchor)setCollapsedGroups(current=>{
+   if(!current.has(anchor))return current;
+   const next=new Set(current);next.delete(anchor);return next;
+  });
+ },[doc.id,anchor]);
  const selectedType=filter.docId===doc.id&&filter.anchor===memberAnchor?filter.type:'All types';
  const entries=(doc.links??[]).map(link=>searchableDocs.find(d=>d.id===link)).filter((entry):entry is Doc=>entry!==undefined);
  const members=doc.members??[];
@@ -278,7 +285,16 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
   {doc.signature&&<section id="signature" className="doc-section"><h2>Signature</h2><Code code={doc.signature} language={doc.language} parts={doc.signatureParts}/></section>}
   {doc.parameters&&<section id="parameters" className="doc-section"><h2>{doc.language==='protobuf'?'Fields and values':'Parameters'}</h2><div className="param-table">{doc.parameters.map(p=><div className="param" key={p.name+':'+p.type}><div><code>{p.name}</code><small><TypeText text={p.type} parts={p.typeParts}/></small></div><p>{p.detail}</p></div>)}</div></section>}
   {members.length>0&&<section id="members" className="doc-section"><h2>Members <small className="count">{visibleMembers.length}</small></h2><div className="member-list">{visibleMembers.map(member=><MemberRow key={member.id} member={member} doc={doc}/>)}</div></section>}
-  {doc.id==='state'?projectFeatures.map(group=><section className="doc-section" id={slug(group.title)} key={group.title}><h2>{group.title}</h2><ul className="feature-list">{group.features.map(feature=><li key={feature.title}><label><input type="checkbox" checked={feature.done} disabled/><span>{feature.title}</span></label></li>)}</ul></section>):doc.sections.map(s=><section className="doc-section" id={slug(s.title)} key={s.title}><h2>{s.title}</h2>{s.format==='markdown'?<GuideBody body={s.body}/>:<p className="body-copy">{s.body}</p>}{s.code&&<Code code={s.code} language={s.language}/>} {doc.id==='architecture'&&s.title==='Process boundaries'&&<Architecture/>}{doc.id==='build-frame'&&s.title==='Frame layout'&&<div className="frame-layout">{[['Prefix','23 bytes'],['Header','Variable'],['Payload','Variable']].map(([a,b])=><div key={a}><b>{a}</b><small>{b}</small></div>)}</div>}</section>)}
+  {doc.id==='state'?projectFeatures.map(group=>{
+   const id=slug(group.title),open=!collapsedGroups.has(id),total=group.features.length,completed=group.features.filter(feature=>feature.done).length;
+   return <section className="doc-section feature-group" id={id} key={group.title}>
+    <div className="feature-group-heading">
+     <h2><button type="button" aria-expanded={open} aria-controls={id+'-features'} onClick={()=>setCollapsedGroups(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;})}><Icon name="chevron" size={15}/><span>{group.title}</span></button></h2>
+     <div className="feature-group-progress"><progress aria-label={group.title+' features completed'} max={total||1} value={completed}/><span>{total?Math.round(completed/total*100):0}%</span></div>
+    </div>
+    <ul className="feature-list" id={id+'-features'} hidden={!open}>{group.features.map(feature=><li key={feature.title}><label><input type="checkbox" checked={feature.done} disabled/><span>{feature.title}</span></label></li>)}</ul>
+   </section>;
+  }):doc.sections.map(s=><section className="doc-section" id={slug(s.title)} key={s.title}><h2>{s.title}</h2>{s.format==='markdown'?<GuideBody body={s.body}/>:<p className="body-copy">{s.body}</p>}{s.code&&<Code code={s.code} language={s.language}/>} {doc.id==='architecture'&&s.title==='Process boundaries'&&<Architecture/>}{doc.id==='build-frame'&&s.title==='Frame layout'&&<div className="frame-layout">{[['Prefix','23 bytes'],['Header','Variable'],['Payload','Variable']].map(([a,b])=><div key={a}><b>{a}</b><small>{b}</small></div>)}</div>}</section>)}
   {entries.length>0&&<section className="doc-section" id="entries"><h2>{doc.id==='development'?'Core features':'Reference entries'} <small className="count">{visible.length}</small></h2><div className="entry-list">{visible.map(target=><a key={target.id} href={'#'+target.id}><Icon name={target.icon} size={15}/><span><b>{target.title}</b><small>{target.kind||target.description}</small></span><Icon name="chevron" size={14}/></a>)}</div></section>}
   {(doc.source||doc.legacy)&&<section className="doc-section" id="source"><h2>Source</h2>{doc.source&&<p className="body-copy"><code>{doc.source}</code></p>}{doc.legacy&&<p className="body-copy"><a className="secondary" href={doc.legacy}>Open original reference <Icon name="external" size={14}/></a></p>}</section>}
  </>;

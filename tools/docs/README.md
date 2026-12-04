@@ -27,10 +27,10 @@ Engine header pages link to their classes, structs, typedefs, and functions, inc
 TypeDoc `@link` references in descriptions link to generated reference pages or consolidated members when their targets are available.
 Main references include non-exported top-level declarations and private class members without changing exports. Resolved signature and parameter types open definitions on click, focus, or delayed hover. External declarations are taken from the installed TypeScript and Node typings where available.
 
-Project State is a manually maintained checklist of Fray features, not a generated inventory. Update `frontend/src/project_features.ts` whenever features or planned work change; split partially implemented capabilities into separate precise items. The page derives its completed/remaining counts, progress bar, section navigation and searchable feature text from that list. Its percentage describes only the listed items, not overall product completeness.
+Project State is a manually maintained checklist of Fray features, not a generated inventory. Update `frontend/src/project_features.ts` whenever features or planned work change; split partially implemented capabilities into separate precise items. The page derives its completed/remaining counts, overall and per-group progress bars, collapsible sections, section navigation and searchable feature text from that list. Its percentages describe only the listed items, not overall product completeness.
 
 The Architecture page is maintained in `frontend/architecture.md`; its level-two headings become portal sections. Keep planned capabilities distinct from implemented behavior, and retain the Process boundaries section for the process model.
 
-Core Features describes implemented capabilities. Its Application Management page is maintained in `frontend/application-management.md`; level-two headings become sections. The other feature pages are placeholders until their guides are written.
+Core Features describes implemented capabilities. Its five guides are maintained in `frontend/application-management.md`, `frontend/project-management.md`, `frontend/panel-layout-system.md`, `frontend/console.md`, and `frontend/style-theme-editor.md`; level-two headings become sections.
 
 This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.
