@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Coordinates Engine application state, projects, worker queues, prompts, and logs.
+ * The Engine needs one owner for application resources and independently progressing project work.
+ * The manager tracks queues and state like a central office coordinating separate work desks.
+ * See fray::FrayManager for ownership and operations.
  */
 #ifndef FRAY_MANAGER_HPP
 #define FRAY_MANAGER_HPP
@@ -36,6 +39,9 @@ namespace fray
 
     /**
      * @brief Owns and coordinates projects, their queues, application work, prompts, and logs.
+     * Application state and project workers need a single Engine-side authority without making processes wait on one another.
+     * The manager records local status and dispatches tasks to separate queues, like a central office coordinating independent desks.
+     * See fray::FrayManager::openProject for project startup.
      * Project work runs on separate project threads; drive manager operations from one controlling thread.
      */
     class FrayManager
@@ -44,47 +50,76 @@ namespace fray
             /** @brief The queued action applied to a project's database choice. */
             enum class OpeningDecision
             {
-                resolve,
-                cancel
+                resolve, /**< Apply a selected database. */
+                cancel   /**< Cancel the pending open. */
             };
 
-            /** @brief Latest database-choice action and its result, once it finishes. */
+            /**
+             * @brief Latest database-choice action and its result, once it finishes.
+             * The caller needs to observe completion independently of queue acceptance.
+             * An optional result marks pending work, like a work order awaiting a result.
+             * See fray::FrayManager::openingDecisionStatus for retrieval.
+             */
             struct OpeningDecisionStatus
             {
+                /** @brief Queued action. */
                 OpeningDecision action;
+                /** @brief Final result, or empty while pending. */
                 std::optional<F_err> result;
             };
 
-            /** @brief Address of the process that requested a project open. */
+            /**
+             * @brief Address of the process that requested a project open.
+             * A completed open needs enough context to report its result to the original requester.
+             * This retains the sender and request metadata, like a return address on a work order.
+             * See fray::FrayManager::openProject for submission.
+             */
             struct OpeningOrigin
             {
+                /** @brief Requesting process kind. */
                 ProcessKind sender;
+                /** @brief Requesting process instance. */
                 F_ulong senderId;
+                /** @brief Original request identifier. */
                 std::uint64_t requestId;
+                /** @brief Whether the request was for project creation. */
                 bool creating;
             };
 
-            /** @brief A queued project open and its result, once finished. */
+            /**
+             * @brief A queued project open and its result, once finished.
+             * An open may finish later on its project worker.
+             * This snapshot retains the request and optional outcome, like a progress card for a work order.
+             * See fray::FrayManager::openingStatus for retrieval.
+             */
             struct OpeningStatus
             {
+                /** @brief Requested project path. */
                 std::string path;
+                /** @brief Final result, or empty while pending. */
                 std::optional<F_err> result;
+                /** @brief Requesting process, when supplied. */
                 std::optional<OpeningOrigin> origin;
+                /** @brief Whether this open restores a saved session. */
                 bool restoring = false;
+                /** @brief Whether the project remains open after the operation. */
                 bool remainsOpen = false;
             };
 
             /** @brief Progress of an Engine-owned shutdown request. */
             enum class ShutdownPhase
             {
-                running,
-                stopping,
-                ready
+                running,  /**< Normal application work is accepted. */
+                stopping, /**< Local shutdown is progressing. */
+                ready     /**< Tracked local work has stopped. */
             };
 
         private:
             /**
              * @brief Dedicated queue and worker for one project's log writes.
+             * Project logging must progress independently of other projects and Console delivery.
+             * The worker tracks queued entries and opening or rename buffers, like a project-specific filing desk.
+             * See fray::FrayManager::persistLogEntry for routing.
              */
             struct ProjectLogWorker
             {
@@ -112,6 +147,9 @@ namespace fray
 
             /**
              * @brief Associates a project and its queue with its managed worker thread.
+             * Queued tasks need the project and its resources to remain alive until they finish.
+             * This registry entry holds shared handles and worker IDs, like a personnel and resource record.
+             * See fray::FrayManager::openProject for creation.
              */
             struct Entry
             {
@@ -137,13 +175,23 @@ namespace fray
                 std::optional<std::size_t> restoreOrder;
             };
 
-            /** @brief Project resources retained while shutdown progresses. */
+            /**
+             * @brief Project resources retained while shutdown progresses.
+             * Local shutdown must track independent project and log workers without joining active work.
+             * This entry records attempted steps and retained resources, like a per-project shutdown checklist.
+             * See fray::FrayManager::advanceShutdown for progression.
+             */
             struct ShutdownEntry
             {
+                /** @brief Project and worker resources retained during shutdown. */
                 Entry entry;
+                /** @brief Whether a close has been attempted. */
                 bool closeAttempted = false;
+                /** @brief Whether an opening cancellation has been attempted. */
                 bool cancelAttempted = false;
+                /** @brief Whether project thread stop was requested. */
                 bool threadsStopRequested = false;
+                /** @brief Whether the log worker has been asked to stop. */
                 bool logStopping = false;
             };
 
@@ -201,9 +249,11 @@ namespace fray
             bool _shutdown = false; // guarded by _mutex
             /** @brief Shutdown state and project ownership; guarded by _mutex. */
             ShutdownPhase _shutdownPhase = ShutdownPhase::running;
+            /** @brief Project resources tracked until their local workers stop. */
             std::unordered_map<ProjectManager*, ShutdownEntry> _shutdownEntries;
             /** @brief Shutdown snapshot and capture state; guarded by _mutex. */
             ProjectSession _shutdownSession;
+            /** @brief Whether the shutdown session has been captured. */
             bool _shutdownSessionCaptured = false;
             /** @brief Monotonic ordering for active-project announcements; guarded by _mutex. */
             std::uint64_t _activeAnnouncementRevision = 0;
@@ -230,6 +280,9 @@ namespace fray
                                const std::string& path)> _shutdownCloseNotifier;
             /**
              * @brief Registry mapping canonical project path keys to owned project entries.
+             * Lookup and lifecycle operations need one registry keyed consistently by working path.
+             * The map associates each key with retained project resources, like an indexed project directory.
+             * See fray::FrayManager::projectKey for key normalization.
              */
             using Projects = std::unordered_map<std::string, Entry>;
             /**
@@ -277,6 +330,9 @@ namespace fray
 
             /**
              * @brief Builds the pending-close snapshot without taking a project lock.
+             * Closing status must remain observable even if a project worker stalls.
+             * The manager copies registry and shutdown data under its own mutex, like reading a central tracking board.
+             * See fray::FrayManager::publishClosingLocked for publication.
              * Caller holds _mutex, including when a project worker is stalled.
              * @return Current revision and projects whose close has been queued.
              */
@@ -312,7 +368,12 @@ namespace fray
                 return statuses;
             }
 
-            /** @brief Publishes the current pending-close snapshot while holding _mutex. */
+            /**
+             * @brief Publishes the current pending-close snapshot while holding _mutex.
+             * Observers need a revisioned view as local close state changes.
+             * It increments the revision and invokes the notifier with a snapshot, like updating a tracking board.
+             * The notifier must not block or reenter the manager. See fray::FrayManager::setClosingNotifier for registration.
+             */
             void publishClosingLocked()
             {
                 ++_closingRevision;
@@ -321,6 +382,9 @@ namespace fray
             }
             /**
              * @brief Retains a prompt request and its eventual response until consumed.
+             * A response can arrive independently after the request was sent.
+             * The record keeps request, response and completion state, like a numbered question with space for an answer.
+             * See fray::FrayManager::takePromptResponse for consumption.
              */
             struct PendingPrompt
             {
@@ -352,6 +416,9 @@ namespace fray
 
             /**
              * @brief Canonicalizes a project path, removing a .fry extension.
+             * Folder and archive forms must refer to the same project registry key.
+             * It weakly canonicalizes the path and strips the archive suffix, like standardizing a filing address.
+             * See fray::FrayManager::lookup for registry lookup.
              * @param path Project folder or archive path; empty and embedded-NUL paths are invalid.
              * @param error Receives invalid_argument or a filesystem error on failure.
              * @return Canonical working-path key, or an empty string on error.
@@ -377,6 +444,9 @@ namespace fray
 
             /**
              * @brief Resolves a message's project target to its log identity without changing dispatch.
+             * Logs need a stable project identity even when a message names a path or a temporary opening.
+             * It checks known routes and uniquely matching paths, like matching an address to a file label.
+             * Ambiguous or unresolved targets are logged and left unchanged. See fray::FrayManager::persistLogEntry for routing.
              * @param target Project path, unique name, stable ID, or opening tag.
              * @return Stable ID or opening tag when registered; otherwise the original target.
              */
@@ -434,6 +504,9 @@ namespace fray
 
             /**
              * @brief Looks up a project by path or unique bare name; caller must hold _mutex.
+             * Project operations need to reject ambiguous names rather than target an arbitrary project.
+             * Paths use canonical keys; bare names scan eligible entries, like finding a file by address or unique label.
+             * See fray::FrayManager::find for a shared-ownership copy.
              * @param target Project path or bare name.
              * @param error Receives NONE, PROJECT_NOT_FOUND, or PROJECT_AMBIGUOUS.
              * @param includeClosed Whether to include entries that are neither open nor opening.
@@ -485,6 +558,9 @@ namespace fray
 
             /**
              * @brief Looks up and copies an entry under _mutex.
+             * Work outside the registry lock needs retained project and queue ownership.
+             * It copies the matching entry while locked, like taking a resource card from the registry.
+             * See fray::FrayManager::lookup for matching rules.
              * @param name Project path or unique bare name.
              * @param error Receives the lookup result.
              * @param includeClosed Whether to include closed entries.
@@ -502,6 +578,9 @@ namespace fray
 
             /**
              * @brief Queues a database-choice action and records its result locally.
+             * Resolving or cancelling a conflicted open must run on its project worker.
+             * The manager records a pending action and posts the work, like adding a decision to a project desk's inbox.
+             * Acceptance is not completion. See fray::FrayManager::openingDecisionStatus for the result.
              * @param name Project path or unique bare name.
              * @param action Action to apply.
              * @param choice Database selection used when resolving.
@@ -599,6 +678,9 @@ namespace fray
 
             /**
              * @brief Shuts down a project queue and joins its worker.
+             * Retired local resources must not outlive their worker threads.
+             * This stops and joins the project and log workers, like closing a desk after its staff leaves.
+             * See fray::FrayManager::reapRetired for the non-active-worker path.
              * Call outside _mutex and not on the worker being joined.
              * @param entry Project entry whose worker is retired.
              */
@@ -629,6 +711,9 @@ namespace fray
 
             /**
              * @brief Stops an entry's queues and retains it until its workers can safely be joined.
+             * Removing a registry entry must not destroy resources still used by local workers.
+             * It shuts the queues and moves the entry to a retirement list, like holding a closed desk's records until staff leave.
+             * See fray::FrayManager::reapRetired for later cleanup.
              * Caller holds _mutex; neither worker is joined here.
              * @param entry Removed project entry.
              */
@@ -643,6 +728,9 @@ namespace fray
 
             /**
              * @brief Joins already-finished retired workers without waiting for active projects.
+             * Retired entries need cleanup without blocking on still-running project work.
+             * It selects stopped workers under the registry lock and joins them outside it, like collecting completed work cards.
+             * See fray::FrayManager::retire for the joins.
              * Call outside _mutex and outside a retired worker.
              */
             void reapRetired()
@@ -668,6 +756,9 @@ namespace fray
 
             /**
              * @brief Removes a project from open order and closes its tracked log.
+             * Closed projects should no longer be selected as active or keep an open log session.
+             * This removes local bookkeeping, like removing a desk from the active roster.
+             * See fray::FrayManager::finishProjectClose for close completion.
              * Caller holds _mutex; this does not remove the registry entry.
              * @param project Non-owning project pointer to forget.
              */
@@ -685,6 +776,9 @@ namespace fray
 
             /**
              * @brief Tests whether a project is the currently active eligible project.
+             * Active-project announcements must exclude closed or closing entries.
+             * The reverse open-order scan picks the latest eligible project, like selecting the newest active card.
+             * See fray::FrayManager::announceActiveProject for announcements.
              * Caller holds _mutex.
              * @param project Registered project to check.
              * @return True when it is the most recently opened non-closing project.
@@ -700,6 +794,9 @@ namespace fray
 
             /**
              * @brief Writes the captured project session to application state.
+             * Startup restoration needs the saved list from the Engine's shutdown snapshot.
+             * The serialized snapshot is stored in the default state namespace, like filing a roster for the next session.
+             * See fray::FrayManager::captureShutdownSessionLocked for capture.
              * Caller holds _mutex.
              * @return NONE on success, otherwise a state error.
              */
@@ -715,6 +812,9 @@ namespace fray
 
             /**
              * @brief Captures open project identities and paths before shutdown starts closing them.
+             * Closing projects clears information needed for later restoration.
+             * The manager snapshots eligible projects in open order and saves them, like recording a roster before closing desks.
+             * See fray::FrayManager::restoreProjects for restoration.
              * Caller holds _mutex after accepted application work has drained.
              */
             void captureShutdownSessionLocked()
@@ -742,6 +842,9 @@ namespace fray
 
             /**
              * @brief Updates the shutdown snapshot after a queued rename has finished.
+             * A project path may change after the initial shutdown snapshot.
+             * The manager replaces the matching saved path and persists the snapshot, like correcting a roster address.
+             * See fray::FrayManager::saveShutdownSessionLocked for persistence.
              * @param id Stable project identity.
              * @param path Final working-folder path before close or packaging.
              */
@@ -764,6 +867,9 @@ namespace fray
 
             /**
              * @brief Creates the temporary log tag used while a project opens.
+             * Opening logs need an identity before a stable project ID is registered.
+             * The tag incorporates the project address, like a temporary claim ticket.
+             * See fray::FrayManager::recordOpen for resolving the tag.
              * @param project Project whose address identifies the opening.
              * @return Temporary opening tag.
              */
@@ -775,6 +881,9 @@ namespace fray
 
             /**
              * @brief Reports an asynchronous rename failure without holding the manager mutex.
+             * Observers need to learn about a failed rename after queued work completes.
+             * The manager copies the notifier under lock and invokes it afterward, like sending a failure notice outside the registry office.
+             * See fray::FrayManager::setRenameFailureNotifier for registration.
              * @param id Stable project identity.
              */
             void notifyRenameFailure(
@@ -791,6 +900,9 @@ namespace fray
 
             /**
              * @brief Resumes logging and releases any close deferred behind a rename on the log worker.
+             * A project folder move cannot leave its log connection or buffered entries behind.
+             * The worker resumes the log, flushes buffered entries and releases deferred close work, like moving a filing desk before reopening it.
+             * See fray::FrayManager::attachLog for rename coordination.
              * @param id Project log identity.
              * @param worker Project log worker.
              * @param queue Project task queue.
@@ -844,6 +956,9 @@ namespace fray
 
             /**
              * @brief Registers queued project-log rename coordination after opening.
+             * Project folder renames and log writes need ordered local coordination.
+             * The installed dispatcher suspends logging, runs the rename and resumes logging on the respective queues, like moving a filing desk between tasks.
+             * See fray::FrayManager::finishLogRename for completion.
              * Call without holding _mutex because this installs a project callback.
              * @param project Open project whose log follows folder renames.
              */
@@ -938,6 +1053,9 @@ namespace fray
 
             /**
              * @brief Reserves a unique identity and updates a copied project's persisted identity if necessary.
+             * Two open projects must not share a stable identity.
+             * The registry reserves an unused ID and reassigns copied projects when needed, like issuing distinct file numbers.
+             * See fray::FrayManager::registerOpenedProject for registration.
              * The registry reservation prevents concurrent project workers from choosing the same identity.
              * @param project Open project to register.
              * @return NONE on success, otherwise a state or registration error.
@@ -998,6 +1116,9 @@ namespace fray
 
             /**
              * @brief Reserves identity and registers a successfully opened project.
+             * An opened project needs a unique identity and its own log route before normal operation.
+             * It reserves the ID, records the open and attaches rename coordination, like registering a new desk.
+             * See fray::FrayManager::recordOpen for log and order bookkeeping.
              * @param project Project on its own worker.
              * @return NONE on success, otherwise an identity or state error.
              */
@@ -1020,6 +1141,9 @@ namespace fray
 
             /**
              * @brief Records an open project, opens its log, and resolves its opening tag.
+             * Later project activity needs stable ordering and a stable log identity.
+             * The manager updates the registry and opens the project log, like replacing a temporary ticket with a permanent file.
+             * See fray::FrayManager::openingTag for the temporary identity.
              * Opens and flushes the project log without holding the manager mutex. Log entries received
              * during opening are held on the log worker until the session is ready.
              * @param project Project to register if still open and present.
@@ -1130,6 +1254,9 @@ namespace fray
 
             /**
              * @brief Updates the registry and notifies listeners after a project rename.
+             * A changed working folder must be reflected in project and log path lookups.
+             * The manager rekeys the entry and reports the new address, like updating a directory after a move.
+             * See fray::FrayManager::projectKey for normalization.
              * Takes _mutex, retains a colliding closed entry for later retirement, and calls the notifier outside it.
              * @param project Renamed project.
              * @param path New working path to canonicalize.
@@ -1183,6 +1310,9 @@ namespace fray
 
             /**
              * @brief Adds missing application preference defaults without replacing saved values.
+             * New or incomplete application state needs valid defaults while retaining user choices.
+             * Each absent key is initialized independently, like filling blank fields on an existing form.
+             * See fray::FrayManager::validateApplicationPreferences for type checks.
              * @param state Open default application state.
              * @return NONE on success, otherwise the first state error.
              */
@@ -1208,6 +1338,9 @@ namespace fray
 
             /**
              * @brief Verifies that an existing state table is an application database.
+             * A selected database must not be mistaken for unrelated project state.
+             * The manager checks its application-kind marker, like checking a file's label before opening it.
+             * See fray::FrayManager::switchApplicationState for database selection.
              * @param state Open state namespace.
              * @return NONE if the application marker is valid, otherwise a state error.
              */
@@ -1226,6 +1359,9 @@ namespace fray
 
             /**
              * @brief Validates the types of saved application preferences that are present.
+             * Saved preference values must be readable before the database becomes active.
+             * The manager reads present keys into their expected types, like checking a form before accepting it.
+             * See fray::FrayManager::applyApplicationDefaults for missing values.
              * @param state Open default application state.
              * @return NONE when valid, otherwise the first state error.
              */
@@ -1253,6 +1389,9 @@ namespace fray
 
             /**
              * @brief Claims the process-wide manager slot and starts application, log, and Console workers.
+             * The Engine needs one manager and separate local queues for application work and outputs.
+             * It atomically claims the slot and starts workers, like opening an office with independent desks.
+             * See fray::FrayManager::finishShutdown for cleanup.
              * @throws std::logic_error If another manager is active.
              */
             void init()
@@ -1293,6 +1432,10 @@ namespace fray
         public:
             /**
              * @brief Returns the manager-owned log store by reference.
+             * Callers that work with retained logs need access to the shared store.
+             * The returned reference borrows the manager's store, like using its filing cabinet.
+             * The manager must outlive the reference. See fray::logs::LogStore for storage operations.
+             * @return Borrowed log store.
              */
             logs::LogStore& logStore() { return _logs; }
 
@@ -1312,6 +1455,9 @@ namespace fray
 
             /**
              * @brief Queues a prepared entry for Console delivery independently of persistence.
+             * Display should not wait for a disk write to finish.
+             * The Console worker forwards a copied entry, like placing a display card in a separate outbox.
+             * See fray::FrayManager::forwardLogEntry for forwarding.
              * @param entry Prepared entry copied into the queue.
              * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
              * @param includeLoading Whether this line belongs in the startup window.
@@ -1426,6 +1572,9 @@ namespace fray
 
             /**
              * @brief Stops and drains Console delivery before its IPC manager is destroyed.
+             * Queued Console tasks borrow the IPC manager and must finish before it disappears.
+             * This closes the queue and joins its local worker, like closing an outbox before removing its courier.
+             * See fray::FrayManager::beginConsoleShutdown for the nonjoining step.
              * Call from the controlling thread, not from the Console worker.
              */
             void stopConsoleDelivery()
@@ -1434,14 +1583,25 @@ namespace fray
                 _threads->join(_consoleThread);
             }
 
-            /** @brief Stops accepting Console deliveries while allowing its queued work to drain. */
+            /**
+             * @brief Stops accepting Console deliveries while allowing its queued work to drain.
+             * Shutdown must prevent new deliveries while preserving already queued local work.
+             * It marks delivery stopping and shuts the queue, like closing an outbox to new cards.
+             * See fray::FrayManager::consoleStopped for local progress.
+             */
             void beginConsoleShutdown()
             {
                 _consoleStopping = true;
                 _consoleQueue->shutdown();
             }
 
-            /** @brief Returns whether the Console delivery worker has finished its local queue. */
+            /**
+             * @brief Returns whether the Console delivery worker has finished its local queue.
+             * Shutdown progression needs to check local delivery without joining an active worker.
+             * It queries the thread manager, like checking whether the outbox clerk has left.
+             * See fray::FrayManager::beginConsoleShutdown for initiating the drain.
+             * @return True when the local Console worker is no longer running.
+             */
             bool consoleStopped() const
             {
                 return !_threads->running(_consoleThread);
@@ -1449,6 +1609,9 @@ namespace fray
 
             /**
              * @brief Queues persistence on the project's worker or the application worker.
+             * Project logs and application logs have separate storage queues.
+             * The manager selects a project route when available and buffers entries during opening or rename, like sorting reports into filing desks.
+             * Otherwise it uses the application log queue. See fray::FrayManager::recordLogEntry for preparation.
              * @param entry Prepared entry to persist.
              */
             void persistLogEntry(
@@ -1480,6 +1643,9 @@ namespace fray
 
             /**
              * @brief Identifies a log entry and submits it independently to Console and persistence.
+             * A live Console entry and durable log record share prepared content but do not wait on one another.
+             * The manager prepares the entry and posts each selected output to its own queue, like filing and displaying copies of a report.
+             * See fray::FrayManager::persistLogEntry for storage routing.
              * Application writes are submitted before Console delivery so a subsequent history request sees them.
              * @param entry Unstamped log entry.
              * @param ipc Optional IPC manager used for Console delivery.
@@ -1503,6 +1669,9 @@ namespace fray
 
             /**
              * @brief Prepares an Engine log line and independently queues Console delivery and persistence.
+             * Engine-originated logs need the same shared recording path as other entries.
+             * It assembles metadata into an entry and submits it, like filling out a standard report.
+             * See fray::FrayManager::recordLogEntry for queueing.
              * @param level Log severity.
              * @param thread Originating thread identifier.
              * @param project Project ID or temporary opening tag.
@@ -1535,6 +1704,9 @@ namespace fray
 
             /**
              * @brief Constructs a manager with its own thread manager and application worker.
+             * Standalone use needs local ownership of the thread registry.
+             * The constructor creates a registry and starts the manager's workers, like opening an office with its own staff roster.
+             * See fray::FrayManager::init for startup.
              * @param applicationId Identifier passed to projects.
              * @throws std::logic_error If another manager is active.
              */
@@ -1549,6 +1721,9 @@ namespace fray
 
             /**
              * @brief Constructs a manager using an externally owned thread manager.
+             * An application can register manager workers with its existing thread registry.
+             * The constructor borrows that registry and starts its own workers, like adding desks to an existing staff roster.
+             * See fray::FrayManager::init for startup.
              * @param threads Thread manager that must outlive this manager.
              * @param applicationId Identifier passed to projects.
              * @throws std::logic_error If another manager is active.
@@ -1562,17 +1737,26 @@ namespace fray
             }
             /**
              * @brief Copy construction is disabled because the manager owns running work.
+             * Duplicating worker and registry ownership would make cleanup ambiguous.
+             * The deleted constructor prevents copies, like prohibiting duplicate ownership of one office.
+             * See fray::FrayManager::finishShutdown for cleanup.
              */
             FrayManager(
                 const FrayManager&) = delete;
             /**
              * @brief Copy assignment is disabled because the manager owns running work.
+             * Replacing a live manager's resources by copying would make their ownership ambiguous.
+             * The deleted assignment prevents this, like prohibiting reassignment of an active office.
+             * See fray::FrayManager::finishShutdown for cleanup.
              */
             FrayManager& operator=(
                 const FrayManager&) = delete;
 
             /**
              * @brief Shuts down owned work and releases the process-wide manager slot.
+             * Local workers and resources must be released before a new manager can claim the slot.
+             * Destruction invokes final cleanup and clears the guard, like closing an office before vacating it.
+             * The fallback can join active workers. See fray::FrayManager::finishShutdown for details.
              */
             ~FrayManager()
             {
@@ -1582,6 +1766,9 @@ namespace fray
 
             /**
              * @brief Opens the application directory and its default state namespace.
+             * Application preferences and session state need an authoritative database.
+             * The manager opens the selected or default database, validates it and supplies missing defaults, like preparing a central filing cabinet.
+             * See fray::FrayManager::switchApplicationState for selecting an existing database.
              * @param directory Existing directory containing the application database.
              * @return NONE on success, otherwise a file or state opening error.
              */
@@ -1643,6 +1830,9 @@ namespace fray
 
             /**
              * @brief Loads the Engine-owned application button stylesheet.
+             * Editable component styling needs a persistent application-level source.
+             * The manager delegates loading and first-use defaults to the style helper, like retrieving a saved template.
+             * See fray::style::loadButtonStyle for file handling.
              * @param defaults Packaged stylesheet used only on first load.
              * @param css Receives the saved stylesheet.
              * @return NONE on success, otherwise a file error.
@@ -1657,6 +1847,9 @@ namespace fray
 
             /**
              * @brief Saves the Engine-owned application button stylesheet.
+             * Style edits must persist outside the Renderer.
+             * The manager delegates the complete stylesheet write, like filing an updated template.
+             * See fray::style::saveButtonStyle for file handling.
              * @param css Complete stylesheet text.
              * @return NONE on success, otherwise a file error.
              */
@@ -1670,6 +1863,9 @@ namespace fray
         private:
             /**
              * @brief Switches to an existing application database while retaining the current one on failure.
+             * A replacement must be validated before the active state is swapped.
+             * It opens and validates replacement namespaces before exchanging ownership, like preparing a new filing cabinet before removing the old one.
+             * See fray::FrayManager::switchApplicationState for the public entry point.
              * Caller must hold _mutex.
              * @param path Existing application database file.
              * @param persist Whether to update the Engine-adjacent selected-database location.
@@ -1751,6 +1947,9 @@ namespace fray
         public:
             /**
              * @brief Selects and persists an existing application database without replacing active state on failure.
+             * The user can choose a different authoritative application store without losing the current one on validation failure.
+             * The manager validates the absolute path and stages the switch, like checking a replacement cabinet before moving files.
+             * See fray::FrayManager::switchApplicationStateLocked for staging.
              * Previously borrowed application state references become invalid after a successful switch.
              * @param path Existing application database file.
              * @return NONE on success, otherwise a file or state error.
@@ -1769,6 +1968,9 @@ namespace fray
 
             /**
              * @brief Returns the currently open application database path.
+             * Preference displays need the actual selected database location.
+             * This reads the path under the manager lock, like checking the active cabinet's label.
+             * See fray::FrayManager::switchApplicationState for selection.
              * @return Database path, or an empty path if application state is not open.
              */
             std::filesystem::path applicationStatePath()
@@ -1780,6 +1982,9 @@ namespace fray
 
             /**
              * @brief Reads an authoritative application preferences snapshot.
+             * Consumers need a consistent set of saved preferences and the current database path.
+             * Values are read under the manager lock before the output is populated, like copying a complete settings card.
+             * See fray::FrayManager::resetApplicationPreferences for resetting values.
              * @param output Receives the complete snapshot on success.
              * @return NONE on success, otherwise a state error.
              */
@@ -1813,6 +2018,9 @@ namespace fray
 
             /**
              * @brief Resets only application preference values in one database transaction.
+             * A reset should not partly update preferences or erase unrelated application state.
+             * The manager writes the three defaults in a transaction and rolls back on failure, like replacing a settings card as one operation.
+             * See fray::FrayManager::readApplicationPreferences for the snapshot.
              * @return NONE on success, otherwise a state error.
              */
             F_err resetApplicationPreferences()
@@ -1848,6 +2056,9 @@ namespace fray
 
             /**
              * @brief Opens an additional application state namespace.
+             * Application features can keep separate state tables in the same owned files.
+             * The manager creates and retains a state manager under lock, like adding another drawer to a cabinet.
+             * See fray::FrayManager::state for borrowing an open namespace.
              * @param name State namespace to open.
              * @return NONE on success or if already open; otherwise a state opening error.
              */
@@ -1873,6 +2084,9 @@ namespace fray
 
             /**
              * @brief Returns a borrowed reference to an open application state namespace.
+             * Callers may need direct access to an existing namespace without transferring ownership.
+             * The manager looks it up under lock and returns its owned object, like lending access to a cabinet drawer.
+             * A successful database switch also invalidates the reference. See fray::FrayManager::openState for opening.
              * @param name State namespace to find.
              * @return Open state manager; the caller must coordinate its lifetime with shutdown.
              * @throws std::out_of_range If the namespace is not open.
@@ -1889,6 +2103,9 @@ namespace fray
 
             /**
              * @brief Writes a value in the default application state namespace.
+             * Application features need typed persistence without finding the default namespace themselves.
+             * The manager looks up the open state and delegates the write, like placing a labeled value in the default drawer.
+             * See fray::state::StateManager::set for supported values.
              * @tparam T Value type supported by StateManager.
              * @param key State key to write.
              * @param value Value to persist.
@@ -1911,6 +2128,9 @@ namespace fray
 
             /**
              * @brief Reads a value from the default application state namespace.
+             * Application features need typed access to persisted values.
+             * The manager looks up the open state and delegates the read, like retrieving a labeled value from the default drawer.
+             * See fray::state::StateManager::get for supported values.
              * @tparam T Value type supported by StateManager.
              * @param key State key to read.
              * @param value Receives the value on success.
@@ -1933,6 +2153,9 @@ namespace fray
 
             /**
              * @brief Starts or retries Engine-owned shutdown without joining any worker.
+             * Accepted local work and project closes must progress without blocking a process on another.
+             * The manager marks shutdown, stops new application work, cancels prompts and advances local state, like starting a closing checklist.
+             * See fray::FrayManager::advanceShutdown for progression.
              * Previously accepted application work drains; new application work is rejected.
              */
             void requestShutdown()
@@ -1960,7 +2183,12 @@ namespace fray
                 advanceShutdown();
             }
 
-            /** @brief Requests shutdown without waiting for project work or worker termination. */
+            /**
+             * @brief Requests shutdown without waiting for project work or worker termination.
+             * Callers need an immediate way to initiate the Engine's local shutdown sequence.
+             * This delegates to the shutdown request, like submitting a closing instruction.
+             * See fray::FrayManager::requestShutdown for the state change.
+             */
             void shutdown()
             {
                 requestShutdown();
@@ -1968,6 +2196,9 @@ namespace fray
 
             /**
              * @brief Advances shutdown using only local state and nonblocking queue operations.
+             * Pending project and console-independent work must be tracked without joining active workers.
+             * The manager snapshots projects, queues closes or cancellations and checks worker progress, like revisiting a closing checklist.
+             * A stuck project can keep shutdown in progress. See fray::FrayManager::shutdownPhase for observation.
              * Pending opens, closes and worker termination are checked independently.
              * @return Current shutdown phase.
              */
@@ -2100,6 +2331,9 @@ namespace fray
 
             /**
              * @brief Reads shutdown progress without advancing it.
+             * Callers need to observe the Engine's local shutdown state separately from triggering work.
+             * It reads the phase under the manager lock, like checking a closing checklist.
+             * See fray::FrayManager::advanceShutdown for progression.
              * @return Current Engine-local shutdown phase.
              */
             ShutdownPhase shutdownPhase()
@@ -2110,6 +2344,9 @@ namespace fray
 
             /**
              * @brief Releases local workers after shutdown is ready.
+             * Final teardown must join owned local workers before their resources disappear.
+             * It shuts queues, joins workers and closes state, like clearing an office after its staff leaves.
+             * See fray::FrayManager::advanceShutdown for the normal nonblocking progression.
              * The normal Engine path calls this only after advanceShutdown reports ready. If an owner
              * destroys the manager early, this safety fallback joins its active local workers.
              * Call on the controlling thread, never from a worker being joined.
@@ -2225,6 +2462,9 @@ namespace fray
 
             /**
              * @brief Completes outstanding prompts as dismissed with an error under _promptMutex.
+             * Pending user choices need a local outcome when the requester can no longer continue.
+             * The manager marks incomplete responses dismissed and can reject new requests, like cancelling unanswered numbered questions.
+             * See fray::FrayManager::takePromptResponse for consumption.
              * @param reason Error text placed in each incomplete response.
              * @param closing Whether to reject future prompt requests.
              */
@@ -2248,6 +2488,9 @@ namespace fray
 
             /**
              * @brief Consumes a completed prompt response under _promptMutex.
+             * A response arrives independently of the original request and should be consumed only once.
+             * The manager moves out a completed response and erases its record, like collecting an answered question.
+             * See fray::FrayManager::requestPrompt for submission.
              * @param requestId Message ID returned by requestPrompt.
              * @param response Receives the response on success; unchanged otherwise.
              * @return True if a completed response was removed; false if missing or incomplete.
@@ -2267,11 +2510,18 @@ namespace fray
 
             /**
              * @brief Returns the application identifier by reference.
+             * Project and state operations share the manager's application identity.
+             * This borrows the stored identifier, like reading an office label.
+             * The manager must outlive the reference. See fray::FrayManager::openProject for its use.
+             * @return Borrowed application identifier.
              */
             const std::string& applicationId() const { return _applicationId; }
 
             /**
              * @brief Posts work to the application thread without waiting for it.
+             * Application work must run independently of routing and project workers.
+             * The manager posts a marked task to its queue, like placing work in the application desk's inbox.
+             * Acceptance is not completion. See fray::FrayManager::requestShutdown for queue shutdown.
              * @param task Work to enqueue.
              * @return True if accepted, false if the queue has shut down.
              */
@@ -2327,6 +2577,9 @@ namespace fray
 
             /**
              * @brief Queues a project open on its own worker.
+             * Project opening and possible conflict resolution must not block other processes or project workers.
+             * The manager registers project and log queues, then posts the open and records its eventual status, like assigning a work order to a new desk.
+             * Queue acceptance is not completion. See fray::FrayManager::openingStatus for the result.
              * @param path Project folder or archive path.
              * @param choice Folder/archive conflict policy.
              * @param cancelOnDatabaseConflict Whether to cancel a pending database choice automatically.
@@ -2582,6 +2835,9 @@ namespace fray
 
             /**
              * @brief Reads the latest project-open state for a folder or archive path.
+             * An open may still be running after its initial queue submission.
+             * The manager resolves the path and copies its status under lock, like checking a work-order card.
+             * See fray::FrayManager::openProject for submission.
              * @param path Project folder or archive path.
              * @return The open state, or nullopt if no open was queued for that path.
              */
@@ -2602,6 +2858,9 @@ namespace fray
 
             /**
              * @brief Installs a publisher for completed project-open states.
+             * Observers need to react when independent project work finishes.
+             * The manager stores a notifier under lock for later invocation, like registering a completion notice.
+             * See fray::FrayManager::openingStatus for status snapshots.
              * @param notifier Publisher invoked outside the manager lock; empty clears it.
              */
             void setOpeningNotifier(
@@ -2614,6 +2873,9 @@ namespace fray
 
             /**
              * @brief Lists candidate databases for an opening project.
+             * A database conflict can require a user choice before an open proceeds.
+             * The manager locates the project and returns its candidates, like listing available files for selection.
+             * See fray::FrayManager::resolveDatabase for a choice.
              * @param name Project path or unique bare name.
              * @return Candidate paths, or an empty vector if no matching project or candidates exist.
              */
@@ -2629,6 +2891,9 @@ namespace fray
 
             /**
              * @brief Queues a database choice on the project thread.
+             * Applying a choice belongs to the project worker, not the caller's thread.
+             * The manager posts the decision and tracks its result, like sending a selection to a project desk.
+             * See fray::FrayManager::openingDecisionStatus for completion.
              * Inspect openingDecisionStatus() for its eventual result.
              * @param name Project path or unique bare name.
              * @param choice Database selection to apply.
@@ -2643,6 +2908,9 @@ namespace fray
 
             /**
              * @brief Queues cancellation of a pending open and retires it after cancellation.
+             * A conflicted open must be cancellable without waiting on its project worker.
+             * The manager queues a cancel decision and tracks its outcome, like withdrawing an unfinished work order.
+             * See fray::FrayManager::openingDecisionStatus for completion.
              * Inspect openingDecisionStatus() for its eventual result.
              * @param name Project path or unique bare name.
              * @return NONE when queued, PROJECT_AMBIGUOUS for an ambiguous name, or FAILED_OPEN_PROJECT for lookup or queue failure.
@@ -2655,6 +2923,9 @@ namespace fray
 
             /**
              * @brief Reads the latest queued database-choice action for a project path.
+             * Callers need an independent result after a choice or cancellation was queued.
+             * The manager copies the recorded action and optional result, like checking a decision card.
+             * See fray::FrayManager::queueOpeningDecision for submission.
              * The result remains available after cancellation until the path is opened again.
              * @param path Project folder or archive path.
              * @return Current action and optional result, or nullopt if no action has been queued for this path.
@@ -2677,6 +2948,9 @@ namespace fray
 
             /**
              * @brief Returns a non-owning reference to an open project under registry lookup.
+             * Callers can access a registered project without taking ownership of it.
+             * Lookup enforces a unique match before returning the borrowed object, like lending access to an indexed project file.
+             * See fray::FrayManager::lookup for matching rules.
              * The reference is valid only while the project remains registered.
              * @param name Project path or unique bare name.
              * @return Matching open project.
@@ -2699,6 +2973,9 @@ namespace fray
         private:
             /**
              * @brief Closes the project log on its worker, then returns close work to the project queue.
+             * A project log must finish local writes before its project closes or packages.
+             * The log worker closes its session and posts the continuation; a rename can defer it, like clearing a filing desk before closing the project.
+             * See fray::FrayManager::finishLogRename for releasing deferred work.
              * @param project Project retained until the close task runs.
              * @param queue Project's task queue.
              * @param worker Project's log worker.
@@ -2758,6 +3035,9 @@ namespace fray
 
             /**
              * @brief Finds an open project and posts work to its queue under _mutex.
+             * Project operations need a retained target and serialized worker dispatch.
+             * This locks the registry and delegates selection and posting, like handing a work order to the registry desk.
+             * See fray::FrayManager::enqueueProjectTaskLocked for selection.
              * @param target Path or unique bare name; empty can select the latest project.
              * @param allowLatest Whether an empty target selects the most recently opened project.
              * @param closing Whether to mark the project as closing until the task finishes.
@@ -2778,6 +3058,9 @@ namespace fray
 
             /**
              * @brief Selects and queues project work while the caller holds _mutex.
+             * Dispatch must avoid closed or already-closing projects and track close status.
+             * It selects a project, retains its resources and posts the task, like putting an addressed order in the right inbox.
+             * Queue acceptance is not completion. See fray::FrayManager::queueLogClose for close coordination.
              * @param target Path or unique bare name; empty can select the latest project.
              * @param allowLatest Whether an empty target selects the latest project.
              * @param closing Whether this is a close task.
@@ -2906,6 +3189,9 @@ namespace fray
 
             /**
              * @brief Records an aggregate member's result while holding _mutex.
+             * Close-all needs a single outcome after all included project closes finish.
+             * It removes the member and retains whether any failed, like ticking results off a shared checklist.
+             * See fray::FrayManager::closeAllStatus for observation.
              * @param project Project whose close finished or could not be dispatched.
              * @param result Close result.
              */
@@ -2924,6 +3210,9 @@ namespace fray
 
             /**
              * @brief Clears the closing marker and, on success, forgets the project and stops its queue.
+             * A completed close must update per-project and aggregate status even on failure.
+             * The manager records the result and releases successful entries as requested, like closing out a work-order card.
+             * See fray::FrayManager::CloseTaskGuard for early-exit handling.
              * Takes _mutex and updates any active aggregate close.
              * @param project Project whose close finished.
              * @param queue Project queue to shut down on success.
@@ -2977,6 +3266,9 @@ namespace fray
 
             /**
              * @brief Ensures a queued close clears its closing marker even on early exit.
+             * An interrupted close must not leave the manager permanently marking the project as closing.
+             * The guard records a result on explicit completion or destruction, like a work-order check-out.
+             * See fray::FrayManager::finishProjectClose for bookkeeping.
              */
             struct CloseTaskGuard
             {
@@ -3001,6 +3293,9 @@ namespace fray
 
                 /**
                  * @brief Finishes an active close according to whether the project remains open.
+                 * Early exits still need a result recorded in manager state.
+                 * The guard derives a fallback result and finishes the close, like closing an unfinished work-order card.
+                 * See fray::FrayManager::finishProjectClose for bookkeeping.
                  */
                 ~CloseTaskGuard()
                 {
@@ -3011,6 +3306,9 @@ namespace fray
 
                 /**
                  * @brief Records the close result once and disarms the guard.
+                 * Normal completion should update status without a second destructor update.
+                 * The guard records the result and clears its active flag, like signing off a work order.
+                 * See fray::FrayManager::finishProjectClose for bookkeeping.
                  * @param result Close result; NONE indicates success.
                  */
                 void finish(
@@ -3026,6 +3324,9 @@ namespace fray
 
             /**
              * @brief Queues a close operation; an empty target selects the latest open project.
+             * Closing must be serialized with other work on the selected project.
+             * The manager posts the operation and records its result through a guard, like assigning a closing order to a project desk.
+             * Queue acceptance is not completion. See fray::FrayManager::closeStatus for observation.
              * If supplied, completion runs on the project thread, or on the caller if dispatch fails.
              * @param target Project path, unique bare name, or empty for latest.
              * @param operation Close work receiving the project and a packaged output flag.
@@ -3093,6 +3394,9 @@ namespace fray
 
             /**
              * @brief Copies a stored log entry into its protobuf representation.
+             * Historical log responses need a serializable representation of stored fields.
+             * This copies the entry's metadata into the output message, like transcribing a filed report onto a response form.
+             * See fray::FrayManager::handleLogMessage for log requests.
              * @param entry Stored log entry.
              * @param out Protobuf to populate.
              */
@@ -3150,6 +3454,9 @@ namespace fray
 
             /**
              * @brief Installs a nonblocking pending-close snapshot notifier and sends its initial snapshot.
+             * Observers need current and subsequent closing status even if project workers stall.
+             * The manager stores the notifier and publishes a snapshot under lock, like subscribing to a central tracking board.
+             * See fray::FrayManager::publishClosingLocked for later updates.
              * @param notifier Callback invoked under _mutex; it must only queue work and must not reenter this manager.
              */
             void setClosingNotifier(
@@ -3166,12 +3473,18 @@ namespace fray
 
             /**
              * @brief Callback receiving a renamed project's ID, new path key, and name.
+             * Rename observers need a stable identity and updated address together.
+             * The callback carries those fields like an address-change notice.
+             * See fray::FrayManager::setRenameNotifier for registration.
              */
             using RenameNotifier = std::function<void(const std::string& id, const std::string& path,
                                                       const std::string& name)>;
 
             /**
              * @brief Installs the rename callback under _mutex unless the manager is marked shut down.
+             * Consumers need notifications when a project's registered path changes.
+             * The manager retains the callback for later invocation, like subscribing to address-change notices.
+             * See fray::FrayManager::rekey for publication.
              * @param notifier Callback receiving project ID, new path key, and name; empty clears it.
              */
             void setRenameNotifier(
@@ -3184,6 +3497,9 @@ namespace fray
 
             /**
              * @brief Installs a notifier for asynchronously failed project renames.
+             * A failure after queue submission needs an independent notification.
+             * The manager stores the callback for the failed project's identity, like subscribing to failure notices.
+             * See fray::FrayManager::notifyRenameFailure for publication.
              * @param notifier Callback receiving the stable project ID.
              */
             void setRenameFailureNotifier(
@@ -3196,6 +3512,9 @@ namespace fray
 
             /**
              * @brief Installs the callback reporting projects closed by shutdown, under _mutex unless the manager is marked shut down.
+             * Shutdown observers need each project's close result and resulting path.
+             * The callback is retained for the project worker to invoke, like registering for closing notices.
+             * See fray::FrayManager::advanceShutdown for progression.
              * @param notifier Callback receiving name, ID, result, packaged flag and path; empty clears it. It runs on a project worker and must only queue work.
              */
             void setShutdownCloseNotifier(
@@ -3209,6 +3528,9 @@ namespace fray
 
             /**
              * @brief Installs the opening-log resolution callback under _mutex unless the manager is marked shut down.
+             * Observers need to relate temporary opening logs to the stable project identity.
+             * The manager retains a callback carrying both labels, like issuing a replacement claim ticket.
+             * See fray::FrayManager::recordOpen for resolution.
              * @param notifier Callback receiving the temporary opening tag and project ID; empty clears it.
              */
             void setLogResolvedNotifier(
@@ -3221,6 +3543,9 @@ namespace fray
 
             /**
              * @brief Queues a project close without waiting for completion.
+             * A requested close must run independently on the project worker.
+             * The manager queues the operation and reports its eventual outcome through the supplied completion, like assigning a closing order.
+             * See fray::FrayManager::queueProjectClose for dispatch.
              * @param target Project path, unique bare name, or empty for the latest project.
              * @param package Whether to package the project when closing.
              * @param completion Callback receiving name or target, close result, and whether packaging occurred; runs on the project thread or caller on dispatch failure.
@@ -3238,6 +3563,9 @@ namespace fray
 
             /**
              * @brief Queues a project close and removes its registry entry on success.
+             * The project should leave the registry only after a successful close.
+             * The manager posts close work and retains retired worker resources for later cleanup, like closing a desk before removing its directory entry.
+             * See fray::FrayManager::closeStatus for the eventual result.
              * Retired workers are joined later, after they have stopped.
              * @param name Project path or unique bare name; a closed registered entry can also be removed.
              * @return NONE when queued or a closed entry was removed, otherwise a lookup or dispatch error.
@@ -3282,6 +3610,9 @@ namespace fray
 
             /**
              * @brief Reads the latest project close state, including after registry removal.
+             * Callers need to observe close completion after a project leaves the registry.
+             * The manager searches retained statuses by path or unique name, like checking a completed work-order archive.
+             * See fray::FrayManager::closeProject for queueing.
              * @param name Project path or unique bare name.
              * @return Close state, or nullopt if no unique matching close is recorded.
              */
@@ -3327,6 +3658,9 @@ namespace fray
 
             /**
              * @brief Queues all open project closes independently; entries remain registered.
+             * Close-all should initiate work across projects without waiting for each worker.
+             * The manager tracks an aggregate and posts separate close tasks, like issuing closing orders to several desks.
+             * Acceptance is not completion. See fray::FrayManager::closeAllStatus for the aggregate result.
              * Already queued closes are included; repeated calls while pending add any newly open projects.
              * @return NONE when accepted, or FAILED_CLOSE_PROJECT if any dispatch was rejected.
              */
@@ -3372,6 +3706,9 @@ namespace fray
 
             /**
              * @brief Reads the latest aggregate close state.
+             * Callers need to observe whether all queued project closes have finished.
+             * The manager copies the aggregate status under lock, like checking a shared closing checklist.
+             * See fray::FrayManager::close for submission.
              * @return Pending or completed state, or nullopt before the first close-all request.
              */
             std::optional<ProjectManager::CloseStatus> closeAllStatus()

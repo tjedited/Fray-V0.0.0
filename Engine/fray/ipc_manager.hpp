@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Provides Engine TCP transport and inter-process frame routing.
+ * The Engine needs to exchange framed messages while keeping socket work separate from application dispatch.
+ * A network worker and a message worker cooperate through local queues, like a mailroom and a sorting desk.
+ * See fray::ipc::IPCManager for lifecycle and routing.
  */
 
 #ifndef _FRAY_IPC_MANAGER_HPP_
@@ -33,20 +36,44 @@
 
 namespace fray
 {
+    /**
+     * @brief Groups Engine transport and inter-process messaging.
+     * Socket I/O and message routing need distinct ownership so application work does not run inside socket handlers.
+     * These types pass framed messages between a network worker and a router, like a mailroom feeding a sorting desk.
+     * See fray::ipc::IPCManager for coordination.
+     */
     namespace ipc
     {
 
-        /** @brief Shared, immutable, fully built frame (prefix + header + payload); shared between threads without copying. */
+        /**
+         * @brief Shared, immutable, fully built frame (prefix + header + payload); shared between threads without copying.
+         * Transport and routing can retain the same frame while asynchronous work is pending.
+         * This shared pointer holds the bytes like a sealed envelope passed between desks.
+         * See fray::ipc::IPCManager::send for router submission.
+         */
         using Frame = std::shared_ptr<const std::vector<F_uchar>>;
-        /** @brief Shared TCP client socket; only the network thread may use it. */
+        /**
+         * @brief Shared TCP client socket; only the network thread may use it.
+         * Asynchronous socket operations need the session to remain alive until their handlers complete.
+         * This shared pointer holds the socket, like retaining a connection ticket during a transfer.
+         * See fray::ipc::TCPServer for session ownership.
+         */
         using Socket = std::shared_ptr<boost::asio::ip::tcp::socket>;
-        /** @brief Callback invoked on the network thread with each newly accepted client socket. */
+        /**
+         * @brief Callback invoked on the network thread with each newly accepted client socket.
+         * An owner can observe new sessions without moving socket operations to another thread.
+         * The callback receives the shared socket, like a connection notice at the network desk.
+         * See fray::ipc::TCPServer::setConnectionHandler for registration.
+         */
         using ConnectionHandler = std::function<void(Socket)>;
 
         class IPCManager; // forward
 
         /**
          * @brief Listens on one TCP port and exchanges frames with the connected clients.
+         * Socket operations need an owner that keeps each asynchronous session and write queue alive.
+         * The server accepts clients and reads or writes their frames, like a mailroom handling several connections.
+         * See fray::ipc::IPCManager for its owner.
          * All members and handlers run on the network thread (the thread running the io_context); the only
          * exceptions are the constructor/destructor and port(). Shared ownership keeps it alive while async operations are pending.
          */
@@ -71,14 +98,22 @@ namespace fray
             IPCManager *_manager = nullptr;
             /** Optional callback run for each accepted client. */
             ConnectionHandler _connectionHandler = nullptr;
-            // Frames waiting to be written, per session. Only the network thread touches these.
+            /** Frames waiting to be written, per session. Only the network thread touches these. */
             std::map<std::shared_ptr<boost::asio::ip::tcp::socket>,
                      std::deque<Frame>> _outgoing;
 
-            /** @brief Starts (and re-arms) an asynchronous accept; each client gets a session and starts being read. Does nothing once stopped. */
+            /**
+             * @brief Starts (and re-arms) an asynchronous accept; each client gets a session and starts being read.
+             * New clients need to be accepted without blocking the network worker.
+             * Successful completions add a session; the loop re-arms, like keeping a reception desk open for arrivals.
+             * Does nothing once stopped. See fray::ipc::TCPServer::startRead for receiving frames.
+             */
             F_void accept();
             /**
              * @brief Reads one frame (prefix, then header + payload) from the client and hands it to IPCManager::queueMessage, then reads the next.
+             * The message thread needs complete frames rather than arbitrary TCP chunks.
+             * The server reads and validates the prefix before reading the body, like checking a parcel's length before unpacking it.
+             * See fray::ipc::IPCManager::queueMessage for dispatch.
              * A read error or malformed prefix closes the session.
              * @param session Client to read from.
              */
@@ -86,6 +121,9 @@ namespace fray
                 std::shared_ptr<boost::asio::ip::tcp::socket> session);
             /**
              * @brief Appends a frame to the session's write queue and starts writing if none is in flight.
+             * Writes to a socket must preserve frame order and avoid overlapping asynchronous writes.
+             * A per-session queue holds frames until their turn, like an outgoing mail tray.
+             * See fray::ipc::TCPServer::writeNext for the write operation.
              * @param session Client to write to.
              * @param frame Frame to send.
              */
@@ -94,22 +132,36 @@ namespace fray
                 Frame frame);
             /**
              * @brief Writes the frame at the front of the session's queue; on completion pops it and writes the next. Only one write is in flight per socket.
+             * Serial writes keep bytes from separate frames from interleaving on the same connection.
+             * The completion handler advances the queue, like sending one envelope at a time from a tray.
+             * See fray::ipc::TCPServer::write for enqueueing.
              * @param session Client to write to.
              */
             F_void writeNext(
                 std::shared_ptr<boost::asio::ip::tcp::socket> session);
             /**
              * @brief Closes the client socket and forgets its session and pending writes (queued frames are lost).
+             * A failed or closed connection can no longer carry its queued frames.
+             * The server closes the socket and erases its queue, like discarding an undeliverable outgoing tray.
+             * See fray::ipc::TCPServer::stopIfDrained for shutdown progress.
              * @param session Client to disconnect.
              */
             F_void closeSession(
                 Socket session);
-            /** @brief Stops the server once all locally queued writes have completed. */
+            /**
+             * @brief Stops the server once all locally queued writes have completed.
+             * A graceful local shutdown should finish early when no socket writes remain.
+             * It checks the session queues before stopping, like closing a mailroom after its trays are empty.
+             * This does not confirm peer receipt. See fray::ipc::TCPServer::drainAndStop for the deadline.
+             */
             F_void stopIfDrained();
 
         public:
             /**
              * @brief Binds a listening IPv4 socket on the port. Throws (boost) if the port cannot be bound.
+             * The Engine needs a bound endpoint before it can accept clients.
+             * The constructor creates the acceptor and records its actual port, like assigning a reception address.
+             * See fray::ipc::TCPServer::start for accepting.
              * @param ctx The io_context whose thread will run this server's handlers.
              * @param port TCP port to listen on; 0 lets the OS pick a free one (read it back with port()).
              * @param manager Owner that receives incoming frames; not owned and must outlive the server.
@@ -127,7 +179,12 @@ namespace fray
                 fray::log::engineInfo("Constructed server on port %d.", _port);
             }
 
-            /** @brief Logs that the server was destroyed. */
+            /**
+             * @brief Logs that the server was destroyed.
+             * A lifecycle log makes server ownership transitions visible during diagnosis.
+             * Destruction records the bound port, like noting that a reception desk has closed.
+             * See fray::ipc::TCPServer::stop for stopping sessions.
+             */
             ~TCPServer()
             {
                 fray::log::engineInfo("Destroyed TCPServer on port %d.", _port);
@@ -135,27 +192,49 @@ namespace fray
 
             /**
              * @brief Sets the callback run on the network thread for each accepted client. Set before start().
+             * An owner may need to observe accepted connections.
+             * This stores the callback for the accept handler, like registering a reception notification.
+             * See fray::ipc::TCPServer::accept for invocation.
              * @param handler Callback receiving the new client socket.
              */
             F_void setConnectionHandler(
                 ConnectionHandler handler) { _connectionHandler = std::move(handler); }
-            /** @brief Begins accepting clients (called by IPCManager::createTCPServer). Network thread / before the io_context runs. */
+            /**
+             * @brief Begins accepting clients (called by IPCManager::createTCPServer). Network thread / before the io_context runs.
+             * The bound server must start accepting before it can receive frames.
+             * It arms the accept loop, like opening a reception desk.
+             * See fray::ipc::TCPServer::accept for the loop.
+             */
             F_void start() { accept(); }
             /**
              * @brief Stops accepting, closes every client, drops pending writes and asks the owning IPCManager to remove this server.
+             * Immediate local shutdown must release the listening endpoint and all sessions.
+             * It cancels operations and clears queues, like closing a mailroom and discarding unsent mail.
+             * See fray::ipc::TCPServer::drainAndStop for the bounded drain alternative.
              * Network thread only. Idempotent.
              */
             F_void stop();
-            /** @brief Stops accepting and drains queued socket writes for at most one second. Network thread only. */
+            /**
+             * @brief Stops accepting and drains queued socket writes for at most one second. Network thread only.
+             * The terminal Engine command gets a bounded chance to leave local socket queues during shutdown.
+             * A timer stops the server if writes do not finish, like closing a mailroom after a short final collection.
+             * Draining does not acknowledge peer receipt. See fray::ipc::TCPServer::stop for immediate shutdown.
+             */
             F_void drainAndStop();
             /**
              * @brief Queues a message for every connected client. Network thread only; use IPCManager::send elsewhere.
+             * The Engine transport forwards frames to connected sessions without choosing a socket for each destination.
+             * It enqueues the same shared frame for each session, like placing copies in outgoing trays.
+             * Broadcasts are ignored while stopped or draining. See fray::ipc::TCPServer::write for each queue.
              * @param frame Frame to write to all clients; ignored once stopped.
              */
             F_void broadcast(
                 Frame frame);
             /**
              * @brief Queues a message for one client. Network thread only.
+             * A caller may target one accepted socket rather than broadcasting.
+             * It validates the pointers and delegates to the session queue, like placing an envelope in one tray.
+             * See fray::ipc::TCPServer::write for queueing.
              * Logs an error and sends nothing if session or frame is null.
              * @param session Client to send to.
              * @param frame Frame to send.
@@ -171,15 +250,29 @@ namespace fray
                 }
                 write(std::move(session), std::move(frame));
             }
-            /** @brief The port the server is listening on (the OS-chosen one if 0 was requested). */
+            /**
+             * @brief The port the server is listening on (the OS-chosen one if 0 was requested).
+             * The owner needs the actual endpoint to pass it to other processes.
+             * This returns the recorded bound port, like reading the assigned reception address.
+             * See fray::ipc::IPCManager::createTCPServer for binding.
+             * @return Bound TCP port.
+             */
             F_ushort port() const { return _port; }
         };
 
-        /** @brief Shared pointer to a TCPServer. */
+        /**
+         * @brief Shared pointer to a TCPServer.
+         * Asynchronous handlers need the server to remain alive while operations are pending.
+         * Shared ownership retains the server, like keeping a reception desk staffed until its tasks finish.
+         * See fray::ipc::IPCManager::createTCPServer for creation.
+         */
         using TCPServerSP = std::shared_ptr<TCPServer>;
 
         /**
          * @brief Owns the TCP servers and the threads around them.
+         * Routing and socket access need separate local ownership without waiting for other processes.
+         * The manager queues frames between its message and network workers, like a sorting desk feeding a mailroom.
+         * See fray::ipc::IPCManager::send for message submission.
          *  - the network thread runs the io_context and is the only thread that touches sockets;
          *  - the engine message thread runs the message router, one message at a time, in arrival order.
          * Messages are one-way. Nothing is sent back unless the engine calls send().
@@ -202,20 +295,30 @@ namespace fray
             std::atomic<bool> _loadingWindowActive{true};
             /** Startup milestone state, owned by the message thread. */
             bool _startupActive = false;
+            /** Whether startup has failed. */
             bool _startupFailed = false;
+            /** Whether the loading logo intro timer has elapsed. */
             bool _loadingIntroElapsed = false;
+            /** Bit set of observed startup milestones. */
             unsigned _startupMilestones = 0;
+            /** Last published startup percentage. */
             unsigned _startupPercent = 0;
             /** Distinguishes the current slow-start warning from cancelled older timers. */
             unsigned _startupWarningGeneration = 0;
+            /** @brief Independent startup events recorded in the milestone bit set. */
             enum StartupMilestone : unsigned
             {
-                engineStarted = 1, mainConnected = 2, loadingReady = 4,
-                rendererConnected = 8, mainFrameReady = 16, systemFontsReady = 32
+                engineStarted = 1,       /**< Engine startup has begun. */
+                mainConnected = 2,       /**< Electron Main reported readiness. */
+                loadingReady = 4,        /**< The loading window reported readiness. */
+                rendererConnected = 8,   /**< The application Renderer reported readiness. */
+                mainFrameReady = 16,     /**< Main reported the first application-window frame. */
+                systemFontsReady = 32    /**< The installed font scan completed. */
             };
             /** Every milestone that must be recorded before the loading window gives way to the application window. */
             static constexpr unsigned allStartupMilestones =
                 engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady | systemFontsReady;
+            /** Number of milestones used to calculate startup progress. */
             static constexpr unsigned startupMilestoneCount = 6;
             /** Reads the installed font families in the background during startup. */
             threads::ThreadManager::Id _fontsThread = 0;
@@ -263,7 +366,11 @@ namespace fray
             std::chrono::steady_clock::time_point _lastProgress = std::chrono::steady_clock::now();
             /** The application that handles engine messages; must outlive this object. */
             FrayManager &_application;
-            /** A neighbor is identified by its process kind and instance ID. */
+            /**
+             * @brief Identifies a neighbor by process kind and instance ID.
+             * Readiness and queues must distinguish individual destination instances.
+             * This pair acts like a department and desk number. See fray::ipc::IPCManager::handleReadiness.
+             */
             using Neighbor = std::pair<ProcessKind, F_ulong>;
             // Owned by the engine message thread, which is the router: nothing else may touch it.
             /** Readiness table and waiting-message queues per neighbor instance; delivery writes to every client via transmit(). */
@@ -321,6 +428,9 @@ namespace fray
         public:
             /**
              * @brief Creates an IPCManager with its own ThreadManager, which is convenient for tests.
+             * IPC workers need a thread registry with a lifetime long enough to join them.
+             * This constructor creates one locally, like supplying a dedicated staff roster.
+             * See fray::ipc::IPCManager::start for worker startup.
              * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
              */
             explicit IPCManager(
@@ -333,6 +443,9 @@ namespace fray
 
             /**
              * @brief Creates an IPCManager whose threads register with a ThreadManager owned by someone else.
+             * The application can share its existing registry with IPC workers.
+             * This constructor borrows that registry, like adding workers to an existing staff roster.
+             * See fray::ipc::IPCManager::start for worker startup.
              * @param threads Shared ThreadManager; must outlive this object.
              * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
              */
@@ -346,11 +459,17 @@ namespace fray
 
             /**
              * @brief Finishes IPC and application shutdown if not already finished.
+             * Owned local work must be released before its dependencies disappear.
+             * Destruction invokes the same finish path, like closing a desk before removing its equipment.
+             * This may join local workers. See fray::ipc::IPCManager::finish for lifecycle details.
              */
             ~IPCManager() { finish(); }
 
             /**
              * @brief Stops IPC, releases servers, and shuts the application down exactly once.
+             * The owner needs a single cleanup path whether workers were started or not.
+             * It stops and joins started workers before releasing servers and application resources, like closing a mailroom after its staff leaves.
+             * See fray::ipc::IPCManager::wait for the local blocking step.
              * Call on the controlling thread; waits for local workers to finish.
              */
             F_void finish()
@@ -381,6 +500,9 @@ namespace fray
 
             /**
              * @brief Creates a TCP server and starts it accepting. Must be called before start().
+             * A listening endpoint must be registered before the network worker runs.
+             * The manager binds, starts and retains the server, like setting up a reception desk before opening.
+             * See fray::ipc::TCPServer for socket handling.
              * Not thread-safe; call from the thread that owns the IPCManager.
              * @param port TCP port to listen on; 0 lets the OS pick a free port (read it from the result's port()).
              * @return The new server, also kept by this manager. Throws if finished or if the port cannot be bound.
@@ -398,6 +520,9 @@ namespace fray
 
             /**
              * @brief Forgets the server on the port (called by TCPServer::stop on the network thread).
+             * The network worker should finish once no server needs its event loop.
+             * Removing the last server cancels timers and stops the context, like closing the building after the last desk shuts.
+             * See fray::ipc::IPCManager::networkFinished for completion notification.
              * When no servers remain, cancels the monitor timer and stops the io_context so the network thread ends.
              * @param port Port of the server to remove; nothing is removed if none matches.
              */
@@ -423,6 +548,9 @@ namespace fray
 
             /**
              * @brief Starts the network thread and the engine message thread, then returns. Does nothing if already started.
+             * Socket work and application routing need separate local workers.
+             * The manager starts both and schedules monitoring, like opening the mailroom and sorting desk together.
+             * See fray::ipc::IPCManager::scheduleMonitor for periodic checks.
              * Also starts monitoring Electron Main and the once-a-second monitor timer.
              */
             F_void start()
@@ -449,6 +577,9 @@ namespace fray
 
             /**
              * @brief Queues build information for the loading Renderer without waiting for it to start.
+             * The loading window needs the application's identifying information.
+             * A protobuf frame is routed to its window instance, like addressing a label to a particular desk.
+             * See fray::ipc::IPCManager::sendBuilt for frame submission.
              * @param name Public build name.
              * @param version Application version string.
              */
@@ -469,6 +600,9 @@ namespace fray
 
             /**
              * @brief Queues a window operation for Electron Main.
+             * Window lifecycle actions are owned by Main rather than the Engine.
+             * A target-window payload accompanies the command, like putting a desk number on a work order.
+             * See fray::ipc::IPCManager::sendBuilt for frame submission.
              * @param operation Window command to send.
              * @param windowId Renderer window instance to operate on.
              */
@@ -487,6 +621,9 @@ namespace fray
 
             /**
              * @brief Queues the initial hidden loading window and its application information.
+             * Startup should advance from independent events rather than block for other processes.
+             * The manager queues window and build messages, starts milestone tracking and begins a font scan, like opening a checklist for arriving reports.
+             * See fray::ipc::IPCManager::recordStartupMilestone for progress.
              * @param name Public application build name.
              * @param version Application version string.
              */
@@ -518,6 +655,9 @@ namespace fray
 
             /**
              * @brief Sets how installed font families are listed during startup. Call before startLoading().
+             * The scan can use a platform reader or a test substitute.
+             * The manager stores the supplied function for its worker, like choosing a catalog before an inventory.
+             * See fray::ipc::IPCManager::readSystemFonts for execution.
              * @param reader Function returning the family names; it runs on a worker thread.
              */
             F_void setFontReader(
@@ -527,7 +667,10 @@ namespace fray
             }
 
             /**
-             * @brief Reads the installed font families on a worker thread, then hands them to the message thread, which records the startup milestone and delivers them to the application Renderer. Nothing waits for the scan.
+             * @brief Reads the installed font families on a worker thread, then hands them to the message thread, which records the startup milestone and queues them for the application Renderer when ready. Nothing waits for the scan.
+             * Font discovery can take time without holding up startup dispatch.
+             * A worker posts the result back to the message queue, like returning an inventory to the sorting desk.
+             * See fray::ipc::IPCManager::sendSystemFonts for publication.
              */
             F_void readSystemFonts()
             {
@@ -547,7 +690,12 @@ namespace fray
                 });
             }
 
-            /** @brief Message thread only. Sends the installed font families to the application Renderer, which keeps them for the session. */
+            /**
+             * @brief Message thread only. Sends the installed font families to the application Renderer, which keeps them for the session.
+             * The Renderer needs the discovered families for its font controls.
+             * The manager serializes the stored list and queues a frame, like mailing a finished inventory.
+             * See fray::ipc::IPCManager::readSystemFonts for discovery.
+             */
             F_void sendSystemFonts()
             {
                 SystemFonts fontList;
@@ -563,6 +711,9 @@ namespace fray
 
             /**
              * @brief Records loading readiness and independently commands both startup windows.
+             * The loading window can be shown and the application window launched after loading reports ready.
+             * The manager queues each command and starts the intro timer, like starting parallel items on a checklist.
+             * See fray::ipc::IPCManager::scheduleLoadingIntro for the timer.
              */
             F_void loadingReadyToShow()
             {
@@ -577,7 +728,12 @@ namespace fray
                 scheduleStartupWarning();
             }
 
-            /** @brief Starts the Engine-owned, nonblocking loading logo intro timer. */
+            /**
+             * @brief Starts the Engine-owned, nonblocking loading logo intro timer.
+             * The window transition must allow the intro time to finish without blocking a process.
+             * A network timer posts its result to the message thread, like setting an alarm for a checklist item.
+             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
+             */
             F_void scheduleLoadingIntro()
             {
                 boost::asio::post(_io, [this]
@@ -605,6 +761,11 @@ namespace fray
 
             /**
              * @brief Publishes the Engine's startup snapshot to the loading Renderer.
+             * The loading window needs progress without owning startup state.
+             * The manager counts milestone bits and queues a monotonic percentage, like updating a checklist display.
+             * If all milestones are complete but Main or the application Renderer is not ready, the calculated value is 80%;
+             * a higher value already published is preserved.
+             * See fray::ipc::IPCManager::recordStartupMilestone for updates.
              * @param status Optional warning or error displayed separately from the latest log line.
              */
             F_void sendStartupProgress(
@@ -633,6 +794,9 @@ namespace fray
 
             /**
              * @brief Records an independent startup event and advances the Engine-owned transition.
+             * Events may arrive in different orders and must not require synchronous replies.
+             * A bit set tracks observed milestones and triggers a readiness check, like ticking off a shared checklist.
+             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
              * @param milestone Bit identifying the completed milestone.
              */
             F_void recordStartupMilestone(
@@ -651,7 +815,12 @@ namespace fray
                 finishStartupIfReady();
             }
 
-            /** @brief Transitions only after startup milestones and the loading intro timer have both finished. */
+            /**
+             * @brief Transitions only after startup milestones and the loading intro timer have both finished.
+             * The application window should not replace loading until the required independent reports are ready.
+             * It checks milestones, neighbor readiness and the timer before queueing window commands, like checking every item before opening.
+             * See fray::ipc::IPCManager::recordStartupMilestone for event tracking.
+             */
             F_void finishStartupIfReady()
             {
                 if (!_startupActive || _startupFailed || !_loadingIntroElapsed ||
@@ -667,7 +836,11 @@ namespace fray
                 sendWindowCommand(COMMAND_WINDOW_SHOW, message::MAIN_WINDOW_ID);
             }
 
-            /** @brief Records Main's independent report that application-window startup failed.
+            /**
+             * @brief Records Main's independent report that application-window startup failed.
+             * A failed launch should remain visible instead of transitioning as if it succeeded.
+             * The manager records failure, cancels timers and publishes an error, like marking a checklist blocked.
+             * See fray::ipc::IPCManager::sendStartupProgress for the loading display.
              * @param error Human-readable failure shown on the loading window.
              */
             F_void startupFailed(
@@ -680,13 +853,23 @@ namespace fray
                 sendStartupProgress("Startup failed: " + error);
             }
 
-            /** @brief Records Main's announcement that the application window has a first frame. */
+            /**
+             * @brief Records Main's announcement that the application window has a first frame.
+             * Startup needs a first-frame milestone before switching windows.
+             * This records the reported event, like ticking off a checklist item.
+             * See fray::ipc::IPCManager::recordStartupMilestone for processing.
+             */
             F_void mainFrameIsReady()
             {
                 recordStartupMilestone(mainFrameReady);
             }
 
-            /** @brief Warns about slow startup without completing it or blocking any process. */
+            /**
+             * @brief Warns about slow startup without completing it or blocking any process.
+             * A stalled startup needs a visible warning without assuming a failure.
+             * A fifteen-second timer posts a generation-checked warning, like an alarm attached to the current checklist.
+             * See fray::ipc::IPCManager::sendStartupProgress for publication.
+             */
             F_void scheduleStartupWarning()
             {
                 const auto generation = ++_startupWarningGeneration;
@@ -713,11 +896,20 @@ namespace fray
                 });
             }
 
-            /** @brief Whether startup logs should include the loading window. @return True until its close command is queued. */
+            /**
+             * @brief Whether startup logs should include the loading window.
+             * Logging needs to know when to stop targeting the loading window.
+             * This reads an atomic flag, like checking whether that desk is still listed as open.
+             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
+             * @return True until its close command is queued.
+             */
             bool loadingWindowActive() const { return _loadingWindowActive.load(); }
 
             /**
              * @brief Marks the network thread as finished and wakes wait(). Takes _networkMutex briefly.
+             * The controlling thread needs a local completion signal even if the network worker throws.
+             * The worker sets a guarded flag and notifies the condition variable, like a staff member signing out.
+             * See fray::ipc::IPCManager::wait for the local join.
              * Called by the network thread as its last act, including after an exception.
              */
             F_void networkFinished()
@@ -731,6 +923,9 @@ namespace fray
 
             /**
              * @brief Arms the one-second monitor timer; each firing queues a router sweep and neighbor-monitor tick on the message thread, then re-arms.
+             * Queued messages and neighbor health need periodic maintenance without blocking routing.
+             * A network timer posts maintenance to the owning message thread, like a recurring reminder sent to a desk.
+             * See fray::ipc::IPCManager::handleReadiness for incoming health traffic.
              * Runs on the network thread (timer handler); stops re-arming if the timer is cancelled or errors.
              */
             F_void scheduleMonitor()
@@ -751,6 +946,9 @@ namespace fray
 
             /**
              * @brief Starts a short-interval local poll that advances shutdown until its terminal command is queued.
+             * Local shutdown can progress asynchronously while project and console work winds down.
+             * The manager arms one polling chain, like scheduling a recurring checklist review.
+             * See fray::ipc::IPCManager::armShutdownPoll for each iteration.
              * Message thread only; repeated calls while polling do nothing.
              */
             F_void pollShutdown()
@@ -761,7 +959,12 @@ namespace fray
                 armShutdownPoll();
             }
 
-            /** @brief Advances shutdown now and re-arms the poll on the network thread while it is still pending. */
+            /**
+             * @brief Advances shutdown now and re-arms the poll on the network thread while it is still pending.
+             * Local shutdown needs timely progress without waiting for another process.
+             * It checks the current state and schedules another short timer, like revisiting an unfinished checklist.
+             * See fray::ipc::IPCManager::advanceShutdown for the state check.
+             */
             F_void armShutdownPoll()
             {
                 advanceShutdown();
@@ -781,7 +984,12 @@ namespace fray
                 });
             }
 
-            /** @brief Advances Engine-local shutdown and sends Main an independent terminal command when ready. */
+            /**
+             * @brief Advances Engine-local shutdown and sends Main an independent terminal command when ready.
+             * Project and console work must finish locally before IPC closes.
+             * Once ready, the manager queues a silent quit command and bounded socket drains, like mailing a final notice before closing.
+             * This does not wait for Main to receive or execute it. See fray::ipc::TCPServer::drainAndStop for the local drain.
+             */
             F_void advanceShutdown()
             {
                 if (_shutdownCommandSent || _application.advanceShutdown() != FrayManager::ShutdownPhase::ready)
@@ -834,7 +1042,10 @@ namespace fray
 
             /**
              * @brief Blocks until every server has stopped and the queued messages have been handled.
-             * While waiting it posts a heartbeat task to the message thread each second, then joins both threads.
+             * The controlling thread must join local workers before their resources are released.
+             * A condition variable tracks network completion before local joins, like waiting for staff to leave a closed building.
+             * This is a local wait, not an acknowledgment from another process. See fray::ipc::IPCManager::finish for cleanup.
+             * While waiting it posts a heartbeat task to the message thread each second, then joins the network, font and message workers.
              * Subsequent calls on the controlling thread do nothing.
              * Takes _networkMutex only while checking/waiting (released during the wait). Call from the owning (main) thread, not from the managed threads.
              */
@@ -858,7 +1069,12 @@ namespace fray
                 _waited = true;
             }
 
-            /** @brief Asks every server to stop (run on the network thread). Safe from any thread; wait() returns once the last one is gone. */
+            /**
+             * @brief Asks every server to stop (run on the network thread). Safe from any thread; wait() returns once the last one is gone.
+             * Shutdown must move socket operations onto their owning worker.
+             * It posts a stop task for the servers, like sending a closure instruction to each reception desk.
+             * See fray::ipc::IPCManager::wait for local completion.
+             */
             F_void stop()
             {
                 boost::asio::post(_io, [this]()
@@ -871,9 +1087,11 @@ namespace fray
 
             /**
              * @brief Hands a message to the router and returns at once. Safe from any thread.
-             * The router delivers it now if its destination is ready, otherwise it waits in that destination's queue
+             * Callers need to submit work without waiting on a different process.
+             * A local message-thread task routes the shared frame, like handing an envelope to a sorting desk.
+             * The router dispatches it locally if its destination is ready, otherwise it waits in that destination's queue
              * for as long as the header's ttl_ms allows (0 = until the destination is ready).
-             * Nothing is sent back to the caller either way.
+             * Acceptance is not confirmation of receipt or execution. See fray::ipc::IPCManager::route for routing.
              * @param frame Complete frame to send; must not be null.
              * @return true if it was queued for the router; false (and an error is logged) if frame is null or the message thread is shutting down.
              */
@@ -895,6 +1113,9 @@ namespace fray
 
             /**
              * @brief Builds an Engine frame from the options and sends it with send(). Safe from any thread.
+             * Callers can submit typed message options without constructing frame bytes themselves.
+             * The builder creates a frame and hands it to the local queue, like sealing an envelope before sorting.
+             * See fray::ipc::IPCManager::send for queue semantics.
              * Failures are logged, not returned.
              * @param options Destination, command, payload and header fields for the message.
              */
@@ -913,6 +1134,9 @@ namespace fray
 
             /**
              * @brief Sends a readiness notification without waiting for the destination.
+             * A neighbor needs an independent announcement that the Engine is ready.
+             * This queues a silent control frame addressed to that instance, like sending a desk's open notice.
+             * See fray::ipc::IPCManager::handleReadiness for received readiness traffic.
              * @param destination Process kind receiving the notification.
              * @param destinationId Recipient instance identifier.
              */
@@ -928,6 +1152,9 @@ namespace fray
 
             /**
              * @brief Assigns a routing UID without preventing delivery if UID generation fails.
+             * Tracked frames need a common identity for logging and routing.
+             * The manager attempts to stamp the frame and logs allocation or generation failures, like adding a tracking label when available.
+             * See fray::message::assignUid for the stamping operation.
              * @param frame Validated frame to identify.
              * @param prefix Decoded frame prefix, updated when an identity is assigned.
              * @return Identified frame, or the original frame if identity assignment fails.
@@ -954,6 +1181,9 @@ namespace fray
 
             /**
              * @brief Records one multicast command, handles the Engine recipient, and queues one frame to Main.
+             * A multicast can target both the Engine and supported remote processes without duplicating its command record.
+             * The manager validates recipients, handles the local destination and routes one remote frame, like sorting a shared notice into local and outgoing copies.
+             * Invalid recipients and control traffic are rejected. See fray::ipc::IPCManager::route for outgoing dispatch.
              * @param incoming Parsed, UID-stamped multicast frame.
              * @param record Whether this arrival needs its command record.
              */
@@ -1036,7 +1266,10 @@ namespace fray
             }
 
             /**
-             * @brief Router thread only. Delivers an outgoing frame, or queues it if its destination is not ready.
+             * @brief Router thread only. Dispatches an outgoing frame locally, or queues it if its destination is not ready.
+             * Frames need identity and readiness handling before reaching network queues.
+             * The router stamps and classifies each frame, like sorting addressed envelopes into outgoing or holding trays.
+             * Dispatch does not confirm receipt or execution. See fray::ipc::IPCManager::transmit for network submission.
              * Readiness messages and broadcasts always go out at once, because they are how
              * readiness is learned and who is reachable is not known yet. Everything else goes through the outgoing queue.
              * Non-readiness messages also count toward the health progress counters.
@@ -1084,7 +1317,10 @@ namespace fray
             }
 
             /**
-             * @brief Writes a frame to every connected client. Safe from any thread (posts to the network thread).
+             * @brief Posts a frame for broadcast to connected clients. Safe from any thread (posts to the network thread).
+             * Only the network worker may operate the socket sessions.
+             * A posted task asks each server to broadcast, like forwarding a sorted envelope to the mailroom.
+             * Posting does not confirm delivery. See fray::ipc::TCPServer::broadcast for session queueing.
              * @param frame Frame to broadcast.
              */
             F_void transmit(
@@ -1099,7 +1335,10 @@ namespace fray
 
             /**
              * @brief Message thread only. Handles readiness and health traffic from a neighbor.
-             * A READY marks the sender ready and delivers whatever was waiting for it. A REQUEST_READY is answered with
+             * Routing and monitoring need to react to independently arriving control messages.
+             * The manager updates local neighbor state and queues replies, like updating a desk directory from notices.
+             * See fray::ipc::IPCManager::scheduleMonitor for periodic checks.
+             * A READY marks the sender ready and locally dispatches whatever was waiting for it. A REQUEST_READY is answered with
              * a READY sent back to the sender only, so no peer ever has to announce to everyone because someone else asked.
              * A PING is answered with a PONG carrying a health report; a PONG's report is passed to the neighbor monitor.
              * Any message except READY also counts as the sender being heard. Messages from the Engine or broadcast senders are ignored.
@@ -1188,6 +1427,9 @@ namespace fray
 
             /**
              * @brief Called by the network thread: queues a received message for the engine message thread.
+             * Socket callbacks should not perform application work or mutate router state.
+             * The manager posts the frame for validation and dispatch on the message thread, like handing incoming mail to a sorting desk.
+             * See fray::ipc::IPCManager::handleReadiness for control traffic.
              * On the message thread the frame is validated and routed. Messages for the Engine are logged, readiness is handled,
              * commands go to FrayManager::handleApplicationMessage and receipts to FrayManager::handleReceipt. Messages for Electron Main
              * or Renderer are recorded (disk log and Console) unless their flags opt out, then relayed with their UID.
@@ -1255,7 +1497,6 @@ namespace fray
 
         /* ---- TCPServer method definitions ---- */
 
-        /** Definition of TCPServer::accept. */
         inline F_void TCPServer::accept()
         {
             if (!_accepting || _stopped)

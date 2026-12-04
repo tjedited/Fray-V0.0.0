@@ -209,6 +209,48 @@ test('routing and readiness documentation links related code without duplicating
   }
 });
 
+test('IPC documentation links related code and distinguishes local work from delivery', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    (doc.title === 'fray::ipc' || /^Engine\/fray\/ipc_manager\.hpp(?::\d+)?$/.test(doc.source || '')) &&
+    ['C++ · namespace', 'C++ · file', 'C++ · class', 'C++ · typedef', 'C++ · function'].includes(doc.kind));
+  assert.ok(pages.length >= 62, 'Expected IPC namespace, header, types, and methods');
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+    for (const member of doc.members || []) {
+      assert.notEqual(member.description, 'No description supplied in the source.', `${member.title} needs a description`);
+    }
+  }
+  const get = (name) => {
+    const doc = docs.find((entry) => entry.title === `fray::ipc::${name}`);
+    assert.ok(doc, `Missing IPC reference ${name}`);
+    return doc;
+  };
+  const send = get('IPCManager::send');
+  assert.match(send.description, /ttl_ms.*0 = until the destination is ready/);
+  assert.match(send.description, /not confirmation of receipt or execution/);
+  assert.match(send.sections.find((section) => section.title === 'Return value').body, /queued for the router/);
+  assert.match(get('IPCManager::route').description, /Readiness messages and broadcasts always go out at once/);
+  assert.match(get('IPCManager::routeMulticast').description, /Invalid recipients and control traffic are rejected/);
+  assert.match(get('IPCManager::identify').sections.find((section) => section.title === 'Return value').body,
+    /original frame if identity assignment fails/);
+  assert.match(get('IPCManager::wait').description, /local wait, not an acknowledgment from another process/);
+  assert.match(get('IPCManager::wait').description, /network, font and message workers/);
+  assert.match(get('TCPServer::drainAndStop').description, /at most one second/);
+  assert.match(get('TCPServer::drainAndStop').description, /does not acknowledge peer receipt/);
+  assert.match(get('IPCManager::finishStartupIfReady').description, /neighbor readiness and the timer/);
+  assert.ok(!get('TCPServer::accept').sections.some((section) => section.title === 'Details'),
+    'An implementation placeholder must not appear as Details');
+});
+
 test('thread and log sink documentation links related code and retains lifetime caveats', () => {
   const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
   const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
@@ -435,4 +477,57 @@ test('project manager reference documents asynchronous lifecycle and coordinated
   assert.match(find('applyName').description, /reopen or state-write failures can occur after paths change/);
   assert.match(find('state').description, /reference is invalidated/);
   assert.match(find('looksLikeFrayDatabase').description, /does not inspect rows or validate column types/);
+});
+
+test('Fray manager reference explains asynchronous coordination and local ownership', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const pages = docs.filter((doc) =>
+    /^Engine\/fray\/fray_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · typedef', 'C++ · function'].includes(doc.kind));
+  assert.ok(pages.length >= 115, 'Expected manager header, types, and methods');
+  const header = pages.find((doc) => doc.kind === 'C++ · file');
+  assert.ok(header);
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+    if (doc.kind === 'C++ · function') assert.ok(header.links?.includes(doc.id), `Header must link ${doc.title}`);
+    for (const member of doc.members || []) {
+      assert.notEqual(member.description, 'No description supplied in the source.', `${member.title} needs a description`);
+    }
+  }
+  const find = (name) => {
+    const doc = pages.find((entry) => entry.title === `fray::FrayManager::${name}`);
+    assert.ok(doc, `Missing manager reference ${name}`);
+    return doc;
+  };
+  assert.match(find('openProject').description, /Queue acceptance is not completion/);
+  assert.match(find('openingDecisionStatus').description, /remains available after cancellation/);
+  assert.match(find('requestShutdown').description, /without joining any worker/);
+  assert.match(find('advanceShutdown').description, /stuck project can keep shutdown in progress/);
+  assert.match(find('finishShutdown').description, /fallback joins its active local workers/);
+  assert.match(find('state').description, /successful database switch also invalidates the reference/);
+  assert.match(find('switchApplicationState').description, /without replacing active state on failure/);
+  assert.match(find('queueLogClose').description, /rename can defer it/);
+  assert.match(find('persistLogEntry').description, /buffers entries during opening or rename/);
+  assert.match(find('takePromptResponse').description, /independently.*consumed only once/);
+  assert.match(find('close').description, /Acceptance is not completion/);
+  for (const [name, fields] of [
+    ['OpeningDecisionStatus', ['action', 'result']],
+    ['OpeningOrigin', ['sender', 'senderId', 'requestId', 'creating']],
+    ['OpeningStatus', ['path', 'result', 'origin', 'restoring', 'remainsOpen']],
+    ['ShutdownEntry', ['entry', 'closeAttempted', 'cancelAttempted', 'threadsStopRequested', 'logStopping']],
+  ]) {
+    for (const field of fields) {
+      const member = find(name).members?.find((item) => item.title.endsWith(`::${field}`));
+      assert.ok(member && member.description !== 'No description supplied in the source.',
+        `${name}::${field} needs a description`);
+    }
+  }
 });
