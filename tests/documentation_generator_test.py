@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -84,6 +85,39 @@ class CppTypePartsTest(unittest.TestCase):
         parts = generator.cpp_type_parts(typ, {header}, message_proto=True)
         self.assertEqual(next(part for part in parts if part['text'] == 'Header')['target'], header)
         self.assertEqual(''.join(part['text'] for part in parts), generator.text(typ))
+
+
+class CppFileLinksTest(unittest.TestCase):
+    def test_links_declaration_and_definition_files_without_duplicate_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'index.xml').write_text('''<doxygenindex>
+              <compound refid="manager"/><compound refid="declaration"/>
+              <compound refid="definition"/><compound refid="forward"/>
+            </doxygenindex>''')
+            member = '''<memberdef id="method" kind="function"><qualifiedname>Manager::run</qualifiedname>
+              <definition>void Manager::run</definition><argsstring>()</argsstring>
+              <location file="Engine/declaration.hpp" declfile="Engine/forward.hpp"
+                        bodyfile="Engine/definition.hpp" line="4"/>
+            </memberdef>'''
+            (root / 'manager.xml').write_text(f'''<doxygen><compounddef id="manager" kind="class">
+              <compoundname>Manager</compoundname><sectiondef>{member}</sectiondef>
+            </compounddef></doxygen>''')
+            for name in ('declaration', 'definition', 'forward'):
+                duplicate = f'<sectiondef>{member}</sectiondef>' if name == 'definition' else ''
+                (root / f'{name}.xml').write_text(f'''<doxygen><compounddef id="{name}" kind="file">
+                  <compoundname>{name}.hpp</compoundname><location file="Engine/{name}.hpp"/>
+                  {duplicate}
+                </compounddef></doxygen>''')
+            portal = generator.Portal()
+            portal.group('engine', 'Engine', 'cpu', 'Engine')
+            portal.cpp(root)
+            method_id = generator.stable('cpp-member', 'method')
+            for name in ('declaration', 'definition', 'forward'):
+                links = portal.by_id[generator.stable('cpp', name)]['links']
+                self.assertEqual(links.count(method_id), 1)
+            self.assertEqual(sum(doc['id'] == method_id for doc in portal.docs), 1)
+            self.assertEqual(portal.by_id[method_id]['source'], 'Engine/declaration.hpp:4')
 
 
 class ConsolidatedMembersTest(unittest.TestCase):

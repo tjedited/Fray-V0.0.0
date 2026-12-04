@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Handles project-scoped messages and builds project and history response frames.
+ * Project work must run on its own queue without making the Engine wait for the renderer.
+ * These handlers validate requests, update project state and prepare independent replies, like a project desk
+ * processing addressed forms. See fray::FrayManager::handleProjectMessage for dispatch.
  */
 #ifndef FRAY_PROJECT_MESSAGE_HANDLER_HPP
 #define FRAY_PROJECT_MESSAGE_HANDLER_HPP
@@ -23,6 +26,9 @@ namespace fray
 
     /**
      * @brief Builds a project preferences snapshot or operation error.
+     * The renderer needs a consistent representation for both preference updates and failures.
+     * This serializes the values into a no-Console frame, like filling out a status card.
+     * See fray::FrayManager::handleApplicationMessage for preference requests.
      * @param id Stable project identity.
      * @param name Current project name, or empty for an error-only update.
      * @param packageOnClose Current packaging preference.
@@ -50,6 +56,9 @@ namespace fray
 
     /**
      * @brief Project message status and optional response frame.
+     * A project operation can finish without producing a message, or return one for later sending.
+     * This pairs the status with an optional frame, like a result slip with an optional reply.
+     * See fray::ProjectManager::handleProjectMessage for its producer.
      */
     struct ProjectMessageResult
     {
@@ -65,6 +74,9 @@ namespace fray
 
     /**
      * @brief Builds a project-renamed notification for the renderer.
+     * The renderer needs the stable identity and new path after a rename.
+     * This packages them into a protobuf frame, like sending an updated address card.
+     * See fray::FrayManager::watchRenames for delivery.
      * @param id Stable project ID.
      * @param path New project path key.
      * @param name New project name.
@@ -88,6 +100,9 @@ namespace fray
 
     /**
      * @brief Builds a close result addressed to the request sender.
+     * A close operation needs to report its outcome independently of the original request.
+     * It copies the request identity and translates close errors into a response, like returning a completed form.
+     * See fray::ProjectManager::handleProjectMessage for the close operation.
      * @param incoming Original request, supplying sender and message ID.
      * @param name Project name or requested target.
      * @param result Close status; non-NONE values produce an error message.
@@ -126,6 +141,9 @@ namespace fray
 
     /**
      * @brief Resolves an undo or redo, updating history heads or requesting a missing layout revision.
+     * The Engine must reconcile the renderer's displayed revision before stepping project history.
+     * It selects the appropriate history node or requests missing revisions without waiting, like finding the
+     * right bookmark before turning a page. See fray::history::HistoryManager for the stored history.
      * Run on the project queue; the renderer-provided revision first selects the layout head.
      * @param project Open project whose history and pending step may change.
      * @param step Direction, optional domain, and source layout revision.
@@ -216,8 +234,7 @@ namespace fray
     }
 
     /**
-     * @brief Handles a close, layout change, or history step on the project queue.
-     * May close the project, record layout history, or resume a pending step; rejects protocol notifications.
+     * @details Layout updates from the renderer are limited to maxLayoutBytes; a matching update can resume a pending step.
      */
     inline ProjectMessageResult ProjectManager::handleProjectMessage(
         const message::InData& incoming)
@@ -310,9 +327,7 @@ namespace fray
     }
 
     /**
-     * @brief Registers renderer notifications for renames and resolved opening log tags.
-     * Callbacks capture ipc by reference; shutdown clears them.
-     * @param ipc IPC manager that must outlive the callbacks.
+     * @details Shutdown-close notifications are also recorded by the Engine because the renderer may already be closing.
      */
     inline void FrayManager::watchRenames(
         ipc::IPCManager& ipc)
@@ -366,9 +381,7 @@ namespace fray
     }
 
     /**
-     * @brief Announces the most recently opened eligible project and its saved layout to the renderer.
-     * Selects under _mutex, reads layout on the project queue, and installs rename and log callbacks; sends are queued.
-     * @param ipc IPC manager that must outlive queued work and registered callbacks.
+     * @details An incrementing announcement revision accompanies even an empty selection so the renderer can order updates.
      */
     inline void FrayManager::announceActiveProject(
         ipc::IPCManager& ipc)
@@ -442,8 +455,7 @@ namespace fray
     }
 
     /**
-     * @brief Validates and posts a project message to the selected project queue.
-     * Close failures receive a reply; failed layout dispatch triggers an active-project resync.
+     * @details Close failures receive a reply; failed layout dispatch triggers an active-project resync.
      */
     inline void FrayManager::handleProjectMessage(
         const message::InData& incoming,

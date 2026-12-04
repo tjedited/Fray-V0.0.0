@@ -189,7 +189,7 @@ class Portal:
     def guide(self, id,title,icon,desc,**kw): return self.add(id,title,'Getting started',icon,desc,**kw)
     def group(self,id,title,icon,desc,**kw): return self.add(id,title,icon=icon,desc=desc,**kw)
     def cpp(self, directory):
-        """Extract C++ compounds and link functions to their declaring files."""
+        """Extract C++ compounds and link functions to their declaration and definition files."""
         index=ET.parse(directory/'index.xml').getroot(); count=0
         # Doxygen repeats functions in namespace/file compounds; deduplicate by member id.
         compounds=[]
@@ -199,7 +199,7 @@ class Portal:
             el=ET.parse(file).getroot().find('compounddef')
             if el is not None: compounds.append(el)
         compounds.sort(key=lambda c: (c.get('kind') in ('file','dir'),text(c.find('compoundname'))))
-        compound_ids={}; file_ids={}; descriptions={}
+        compound_ids={}; file_ids={}; descriptions={}; function_files={}
         for c in compounds:
             kind=c.get('kind','compound'); ref=c.get('id',''); name=text(c.find('compoundname'))
             if kind=='dir': continue
@@ -216,6 +216,9 @@ class Portal:
             if not parent: continue
             for m in c.findall('sectiondef/memberdef'):
                 ref=m.get('id',''); id=stable('cpp-member',ref); kind=m.get('kind','member'); name=text(m.find('qualifiedname')) or text(m.find('name'))
+                loc=m.find('location')
+                if kind=='function' and loc is not None:
+                    function_files.setdefault(id,set()).update(filter(None,(loc.get('file'),loc.get('declfile'),loc.get('bodyfile'))))
                 if id in self.by_id:
                     links=self.by_id[parent].setdefault('links',[])
                     if id not in links: links.append(id)
@@ -233,7 +236,7 @@ class Portal:
                 for val in m.findall('enumvalue'):
                     secs.append(section(text(val.find('name')),description(val.find('briefdescription'))+' '+description(val.find('detaileddescription')),code=text(val.find('initializer')),language='cpp'))
                 signature=(text(m.find('definition'))+' '+text(m.find('argsstring'))).strip() or None
-                loc=m.find('location'); source=(loc.get('file','')+(':'+loc.get('line') if loc.get('line') else '')) if loc is not None else ''
+                source=(loc.get('file','')+(':'+loc.get('line') if loc.get('line') else '')) if loc is not None else ''
                 legacy='cpp/'+c.get('id','')+'.html'; anchor=ref.rsplit('_1',1)
                 if len(anchor)==2: legacy='cpp/'+anchor[0]+'.html#'+anchor[1]
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(brief),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
@@ -243,13 +246,12 @@ class Portal:
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts
-        for entry in self.docs:
-            if entry.get('kind')!='C++ · function': continue
-            source, separator, line=entry.get('source','').rpartition(':')
-            file_id=file_ids.get(source) if separator and line.isdigit() else None
-            if not file_id: continue
-            links=self.by_id[file_id].setdefault('links',[])
-            if entry['id'] not in links: links.append(entry['id'])
+        for id,paths in function_files.items():
+            for path in sorted(paths):
+                file_id=file_ids.get(path)
+                if not file_id: continue
+                links=self.by_id[file_id].setdefault('links',[])
+                if id not in links: links.append(id)
         if not count: raise ValueError('Doxygen extraction returned no entries')
         return count
     def cpp_types(self):

@@ -1402,7 +1402,9 @@ namespace fray
 
             /**
              * @brief Handles a close, layout-change or history-step message on the selected project queue.
-             * May mutate state or return an asynchronous history request rather than waiting for the renderer.
+             * Project operations must be serialized without waiting for the renderer to respond.
+             * It validates and handles the command, returning a status and optional reply like a completed work order.
+             * See fray::stepHistory for history navigation.
              * @param incoming Incoming framed request and payload.
              * @return Status and optional response frame; invalid or unsupported requests report errors::INVALID_MESSAGE, and history failures report errors::FAILED_HISTORY.
              */

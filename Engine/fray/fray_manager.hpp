@@ -1297,7 +1297,10 @@ namespace fray
             logs::LogStore& logStore() { return _logs; }
 
             /**
-             * @brief Sends a prepared log line to the renderer with a limited lifetime.
+             * @brief Sends a prepared log line to the appropriate renderer windows.
+             * Live log display is separate from durable storage.
+             * The helper serializes and sends the prepared entry, like forwarding a copy of a filed report.
+             * See fray::FrayManager::handleLogMessage for incoming log handling.
              * @param entry Prepared line to forward.
              * @param ipc IPC manager used to send it; must remain alive during the call.
              * @param includeLoading Whether this line belongs in the startup window.
@@ -1324,6 +1327,9 @@ namespace fray
 
             /**
              * @brief Splits a stamped command into its disk log record and its Console entry, honoring the message's flags.
+             * Splitting the outputs lets disk retention and display be independently selected.
+             * The stamped UID ties the two copies together, like matching a report to its display card.
+             * See fray::FrayManager::handleReceipt for later receipt updates.
              * The record is written under the command's UID unless MESSAGE_FLAG_NO_LOG is set; the Console is sent a COMMAND_CONSOLE_ADD
              * unless MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once; neither waits for the other or for delivery.
              * @param incoming Command stamped with its UID.
@@ -1338,6 +1344,9 @@ namespace fray
 
             /**
              * @brief Handles a MSG_RECEIPT: logs it under its own UID and tells the Console the original command arrived.
+             * Receipts update observed arrival independently of the original send, without proving command execution.
+             * The UID matches the receipt to its Console card, like attaching a delivery slip to an order.
+             * See fray::FrayManager::recordCommand for the original entry.
              * The log record is skipped when the original had MESSAGE_FLAG_NO_LOG, and the Console message when it had
              * MESSAGE_FLAG_NO_CONSOLE. A known entry gets a COMMAND_CONSOLE_UPDATE; if the Engine no longer holds the UID, a
              * COMMAND_CONSOLE_ADD is sent instead, as already received, built from what the receipt carries.
@@ -1351,6 +1360,9 @@ namespace fray
 
             /**
              * @brief Handles COMMAND_NOTIFY: logs the notification and adds it to the Console as a notification entry.
+             * Central recording keeps the Console and log representations based on the same notification.
+             * It validates and forwards the payload like checking a notice before filing it.
+             * See fray::FrayManager::addNotification for shared recording.
              * The log record is skipped when MESSAGE_FLAG_NO_LOG is set and the Console message when MESSAGE_FLAG_NO_CONSOLE is set.
              * Both go onto their own queues and return at once. Invalid payloads are logged and ignored.
              * @param incoming Notification stamped with its UID.
@@ -1362,6 +1374,9 @@ namespace fray
 
             /**
              * @brief Logs a notification and adds it to the Console, as handleNotification does for received ones.
+             * Shared content lets Engine-generated and received notifications use the same record.
+             * It prepares the two outputs like filing and displaying copies of one notice.
+             * See fray::FrayManager::handleNotification for received notifications.
              * Safe from any thread; both go onto their own queues and return at once.
              * @param sender Process the notification is attributed to.
              * @param severity Notification severity.
@@ -1386,14 +1401,20 @@ namespace fray
 
             /**
              * @brief Describes a command as a Console entry.
+             * The Console needs a readable entry before later receipts can update it.
+             * This copies routing metadata and marks the entry pending, like creating a tracking card.
+             * See fray::FrayManager::recordCommand for the caller.
              * @param incoming Command stamped with its UID.
-             * @return A pending command entry with the arrival time in milliseconds.
+             * @return A pending command entry with its current timestamp in microseconds.
              */
             ConsoleEntry describeCommand(
                 const message::InData& incoming);
 
             /**
              * @brief Sends a Console entry to the Renderer without waiting; a dropped send is not retried.
+             * Console updates are delivered independently of the work that produced them.
+             * It serializes and queues an add or update frame, like mailing a display card.
+             * See fray::FrayManager::recordCommand for an entry producer.
              * @param operation COMMAND_CONSOLE_ADD or COMMAND_CONSOLE_UPDATE.
              * @param entry Entry to send.
              * @param ipc IPC manager used to send the frame.
@@ -2278,6 +2299,9 @@ namespace fray
 
             /**
              * @brief Routes an incoming Engine message, dispatching project work asynchronously.
+             * The Engine must validate and route requests without requiring processes to wait for each other.
+             * It dispatches each recognized command to local state or a worker queue, like a central sorting desk.
+             * See fray::FrayManager::handleProjectMessage for project-scoped work.
              * Called by the Engine message thread; may stop IPC or enqueue application work.
              * @param incoming Parsed incoming message.
              * @param ipc IPC manager used for replies; must outlive queued work.
@@ -2288,6 +2312,9 @@ namespace fray
 
             /**
              * @brief Sends a renderer prompt and tracks its response under _promptMutex.
+             * A user choice arrives independently of the function that requested it.
+             * The method validates and records the request before sending, like filing a numbered question.
+             * See fray::FrayManager::takePromptResponse for consuming a completed response.
              * @param ipc IPC manager used to send the request.
              * @param request Prompt with a nonblank title and nonblank labeled buttons.
              * @param requestId Receives the generated message ID only on success.
@@ -3033,6 +3060,9 @@ namespace fray
 
             /**
              * @brief Validates and dispatches a project message to its project queue.
+             * Project work must run independently on the correct project's worker.
+             * The dispatcher validates routing and posts a task, like forwarding an addressed work order.
+             * See fray::ProjectManager::handleProjectMessage for processing on the queue.
              * @param incoming Parsed message to route.
              * @param ipc IPC manager for asynchronous replies; must outlive queued work.
              */
@@ -3042,6 +3072,9 @@ namespace fray
 
             /**
              * @brief Announces the most recently opened eligible project and its saved layout.
+             * The renderer needs a current project and layout when the active selection changes.
+             * It posts a snapshot from the project queue, like sending an updated workspace card.
+             * See fray::FrayManager::watchRenames for related notifications.
              * Selects under _mutex, reads layout on the project thread, and queues renderer messages.
              * @param ipc IPC manager that must outlive queued work and registered callbacks.
              */
@@ -3050,6 +3083,9 @@ namespace fray
 
             /**
              * @brief Installs independent project-opening result and active-project announcements.
+             * Completed opens and restores must update requesters and the renderer without blocking their workers.
+             * The callback reacts to opening status changes, like a desk issuing a completion notice.
+             * See fray::sendProjectOpenResult for the targeted result.
              * @param ipc IPC manager that must outlive queued work.
              */
             void watchProjectOpenings(
@@ -3079,6 +3115,9 @@ namespace fray
 
             /**
              * @brief Stores and forwards incoming log entries or sends a filtered log page.
+             * Live and historical log requests share the Engine's log store.
+             * It records external lines or builds a bounded page, like filing and retrieving reports.
+             * See fray::FrayManager::forwardLogEntry for live delivery.
              * @param incoming Parsed log message.
              * @param ipc IPC manager used to send renderer messages.
              */
@@ -3088,6 +3127,9 @@ namespace fray
 
             /**
              * @brief Installs callbacks forwarding project renames and resolved opening log tags.
+             * The renderer needs project identity updates as operations complete.
+             * These callbacks queue notifications, like sending address updates as they are recorded.
+             * See fray::projectRenamedFrame for the rename payload.
              * Callbacks capture ipc by reference and are cleared on shutdown.
              * @param ipc IPC manager that must outlive the callbacks.
              */
@@ -3097,6 +3139,9 @@ namespace fray
         public:
             /**
              * @brief Queues restoration of the saved project session when enabled.
+             * Reopening the previous session must not block startup while projects open.
+             * The method validates saved identities and paths, then posts opens to the application queue.
+             * It acts like handing a saved list to a clerk. See fray::FrayManager::watchProjectOpenings for results.
              * @param ipc IPC manager that must outlive queued work.
              * @return NONE when restoration is disabled, absent, or queued; otherwise a state or dispatch error.
              */

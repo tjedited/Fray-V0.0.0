@@ -298,3 +298,57 @@ test('filesystem documentation links related code and retains ownership and deli
   const open = docs.find((doc) => doc.title === 'fray::files::FileManager::open');
   assert.match(open.sections.find((section) => section.title === 'Return value').body, /PROJECT_CONFLICT/);
 });
+
+test('message handler headers expose their defined methods and related reference links', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const byTitle = new Map(docs.map((doc) => [doc.title, doc]));
+  const methods = {
+    'project_message_handler.hpp': [
+      'fray::ProjectManager::handleProjectMessage', 'fray::FrayManager::handleProjectMessage',
+      'fray::FrayManager::watchRenames', 'fray::FrayManager::announceActiveProject',
+    ],
+    'fray_message_handler.hpp': [
+      'fray::FrayManager::watchProjectOpenings', 'fray::FrayManager::restoreProjects',
+      'fray::FrayManager::requestPrompt', 'fray::FrayManager::handleApplicationMessage',
+      'fray::FrayManager::describeCommand', 'fray::FrayManager::sendConsoleEntry',
+      'fray::FrayManager::recordCommand', 'fray::FrayManager::handleNotification',
+      'fray::FrayManager::addNotification', 'fray::FrayManager::handleReceipt',
+      'fray::FrayManager::forwardLogEntry', 'fray::FrayManager::handleLogMessage',
+    ],
+  };
+  const pages = new Set();
+  for (const [file, names] of Object.entries(methods)) {
+    const header = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === `Engine/fray/${file}`);
+    assert.ok(header);
+    pages.add(header);
+    for (const doc of docs.filter((doc) =>
+      doc.source?.startsWith(`Engine/fray/${file}:`) &&
+      ['C++ · function', 'C++ · struct'].includes(doc.kind))) pages.add(doc);
+    for (const name of names) {
+      const doc = byTitle.get(name);
+      assert.ok(doc, `Missing ${name}`);
+      assert.ok(header.links?.includes(doc.id), `${file} must link its definition of ${name}`);
+      assert.equal(header.links.filter((id) => id === doc.id).length, 1);
+      pages.add(doc);
+    }
+  }
+  for (const doc of pages) {
+    const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
+    assert.ok(suggestion, `${doc.title} must suggest related code`);
+    const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
+    assert.ok(link, `${doc.title} must link ${suggestion}`);
+    assert.equal(byId.get(link.target)?.title, suggestion);
+    assert.ok(!doc.sections.some((section) => /Definition of FrayManager::/.test(section.body)),
+      `${doc.title} must not contain a placeholder Details section`);
+  }
+  const forward = byTitle.get('fray::FrayManager::forwardLogEntry');
+  assert.match(forward.sections.find((section) => section.title === 'Details').body, /no expiry/);
+  const describe = byTitle.get('fray::FrayManager::describeCommand');
+  assert.match(describe.sections.find((section) => section.title === 'Return value').body, /microseconds/);
+  const prompt = byTitle.get('fray::FrayManager::requestPrompt');
+  assert.match(prompt.description, /independently/);
+});

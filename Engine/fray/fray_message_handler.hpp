@@ -1,6 +1,9 @@
 /**
  * @file
  * @brief Handles application-level Engine messages and sends asynchronous results.
+ * Application requests need validation and independent dispatch without making processes wait on each other.
+ * The handlers route commands to local queues and construct later updates, like a dispatch desk forwarding
+ * work to specialists. See fray::FrayManager::handleApplicationMessage for the entry point.
  */
 #ifndef FRAY_MESSAGE_HANDLER_HPP
 #define FRAY_MESSAGE_HANDLER_HPP
@@ -15,9 +18,7 @@
 
 namespace fray
 {
-    /**
-     * @brief Builds a project preference snapshot or operation error.
-     */
+    // Defined in project_message_handler.hpp.
     inline message::FrameOptions projectPreferencesFrame(
         const std::string& id,
         const std::string& name,
@@ -26,6 +27,9 @@ namespace fray
 
     /**
      * @brief Sends the current application preferences and an optional operation error.
+     * The renderer needs an authoritative snapshot after reading or changing preferences.
+     * This reads the Engine state and queues a protobuf frame, like mailing the latest settings card.
+     * See fray::FrayManager::handleApplicationMessage for request dispatch.
      * @param application Engine-owned application manager.
      * @param ipc IPC manager used for delivery.
      * @param renderer Destination renderer instance.
@@ -52,6 +56,9 @@ namespace fray
 
     /**
      * @brief Sends the result of a project-open or create request.
+     * Requesters need to distinguish successful opens, conflicts and failures without waiting for project work.
+     * It translates the result into a targeted protobuf response, like returning a completed application form.
+     * See fray::FrayManager::watchProjectOpenings for completed asynchronous opens.
      * @param ipc IPC manager used for the result.
      * @param origin Request sender and message identity.
      * @param path Requested project path.
@@ -104,7 +111,10 @@ namespace fray
         ipc.sendBuilt(options);
     }
 
-    /** Definition of FrayManager::watchProjectOpenings. */
+    /**
+     * @details Restored projects with errors are reported to the main renderer; successful or still-open projects can trigger
+     * an active-project announcement.
+     */
     inline void FrayManager::watchProjectOpenings(
         ipc::IPCManager& ipc)
     {
@@ -123,7 +133,10 @@ namespace fray
         });
     }
 
-    /** Definition of FrayManager::restoreProjects. */
+    /**
+     * @details Saved paths must be absolute and distinct, and the active identity must belong to the saved session.
+     * Individual open failures are reported asynchronously.
+     */
     inline F_err FrayManager::restoreProjects(
         ipc::IPCManager& ipc)
     {
@@ -190,8 +203,7 @@ namespace fray
     }
 
     /**
-     * @brief Validates and sends a prompt to the renderer, tracking its eventual response.
-     * Takes _promptMutex while registering and sending; does not wait for a response.
+     * @details Invalid or shutdown-time requests are rejected; a synchronous send failure removes the pending entry.
      */
     inline bool FrayManager::requestPrompt(
         ipc::IPCManager& ipc,
@@ -239,8 +251,8 @@ namespace fray
     }
 
     /**
-     * @brief Routes an Engine application message, dispatching project work asynchronously.
-     * Runs on the Engine message thread; quit starts local shutdown, prompts update under _promptMutex, and create work is posted to the application queue.
+     * @details A quit begins local shutdown, prompt replies update pending state, and project creation is posted to the
+     * application queue. No send guarantees that another process received or executed the message.
      */
     inline void FrayManager::handleApplicationMessage(
         const message::InData& incoming,
@@ -667,7 +679,9 @@ namespace fray
         }
     }
 
-    /** Definition of FrayManager::describeCommand. */
+    /**
+     * @details The entry records multicast recipients when present and falls back to the numeric operation for unknown names.
+     */
     inline ConsoleEntry FrayManager::describeCommand(
         const message::InData& incoming)
     {
@@ -691,7 +705,9 @@ namespace fray
         return entry;
     }
 
-    /** Definition of FrayManager::sendConsoleEntry. */
+    /**
+     * @details The frame has a five-second queue lifetime and is not an acknowledgement of delivery.
+     */
     inline void FrayManager::sendConsoleEntry(
         Command operation,
         const ConsoleEntry& entry,
@@ -705,7 +721,9 @@ namespace fray
         ipc.sendBuilt(options);
     }
 
-    /** Definition of FrayManager::recordCommand. */
+    /**
+     * @details The Console entry shares the prepared log row's arrival time when a log record is prepared.
+     */
     inline void FrayManager::recordCommand(
         const message::InData& incoming,
         ipc::IPCManager& ipc,
@@ -749,7 +767,9 @@ namespace fray
             std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
     }
 
-    /** Definition of FrayManager::handleNotification. */
+    /**
+     * @details A missing title or invalid protobuf payload is logged and ignored.
+     */
     inline void FrayManager::handleNotification(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
@@ -775,7 +795,9 @@ namespace fray
             static_cast<ProcessKind>(incoming.prefix.destinationKind));
     }
 
-    /** Definition of FrayManager::addNotification. */
+    /**
+     * @details An absent UID is generated locally; severity selects the stored log level.
+     */
     inline void FrayManager::addNotification(
         ProcessKind sender,
         NotificationSeverity severity,
@@ -824,7 +846,9 @@ namespace fray
             std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
     }
 
-    /** Definition of FrayManager::handleReceipt. */
+    /**
+     * @details If the original Console entry is no longer retained, receipt metadata supplies a replacement entry.
+     */
     inline void FrayManager::handleReceipt(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
@@ -884,7 +908,8 @@ namespace fray
     }
 
     /**
-     * @brief Sends a prepared log entry to the renderer with a five-second lifetime.
+     * @details When included in an active loading window the frame is multicast and has no expiry; otherwise its
+     * queue lifetime is five seconds.
      */
     inline void FrayManager::forwardLogEntry(
         const logs::Entry& entry,
@@ -909,8 +934,7 @@ namespace fray
     }
 
     /**
-     * @brief Stores and forwards external log entries or sends filtered log pages to the renderer.
-     * Invalid payloads and unsupported senders are ignored.
+     * @details History requests default to 200 entries and are capped at 1,000; invalid payloads and unsupported senders are ignored.
      */
     inline void FrayManager::handleLogMessage(
         const message::InData& incoming,
