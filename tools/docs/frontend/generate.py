@@ -19,6 +19,13 @@ CPP_STANDARD_TYPES = {
 }
 CPP_MESSAGE_PROTO_TYPES = {'Header','ProcessKind','PayloadType','MessageType','MessageCategory'}
 CPP_TYPE_PATTERN = re.compile(r'(?<![\w:])(?:'+'|'.join(re.escape(x) for x in sorted(CPP_STANDARD_TYPES.keys() | CPP_MESSAGE_PROTO_TYPES,key=len,reverse=True))+r')(?![\w:])')
+TS_INTRINSIC_TYPES = {
+    'string':'string: a sequence of UTF-16 code units.',
+    'number':'number: a JavaScript numeric value.',
+    'unknown':'unknown: a value whose type must be narrowed before use.',
+    'undefined':'undefined: the undefined value.',
+    'void':'void: no usable return value.',
+}
 
 def text(el):
     if el is None: return ''
@@ -201,6 +208,73 @@ def ts_type(t):
 def ts_param(p):
     flags=p.get('flags',{}); return ('...' if flags.get('isRest') else '')+p.get('name','')+('?' if flags.get('isOptional') else '')+': '+(ts_type(p.get('type')) or 'unknown')
 
+def ts_type_parts(typ, targets, definitions):
+    """Resolve TypeDoc type identities while retaining the exact displayed type."""
+    value=ts_type(typ)
+    if not value: return []
+    spans=[]
+    def collect(node, offset):
+        if not node: return
+        kind=node.get('type'); name=node.get('name','')
+        target=targets.get(node.get('target')) if isinstance(node.get('target'),int) else None
+        external=node.get('target') if isinstance(node.get('target'),dict) else None
+        declaration=definitions.get(json.dumps(external,separators=(',',':'),ensure_ascii=False)) if external else None
+        definition=TS_INTRINSIC_TYPES.get(name) if kind=='intrinsic' else None
+        if name and (target or definition or declaration) and kind in ('reference','intrinsic'):
+            piece={'text':name}
+            if target: piece['target']=target
+            if definition: piece['definition']=definition
+            if declaration: piece['declaration']=declaration
+            spans.append((offset,offset+len(name),piece))
+        children=[]
+        if kind=='reference': children=node.get('typeArguments',[])
+        elif kind=='array': children=[node.get('elementType')]
+        elif kind in ('union','intersection'): children=node.get('types',[])
+        elif kind=='tuple': children=node.get('elements',[])
+        elif kind=='indexedAccess': children=[node.get('objectType'),node.get('indexType')]
+        elif kind in ('optional','rest'): children=[node.get('elementType')]
+        else: return
+        rendered=ts_type(node); cursor=len(name) if kind=='reference' else 0
+        for child in children:
+            child_text=ts_type(child)
+            position=rendered.find(child_text,cursor) if child_text else -1
+            if position<0: continue
+            collect(child,offset+position)
+            cursor=position+len(child_text)
+    collect(typ,0)
+    result=[]; cursor=0
+    for start,end,piece in sorted(spans,key=lambda span:span[0]):
+        if start>cursor: result.append({'text':value[cursor:start]})
+        result.append(piece); cursor=end
+    if cursor<len(value): result.append({'text':value[cursor:]})
+    return result if spans else []
+
+def ts_signature_parts(signature, parameters, return_parts):
+    """Place resolved parameter and return types into a TypeScript signature."""
+    spans=[]; cursor=signature.find('(')+1
+    for parameter in parameters:
+        typ=parameter['type']; position=signature.find(': '+typ,cursor)+2 if typ and ': '+typ in signature[cursor:] else -1
+        if position<0: continue
+        offset=position
+        for piece in parameter.get('typeParts',[]):
+            end=offset+len(piece['text'])
+            if piece.get('target') or piece.get('definition') or piece.get('declaration'): spans.append((offset,end,piece))
+            offset=end
+        cursor=position+len(typ)
+    return_type=''.join(piece['text'] for piece in return_parts)
+    position=signature.find(': '+return_type,cursor)+2 if return_type and ': '+return_type in signature[cursor:] else -1
+    if position>=0:
+        for piece in return_parts:
+            end=position+len(piece['text'])
+            if piece.get('target') or piece.get('definition') or piece.get('declaration'): spans.append((position,end,piece))
+            position=end
+    result=[]; cursor=0
+    for start,end,piece in sorted(spans,key=lambda span:span[0]):
+        if start>cursor: result.append({'text':signature[cursor:start]})
+        result.append(piece); cursor=end
+    if cursor<len(signature): result.append({'text':signature[cursor:]})
+    return result if spans else []
+
 class Portal:
     def __init__(self): self.docs=[]; self.by_id={}; self.cpp_type_sources=[]
     def add(self,id,title,category='Reference',icon='code',desc='',parent=None,**kw):
@@ -311,9 +385,9 @@ class Portal:
             for entry in [doc,*doc.get('members',[])]:
                 for piece in entry.get('descriptionParts',[]):
                     if piece.get('target') in member_targets: piece['target']=member_targets[piece['target']]
-    def typescript(self, data):
+    def typescript(self, data, definitions=None):
         """Add TypeDoc entries under their top-level process directory."""
-        count=0; targets={}; descriptions={}
+        count=0; targets={}; descriptions={}; type_sources={}
         def visit(n,parent,scope):
             nonlocal count
             name=n.get('name',''); kind=KINDS.get(n.get('kind'),'Reflection'); fullname=' / '.join([*scope,name]); id=stable('ts',fullname+'|'+kind+'|'+str(n.get('id','')))
@@ -338,10 +412,18 @@ class Portal:
             for j,t in enumerate(comment.get('blockTags',[])):
                 body=part(t,'content')
                 if body: secs.append(section(t.get('tag','Notes').lstrip('@')+' '+str(j+1),body))
-            sources=n.get('sources',[]); source='; '.join(str(x.get('fileName',''))+':'+str(x.get('line','')) for x in sources)
+            sources=n.get('sources',[])
+            def source_location(item):
+                """Normalize TypeDoc source paths for reviewed internal declarations."""
+                filename=Path(item.get('fileName',''))
+                if scope and scope[0]=='main/thread_manager' and filename.is_absolute():
+                    filename=filename.relative_to(ROOT/'Electron')
+                return filename.as_posix()+':'+str(item.get('line',''))
+            source='; '.join(source_location(item) for item in sources)
             self.add(id,fullname,parent=parent,kind='TypeScript · '+kind,desc=desc,sections=secs,signature=signature,parameters=params,source=source,legacy='ts/index.html',language='typescript');count+=1
             if isinstance(n.get('id'),int): targets[n['id']]=id
             descriptions[id]=summary
+            if scope and scope[0]=='main/thread_manager': type_sources[id]=n
             for ch in n.get('children',[]): visit(ch,id,[*scope,name])
         for ch in data.get('children',[]):
             name=ch.get('name','').lower(); parts=re.split(r'[/\\.]',name)
@@ -350,6 +432,18 @@ class Portal:
         for id,comment in descriptions.items():
             parts=ts_description_parts(comment,targets)
             if parts: self.by_id[id]['descriptionParts']=parts
+        for id,node in type_sources.items():
+            doc=self.by_id[id]; sigs=node.get('signatures',[])
+            if sigs:
+                sig=sigs[0]
+                for param,source in zip(doc.get('parameters') or [],sig.get('parameters',[])):
+                    parts=ts_type_parts(source.get('type'),targets,definitions or {})
+                    if parts: param['typeParts']=parts
+                parts=ts_signature_parts(doc['signature'],doc.get('parameters') or [],ts_type_parts(sig.get('type'),targets,definitions or {}))
+            else:
+                type_parts=ts_type_parts(node.get('type'),targets,definitions or {})
+                parts=[{'text':node.get('name','')+': '},*type_parts] if type_parts else []
+            if parts: doc['signatureParts']=parts
         if not count: raise ValueError('TypeDoc extraction returned no entries')
         return count
     def proto(self, decls):
@@ -374,7 +468,8 @@ def main():
     state=[g for g in guides if any(x in g['title'].lower() for x in ('project','state','persistence','preferences','database','history'))]
     p.group('state','Project state','database','Project and persistence notes from the README.',sections=state or [section('Repository guide','See Development for the full README notes.')])
     p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
-    cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()));
+    external=json.loads(subprocess.check_output(['node',str(HERE/'external-types.mjs'),str(args.typedoc)],cwd=root,text=True))
+    cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()),external);
     js="import {parseProto} from './tools/docs/build_docs.mjs'; import {readFileSync} from 'node:fs'; console.log(JSON.stringify(parseProto(readFileSync('Schemas/fray.proto','utf8'))));"
     proto=p.proto(json.loads(subprocess.check_output(['node','--input-type=module','-e',js],cwd=root,text=True)))
     p.cpp_types()

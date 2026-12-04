@@ -10,6 +10,8 @@ npm run dev
 
 Open the local URL printed by Vite. To check a production build, run `npm run build` and `npm run preview`. The build goes to `frontend/dist`, not `docs-build`. Vite uses a relative base and the site uses hash navigation for static hosting at either a root domain or a GitHub Pages subpath. It does not load external fonts or CDNs.
 
+Generating the portal also requires the locked Electron dependencies (`npm --prefix Electron ci --ignore-scripts`) so TypeDoc can resolve the project's actual types.
+
 - `src/theme.css`: design tokens, dark and light themes, layout, responsive styles.
 - `src/App.tsx`: navigation shell, search, reference views and overview.
 - `src/data.ts`: typed sample documentation. None of the sample API signatures have been verified against the source. Replace these fixtures with normalized generator outputs in the next phase.
@@ -23,6 +25,7 @@ The sidebar uses a wider desktop column for reference names; on narrow screens i
 In the generated reference, C++ struct/class variables and TypeScript interface properties appear in their parent page's Members section. Search and existing member links navigate to the corresponding member.
 Engine header pages link to functions declared or defined in each file, including out-of-class definitions; each function retains its canonical reference page.
 TypeDoc `@link` references in descriptions link to generated reference pages or consolidated members when their targets are available.
+The reviewed `main/thread_manager` reference includes non-exported interfaces and type aliases without exporting them. Interface properties are shown as members, and its signature and parameter types open definitions on click, focus, or delayed hover. External declarations are taken from the installed TypeScript and Node typings.
 
 Project State is a manually maintained checklist of Fray features, not a generated inventory. Update `frontend/src/project_features.ts` whenever features or planned work change; split partially implemented capabilities into separate precise items. The page derives its completed/remaining counts, progress bar, section navigation and searchable feature text from that list. Its percentage describes only the listed items, not overall product completeness.
 

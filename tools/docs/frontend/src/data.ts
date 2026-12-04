@@ -1,7 +1,7 @@
 import { generatedDocs } from './generated';
 import { projectFeatures } from './project_features';
 export type Section = { title: string; body: string; code?: string; language?: string; format?: 'markdown' };
-export type TypePart = { text: string; target?: string; definition?: string };
+export type TypePart = { text: string; target?: string; definition?: string; declaration?: string };
 export type Parameter = { name: string; type: string; detail: string; typeParts?: TypePart[] };
 export type Member = { id: string; title: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections?: Section[]; kind?: string; signature?: string; signatureParts?: TypePart[]; parameters?: Parameter[]; links?: string[]; source?: string; legacy?: string };
 export type Doc = { id: string; title: string; category: string; icon: string; description: string; descriptionParts?: { text: string; target?: string }[]; sections: Section[]; kind?: string; signature?: string; signatureParts?: TypePart[]; parameters?: Parameter[]; members?: Member[]; parent?: string; links?: string[]; source?: string; legacy?: string; language?: string };

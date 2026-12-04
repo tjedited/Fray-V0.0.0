@@ -60,7 +60,7 @@ function TypeTrigger({part}:{part:TypePart}) {
     window.addEventListener('keydown',escape);
     return ()=>{window.removeEventListener('resize',reposition);window.removeEventListener('scroll',reposition,true);window.removeEventListener('keydown',escape);};
   },[open]);
-  const definition=target?.signature || (target ? `${target.kind?.split(' · ')[1] || 'type'} ${target.title}` : undefined);
+  const definition=target?.signature || (target ? `${target.kind?.split(' · ')[1] || 'type'} ${target.title}` : part.declaration);
   return <><button ref={trigger} type="button" className={'type-trigger'+(/^(Header|void)$/.test(part.text)?' keyword':'')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined}
     onMouseEnter={showLater} onMouseLeave={hideLater}
     onFocus={()=>{cancelTimers();setOpen(true);}} onBlur={event=>{if(!panel.current?.contains(event.relatedTarget))hideLater();}}
@@ -70,7 +70,7 @@ function TypeTrigger({part}:{part:TypePart}) {
     onMouseEnter={cancelTimers} onMouseLeave={hideLater}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==trigger.current)hideLater();}}>
     <strong>{part.text}</strong>{definition&&<code>{definition}</code>}
-    <p>{target?.description || part.definition}</p>
+    {(target?.description || part.definition)&&<p>{target?.description || part.definition}</p>}
     {target&&<a ref={link} href={'#'+target.id} onClick={()=>setOpen(false)}>Open reference &rarr;</a>}
   </div>,document.body)}</>;
 }
@@ -82,5 +82,5 @@ function TypeTrigger({part}:{part:TypePart}) {
  * @returns The original text with interactive type tokens.
  */
 export function TypeText({text,parts,highlight=false}:{text:string;parts?:TypePart[];highlight?:boolean}) {
-  return <>{(parts||[{text}]).map((part,index)=>part.target||part.definition?<TypeTrigger key={`${index}:${part.text}:${part.target||part.definition}`} part={part}/>:highlight?<Highlight key={index} text={part.text}/>:<React.Fragment key={index}>{part.text}</React.Fragment>)}</>;
+  return <>{(parts||[{text}]).map((part,index)=>part.target||part.definition||part.declaration?<TypeTrigger key={`${index}:${part.text}:${part.target||part.definition||part.declaration}`} part={part}/>:highlight?<Highlight key={index} text={part.text}/>:<React.Fragment key={index}>{part.text}</React.Fragment>)}</>;
 }

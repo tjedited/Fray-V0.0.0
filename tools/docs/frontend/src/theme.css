@@ -11,6 +11,7 @@
 .reference-filter-control svg{position:absolute;right:11px;color:var(--quiet);pointer-events:none;transform:rotate(90deg)}
 
 h1{font-family:omnium,var(--sans);text-transform:uppercase}
+.reference-title{font-size:clamp(25px,2.4vw,32px);line-height:1.15}
 
 .markdown-body{white-space:normal}
 .markdown-body > * + *{margin-top:1em}

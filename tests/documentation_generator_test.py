@@ -158,6 +158,30 @@ class ConsolidatedMembersTest(unittest.TestCase):
 
 
 class TypeScriptReferencesTest(unittest.TestCase):
+    def test_type_definitions_keep_nested_types_and_signature_positions(self):
+        worker = {'packageName': '@types/node', 'packagePath': 'worker_threads.d.ts', 'qualifiedName': 'Worker'}
+        external = {'{"packageName":"@types/node","packagePath":"worker_threads.d.ts","qualifiedName":"Worker"}':
+                    'class Worker'}
+        typ = {'type': 'union', 'types': [
+            {'type': 'array', 'elementType': {'type': 'reference', 'name': 'Worker', 'target': worker}},
+            {'type': 'intrinsic', 'name': 'undefined'},
+        ]}
+        parts = generator.ts_type_parts(typ, {}, external)
+        self.assertEqual(''.join(piece['text'] for piece in parts), generator.ts_type(typ))
+        self.assertEqual(next(piece for piece in parts if piece['text'] == 'Worker')['declaration'], 'class Worker')
+        self.assertIn('definition', next(piece for piece in parts if piece['text'] == 'undefined'))
+        self.assertEqual(generator.ts_type_parts({'type': 'reference', 'name': 'Worker',
+                                                 'target': {'packageName': 'unrelated'}}, {}, external), [])
+        local = generator.ts_type_parts({'type': 'reference', 'name': 'Entry', 'target': 7}, {7: 'entry'}, {})
+        self.assertEqual(local, [{'text': 'Entry', 'target': 'entry'}])
+        param = {'name': 'string', 'type': 'string', 'typeParts': generator.ts_type_parts(
+            {'type': 'intrinsic', 'name': 'string'}, {}, {})}
+        signature = 'run(string: string): Entry'
+        signature_parts = generator.ts_signature_parts(signature, [param], local)
+        self.assertEqual(''.join(piece['text'] for piece in signature_parts), signature)
+        self.assertEqual([piece['text'] for piece in signature_parts if len(piece) > 1], ['string', 'Entry'])
+        self.assertEqual(signature_parts[0]['text'], 'run(string: ')
+
     def test_links_forward_references_and_consolidated_properties(self):
         portal = generator.Portal()
         portal.group('main', 'Main', 'code', 'Main')

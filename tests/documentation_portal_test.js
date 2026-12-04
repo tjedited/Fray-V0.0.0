@@ -98,13 +98,14 @@ test('generated portal describes Engine headers and Electron modules', () => {
     part.text === 'InData' && byId.get(part.target)?.title === 'fray::message::InData'));
   for (const doc of docs) {
     const inHeader = /^Engine\/.*\.hpp:\d+$/.test(doc.source || '');
+    const inThreadManager = doc.title.startsWith('main/thread_manager / ');
     if (doc.signatureParts) {
-      assert.ok(inHeader, `${doc.title} must only receive Engine header hover data`);
+      assert.ok(inHeader || inThreadManager, `${doc.title} must be in a reviewed source`);
       assert.equal(doc.signatureParts.map((part) => part.text).join(''), doc.signature);
     }
     for (const param of doc.parameters || []) {
       if (!param.typeParts) continue;
-      assert.ok(inHeader, `${doc.title} must only receive Engine header hover data`);
+      assert.ok(inHeader || inThreadManager, `${doc.title} must be in a reviewed source`);
       assert.equal(param.typeParts.map((part) => part.text).join(''), param.type);
     }
     const uidHex = docs.find((doc) => doc.title === 'fray::identity::hex');
@@ -204,6 +205,16 @@ test('Main thread manager and Engine entry point have linked lifecycle documenta
   const spawn = find(`${prefix} / spawn`);
   const wait = find(`${prefix} / wait`);
   const terminate = find(`${prefix} / terminate`);
+  const entry = find('main/thread_manager / ThreadEntry');
+  assert.ok(module.links.includes(entry.id), 'The non-exported interface must be listed in its module');
+  assert.deepEqual(new Set(entry.members.map(member => member.title.split(' / ').at(-1))), new Set(['worker', 'exit']));
+  assert.ok(entry.members.every(member => member.description && member.signatureParts));
+  assert.match(entry.source, /^main\/thread_manager\.ts:\d+$/);
+  assert.ok(entry.members.every(member => /^main\/thread_manager\.ts:\d+$/.test(member.source)));
+  assert.match(spawn.signatureParts.find(part => part.text === 'Worker').declaration, /^class Worker/);
+  assert.match(spawn.parameters.find(param => param.name === 'transferList').typeParts
+    .find(part => part.text === 'Transferable').declaration, /^type Transferable\s*=/);
+  assert.ok(spawn.parameters.find(param => param.name === 'name').typeParts[0].definition);
   related(module, 'ThreadManager', prefix);
   related(manager, 'ThreadManager.spawn', `${prefix} / spawn`);
   related(spawn, 'ThreadManager.wait', `${prefix} / wait`);

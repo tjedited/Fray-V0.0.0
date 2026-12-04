@@ -71,6 +71,15 @@ test('type targets preserve signature text and source is the final reference sec
       .replace(/<[^>]+>/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
     assert.equal(signature, build.signature);
 
+    const spawn = docs.find((doc) => doc.title === 'main/thread_manager / ThreadManager / spawn');
+    const spawnHtml = renderToStaticMarkup(React.createElement(Reference, { doc: spawn }));
+    assert.match(spawnHtml, /class="type-trigger[^"]*"[^>]*>Transferable<\/button>/);
+    assert.match(spawnHtml, /class="type-trigger[^"]*"[^>]*>Worker<\/button>/);
+    const entry = docs.find((doc) => doc.title === 'main/thread_manager / ThreadEntry');
+    const entryHtml = renderToStaticMarkup(React.createElement(Reference, { doc: entry }));
+    assert.match(entryHtml, /id="members"[\s\S]*>worker<\/code>/);
+    assert.match(entryHtml, />Promise<\/button>/);
+
     const header = docs.find((doc) => doc.source === 'Engine/fray/message.hpp' && doc.kind === 'C++ · file');
     const headerHtml = renderToStaticMarkup(React.createElement(Reference, { doc: header }));
     assert.ok(headerHtml.indexOf('id="entries"') < headerHtml.indexOf('id="source"'));
