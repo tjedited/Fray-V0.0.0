@@ -70,7 +70,6 @@ F_err main(
     fray::FrayManager app(threads);
     fray::ipc::IPCManager ipc(threads, app);
 
-    // Port 0 lets the OS pick a free port, which Electron is told about when it is launched.
     app.logStore().setApplicationFolder(std::filesystem::absolute(argv[0]).parent_path() / "logs");
 
     // Replay startup lines and forward subsequent logs while the managers are alive.
@@ -84,6 +83,8 @@ F_err main(
     }
 
     ipc.setFontReader(fray::fonts::installedFamilies);
+
+    // Port 0 lets the OS pick a free port, which Electron is told about when it is launched.
     const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
     const F_err restoreResult = app.restoreProjects(ipc);

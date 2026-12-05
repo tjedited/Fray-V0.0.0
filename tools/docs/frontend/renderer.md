@@ -1,0 +1,47 @@
+## Starting the Renderer
+
+The Renderer presents Fray's workspace and sends user actions to the Engine. It keeps local presentation state and caches received snapshots, but the Engine remains authoritative for application and project state. The loading window and the main application window are separate Renderer instances.
+
+[renderer/loading](ref:renderer/loading) runs the loading window, presents Engine-reported progress and logs, and reports its own readiness. [renderer/main](ref:renderer/main) starts the application Renderer: it initializes styles, mounts React providers and connects the application to messaging. [renderer/App](ref:renderer/App) renders the title bar and workspace and subscribes to active-project and workspace status.
+
+The React tree uses [renderer/fray_theme](ref:renderer/fray_theme) for MUI overrides backed by Fray style variables and [renderer/basic_components](ref:renderer/basic_components) for shared component wrappers. [renderer/style_hub](ref:renderer/style_hub) initializes the editable button stylesheet and later exchanges stylesheet operations with the Engine.
+
+## Messaging and worker ownership
+
+[renderer/ipc_manager](ref:renderer/ipc_manager) provides the Renderer [IPCManager](ref:renderer/ipc_manager / IPCManager), which connects the UI thread, its message worker and Main's preload bridge. [renderer/thread_manager](ref:renderer/thread_manager) provides the Renderer [ThreadManager](ref:renderer/thread_manager / ThreadManager), which tracks local Web Workers and reports their lifecycle to Main.
+
+The router in [renderer/message_worker](ref:renderer/message_worker) validates and routes frames, tracks neighbor readiness and health, and queues outgoing messages. [renderer/message](ref:renderer/message) provides frame and protocol helpers; [renderer/message_schema](ref:renderer/message_schema) exposes the protobuf bindings; and [renderer/message_router](ref:renderer/message_router) selects local destinations. Tracked, unstamped messages go to the Engine for identification and logging, including messages addressed back to the same Renderer. Sending does not confirm execution.
+
+[renderer/log_manager](ref:renderer/log_manager) prints local diagnostics and forwards eligible lines to the Engine without recursively forwarding them. [renderer/message_handler](ref:renderer/message_handler) handles messages delivered to the UI thread and coordinates project, prompt, history and preference workflows. It updates local hubs or submits new frames; responses arrive independently.
+
+## The workspace and panels
+
+[renderer/workspace](ref:renderer/workspace) renders the fixed and canvas workspace and manages panel interactions. [renderer/layout_model](ref:renderer/layout_model) defines and computes fixed-layout edits and geometry; [renderer/workspace_model](ref:renderer/workspace_model) describes the overall workspace and canvas operations. These models give the UI concrete documents to manipulate rather than making the Engine interpret pointer gestures.
+
+[renderer/panel](ref:renderer/panel) renders panel chrome and content. [renderer/panel_kinds](ref:renderer/panel_kinds) maps built-in panel kinds to presentations, and [renderer/panel_types](ref:renderer/panel_types) identifies built-in and singleton panel types. [renderer/workspace_hub](ref:renderer/workspace_hub) shares workspace status and presentation-mode requests with other Renderer components.
+
+## Projects and preferences
+
+[renderer/layout_hub](ref:renderer/layout_hub) carries active-project announcements and sends layout and history requests. [renderer/project_state](ref:renderer/project_state) keeps Renderer-local workspace revisions and applies history results from the Engine. Workspace changes can be sent independently; the Engine's subsequent messages describe the authoritative project and history state.
+
+[renderer/application_preferences_hub](ref:renderer/application_preferences_hub) and [renderer/project_preferences_hub](ref:renderer/project_preferences_hub) retain the latest received preferences and forward changes. Their controls live in [renderer/application_preferences_panel](ref:renderer/application_preferences_panel) and [renderer/project_preferences_panel](ref:renderer/project_preferences_panel). [renderer/project_closing_hub](ref:renderer/project_closing_hub) publishes Engine-reported project closing status for the Console.
+
+## Prompts and notifications
+
+[renderer/prompt_messages](ref:renderer/prompt_messages) exposes prompt request and result operations through React context. [renderer/prompts](ref:renderer/prompts) displays queued prompts and returns a choice or dismissal; the message handler tracks the associated protocol requests and later responses.
+
+[renderer/notifications](ref:renderer/notifications) presents queued notifications. [renderer/notification_bridge](ref:renderer/notification_bridge) connects notification reporting and Console reveal actions without tying notification cards directly to the workspace. Notification content is also sent for Engine recording.
+
+## The Console
+
+[renderer/console_terminal](ref:renderer/console_terminal) presents a combined timeline. [renderer/console_hub](ref:renderer/console_hub) caches recent Engine-owned command entries and revisions; [renderer/log_hub](ref:renderer/log_hub) holds live and paged logs and sends history requests. The Renderer displays these caches rather than becoming the authority for the records.
+
+Individual commands and session boundaries are rendered by [renderer/console_command_entry](ref:renderer/console_command_entry) and [renderer/console_session_divider](ref:renderer/console_session_divider). [renderer/console_columns](ref:renderer/console_columns) computes responsive column sizes, [renderer/console_filter](ref:renderer/console_filter) filters entries, [renderer/console_selection](ref:renderer/console_selection) computes selection gestures, and [renderer/console_scroll](ref:renderer/console_scroll) coordinates scroll and reveal requests with the mounted panel.
+
+## Editing styles
+
+[renderer/style_editor](ref:renderer/style_editor) renders the Style Editor's button controls and stylesheet views. [renderer/button_style](ref:renderer/button_style) describes editable settings and parses, validates and updates their values; [renderer/style_clipboard](ref:renderer/style_clipboard) turns clipboard text into assignments. [renderer/scrubbing_value](ref:renderer/scrubbing_value) parses and constrains numeric values and units, and [renderer/system_fonts_hub](ref:renderer/system_fonts_hub) publishes font families reported by the Engine. Style changes pass through the style hub to messaging; later Engine updates or errors arrive separately.
+
+## Stopping the Renderer
+
+When Main requests shutdown, Renderer IPC stops accepting new work, stops its worker, removes bridge listeners and reports its final local state. The application messaging provider also removes subscriptions and senders and cancels pending workflows when it unmounts. Main tracks this local teardown and may force-close the window if its bounded shutdown interval expires.

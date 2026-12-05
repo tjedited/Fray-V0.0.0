@@ -10,6 +10,19 @@ generator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator)
 
 
+class ReferenceGuideTest(unittest.TestCase):
+    def test_resolves_named_links_and_rejects_missing_or_ambiguous_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            guide = Path(directory) / 'engine.md'
+            guide.write_text('## Start\n\nOpen [the entry point](ref:main).')
+            self.assertEqual(generator.reference_guide(guide, [{'title': 'main', 'id': 'entry'}]), [
+                {'title': 'Start', 'body': 'Open [the entry point](#entry).', 'format': 'markdown'},
+            ])
+            for docs in ([], [{'title': 'main', 'id': 'one'}, {'title': 'main', 'id': 'two'}]):
+                with self.assertRaises(ValueError):
+                    generator.reference_guide(guide, docs)
+
+
 class CppDetailSectionsTest(unittest.TestCase):
     def test_keeps_narrative_and_return_without_repeating_parameters(self):
         detail = ET.fromstring('''<detaileddescription>

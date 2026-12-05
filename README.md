@@ -363,8 +363,9 @@ Electron uses `Electron/assets/fray-icon.png` for its windows and a rounded
 `Electron/assets/fray-icon-macos.png` for its macOS windows and Dock.
 Main identifies the application and its process title as Fray. On macOS, the
 development launcher caches a separately named Fray app bundle under
-`Electron/build/electron-development/` so the Dock label also reads Fray,
-without modifying the installed Electron package.
+`Electron/build/electron-development/` with `Electron/assets/fray-icon-macos.icns`
+as its bundle icon, so the Dock retains Fray's name and icon when Electron exits.
+This does not modify the installed Electron package.
 
 The renderer loads `Electron/renderer/style.css` as an ordered entry point for
 the files under `Electron/renderer/Fray Styles/`. Styles are grouped into global,

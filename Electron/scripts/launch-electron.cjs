@@ -1,6 +1,6 @@
 /**
  * Launches Electron with a Fray-named macOS development bundle.
- * The Dock reads bundle metadata rather than Electron's runtime application name.
+ * The Dock reads bundle metadata and icon rather than just Electron's runtime identity.
  * A cached copy keeps the installed Electron package intact, like a labeled sleeve around a shared tool.
  * See Main's application identity setup for the runtime name and icon.
  */
@@ -11,7 +11,7 @@ const path = require('node:path');
 
 /**
  * Resolves the Electron executable, preparing a named macOS bundle when necessary.
- * The Dock needs its own bundle identity, so a version-specific copy receives Fray's metadata.
+ * The Dock needs its own bundle identity and fallback icon, so a version-specific copy receives Fray's assets.
  * The copy is staged before publication, like preparing a sign before opening a shop.
  * See Electron's CLI for the original executable lookup.
  * @returns {string} The executable to launch.
@@ -22,9 +22,11 @@ function electronExecutable() {
 
     const source = path.resolve(executable, '../../..');
     const plist = path.join(source, 'Contents', 'Info.plist');
+    const icon = path.join(__dirname, '..', 'assets', 'fray-icon-macos.icns');
     const hash = createHash('sha256')
         .update(fs.readFileSync(plist))
         .update(fs.readFileSync(executable))
+        .update(fs.readFileSync(icon))
         .digest('hex').slice(0, 20);
     const cache = path.join(__dirname, '..', 'build', 'electron-development');
     const directory = path.join(cache, hash);
@@ -40,10 +42,12 @@ function electronExecutable() {
             recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
         });
         const stagedPlist = path.join(stagedBundle, 'Contents', 'Info.plist');
+        fs.copyFileSync(icon, path.join(stagedBundle, 'Contents', 'Resources', 'fray.icns'));
         for (const [key, value] of [
             ['CFBundleName', 'Fray'],
             ['CFBundleDisplayName', 'Fray'],
             ['CFBundleIdentifier', 'com.fray.development'],
+            ['CFBundleIconFile', 'fray.icns'],
         ]) {
             execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, stagedPlist]);
         }

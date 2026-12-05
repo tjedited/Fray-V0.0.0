@@ -95,4 +95,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Support native and Renderer plug-in loading and dispatch', done: false },
     { title: 'Monitor individual plug-in process health', done: false },
   ] },
+  { title: 'Documentation', features: [
+    { title: 'Rewrite the Engine, Main and Renderer process narratives (user-written)', done: false },
+  ] },
 ];

@@ -488,6 +488,10 @@ test('Electron uses the Fray name, process title and Dock icon', { timeout: 1500
             const plist = path.resolve(executable, '../../../Contents/Info.plist');
             assert.equal(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleDisplayName', plist], { encoding: 'utf8' }).trim(), 'Fray');
             assert.equal(execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleName', plist], { encoding: 'utf8' }).trim(), 'Fray');
+            const iconFile = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIconFile', plist], { encoding: 'utf8' }).trim();
+            assert.equal(iconFile, 'fray.icns');
+            assert.deepEqual(await fs.readFile(path.join(path.dirname(plist), 'Resources', iconFile)),
+                await fs.readFile(path.join(__dirname, '../Electron/assets/fray-icon-macos.icns')));
         }
     } finally {
         if (child && child.exitCode === null && child.signalCode === null) {

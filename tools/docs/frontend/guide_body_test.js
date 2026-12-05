@@ -147,7 +147,7 @@ test('search ranks exact titles and member names before incidental matches', asy
   }
 });
 
-test('reference navigation places active pages beneath their canonical ancestors', async () => {
+test('reference navigation places Engine declarations under their files and types', async () => {
   const root = fileURLToPath(new URL('.', import.meta.url));
   const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   try {
@@ -173,7 +173,9 @@ test('reference navigation places active pages beneath their canonical ancestors
       if (page === functionDoc) assert.match(html, /<div class="nav-row"><span class="nav-toggle-spacer" aria-hidden="true"><\/span><a /);
       const current = html.indexOf(`href="#${page.id}" aria-current="page"`);
       assert.notEqual(current, -1, page.title);
-      let ancestor = docs.find((doc) => doc.id === page.parent);
+      let ancestor = page === functionDoc ? header : page === memberParent
+        ? docs.find((doc) => doc.kind === 'C++ · file' && doc.source === page.source)
+        : docs.find((doc) => doc.id === page.parent);
       while (ancestor) {
         const branch = html.indexOf(`id="nav-${ancestor.id}"`);
         assert.ok(branch >= 0 && branch < current, `${ancestor.title} should contain ${page.title}`);
@@ -182,6 +184,57 @@ test('reference navigation places active pages beneath their canonical ancestors
       assert.match(html, /aria-expanded="true" aria-controls="nav-group-(engine|electron|schemas)"/);
       assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
     }
+    const member = memberParent.members[0];
+    const memberNav = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: memberParent.id, activeAnchor: member.id }));
+    assert.ok(memberNav.includes(`href="#${memberParent.id}/${member.id}" aria-current="location"`));
+    assert.ok(memberNav.indexOf(`id="nav-${memberParent.id}"`) < memberNav.indexOf(`href="#${memberParent.id}/${member.id}"`));
+    const nav = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: functionDoc.id }));
+    const engine = docs.find((doc) => doc.id === 'engine');
+    const files = docs.filter((doc) => doc.kind === 'C++ · file' && doc.source?.startsWith('Engine/'));
+    const byId = new Map(docs.map((doc) => [doc.id, doc]));
+    const orderedFiles = [];
+    for (const section of engine.sections) {
+      for (const match of section.body.matchAll(/\]\(#([^)]+)\)/g)) {
+        const target = byId.get(match[1]);
+        const file = target && files.find((entry) => entry.source === target.source?.replace(/:\d+$/, ''));
+        if (file && !orderedFiles.includes(file)) orderedFiles.push(file);
+      }
+    }
+    assert.equal(orderedFiles.length, files.length, 'Every Engine file must appear in the narrative');
+    const positions = orderedFiles.map((file) => nav.indexOf(`href="#${file.id}"`));
+    assert.ok(positions.every((position) => position >= 0));
+    assert.ok(positions.every((position, index) => !index || positions[index - 1] < position),
+      'Engine files must follow their first appearance in the narrative');
+    assert.ok(nav.indexOf(`id="nav-${header.id}"`) < nav.indexOf(`href="#${functionDoc.id}" aria-current="page"`));
+    const owner = docs.find((doc) => doc.title === 'fray::threads::ThreadManager');
+    const method = docs.find((doc) => doc.title === 'fray::threads::ThreadManager::requestStop');
+    const ownerFile = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === owner.source);
+    const methodNav = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: method.id }));
+    assert.ok(methodNav.includes(`id="nav-${ownerFile.id}"`) && methodNav.includes(`id="nav-${owner.id}"`));
+    assert.ok(methodNav.indexOf(`id="nav-${ownerFile.id}"`) < methodNav.indexOf(`id="nav-${owner.id}"`));
+    assert.ok(methodNav.indexOf(`id="nav-${owner.id}"`) < methodNav.indexOf(`href="#${method.id}" aria-current="page"`));
+    for (const process of ['main', 'renderer']) {
+      const processDoc = byId.get(process);
+      const modules = docs.filter((doc) => doc.parent === process && doc.kind === 'TypeScript · Module');
+      const orderedModules = [];
+      for (const section of processDoc.sections) {
+        for (const match of section.body.matchAll(/\]\(#([^)]+)\)/g)) {
+          const target = byId.get(match[1]);
+          if (target?.parent === process && !orderedModules.includes(target)) orderedModules.push(target);
+        }
+      }
+      assert.equal(orderedModules.length, modules.length, `${process} narrative must reference every module`);
+      const html = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: orderedModules[0].id }));
+      const positions = orderedModules.map((module) => html.indexOf(`href="#${module.id}"`));
+      assert.ok(positions.every((position) => position >= 0));
+      assert.ok(positions.every((position, index) => !index || positions[index - 1] < position),
+        `${process} modules must follow their narrative order`);
+    }
+    const tsOwner = docs.find((doc) => doc.kind === 'TypeScript · Class' && doc.title.startsWith('main/') && doc.members?.length);
+    const tsMember = tsOwner.members[0];
+    const tsNav = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: tsOwner.id, activeAnchor: tsMember.id }));
+    assert.ok(tsNav.includes(`href="#${tsOwner.id}/${tsMember.id}" aria-current="location"`));
+    assert.ok(tsNav.indexOf(`id="nav-${tsOwner.id}"`) < tsNav.indexOf(`href="#${tsOwner.id}/${tsMember.id}"`));
     const groups = [
       ['engine', 'Engine', ['Engine Plug-in Wrapper', 'Engine Plug-in', 'Shared Infrastructure']],
       ['main', 'Main', ['UI Plug-in Wrapper', 'UI Plug-in']],
@@ -355,6 +408,8 @@ test('Project State derives progress, search and section navigation from the fea
     assert.match(architecture, /class="sidebar/);
     assert.match(architecture, /aria-label="Toggle navigation"/);
     const features = projectFeatures.flatMap((group) => group.features);
+    const rewrite = features.find((feature) => feature.title === 'Rewrite the Engine, Main and Renderer process narratives (user-written)');
+    assert.ok(rewrite && !rewrite.done, "The user's narrative rewrite must remain on the checklist");
     const completed = features.filter((feature) => feature.done).length;
     const doc = docs.find((entry) => entry.id === 'state');
     const html = renderToStaticMarkup(React.createElement(Reference, { doc }));

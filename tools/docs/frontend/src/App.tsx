@@ -115,9 +115,59 @@ class Code extends React.Component<{code:string;language?:string;parts?:TypePart
 function Overview(){return <>
 <h1>Create with<br/>precision<span className="accent">.</span></h1><p className="lead">Understand Fray from the inside out. Explore its architecture, native Engine, interface and the contracts that connect them.</p><div className="hero-actions"><a className="primary" href="#architecture">Explore architecture <Icon name="arrow" size={16}/></a><a className="secondary" href="#engine">API reference <Icon name="chevron" size={15}/></a></div></>}
 const referenceById=new Map(docs.filter(doc=>doc.category==='Reference').map(doc=>[doc.id,doc]));
+const engineFiles=new Map([...referenceById.values()].filter(doc=>doc.kind==='C++ · file'&&doc.parent==='engine').map(doc=>[doc.source,doc]));
+/** Selects the sidebar owner without changing canonical reference links.
+ * @param doc Reference page to locate.
+ * @returns Its source file for Engine declarations, or its existing parent.
+ */
+function navigationParent(doc:Doc):string|undefined {
+ const owner=doc.parent?referenceById.get(doc.parent):undefined;
+ if(doc.language==='cpp'&&doc.kind!=='C++ · file'&&doc.kind!=='C++ · namespace'&&
+    (doc.parent==='engine'||owner?.kind==='C++ · namespace')) {
+  const file=engineFiles.get(doc.source?.replace(/:\d+$/,''));
+  if(file)return file.id;
+ }
+ return doc.parent;
+}
 const referenceChildren=new Map<string,Doc[]>();
 for(const doc of referenceById.values()) {
- if(doc.parent)referenceChildren.set(doc.parent,[...(referenceChildren.get(doc.parent)||[]),doc]);
+ const parent=navigationParent(doc);
+ if(parent)referenceChildren.set(parent,[...(referenceChildren.get(parent)||[]),doc]);
+}
+const processRoots=['engine','main','renderer'];
+const processOrder=new Map(processRoots.map(id=>[id,new Map<string,number>()]));
+const narrativeOrder=new Map<string,number>();
+for(const root of processRoots) {
+ const order=processOrder.get(root)!;
+ for(const section of referenceById.get(root)?.sections||[]) {
+  for(const match of section.body.matchAll(/\]\(#([^)]+)\)/g)) {
+   const target=referenceById.get(match[1]);
+   let owner=target;
+   if(root==='engine')owner=target&&engineFiles.get(target.source?.replace(/:\d+$/,''));
+   else {
+    const seen=new Set<string>();
+    while(owner?.parent&&owner.parent!==root&&!seen.has(owner.id)) {
+     seen.add(owner.id);
+     owner=referenceById.get(owner.parent);
+    }
+    if(owner?.parent!==root)owner=undefined;
+   }
+   if(!owner)continue;
+   if(target&&!narrativeOrder.has(target.id))narrativeOrder.set(target.id,narrativeOrder.size);
+   if(!order.has(owner.id))order.set(owner.id,order.size);
+  }
+ }
+}
+for(const root of processRoots) {
+ const order=processOrder.get(root)!;
+ referenceChildren.get(root)?.sort((a,b)=>
+  (root==='engine'?(a.kind==='C++ · file'?0:1)-(b.kind==='C++ · file'?0:1):0)||
+  (order.get(a.id)??Number.MAX_SAFE_INTEGER)-(order.get(b.id)??Number.MAX_SAFE_INTEGER)||
+  a.title.localeCompare(b.title));
+}
+for(const [parent,children] of referenceChildren) {
+ if(referenceById.get(parent)?.language==='cpp'||referenceById.get(parent)?.title.startsWith('main/')||referenceById.get(parent)?.title.startsWith('renderer/'))
+  children.sort((a,b)=>(narrativeOrder.get(a.id)??Number.MAX_SAFE_INTEGER)-(narrativeOrder.get(b.id)??Number.MAX_SAFE_INTEGER));
 }
 const referenceGroups = [
  {id:'group-engine',title:'Fray Engine',icon:'cpu',items:[
@@ -148,6 +198,7 @@ function navigationTitle(doc:Doc):string {
 }
 /** Displays the introductory pages and Project State above the reference tree.
  * @param activeId Current page ID.
+ * @param activeAnchor Current member anchor, if any.
  * @returns The primary sidebar navigation.
  */
 export function PrimaryNavigation({activeId}:{activeId:string}) {
@@ -171,42 +222,49 @@ export function PrimaryNavigation({activeId}:{activeId:string}) {
  * @param onToggle Changes a branch's expanded state.
  * @returns A navigable reference-tree node.
  */
-function ReferenceNode({doc,parent,labelOverride,activeId,expanded,onToggle}:{doc:Doc;parent?:Doc;labelOverride?:string;activeId:string;expanded:Set<string>;onToggle:(id:string)=>void}) {
+function ReferenceNode({doc,parent,labelOverride,activeId,activeAnchor,expanded,onToggle}:{doc:Doc;parent?:Doc;labelOverride?:string;activeId:string;activeAnchor?:string;expanded:Set<string>;onToggle:(id:string)=>void}) {
  const children=referenceChildren.get(doc.id)||[];
+ const members=doc.members||[];
  const open=expanded.has(doc.id);
+ const memberActive=activeId===doc.id&&members.some(member=>member.id===activeAnchor);
  const prefix=parent && [parent.title+'::',parent.title+' / '].find(value=>doc.title.startsWith(value));
- const label=labelOverride||(prefix?doc.title.slice(prefix.length):doc.title);
+ const label=labelOverride||(prefix?doc.title.slice(prefix.length):
+  parent&&(parent.id==='main'||parent.id==='renderer')?doc.title.replace(/^(main|renderer)\//,''):doc.title);
  return <li><div className="nav-row">
-  {children.length>0?<button className="nav-toggle" type="button" aria-label={`${open?'Collapse':'Expand'} ${label}`} aria-expanded={open} aria-controls={open?'nav-'+doc.id:undefined} onClick={()=>onToggle(doc.id)}><Icon name="chevron" size={15}/></button>:<span className="nav-toggle-spacer" aria-hidden="true"/>}
-  <a href={'#'+doc.id} aria-current={activeId===doc.id?'page':undefined} className={'nav-link'+(activeId===doc.id?' active':'')+(parent||labelOverride?' child':'')}><Icon name={doc.icon} size={15}/><span>{label}</span>{activeId===doc.id&&<span className="active-dot"/>}</a>
- </div>{open&&children.length>0&&<ul id={'nav-'+doc.id} className="nav-children">{children.map(child=><ReferenceNode key={child.id} doc={child} parent={doc} activeId={activeId} expanded={expanded} onToggle={onToggle}/>)}</ul>}</li>;
+  {children.length+members.length>0?<button className="nav-toggle" type="button" aria-label={`${open?'Collapse':'Expand'} ${label}`} aria-expanded={open} aria-controls={open?'nav-'+doc.id:undefined} onClick={()=>onToggle(doc.id)}><Icon name="chevron" size={15}/></button>:<span className="nav-toggle-spacer" aria-hidden="true"/>}
+  <a href={'#'+doc.id} aria-current={activeId===doc.id&&!memberActive?'page':undefined} className={'nav-link'+(activeId===doc.id&&!memberActive?' active':'')+(parent||labelOverride?' child':'')}><Icon name={doc.icon} size={15}/><span>{label}</span>{activeId===doc.id&&!memberActive&&<span className="active-dot"/>}</a>
+ </div>{open&&(children.length>0||members.length>0)&&<ul id={'nav-'+doc.id} className="nav-children">{children.map(child=><ReferenceNode key={child.id} doc={child} parent={doc} activeId={activeId} activeAnchor={activeAnchor} expanded={expanded} onToggle={onToggle}/>)}{members.map(member=><li key={member.id}><div className="nav-row"><span className="nav-toggle-spacer" aria-hidden="true"/><a href={'#'+doc.id+'/'+member.id} aria-current={memberActive&&activeAnchor===member.id?'location':undefined} className={'nav-link child'+(memberActive&&activeAnchor===member.id?' active':'')}><Icon name="code" size={15}/><span>{doc.language==='cpp'?member.title.split('::').pop():member.title.split(' / ').pop()}</span>{memberActive&&activeAnchor===member.id&&<span className="active-dot"/>}</a></div></li>)}</ul>}</li>;
 }
 /** Shows the reference hierarchy and opens the current page's ancestor path.
  * @param activeId Current page ID.
+ * @param activeAnchor Current member anchor, if any.
  * @returns Expandable navigation for the reference pages.
  */
-export function ReferenceNavigation({activeId}:{activeId:string}) {
+export function ReferenceNavigation({activeId,activeAnchor}:{activeId:string;activeAnchor?:string}) {
  const ancestors=React.useMemo(()=>{
-  const path:string[]=[];const seen=new Set<string>();let root=activeId;let parent=referenceById.get(activeId)?.parent;
-  while(parent&&!seen.has(parent)) {seen.add(parent);path.push(parent);root=parent;parent=referenceById.get(parent)?.parent;}
+  const current=referenceById.get(activeId);
+  const path:string[]=current?.members?.some(member=>member.id===activeAnchor)?[activeId]:[];
+  const seen=new Set<string>();let root=activeId;let parent=current&&navigationParent(current);
+  while(parent&&!seen.has(parent)) {seen.add(parent);path.push(parent);root=parent;const doc=referenceById.get(parent);parent=doc&&navigationParent(doc);}
   const group=referenceGroups.find(entry=>entry.items.some(item=>item.id===root));
   if(group)path.push(group.id);
   return path;
- },[activeId]);
+ },[activeId,activeAnchor]);
  const [expanded,setExpanded]=React.useState(()=>new Set(ancestors));
  const nav=React.useRef<HTMLElement>(null);
  const lastScrolled=React.useRef<string>();
  React.useEffect(()=>setExpanded(current=>ancestors.every(id=>current.has(id))?current:new Set([...current,...ancestors])),[ancestors]);
  React.useEffect(()=>{
-  if(lastScrolled.current===activeId)return;
-  const active=nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
+  const activeKey=activeId+'/'+(activeAnchor||'');
+  if(lastScrolled.current===activeKey)return;
+  const active=nav.current?.querySelector<HTMLElement>('[aria-current="page"],[aria-current="location"]');
   const sidebar=nav.current?.closest<HTMLElement>('.sidebar');
   if(!active||!sidebar){lastScrolled.current=undefined;return;}
   const item=active.getBoundingClientRect();const bounds=sidebar.getBoundingClientRect();
   if(item.top<bounds.top+8)sidebar.scrollTop+=item.top-bounds.top-8;
   else if(item.bottom>bounds.bottom-8)sidebar.scrollTop+=item.bottom-bounds.bottom+8;
-  lastScrolled.current=activeId;
- },[activeId,expanded]);
+  lastScrolled.current=activeKey;
+ },[activeId,activeAnchor,expanded]);
  /** Toggles a single branch without changing the current page.
   * @param id Branch page ID.
   */
@@ -217,10 +275,10 @@ export function ReferenceNavigation({activeId}:{activeId:string}) {
    <button className="nav-group" type="button" aria-expanded={expanded.has(group.id)} aria-controls={expanded.has(group.id)?'nav-'+group.id:undefined} onClick={()=>toggle(group.id)}><span className="nav-toggle"><Icon name="chevron" size={15}/></span><span className="nav-link"><Icon name={group.icon} size={15}/><span>{group.title}</span></span></button>
    {expanded.has(group.id)&&<ul id={'nav-'+group.id} className="nav-children">{group.items.map(item=>{
     const doc=item.id&&referenceById.get(item.id);
-    return doc?<ReferenceNode key={item.id} doc={doc} labelOverride={item.title} activeId={activeId} expanded={expanded} onToggle={toggle}/>:<li key={item.title}><div className="nav-row"><span className="nav-toggle-spacer" aria-hidden="true"/><button className="nav-link child nav-disabled" type="button" disabled><Icon name={item.icon} size={15}/><span>{item.title}</span></button></div></li>;
+    return doc?<ReferenceNode key={item.id} doc={doc} labelOverride={item.title} activeId={activeId} activeAnchor={activeAnchor} expanded={expanded} onToggle={toggle}/>:<li key={item.title}><div className="nav-row"><span className="nav-toggle-spacer" aria-hidden="true"/><button className="nav-link child nav-disabled" type="button" disabled><Icon name={item.icon} size={15}/><span>{item.title}</span></button></div></li>;
    })}</ul>}
   </li>)}
-  {docs.filter(doc=>doc.category==='Reference'&&!doc.parent&&doc.id!=='state'&&!groupedIds.has(doc.id)).map(doc=><ReferenceNode key={doc.id} doc={doc} activeId={activeId} expanded={expanded} onToggle={toggle}/>)}
+  {docs.filter(doc=>doc.category==='Reference'&&!doc.parent&&doc.id!=='state'&&!groupedIds.has(doc.id)).map(doc=><ReferenceNode key={doc.id} doc={doc} activeId={activeId} activeAnchor={activeAnchor} expanded={expanded} onToggle={toggle}/>)}
  </ul></nav>;
 }
 /** Displays a consolidated member with its original documentation and source.
@@ -272,7 +330,8 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
   });
  },[doc.id,anchor]);
  const selectedType=filter.docId===doc.id&&filter.anchor===memberAnchor?filter.type:'All types';
- const entries=(doc.links??[]).map(link=>searchableDocs.find(d=>d.id===link)).filter((entry):entry is Doc=>entry!==undefined);
+ const processRoot=processRoots.includes(doc.id);
+ const entries=processRoot?(referenceChildren.get(doc.id)||[]):(doc.links??[]).map(link=>searchableDocs.find(d=>d.id===link)).filter((entry):entry is Doc=>entry!==undefined);
  const members=doc.members??[];
  const types=[...new Set([...entries,...members].map(entry=>referenceType(entry.kind)))].sort((a,b)=>a.localeCompare(b));
  const visible=filterReferenceEntries(entries,selectedType);
@@ -281,7 +340,7 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
   {doc.parent&&doc.category==='Reference'&&<div className="eyebrow"><Icon name={doc.icon} size={15}/>{doc.kind||doc.category.toUpperCase()}</div>}
   <h1 className="reference-title">{doc.title}<span className="accent"></span></h1><Description doc={doc}/>
   {doc.id==='state'&&<ProjectProgress groups={projectFeatures}/>}
-  {doc.category==='Reference'&&doc.id!=='state'&&<label className="reference-filter"><span>Filter by type</span><span className="reference-filter-control"><select value={selectedType} onChange={event=>setFilter({docId:doc.id,type:event.target.value,anchor:memberAnchor})} disabled={!entries.length&&!members.length}><option>All types</option>{types.map(type=><option key={type} value={type}>{type}</option>)}</select><Icon name="chevron" size={14}/></span></label>}
+  {doc.category==='Reference'&&doc.id!=='state'&&!processRoot&&<label className="reference-filter"><span>Filter by type</span><span className="reference-filter-control"><select value={selectedType} onChange={event=>setFilter({docId:doc.id,type:event.target.value,anchor:memberAnchor})} disabled={!entries.length&&!members.length}><option>All types</option>{types.map(type=><option key={type} value={type}>{type}</option>)}</select><Icon name="chevron" size={14}/></span></label>}
   {doc.signature&&<section id="signature" className="doc-section"><h2>Signature</h2><Code code={doc.signature} language={doc.language} parts={doc.signatureParts}/></section>}
   {doc.parameters&&<section id="parameters" className="doc-section"><h2>{doc.language==='protobuf'?'Fields and values':'Parameters'}</h2><div className="param-table">{doc.parameters.map(p=><div className="param" key={p.name+':'+p.type}><div><code>{p.name}</code><small><TypeText text={p.type} parts={p.typeParts}/></small></div><p>{p.detail}</p></div>)}</div></section>}
   {members.length>0&&<section id="members" className="doc-section"><h2>Members <small className="count">{visibleMembers.length}</small></h2><div className="member-list">{visibleMembers.map(member=><MemberRow key={member.id} member={member} doc={doc}/>)}</div></section>}
@@ -295,7 +354,7 @@ export function Reference({doc,anchor}:{doc:Doc;anchor?:string}){
     <ul className="feature-list" id={id+'-features'} hidden={!open}>{group.features.map(feature=><li key={feature.title}><label><input type="checkbox" checked={feature.done} disabled/><span>{feature.title}</span></label></li>)}</ul>
    </section>;
   }):doc.sections.map(s=><section className="doc-section" id={slug(s.title)} key={s.title}><h2>{s.title}</h2>{s.format==='markdown'?<GuideBody body={s.body}/>:<p className="body-copy">{s.body}</p>}{s.code&&<Code code={s.code} language={s.language}/>} {doc.id==='architecture'&&s.title==='Process boundaries'&&<Architecture/>}{doc.id==='build-frame'&&s.title==='Frame layout'&&<div className="frame-layout">{[['Prefix','23 bytes'],['Header','Variable'],['Payload','Variable']].map(([a,b])=><div key={a}><b>{a}</b><small>{b}</small></div>)}</div>}</section>)}
-  {entries.length>0&&<section className="doc-section" id="entries"><h2>{doc.id==='development'?'Core features':'Reference entries'} <small className="count">{visible.length}</small></h2><div className="entry-list">{visible.map(target=><a key={target.id} href={'#'+target.id}><Icon name={target.icon} size={15}/><span><b>{target.title}</b><small>{target.kind||target.description}</small></span><Icon name="chevron" size={14}/></a>)}</div></section>}
+  {entries.length>0&&<section className="doc-section" id="entries"><h2>{doc.id==='development'?'Core features':'Reference entries'} <small className="count">{visible.length}</small></h2>{processRoot&&<label className="reference-filter"><span>Filter by type</span><span className="reference-filter-control"><select value={selectedType} onChange={event=>setFilter({docId:doc.id,type:event.target.value,anchor:memberAnchor})}><option>All types</option>{types.map(type=><option key={type} value={type}>{type}</option>)}</select><Icon name="chevron" size={14}/></span></label>}<div className="entry-list">{visible.map(target=><a key={target.id} href={'#'+target.id}><Icon name={target.icon} size={15}/><span><b>{target.title}</b><small>{target.kind||target.description}</small></span><Icon name="chevron" size={14}/></a>)}</div></section>}
   {(doc.source||doc.legacy)&&<section className="doc-section" id="source"><h2>Source</h2>{doc.source&&<p className="body-copy"><code>{doc.source}</code></p>}{doc.legacy&&<p className="body-copy"><a className="secondary" href={doc.legacy}>Open original reference <Icon name="external" size={14}/></a></p>}</section>}
  </>;
 }
@@ -321,7 +380,7 @@ export class App extends React.Component<Record<string,never>,State>{state:State
 </div><button ref={el=>{this.searchButton=el;}} className="search-trigger" onClick={this.openSearch}><Icon name="search" size={17}/><span>Search documentation...</span><kbd>Ctrl / ⌘ K</kbd></button><div className="header-actions"><button className="icon-button" aria-label={theme==='dark'?'Switch to light theme':'Switch to dark theme'} onClick={this.toggleTheme}><Icon name={theme==='dark'?'sun':'moon'} size={20}/></button><a className="icon-button github" aria-label="GitHub repository" href="https://github.com/tjedited/Fray-V0.0.0" target="_blank" rel="noreferrer"><Icon name="github" size={21}/></a></div></header><div className={'shell'+(id==='overview'?' overview-shell':'')}>{id!=='overview'&&mobile&&<button className="mobile-overlay" aria-label="Close navigation" onClick={()=>this.setState({mobile:false})}/>}
 {id!=='overview'&&<aside className={'sidebar'+(mobile?' open':'')}><div className="sidebar-inner"><div className="version"><span className="dot"/><span>{isGenerated?"Developer docs":"Developer preview"}</span><code>v0.0.0</code></div>
 <PrimaryNavigation activeId={id}/>
-<ReferenceNavigation activeId={id}/></div>
+<ReferenceNavigation activeId={id} activeAnchor={resolveRoute(location.hash).anchor}/></div>
 </aside>}<main className="main" id="main">
 {id!=='overview'&&<div className="breadcrumb"><span>Documentation</span>{!(doc.category==='Getting started'||doc.id==='state')&&<><Icon name="chevron" size={13}/><span>{doc.category}</span></>}{ancestors.map(a=><React.Fragment key={a.id}><Icon name="chevron" size={13}/><a href={"#"+a.id}>{navigationTitle(a)}</a></React.Fragment>)}<Icon name="chevron" size={13}/><b>{doc.title}</b></div>}
 {id==='overview'?<Overview/>:<Reference doc={doc} anchor={resolveRoute(location.hash).anchor}/>}

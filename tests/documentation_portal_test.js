@@ -9,6 +9,26 @@ test('generated portal describes Engine headers and Electron modules', () => {
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
 
+  const engine = byId.get('engine');
+  const narrative = engine.sections.map((section) => section.body).join('\n');
+  assert.ok(engine.sections.every((section) => section.format === 'markdown'));
+  for (const klass of docs.filter((doc) => doc.kind === 'C++ · class')) {
+    assert.ok(narrative.includes(`](#${klass.id})`), `Engine narrative must link ${klass.title}`);
+  }
+  for (const file of docs.filter((doc) => doc.kind === 'C++ · file' && doc.source?.startsWith('Engine/'))) {
+    assert.ok(narrative.includes(`](#${file.id})`), `Engine narrative must link ${file.title}`);
+  }
+  assert.ok(narrative.includes(`](#${docs.find((doc) => doc.title === 'main' && doc.source?.startsWith('Engine/main.cpp:')).id})`));
+  for (const process of ['main', 'renderer']) {
+    const processNarrative = byId.get(process).sections.map((section) => section.body).join('\n');
+    const modules = docs.filter((doc) => doc.parent === process && doc.kind === 'TypeScript · Module');
+    const classes = docs.filter((doc) => doc.title.startsWith(`${process}/`) && doc.kind === 'TypeScript · Class');
+    assert.ok(modules.length && classes.length);
+    for (const doc of [...modules, ...classes]) {
+      assert.ok(processNarrative.includes(`](#${doc.id})`), `${process} narrative must link ${doc.title}`);
+    }
+  }
+
   const command = docs.find((doc) => doc.language === 'protobuf' && doc.title === 'Command');
   assert.ok(command?.parameters.length, 'Command values must be present');
   for (const value of command.parameters) {

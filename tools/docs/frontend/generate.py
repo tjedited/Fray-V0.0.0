@@ -159,6 +159,21 @@ def cpp_signature_parts(signature, definition, return_parts, parameters):
     if cursor<len(signature): result.append({'text':signature[cursor:]})
     return result if spans else []
 def section(title, body='', **extra): return dict(title=title,body=body,**extra)
+def reference_guide(path, docs):
+    """Resolve named reference links in a narrative into generated page IDs."""
+    titles={}
+    for doc in docs:
+        titles.setdefault(doc['title'],[]).append(doc['id'])
+    def resolve(match):
+        label,name=match.groups()
+        targets=titles.get(name,[])
+        if len(targets)!=1: raise ValueError(f'Expected one reference for {name}, found {len(targets)}')
+        return f'[{label}](#{targets[0]})'
+    source=re.sub(r'\[([^\]]+)\]\(ref:([^)]+)\)',resolve,path.read_text())
+    chunks=re.split(r'^##\s+(.+?)\s*$',source,flags=re.M)
+    sections=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip()]
+    if not sections: raise ValueError(f'No narrative sections in {path}')
+    return sections
 def cpp_detail_sections(detail, parameter_names):
     """Separate parameter documentation, return values, and additional Doxygen details."""
     if detail is None: return []
@@ -572,6 +587,13 @@ def main():
     p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
     external=json.loads(subprocess.check_output(['node',str(HERE/'external-types.mjs'),str(args.typedoc)],cwd=root,text=True))
     cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()),external);
+    for id,filename,description in [
+        ('engine','engine.md','Follow the Engine from startup through its work and shutdown, then explore its source files.'),
+        ('main','electron-main.md','Follow Electron Main from startup through its work and shutdown, then explore its modules.'),
+        ('renderer','renderer.md','Follow the Renderer from startup through its work and shutdown, then explore its modules.'),
+    ]:
+        p.by_id[id]['description']=description
+        p.by_id[id]['sections']=reference_guide(root/'tools/docs/frontend'/filename,p.docs)
     js="import {parseProto} from './tools/docs/build_docs.mjs'; import {readFileSync} from 'node:fs'; console.log(JSON.stringify(parseProto(readFileSync('Schemas/fray.proto','utf8'))));"
     proto=p.proto(json.loads(subprocess.check_output(['node','--input-type=module','-e',js],cwd=root,text=True)))
     p.cpp_types()
