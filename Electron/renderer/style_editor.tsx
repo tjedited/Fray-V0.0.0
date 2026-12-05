@@ -2,19 +2,24 @@
  * Renders the Style Editor's controls and stylesheet views for application button styles.
  * @module
  */
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { gsap } from 'gsap';
 import CssIcon from '@mui/icons-material/Css';
 import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
+import LinkIcon from '@mui/icons-material/Link';
+import LinkOffIcon from '@mui/icons-material/LinkOff';
 import { isGradient, parseColor } from '@orshot/colorshot';
+import type { Root } from 'postcss';
 import { FrayAccordion, FrayButton, FrayColorField, FrayIconButton, FraySlider, FrayTextField, FrayAutocomplete } from './basic_components';
 import { useSystemFonts } from './system_fonts_hub';
-import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
-import { buttonStyleSettings, buttonStyleValue, parseButtonStyle, updateButtonStyle, type ButtonStyleSetting } from './button_style';
+import { constrainScrubbingNumber, formatScrubbingParts, parseScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
+import { buttonMinWidthLinkSetting, buttonStyleSettings, buttonStyleValue, parseButtonStyle, updateButtonStyle, type ButtonStyleSetting } from './button_style';
 import { clipboardValues, pasteAssignments } from './style_clipboard';
 import { clickSelection } from './console_selection';
 import { styleHub } from './style_hub';
 import { useNotifications } from './notifications';
+import { PanelHeaderContext } from './panel';
 
 /**
  * Renders one editable :root setting, retaining incomplete field input locally. A CSS toggle beside it swaps a graphical control (select or scrubbing value) for free-form CSS.
@@ -23,14 +28,16 @@ import { useNotifications } from './notifications';
  * @param disabled Whether editing is unavailable.
  * @param onChange Applies a validated setting value.
  * @param statusToggle Whether the CSS toggle replaces a status circle.
+ * @param onModeChange Reports whether the control is showing custom CSS.
  * @returns A setting control.
  */
-function Setting({ setting, value, disabled, onChange, statusToggle = false }: {
+function Setting({ setting, value, disabled, onChange, statusToggle = false, onModeChange }: {
   setting: ButtonStyleSetting;
   value: string;
   disabled: boolean;
-  onChange: (value: string) => void;
+  onChange: (value: string, graphical: boolean) => void;
   statusToggle?: boolean;
+  onModeChange?: (css: boolean) => void;
 }): React.JSX.Element {
   const systemFonts = useSystemFonts();
   const fontOptions = [defaultFont, ...systemFonts];
@@ -64,7 +71,7 @@ function Setting({ setting, value, disabled, onChange, statusToggle = false }: {
       return;
     }
     setError('');
-    onChange(next);
+    onChange(next, !showCss);
   }
 
   const transforms = ['none', 'capitalize', 'uppercase', 'lowercase', 'full-width'];
@@ -80,6 +87,7 @@ function Setting({ setting, value, disabled, onChange, statusToggle = false }: {
     : isFont ? true
     : scrubRules !== null && parseScrubbingText(draft, scrubRules) !== null;
   const showCss = !hasGraphical || custom || !representable;
+  useEffect(() => { onModeChange?.(showCss); }, [onModeChange, showCss]);
   const compact = (scrubRules !== null && (showCss || scrubbing?.variant === 'value')) || (isColor && !showCss);
   // The last value the graphical control could show, restored when leaving custom CSS that it cannot.
   const lastGraphical = useRef(representable ? draft : '');
@@ -263,6 +271,25 @@ const scrubbingSettings: Record<string, { variant: 'value' | 'bar-value'; rules:
 const sizes = ['small', 'medium', 'large'] as const;
 const variants = ['text', 'outlined', 'contained'] as const;
 const columns = [...sizes, 'disabled'] as const;
+const minimumWidthTitle = 'Minimum Width';
+const minimumWidthSettings = columns.map((column) =>
+  buttonStyleSettings.find((setting) => setting.name === `--fray-button-${column}-min-width`)!);
+
+/**
+ * Reads each column's effective minimum-width declaration, including inherited defaults.
+ * The disabled column falls back to medium, matching the preview's disabled buttons.
+ * These values are like starting measurements before linked edits.
+ * See {@link StyleEditorFront} for the controls.
+ * @param root Parsed stylesheet.
+ * @returns Settings paired with their current values.
+ */
+function minimumWidths(root: Root): { setting: ButtonStyleSetting; value: string }[] {
+  const shared = buttonStyleValue(root, '--fray-button-min-width') || '0px';
+  const medium = buttonStyleValue(root, '--fray-button-medium-min-width') || shared;
+  return minimumWidthSettings.map((setting, index) => ({
+    setting, value: buttonStyleValue(root, setting.name) || (columns[index] === 'disabled' ? medium : shared),
+  }));
+}
 
 /** One table row: a title and the settings in its columns; a column of null spans every value column. */
 interface StyleRow {
@@ -472,8 +499,8 @@ export function StyleEditorHeader(): React.JSX.Element {
 }
 
 /**
- * Renders the preview and independent minimum-width controls for each button column.
- * Shared stylesheet values remain the fallback until a column is edited.
+ * Renders the preview, parameter search, and optionally linked minimum-width controls for each button column.
+ * Search filters parameters without losing drafts, while link state is saved in the stylesheet.
  * The grouped controls act like adjustable values beneath a sample rack.
  * See {@link StyleEditorHeader} for the samples.
  * @returns The Style Editor front.
@@ -486,16 +513,224 @@ export function StyleEditorFront(): React.JSX.Element {
   const root = parsed.root ?? lastValidRoot.current;
   const notify = useNotifications();
   const titleId = useId();
+  const panelHeader = useContext(PanelHeaderContext);
+  const [search, setSearch] = useState('');
+  const cssModes = useRef(new Map<string, boolean>());
+  const linkStart = useRef<{ source: string; values: Map<string, ScrubbingParts> } | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const previousSelection = useRef<ReadonlySet<string>>(selected);
+  const selectionAnchor = useRef<string | undefined>(undefined);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const linked = root ? buttonStyleValue(root, buttonMinWidthLinkSetting.name).trim() === '1' : false;
+  const rules = scrubbingSettings['--fray-button-min-width'].rules;
+  const widths = root ? minimumWidths(root) : [];
+  const matchesSearch = minimumWidthTitle.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+
+  useLayoutEffect(() => {
+    const previous = previousSelection.current;
+    previousSelection.current = selected;
+    if (!previous.size || !groupRef.current) return;
+    const deselected = Array.from(groupRef.current.querySelectorAll<HTMLElement>('.style-editor-placeholder[data-selected="false"]'))
+      .filter((entry) => entry.dataset.setting !== undefined && previous.has(entry.dataset.setting));
+    if (!deselected.length) return;
+    deselected.forEach((entry) => entry.classList.add('style-editor-placeholder-deselecting'));
+    getComputedStyle(deselected[0]).filter;
+    deselected.forEach((entry) => entry.classList.remove('style-editor-placeholder-deselecting'));
+  }, [selected]);
 
   /**
-   * Saves a column's minimum width without changing the other columns.
-   * @param setting Column setting.
-   * @param value Valid CSS minimum width.
+   * Selects individual fields, ranges, or the whole group while leaving controls directly editable.
+   * Modifier gestures use the same selection rules as the Console so editing and selection do not compete.
+   * A title toggles the group like a label on a bundle; see {@link clickSelection} for individual gestures.
+   * @param event Pointer press in the minimum-width group.
    */
-  function change(setting: ButtonStyleSetting, value: string): void {
-    if (!parsed.root) return;
+  function onGroupPointerDown(event: React.PointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const target = event.target;
+    const field = target.closest<HTMLElement>('.style-editor-placeholder');
+    const name = field?.dataset.setting;
+    const title = target.closest('.style-editor-min-width-title');
+    if (title) {
+      event.currentTarget.focus({ preventScroll: true });
+      const names = minimumWidthSettings.map((setting) => setting.name);
+      const allSelected = names.every((item) => selected.has(item));
+      setSelected(allSelected ? new Set() : new Set(names));
+      selectionAnchor.current = allSelected ? undefined : names[0];
+    } else if (name) {
+      const interactive = target.closest('button, input, select, textarea, a, [role="slider"]');
+      if (interactive && (!selected.size || selected.has(name))) return;
+      if (!interactive) event.currentTarget.focus({ preventScroll: true });
+      const result = clickSelection(minimumWidthSettings.map((setting) => setting.name), selected, selectionAnchor.current,
+        name, { shift: event.shiftKey, toggle: event.metaKey || event.ctrlKey });
+      selectionAnchor.current = result.anchor;
+      setSelected(result.selected);
+    } else if (!target.closest('button, input, select, textarea, a, [role="slider"]')) {
+      setSelected(new Set());
+      selectionAnchor.current = undefined;
+    }
+  }
+
+  /**
+   * Copies selected values or pastes onto them, without intercepting text-field shortcuts.
+   * Keeping text editing separate avoids replacing the browser's normal clipboard behavior.
+   * Selected fields form a display-ordered clipboard list, like a set of numbered labels.
+   * See {@link paste} for how values are applied.
+   * @param event Key press within the group.
+   */
+  function onGroupKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'Escape') {
+      setSelected(new Set());
+      selectionAnchor.current = undefined;
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
+    if (!(event.metaKey || event.ctrlKey) || !selected.size) return;
+    const key = event.key.toLowerCase();
+    const names = minimumWidthSettings.map((setting) => setting.name).filter((name) => selected.has(name));
+    if (key === 'c' && root) {
+      event.preventDefault();
+      const values = minimumWidths(root).filter((entry) => selected.has(entry.setting.name)).map((entry) => entry.value);
+      void navigator.clipboard.writeText(values.join('\n')).catch((error) =>
+        notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) }));
+    } else if (key === 'v' && snapshot.ready && !snapshot.validationError) {
+      event.preventDefault();
+      void navigator.clipboard.readText().then((text) => paste(names, clipboardValues(text))).catch((error) =>
+        notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+
+  /**
+   * Applies clipboard values to selected fields in display order without changing linked neighbors.
+   * Independent assignments prevent paste from unexpectedly changing other fields.
+   * Values land like individual labels on a clipboard; see {@link change} for proportional linked edits.
+   * @param names Selected setting names.
+   * @param values Clipboard values in order.
+   */
+  function paste(names: readonly string[], values: readonly string[]): void {
+    const snapshot = styleHub.current();
+    const current = parseButtonStyle(snapshot.css).root;
+    if (!snapshot.ready || snapshot.validationError || !current) return;
+    const targets = minimumWidthSettings.filter((setting) => names.includes(setting.name)).map((setting) => ({
+      name: setting.name,
+      accepts: (value: string) => CSS.supports(setting.property, value) &&
+        (cssModes.current.get(setting.name) || parseScrubbingText(value, rules, true) !== null),
+    }));
+    const assignments = pasteAssignments(targets, values);
+    if (!assignments.length) return;
     try {
-      styleHub.change(updateButtonStyle(parsed.root, setting, value));
+      const entries = minimumWidths(current);
+      const disabled = entries[3];
+      if (!assignments.some((entry) => entry.name === disabled.setting.name) &&
+          assignments.some((entry) => entry.name === minimumWidthSettings[1].name) &&
+          !buttonStyleValue(current, disabled.setting.name))
+        assignments.push({ name: disabled.setting.name, value: disabled.value });
+      let updatedRoot = current;
+      let css = snapshot.css;
+      for (const assignment of assignments) {
+        const setting = minimumWidthSettings.find((item) => item.name === assignment.name)!;
+        css = updateButtonStyle(updatedRoot, setting, assignment.value);
+        const result = parseButtonStyle(css);
+        if (!result.root) throw new Error(result.error);
+        updatedRoot = result.root;
+      }
+      linkStart.current = null;
+      styleHub.change(css);
+    } catch (error) {
+      notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /**
+   * Captures the starting measurements for a linked edit, preventing rounding drift and preserving ratios through zero.
+   * @param setting Column about to be edited.
+   */
+  function beginEdit(setting: ButtonStyleSetting): void {
+    const current = parseButtonStyle(styleHub.current().css).root;
+    if (!current) { linkStart.current = null; return; }
+    const values = new Map<string, ScrubbingParts>();
+    for (const entry of minimumWidths(current)) {
+      const parts = parseScrubbingText(entry.value, rules, true);
+      if (parts && !cssModes.current.get(entry.setting.name)) values.set(entry.setting.name, parts);
+    }
+    linkStart.current = { source: setting.name, values };
+  }
+
+  /**
+   * Saves a column's minimum width, scaling selected or linked graphical values in one stylesheet update.
+   * Values without a usable source ratio match the edited value; custom CSS controls remain independent.
+   * A captured starting measurement acts like a fixed ruler during a drag.
+   * See {@link beginEdit} for that measurement.
+   * @param setting Edited column setting.
+   * @param value Valid CSS minimum width.
+   * @param graphical Whether the edit came from the scrubbing control.
+   */
+  function change(setting: ButtonStyleSetting, value: string, graphical: boolean): void {
+    const current = parseButtonStyle(styleHub.current().css).root;
+    if (!current) return;
+    const linkedNow = buttonStyleValue(current, buttonMinWidthLinkSetting.name).trim() === '1';
+    const selectionLinked = selected.size > 1 && selected.has(setting.name);
+    try {
+      if ((!linkedNow && !selectionLinked) || !graphical) {
+        linkStart.current = null;
+        let css = updateButtonStyle(current, setting, value);
+        const disabled = minimumWidths(current)[3];
+        if ((linkedNow || selectionLinked) && !graphical && setting.name === minimumWidthSettings[1].name &&
+            !buttonStyleValue(current, disabled.setting.name)) {
+          const result = parseButtonStyle(css);
+          if (!result.root) throw new Error(result.error);
+          css = updateButtonStyle(result.root, disabled.setting, disabled.value);
+        }
+        styleHub.change(css);
+        return;
+      }
+      if (linkStart.current?.source !== setting.name) beginEdit(setting);
+      const start = linkStart.current;
+      const source = start?.values.get(setting.name);
+      const next = parseScrubbingText(value, rules, true);
+      const ratio = source && next && source.number !== 0 && source.unit === next.unit
+        ? next.number / source.number : null;
+      const entries = minimumWidths(current);
+      const updates = entries.flatMap((entry) => {
+        if (entry.setting.name === setting.name) return [{ setting, value }];
+        if (!linkedNow && !selected.has(entry.setting.name)) return [];
+        const previous = start?.values.get(entry.setting.name);
+        if (!previous || cssModes.current.get(entry.setting.name)) return [];
+        if (ratio === null) return [{ setting: entry.setting, value }];
+        const number = previous.number * ratio;
+        if (!Number.isFinite(number)) throw new Error('Linked minimum widths exceed the supported numeric range.');
+        return [{ setting: entry.setting, value: formatScrubbingParts({
+          number: constrainScrubbingNumber(number, rules), unit: previous.unit,
+        }) }];
+      });
+      const disabled = entries[3];
+      if (!updates.some((entry) => entry.setting.name === disabled.setting.name) &&
+          !buttonStyleValue(current, disabled.setting.name) &&
+          updates.some((entry) => entry.setting.name === minimumWidthSettings[1].name))
+        updates.push(disabled);
+      let updatedRoot = current;
+      let css = '';
+      for (const entry of updates) {
+        css = updateButtonStyle(updatedRoot, entry.setting, entry.value);
+        const result = parseButtonStyle(css);
+        if (!result.root) throw new Error(result.error);
+        updatedRoot = result.root;
+      }
+      styleHub.change(css);
+    } catch (error) {
+      notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /**
+   * Saves the link toggle without changing any current values.
+   * @param next Whether linked editing is enabled.
+   */
+  function setLinked(next: boolean): void {
+    const current = parseButtonStyle(styleHub.current().css).root;
+    if (!current) return;
+    try {
+      linkStart.current = null;
+      styleHub.change(updateButtonStyle(current, buttonMinWidthLinkSetting, next ? '1' : '0'));
     } catch (error) {
       notify({ type: 'error', title: 'Style Editor', description: error instanceof Error ? error.message : String(error) });
     }
@@ -503,26 +738,54 @@ export function StyleEditorFront(): React.JSX.Element {
 
   return (
     <div className="style-editor style-editor-front">
+      {panelHeader?.active && panelHeader.header && createPortal(
+        <div className="panel-search style-editor-search">
+          <input className="panel-search-input" aria-label="Search style parameters" placeholder="Search" value={search}
+            onChange={(event) => setSearch(event.target.value)} />
+        </div>, panelHeader.header)}
       <StyleEditorHeader />
       {!snapshot.ready && <p role="status">Loading application stylesheet...</p>}
       {snapshot.storageError && <p className="style-editor-error" role="alert">{snapshot.storageError}</p>}
       {snapshot.validationError && <p className="style-editor-error" role="alert">
         Fix the CSS on the back of this panel before editing controls. The last valid style remains applied.
       </p>}
-      <div className="style-editor-min-width-group" role="group" aria-labelledby={titleId}>
-        <div id={titleId} className="style-editor-min-width-title">Minimum Width</div>
+      {!matchesSearch && <p className="style-editor-search-empty" role="status">No matching parameters.</p>}
+      <div className="style-editor-min-width-group" role="group" aria-labelledby={titleId} ref={groupRef} tabIndex={-1}
+        hidden={!matchesSearch}
+        onPointerDown={onGroupPointerDown} onKeyDown={onGroupKeyDown}>
+        <div className="style-editor-min-width-heading">
+          <span id={titleId} className="style-editor-min-width-title"
+            data-selected={minimumWidthSettings.every((setting) => selected.has(setting.name))}>{minimumWidthTitle}</span>
+          <FrayIconButton className="style-editor-link-toggle" size="small" aria-label="Link minimum widths"
+            aria-pressed={linked} disabled={!snapshot.ready || !!snapshot.validationError} disableRipple
+            onClick={() => setLinked(!linked)}>
+            {linked ? <LinkIcon /> : <LinkOffIcon />}
+          </FrayIconButton>
+        </div>
         <div className="style-editor-placeholder-row">
-          {columns.map((column) => {
-            const setting = buttonStyleSettings.find((candidate) => candidate.name === `--fray-button-${column}-min-width`)!;
-            const shared = root ? buttonStyleValue(root, '--fray-button-min-width') || '0px' : '';
-            const sizeFallback = column === 'disabled' && root
-              ? buttonStyleValue(root, '--fray-button-medium-min-width') || shared : shared;
-            const value = root ? buttonStyleValue(root, setting.name) || sizeFallback : '';
+          {columns.map((column, index) => {
+            const setting = minimumWidthSettings[index];
+            const value = widths[index]?.value ?? '';
             return (
-              <div key={column} className="console-command style-editor-placeholder">
+              <div key={column} className="console-command style-editor-placeholder" data-setting={setting.name}
+                data-selected={selected.has(setting.name)}
+                onPointerDownCapture={(event) => {
+                  if (event.target instanceof Element && event.target.closest('.fray-scrubbing-value')) beginEdit(setting);
+                }}
+                onFocusCapture={(event) => {
+                  if (event.target instanceof Element && event.target.closest('.fray-scrubbing-value')) beginEdit(setting);
+                }}
+                onKeyDownCapture={(event) => {
+                  if (event.key === 'Enter' && event.target instanceof HTMLButtonElement &&
+                      event.target.matches('.fray-scrubbing-value')) beginEdit(setting);
+                }}>
                 <Setting setting={setting} value={value} statusToggle
                   disabled={!snapshot.ready || !!snapshot.validationError}
-                  onChange={(next) => change(setting, next)} />
+                  onModeChange={(css) => {
+                    if (cssModes.current.get(setting.name) !== css) linkStart.current = null;
+                    cssModes.current.set(setting.name, css);
+                  }}
+                  onChange={(next, graphical) => change(setting, next, graphical)} />
               </div>
             );
           })}

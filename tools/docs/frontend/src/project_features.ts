@@ -62,7 +62,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Switch between fixed and canvas workspace modes', done: true },
     { title: 'Fullscreen panels in fixed and canvas modes', done: true },
     { title: 'Open the Console and Style Editor as built-in panels', done: true },
-    { title: 'Support floating panels and external panel commands', done: false },
+    { title: 'Support external panel commands', done: false },
     { title: 'Replace temporary sample panels with plug-in-provided panels', done: false },
     { title: 'Enable panel flipping in canvas mode', done: false },
     { title: 'Remember an application fullscreen preference', done: false },

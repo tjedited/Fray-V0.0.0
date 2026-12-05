@@ -73,7 +73,7 @@ export async function testStyleEditor(): Promise<void> {
       const kind = panelKindOf(styleEditorPanelType);
       flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
         <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu}
-          front={kind.front} back={kind.back} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+          front={kind.front} back={kind.back} flipLabels={kind.flipLabels} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
           onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
       </NotificationProvider></ThemeProvider>));
       const panel = panelHost.querySelector<HTMLElement>('.panel')!;
@@ -95,6 +95,33 @@ export async function testStyleEditor(): Promise<void> {
         group.getAttribute('aria-labelledby') === groupTitle.id &&
         panel.querySelectorAll('.style-editor-min-width-title').length === 1,
         'Style Editor body should contain four accessible minimum-width controls');
+      const search = panel.querySelector<HTMLInputElement>('[aria-label="Search style parameters"]');
+      const consoleSearch = document.querySelector<HTMLInputElement>('[aria-label="Search console"]');
+      const consoleFooterInput = document.querySelector<HTMLInputElement>('[aria-label="Command input (coming later)"]');
+      const consoleTitle = consoleSearch?.closest('.panel')?.querySelector<HTMLElement>('.panel-title');
+      check(consoleTitle && consoleSearch && search, 'Panel search or title is missing');
+      check(
+        Math.abs((search.getBoundingClientRect().left - title.getBoundingClientRect().right) -
+          (consoleSearch.getBoundingClientRect().left - consoleTitle.getBoundingClientRect().right)) < 1,
+      'Style Editor and Console should have the same title-to-search spacing');
+      check(search && consoleSearch && consoleFooterInput && search.placeholder === 'Search' &&
+        search.closest('.panel-header-slot') && title.getBoundingClientRect().right <= search.getBoundingClientRect().left &&
+        search.getBoundingClientRect().bottom <= firstButton.getBoundingClientRect().top &&
+        ['height', 'border', 'border-radius', 'background-color', 'font-size', 'padding'].every((property) =>
+          getComputedStyle(search).getPropertyValue(property) === getComputedStyle(consoleSearch).getPropertyValue(property) &&
+          getComputedStyle(search).getPropertyValue(property) === getComputedStyle(consoleFooterInput).getPropertyValue(property)),
+      'Style Editor search should match Console inputs without overlapping the title or preview');
+      editText(search, '  WIDTH  ');
+      check(!group.hidden && !panel.querySelector('.style-editor-search-empty'),
+        'Parameter search should match names case-insensitively and ignore surrounding whitespace');
+      editText(search, 'not a parameter');
+      check(group.hidden && getComputedStyle(group).display === 'none' &&
+        panel.querySelector('.style-editor-search-empty')?.textContent === 'No matching parameters.' &&
+        header.querySelectorAll('.fray-button').length === 12,
+      'A nonmatching search should hide the parameter without hiding the preview');
+      editText(search, '');
+      check(!group.hidden && group.querySelector('.style-editor-placeholder-row') === placeholders,
+        'Clearing search should restore the existing parameter controls');
       const reference = document.createElement('div');
       reference.className = 'console-command';
       reference.style.animation = 'none';
@@ -130,8 +157,13 @@ export async function testStyleEditor(): Promise<void> {
       } finally {
         reference.remove();
       }
-      for (const width of [300, 480, 562, 563, 700]) {
+      for (const width of [200, 300, 480, 562, 563, 700]) {
         panelHost.style.width = `${width}px`;
+        check(title.getBoundingClientRect().right <= search.getBoundingClientRect().left &&
+          search.getBoundingClientRect().width > 0 &&
+          Math.abs((search.getBoundingClientRect().left - title.getBoundingClientRect().right) -
+            (consoleSearch.getBoundingClientRect().left - consoleTitle.getBoundingClientRect().right)) < 1,
+        `Style Editor search spacing or visibility changed at ${width}px`);
         const narrow = panel.querySelector<HTMLElement>('.style-editor-front')!.clientWidth <= 560;
         const boxes = Array.from(placeholders.children, (element) => element.getBoundingClientRect());
         const titleBox = groupTitle.getBoundingClientRect();
@@ -202,7 +234,7 @@ export async function testStyleEditor(): Promise<void> {
       small.setPointerCapture = () => {};
       flushSync(() => {
         small.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 10 }));
-        small.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: 15 }));
+        small.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, buttons: 1, clientX: 15 }));
         small.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, clientX: 15 }));
       });
       check(styleHub.current().css.includes('--fray-button-small-min-width: 16px') &&
@@ -224,10 +256,19 @@ export async function testStyleEditor(): Promise<void> {
         toggle.querySelector('[data-testid="CssIcon"]') &&
         !smallBox.querySelector('button[aria-label="small minimum width"]'),
       'CSS toggle did not replace the scrubbing value with a text field');
+      flushSync(() => toggle.blur());
+      check(getComputedStyle(toggle).opacity === '1' && getComputedStyle(status).opacity === '0' &&
+        Math.abs(toggle.querySelector('svg')!.getBoundingClientRect().right - status.getBoundingClientRect().right) < 1,
+      'Active CSS toggle should remain visible and align with the status circle');
       editText(cssField, 'invalid');
       check(String(cssField.value) === 'invalid' && cssField.getAttribute('aria-invalid') === 'true' &&
         styleHub.current().css.includes('--fray-button-small-min-width: 16px'),
       'Invalid CSS should remain in the field without changing the saved value');
+      editText(search, 'not a parameter');
+      editText(search, '');
+      check(smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]') === cssField &&
+        String(cssField.value) === 'invalid' && cssField.getAttribute('aria-invalid') === 'true',
+      'Filtering should preserve unfinished CSS drafts');
       editText(cssField, 'calc(20px + 5px)');
       check(styleHub.current().css.includes('--fray-button-small-min-width: calc(20px + 5px)') &&
         getComputedStyle(header.querySelector('[aria-label="text small button preview"]')!).minWidth === '25px' &&
@@ -244,6 +285,9 @@ export async function testStyleEditor(): Promise<void> {
       check(smallBox.querySelector('button[aria-label="small minimum width"]')?.textContent === '16px' &&
         styleHub.current().css.includes('--fray-button-small-min-width: 16px'),
       'Leaving non-numeric CSS did not restore the last scrubbable value');
+      flushSync(() => toggle.blur());
+      check(getComputedStyle(toggle).opacity === '0' && getComputedStyle(status).opacity === '1',
+        'Turning CSS mode off should restore the status circle');
       flushSync(() => toggle.click());
       check(smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]')?.value === 'calc(20px + 5px)' &&
         styleHub.current().css.includes('--fray-button-small-min-width: calc(20px + 5px)'),
@@ -258,7 +302,303 @@ export async function testStyleEditor(): Promise<void> {
       check(styleHub.current().validationError && placeholders.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]')?.disabled,
         'Invalid column minimum widths should disable editing and report an error');
       flushSync(() => styleHub.change(beforeColumns));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      flushSync(() => toggle.click());
+      const link = panel.querySelector<HTMLButtonElement>('[aria-label="Link minimum widths"]');
+      check(link && link.getAttribute('aria-pressed') === 'false' && link.querySelector('[data-testid="LinkOffIcon"]') &&
+        getComputedStyle(link).color === 'rgba(255, 255, 255, 0.55)' &&
+        Math.abs(link.getBoundingClientRect().left - groupTitle.getBoundingClientRect().right - 8) < 1 &&
+        parseFloat(getComputedStyle(link.querySelector('svg')!).fontSize) > parseFloat(getComputedStyle(status).width) &&
+        parseFloat(getComputedStyle(link.querySelector('svg')!).fontSize) < 18,
+      'Minimum width link should start off beside the group title');
+      const widthCss = (values: string[]): string => `${beforeColumns}\n:root {\n${columns.map((column, index) =>
+        `  --fray-button-${column}-min-width: ${values[index]};`).join('\n')}\n}`;
+      flushSync(() => styleHub.change(widthCss(['10px', '20px', '30px', '40px'])));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      flushSync(() => link.click());
+      check(link.getAttribute('aria-pressed') === 'true' && link.querySelector('[data-testid="LinkIcon"]') &&
+        getComputedStyle(link).color === 'rgb(255, 255, 255)' &&
+        columns.every((column, index) => styleHub.current().css.includes(`--fray-button-${column}-min-width: ${(index + 1) * 10}px`)) &&
+        operations.at(-1)?.css.includes('--fray-style-editor-button-min-width-linked: 1'),
+      'Enabling the link should persist without changing the existing values');
+      const savedLink = operations.at(-1)!;
+      flushSync(() => {
+        styleHub.receive({ ...savedLink, error: '' });
+        styleHub.receive({ ...styleHub.loadOperation(), css: savedLink.css, error: '' });
+      });
+      check(link.getAttribute('aria-pressed') === 'true', 'The link did not survive reloading the saved stylesheet');
+
+      /** Types a graphical minimum-width value. @param column Column to edit. @param text Value to enter. */
+      function editWidth(column: string, text: string): void {
+        const control = placeholders!.querySelector<HTMLButtonElement>(`button[aria-label="${column} minimum width"]`);
+        check(control, `${column} scrubbing control is missing`);
+        flushSync(() => {
+          control.focus();
+          control.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        const input = placeholders!.querySelector<HTMLInputElement>(`input[aria-label="${column} minimum width"]`);
+        check(input, `${column} graphical input is missing`);
+        editText(input, text);
+        flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      }
+
+      const previousOperations = operations.length;
+      editWidth('small', '20px');
+      check(columns.every((column, index) =>
+        styleHub.current().css.includes(`--fray-button-${column}-min-width: ${(index + 1) * 20}px`)) &&
+        operations.length === previousOperations + 1,
+      'Linked numeric editing should preserve ratios in one saved operation');
+      const drag = placeholders.querySelector<HTMLButtonElement>('button[aria-label="small minimum width"]')!;
+      drag.setPointerCapture = () => {};
+      flushSync(() => drag.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 2, clientX: 20 })));
+      flushSync(() => drag.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, buttons: 1, clientX: 0 })));
+      check(columns.every((column) => styleHub.current().css.includes(`--fray-button-${column}-min-width: 0px`)),
+        'Dragging linked values to zero should scale every value to zero');
+      flushSync(() => drag.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, buttons: 1, clientX: 30 })));
+      flushSync(() => drag.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, clientX: 30 })));
+      check(columns.every((column, index) =>
+        styleHub.current().css.includes(`--fray-button-${column}-min-width: ${(index + 1) * 30}px`)),
+      'Dragging back from zero should restore the original ratios');
+
+      const mediumToggle = placeholders.querySelector<HTMLButtonElement>('[aria-label="Custom CSS for medium minimum width"]')!;
+      flushSync(() => mediumToggle.click());
+      const mediumCss = placeholders.querySelector<HTMLInputElement>('input[aria-label="medium minimum width"]')!;
+      editText(mediumCss, 'calc(5px + 5px)');
+      check(styleHub.current().css.includes('--fray-button-small-min-width: 30px') &&
+        styleHub.current().css.includes('--fray-button-medium-min-width: calc(5px + 5px)'),
+      'CSS edits must remain independent while linked');
+      editWidth('small', '60px');
+      check(styleHub.current().css.includes('--fray-button-medium-min-width: calc(5px + 5px)') &&
+        styleHub.current().css.includes('--fray-button-large-min-width: 180px') &&
+        styleHub.current().css.includes('--fray-button-disabled-min-width: 240px'),
+      'Graphical linked editing should leave CSS-mode values independent');
+      const inheritedCss = `${beforeColumns}\n:root { --fray-button-medium-min-width: 20px; --fray-style-editor-button-min-width-linked: 1; }`;
+      flushSync(() => styleHub.change(inheritedCss));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      editText(mediumCss, '30px');
+      check(styleHub.current().css.includes('--fray-button-medium-min-width: 30px') &&
+        styleHub.current().css.includes('--fray-button-disabled-min-width: 20px'),
+      'Editing CSS independently must preserve a disabled value inherited from medium');
+      flushSync(() => mediumToggle.click());
+      flushSync(() => styleHub.change(inheritedCss));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const disabledToggle = placeholders.querySelector<HTMLButtonElement>('[aria-label="Custom CSS for disabled minimum width"]')!;
+      flushSync(() => disabledToggle.click());
+      editWidth('medium', '40px');
+      check(styleHub.current().css.includes('--fray-button-medium-min-width: 40px') &&
+        styleHub.current().css.includes('--fray-button-disabled-min-width: 20px'),
+      'A linked medium edit must not change an inherited disabled value in CSS mode');
+      flushSync(() => disabledToggle.click());
+
+      const linkedCss = (values: string[]): string =>
+        `${widthCss(values)}\n:root { --fray-style-editor-button-min-width-linked: 1; }`;
+      flushSync(() => styleHub.change(linkedCss(['0px', '20px', '30px', '40px'])));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      editWidth('small', '7px');
+      check(columns.every((column) => styleHub.current().css.includes(`--fray-button-${column}-min-width: 7px`)),
+        'Editing from zero should make graphical values match');
+      flushSync(() => styleHub.change(linkedCss(['10px', '20%', '30px', '40px'])));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      editWidth('small', '20px');
+      check(styleHub.current().css.includes('--fray-button-medium-min-width: 40%') &&
+        styleHub.current().css.includes('--fray-button-large-min-width: 60px'),
+      'Scaling should preserve each linked value’s unit');
+      editWidth('small', '50%');
+      check(columns.every((column) => styleHub.current().css.includes(`--fray-button-${column}-min-width: 50%`)),
+        'Changing the source unit should make graphical values match');
+      flushSync(() => link.click());
+      check(link.getAttribute('aria-pressed') === 'false' &&
+        styleHub.current().css.includes('--fray-style-editor-button-min-width-linked: 0'),
+      'Disabling the link should be saved');
+      editWidth('small', '12px');
+      check(styleHub.current().css.includes('--fray-button-small-min-width: 12px') &&
+        styleHub.current().css.includes('--fray-button-medium-min-width: 50%'),
+      'Unlinked values should edit independently');
+
+      const selectionFields = Array.from(placeholders.children) as HTMLElement[];
+      const selectField = (target: HTMLElement, modifiers: PointerEventInit = {}) => flushSync(() =>
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ...modifiers })));
+      flushSync(() => styleHub.change(widthCss(['10px', '20px', '30px', '40px'])));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      selectField(selectionFields[0]);
+      selectField(selectionFields[2], { metaKey: true });
+      const selectedDrag = placeholders.querySelector<HTMLButtonElement>('button[aria-label="small minimum width"]')!;
+      selectedDrag.setPointerCapture = () => {};
+      flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, button: 0, pointerId: 3, clientX: 10,
+      })));
+      check(selectionFields[0].dataset.selected === 'true' && selectionFields[2].dataset.selected === 'true',
+        'Starting an edit must preserve the selection');
+      flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, pointerId: 3, buttons: 1, clientX: 20,
+      })));
+      flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, pointerId: 3, clientX: 20,
+      })));
+      check(styleHub.current().css.includes('--fray-button-small-min-width: 20px') &&
+        styleHub.current().css.includes('--fray-button-medium-min-width: 20px') &&
+        styleHub.current().css.includes('--fray-button-large-min-width: 60px') &&
+        styleHub.current().css.includes('--fray-button-disabled-min-width: 40px') &&
+        selectionFields[0].dataset.selected === 'true' && selectionFields[2].dataset.selected === 'true',
+      'Editing a selected value should proportionally update only selected values without deselecting');
+      const releasedCss = styleHub.current().css;
+      flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, buttons: 0, pointerId: 3, clientX: 35,
+      })));
+      check(styleHub.current().css === releasedCss, 'Hovering after releasing a selected drag must not change its values');
+      for (const ending of ['lostpointercapture', 'missing pointerup'] as const) {
+        flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, pointerId: 4, clientX: 20,
+        })));
+        flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, buttons: 1, pointerId: 4, clientX: 25,
+        })));
+        if (ending === 'lostpointercapture') flushSync(() => selectedDrag.dispatchEvent(new PointerEvent(ending, {
+          bubbles: true, pointerId: 4, clientX: 25,
+        })));
+        const afterDrag = styleHub.current().css;
+        flushSync(() => selectedDrag.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, buttons: 0, pointerId: 4, clientX: 35,
+        })));
+        check(styleHub.current().css === afterDrag && selectionFields[0].dataset.selected === 'true' &&
+          selectionFields[2].dataset.selected === 'true',
+        `Hovering after ${ending} must not continue a selected drag`);
+      }
+      editWidth('small', '0px');
+      editWidth('small', '7px');
+      check(styleHub.current().css.includes('--fray-button-small-min-width: 7px') &&
+        styleHub.current().css.includes('--fray-button-large-min-width: 7px') &&
+        styleHub.current().css.includes('--fray-button-medium-min-width: 20px'),
+      'Selected values should match when the source ratio cannot be calculated');
+
+      flushSync(() => styleHub.change(widthCss(['10px', '20px', '30px', '40px'])));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      flushSync(() => link.click());
+      editWidth('small', '20px');
+      check(columns.every((column, index) =>
+        styleHub.current().css.includes(`--fray-button-${column}-min-width: ${(index + 1) * 20}px`)) &&
+        selectionFields[0].dataset.selected === 'true' && selectionFields[2].dataset.selected === 'true',
+      'The group link should include unselected values without clearing selection');
+      const largeToggle = placeholders.querySelector<HTMLButtonElement>('[aria-label="Custom CSS for large minimum width"]')!;
+      selectField(largeToggle);
+      flushSync(() => largeToggle.click());
+      const largeCss = placeholders.querySelector<HTMLInputElement>('input[aria-label="large minimum width"]')!;
+      selectField(largeCss);
+      editText(largeCss, 'calc(3px + 4px)');
+      check(selectionFields[0].dataset.selected === 'true' && selectionFields[2].dataset.selected === 'true' &&
+        styleHub.current().css.includes('--fray-button-small-min-width: 20px') &&
+        styleHub.current().css.includes('--fray-button-large-min-width: calc(3px + 4px)'),
+      'Editing custom CSS should remain independent and preserve selection');
+      flushSync(() => largeToggle.click());
+      flushSync(() => link.click());
+      flushSync(() => styleHub.change(`${beforeColumns}\n:root { --fray-button-medium-min-width: 20px; }`));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      selectField(selectionFields[0]);
+      selectField(selectionFields[1], { metaKey: true });
+      editWidth('medium', '40px');
+      check(styleHub.current().css.includes('--fray-button-medium-min-width: 40px') &&
+        styleHub.current().css.includes('--fray-button-disabled-min-width: 20px') &&
+        selectionFields[0].dataset.selected === 'true' && selectionFields[1].dataset.selected === 'true',
+      'Editing a selected medium value must preserve an unselected inherited disabled value');
+      flushSync(() => group.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+
+      const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text: string) => { copied = text; }, readText: async () => copied,
+      } });
+      try {
+        flushSync(() => styleHub.change(linkedCss(['10px', '20px', '30px', '40px'])));
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const fields = Array.from(placeholders.children) as HTMLElement[];
+        const pressField = (target: HTMLElement, modifiers: PointerEventInit = {}) => flushSync(() =>
+          target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ...modifiers })));
+        const keyGroup = (key: string, command = false) => flushSync(() =>
+          group.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, metaKey: command })));
+        pressField(toggle);
+        check(fields.every((field) => field.dataset.selected === 'false'),
+          'Using a control should not start a selection');
+        pressField(fields[0]);
+        check(fields[0].dataset.selected === 'true' && fields.slice(1).every((field) => field.dataset.selected === 'false'),
+          'Clicking a field should select it alone');
+        pressField(fields[2], { metaKey: true });
+        check(fields[0].dataset.selected === 'true' && fields[2].dataset.selected === 'true',
+          'Command-click should add another field');
+        pressField(fields[3], { shiftKey: true });
+        check(String(fields[0].dataset.selected) === 'false' && fields[2].dataset.selected === 'true' && fields[3].dataset.selected === 'true',
+          'Shift-click should select the range from the anchor');
+        keyGroup('Escape');
+        check(fields.every((field) => field.dataset.selected === 'false') &&
+          getComputedStyle(fields[2]).borderTopColor !== 'rgb(255, 255, 255)',
+        'Escape should immediately clear selection and its outline');
+        pressField(groupTitle);
+        check(fields.every((field) => field.dataset.selected === 'true'), 'The group title should select all fields');
+        editText(search, 'no match');
+        editText(search, '');
+        check(fields.every((field) => field.dataset.selected === 'true'), 'Filtering should preserve parameter selection');
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+        check(getComputedStyle(groupTitle).color === 'rgb(255, 255, 255)', 'Selected group title should stay highlighted');
+        pressField(groupTitle);
+        check(fields.every((field) => field.dataset.selected === 'false'), 'The group title should also clear selection');
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
+        check(getComputedStyle(groupTitle).color === 'rgba(255, 255, 255, 0.55)', 'Unselected group title should be dim');
+        pressField(groupTitle);
+        keyGroup('c', true);
+        check(copied === '10px\n20px\n30px\n40px', 'Copy should use effective field values in display order');
+        panelHost.style.width = '300px';
+        check(fields.every((field) => field.dataset.selected === 'true'), 'Resizing should preserve selection');
+        panelHost.style.width = '480px';
+        pressField(fields[0]);
+        copied = '20px';
+        const beforePaste = operations.length;
+        keyGroup('v', true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        check(styleHub.current().css.includes('--fray-button-small-min-width: 20px') &&
+          styleHub.current().css.includes('--fray-button-medium-min-width: 20px') &&
+          styleHub.current().css.includes('--fray-button-large-min-width: 30px') &&
+          styleHub.current().css.includes('--fray-button-disabled-min-width: 40px') &&
+          operations.length === beforePaste + 1, 'A single paste should not update linked neighbors');
+        pressField(fields[1], { metaKey: true });
+        copied = '5px\n15px';
+        const beforeMultiple = operations.length;
+        keyGroup('v', true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        check(styleHub.current().css.includes('--fray-button-small-min-width: 5px') &&
+          styleHub.current().css.includes('--fray-button-medium-min-width: 15px') &&
+          styleHub.current().css.includes('--fray-button-large-min-width: 30px') &&
+          styleHub.current().css.includes('--fray-button-disabled-min-width: 40px') &&
+          operations.length === beforeMultiple + 1,
+        'Multiple pasted values should change only the selected fields in one edit');
+        flushSync(() => styleHub.change(inheritedCss));
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        pressField(fields[1]);
+        copied = '50px';
+        keyGroup('v', true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        check(styleHub.current().css.includes('--fray-button-medium-min-width: 50px') &&
+          styleHub.current().css.includes('--fray-button-disabled-min-width: 20px'),
+        'Pasting onto medium must preserve the disabled field’s inherited value');
+        const beforeInvalid = operations.length;
+        copied = 'invalid\nalso invalid';
+        keyGroup('v', true);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        check(operations.length === beforeInvalid, 'Invalid pasted values should not be saved');
+      } finally {
+        if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      }
+      flushSync(() => styleHub.change(beforeColumns));
       operations.length = 0;
+      editText(search, 'no match');
+      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show CSS"]')!.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      check(!panel.querySelector('[aria-label="Search style parameters"]'),
+        'Parameter search should not appear on the raw CSS side');
+      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show button preview"]')!.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      const restoredSearch = panel.querySelector<HTMLInputElement>('[aria-label="Search style parameters"]');
+      check(restoredSearch?.value === 'no match' && group.hidden,
+        'Parameter search should retain its filter after flipping back');
     } finally {
       flushSync(() => panelRoot.unmount());
       panelHost.remove();

@@ -13,7 +13,7 @@ enum ProcessKind {
   PROCESS_KIND_ENGINE_PLUGIN = 2;
   PROCESS_KIND_ELECTRON_MAIN = 3;
   PROCESS_KIND_ELECTRON_RENDERER = 4;
-  PROCESS_KIND_ELECTRON_PLUGIN = 5;
+  PROCESS_KIND_UI_PLUGIN = 5;
   // Destination only: every process except the sender. Never a sender.
   PROCESS_KIND_BROADCAST = 6;
   // Destination only: the explicitly listed recipients in Header.recipients.
@@ -92,7 +92,9 @@ enum MessageType {
 
 // Initial core commands used by the Engine and Electron main process.
 enum Command {
+  // No command was specified.
   COMMAND_UNSPECIFIED = 0;
+  // Test command used to exercise message routing.
   COMMAND_TEST = 1;
   // Main -> Engine requests shutdown; Engine -> Main independently commands local exit.
   // Both directions use the default instance IDs and an empty, untyped payload.
@@ -100,13 +102,21 @@ enum Command {
   reserved 3;
   // "Tell me if you are ready." Answered with MSG_READY, sent only to the sender.
   COMMAND_REQUEST_READY = 4;
+  // Ask a peer for a health report.
   COMMAND_PING = 5;
+  // Reply to a health check with the sender's health report.
   COMMAND_PONG = 6;
+  // Ask a Renderer to show a prompt.
   COMMAND_PROMPT_REQUEST = 9;
+  // Return a prompt selection, dismissal, or error.
   COMMAND_PROMPT_RESPONSE = 10;
+  // Request creation or opening of a project.
   COMMAND_CREATE_PROJECT = 11;
+  // Report the result of a project create or open request.
   COMMAND_PROJECT_CREATE_RESULT = 12;
+  // Request that a project close, optionally packaging it.
   COMMAND_CLOSE_PROJECT = 13;
+  // Report the result of a project close request.
   COMMAND_PROJECT_CLOSE_RESULT = 14;
   // Renderer to Engine, addressed to a project with Header.target_project: the layout changed.
   COMMAND_LAYOUT_CHANGED = 15;
@@ -131,6 +141,7 @@ enum Command {
   COMMAND_LOG_PROJECT_RESOLVED = 24;
   // Renderer requests the current pending-close snapshot; Engine also sends updates when it changes.
   COMMAND_PROJECT_CLOSING_REQUEST = 25;
+  // Engine sends the current project-closing snapshot to the Renderer.
   COMMAND_PROJECT_CLOSING_STATUSES = 26;
   // A new Console entry, sent to the Renderer. The Engine sends one for every logged message; any process may send its own
   // (a plug-in progress bar, say). The uid is the uid of the message it describes. Nothing waits for it.
@@ -141,15 +152,19 @@ enum Command {
   // Any process to Engine: a notification the user was shown. The Engine logs it and adds it to the Console as a
   // notification entry, so it can still be read after its card is gone. It is never receipted or shown as a command.
   COMMAND_NOTIFY = 29;
-  // Engine to Main: independently close the startup window and reveal the application window.
+  // Engine to Main: close the startup window.
   COMMAND_CLOSE_LOADING_WINDOW = 30;
+  // Engine to Main: reveal the application window.
   COMMAND_SHOW_MAIN_WINDOW = 31;
   // Engine to loading Renderer: build label and application version.
   COMMAND_LOADING_BUILD_INFO = 32;
-  // Engine to Main: operate on the specified window without waiting for completion.
+  // Engine to Main: launch the specified window.
   COMMAND_WINDOW_LAUNCH = 33;
+  // Engine to Main: show the specified window.
   COMMAND_WINDOW_SHOW = 34;
+  // Engine to Main: hide the specified window.
   COMMAND_WINDOW_HIDE = 35;
+  // Engine to Main: close the specified window.
   COMMAND_WINDOW_CLOSE = 36;
   // Loading Renderer to Engine: initial content is ready for presentation.
   COMMAND_LOADING_READY_TO_SHOW = 37;
@@ -159,15 +174,21 @@ enum Command {
   COMMAND_STARTUP_PROGRESS = 39;
   // Main reports that application-window startup failed.
   COMMAND_STARTUP_FAILED = 40;
-  // Renderer requests or changes application preferences; Engine sends authoritative snapshots.
+  // Renderer requests the current application preferences.
   COMMAND_APPLICATION_PREFERENCES_REQUEST = 41;
+  // Renderer requests an application preference change.
   COMMAND_APPLICATION_PREFERENCE_CHANGE = 42;
+  // Engine sends an authoritative application preferences snapshot.
   COMMAND_APPLICATION_PREFERENCES = 43;
+  // Renderer requests the current preferences for a project.
   COMMAND_PROJECT_PREFERENCES_REQUEST = 44;
+  // Renderer requests a project preference change.
   COMMAND_PROJECT_PREFERENCE_CHANGE = 45;
+  // Engine sends an authoritative project preferences snapshot.
   COMMAND_PROJECT_PREFERENCES = 46;
-  // Renderer requests or saves a button stylesheet; Engine sends a separate result.
+  // Renderer requests or saves a button stylesheet.
   COMMAND_APPLICATION_STYLE_REQUEST = 47;
+  // Engine sends the result of a stylesheet load or save operation.
   COMMAND_APPLICATION_STYLE = 48;
   // Engine to the application Renderer: the font families installed on this computer, sent unprompted.
   COMMAND_SYSTEM_FONTS = 49;

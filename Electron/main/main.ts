@@ -900,13 +900,13 @@ app.whenReady().then(() => {
     },
     {
       label: 'Panel',
-      /** Build one checkbox menu item per numbered panel.
+      /** Build menu items for the Console and numbered panels.
        * @param _ Unused array slot; only the panel index determines each item.
-       * @param index Zero-based array index used to derive the visible one-based panel number.
+       * @param index Zero-based panel index; the first item opens the Console.
        */
       submenu: [...Array.from({ length: panelCount }, (_, index) => ({
         id: `panel-${index + 1}`,
-        label: `Panel ${index + 1}`,
+        label: index === 0 ? 'Console' : `Panel ${index + 1}`,
         type: 'checkbox' as const,
         enabled: false,
         checked: false,

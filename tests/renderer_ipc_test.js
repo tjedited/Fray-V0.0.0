@@ -1021,20 +1021,28 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_CHECKED'), 'button style edit'), ...failures]);
         electron.stdin.write('style-editor-raw-check\n');
         await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_RAW_CHECKED'), 'raw button style edit'), ...failures]);
+        electron.stdin.write(`style-editor-link ${encoded({ linked: true, change: true })}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_LINK_CHECKED'), 'minimum width link'), ...failures]);
         const buttonStylesheet = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_button.css');
         const deadline = Date.now() + 5000;
         let persisted = '';
-        while (Date.now() < deadline && !persisted.includes('--fray-button-min-width: 91px')) {
+        while (Date.now() < deadline && (!persisted.includes('--fray-button-min-width: 91px') ||
+                !persisted.includes('--fray-style-editor-button-min-width-linked: 1'))) {
             persisted = await fs.readFile(buttonStylesheet, 'utf8');
-            if (!persisted.includes('--fray-button-min-width: 91px'))
+            if (!persisted.includes('--fray-button-min-width: 91px') ||
+                !persisted.includes('--fray-style-editor-button-min-width-linked: 1'))
                 await new Promise((resolve) => setTimeout(resolve, 20));
         }
         assert.match(persisted, /--fray-button-min-width: 91px/);
+        assert.match(persisted, /--fray-style-editor-button-min-width-linked: 1/);
         electron.stdin.write('style-editor-reload\n');
         await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_RELOADED'), 'renderer reload'), ...failures]);
         electron.stdin.write(`style-editor-check ${encoded({ value: '91px', change: false })}\n`);
         await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_CHECKED/g) || []).length === 2,
             'reloaded button style'), ...failures]);
+        electron.stdin.write(`style-editor-link ${encoded({ linked: true, change: false })}\n`);
+        await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_LINK_CHECKED/g) || []).length === 2,
+            'reloaded minimum width link'), ...failures]);
         electron.stdin.write(`style-editor-check ${encoded({ value: '0px', change: true })}\n`);
         await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_CHECKED/g) || []).length === 3,
             'restored default button style'), ...failures]);

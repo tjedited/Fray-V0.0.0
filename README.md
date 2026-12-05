@@ -385,8 +385,15 @@ The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.
 Its front previews Button variants and sizes above four independent minimum-width controls.
+Use the panel-header search to filter parameters by name.
 Drag a value or click it to type, or use the CSS toggle revealed at the status circle
-to edit free-form CSS. Existing shared minimum widths remain
+to edit free-form CSS. The persistent link toggle scales graphical values together,
+or matches them when scaling is unavailable; CSS-mode values remain independent.
+Select field containers to copy or paste their values, using Command/Control or Shift
+for multiple selections. Editing a selected value scales or matches the other selected
+graphical values without clearing selection; the group link also includes unselected values.
+Pasting does not change linked neighbors.
+Existing shared minimum widths remain
 the fallback until a column is edited. Flip the panel to edit the complete CSS. Valid edits apply immediately
 and are saved by the Engine in `Fray Styles/01 Basic Components/fray_button.css`
 next to the Engine. Invalid drafts remain in the editor while the last valid

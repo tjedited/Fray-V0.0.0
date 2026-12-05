@@ -89,7 +89,7 @@ const PROCESS_NAMES: Record<number, string> = {
     [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN]: 'Engine Plugin',
     [ProcessKind.PROCESS_KIND_ELECTRON_MAIN]: 'Electron Main',
     [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER]: 'Electron Renderer',
-    [ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN]: 'Electron Plugin',
+    [ProcessKind.PROCESS_KIND_UI_PLUGIN]: 'UI Plugin',
     [ProcessKind.PROCESS_KIND_BROADCAST]: 'Everyone',
     [ProcessKind.PROCESS_KIND_MULTICAST]: 'Multiple recipients',
 };
@@ -109,7 +109,7 @@ export function processName(kind: number): string {
  */
 export function processInstanceName(kind: number, id: number): string {
     const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? 'renderer'
-        : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN
+        : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_UI_PLUGIN
             ? 'plugin' : 'singleton';
     return formatProcessInstance(processName(kind), id, role);
 }

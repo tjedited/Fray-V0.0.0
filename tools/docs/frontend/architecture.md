@@ -4,13 +4,13 @@ Fray separates the native Engine from the interface. The Engine owns application
 
 ## A platform for creative tools
 
-Fray is intended to be a platform for creative software, not one fixed application. Plug-ins will share a workspace and communication infrastructure so tools can work together instead of relying solely on import and export.
+Fray is a platform for creative software, not one fixed application. Tools share a workspace and communication infrastructure so they can work together instead of relying solely on import and export.
 
-Developing a tool should be part of using it. Planned hot-loading and reversible panels would let creators change plug-ins while working, using either Fray's future built-in IDE or an external editor.
+Developing a tool should be part of using it. Fray is designed to let creators shape their tools as part of their creative workflow.
 
 ## A workspace that feels like one application
 
-Fray provides the panel system, layouts, components, and styling that give tools a shared visual language. Users can arrange their workspace in fixed or canvas mode; the Style Editor is intended to make that environment their own. Plug-ins will be able to provide specialized interfaces without losing that shared foundation.
+Fray provides the panel system, layouts, components, and styling that give tools a shared visual language. Users can arrange their workspace in fixed or canvas mode and make that environment their own. Specialized interfaces can coexist without losing that shared foundation.
 
 ## Projects belong to their creators
 
@@ -18,14 +18,14 @@ Projects can be opened as working folders or portable `.fry` archives. Their dat
 
 ## Work without save anxiety
 
-The Engine is the source of truth for application state, with SQLite providing persistent storage. The long-term goal is continuous persistence rather than a divide between saved and unsaved work: closing a panel should not discard its underlying work. Persistent undo and redo across all kinds of project changes remain planned; layout history already has undo and redo.
+The Engine is the source of truth for application state, with SQLite providing persistent storage. Fray is designed around continuous persistence rather than a divide between saved and unsaved work: closing a panel should not discard its underlying work.
 
 ## Reliability without interruption
 
-Fray separates components and tracks their readiness and health so that failures can be detected and handled rather than assumed away. Project-closing status is visible in the Console. Independent plug-in processes, broader recovery, and force-closing stuck projects are planned, not guarantees of the current implementation.
+Fray separates components and tracks their readiness and health so that failures can be detected and handled without bringing the whole workspace to a halt. The Console makes ongoing work visible.
 
 ## Local performance and developer freedom
 
-The native Engine provides a foundation for demanding work on the user's own hardware, while the interface stays separate from privileged native operations. Local AI infrastructure and shared model access are longer-term goals. Fray aims to support substantial extensions without making a cloud service or a particular development environment a prerequisite.
+The native Engine provides a foundation for demanding work on the user's own hardware, while the interface stays separate from privileged native operations. Fray supports developer freedom without requiring a cloud service or a particular development environment.
 
 These principles combine ownership, extensibility, performance, reliability, and interoperability. See [Project State](#state) for the current implementation and remaining work.

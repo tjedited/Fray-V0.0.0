@@ -175,6 +175,7 @@ export function FraySlider(props: FrayScrubbingSliderProps | SliderProps<React.E
 
 /**
  * Renders a number that looks like a link (a building block of the slider's value variations): drag it (right/up increases, left/down decreases) to scrub, or click it to type.
+ * Pointer capture keeps a drag active outside the value, and losing capture or releasing the button ends it.
  * @param props.value Current value as text, such as "0.4" or "50%".
  * @param props.rules Accepted units, limits and step.
  * @param props.onChange Receives each accepted value as text.
@@ -191,7 +192,7 @@ function ScrubbingValue({ value: stored, rules, onChange, disabled, className, .
   const value = normalizeScrubbingText(stored, rules);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
-  const drag = useRef<{ x: number; y: number; start: ScrubbingParts; moved: boolean } | null>(null);
+  const drag = useRef<{ pointerId: number; x: number; y: number; start: ScrubbingParts; moved: boolean } | null>(null);
   const hook = classes('fray-scrubbing-value', className);
 
   /** Commits typed text when it is acceptable and leaves edit mode. @param commit Whether to keep the text. */
@@ -223,13 +224,14 @@ function ScrubbingValue({ value: stored, rules, onChange, disabled, className, .
     <button type="button" className={hook} disabled={disabled} {...aria}
       onPointerDown={(event) => {
         const start = splitScrubbingText(value);
-        if (!start || event.button !== 0) return;
+        if (!start || event.button !== 0 || drag.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, y: event.clientY, start, moved: false };
+        drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, start, moved: false };
       }}
       onPointerMove={(event) => {
         const state = drag.current;
-        if (!state) return;
+        if (!state || state.pointerId !== event.pointerId) return;
+        if ((event.buttons & 1) === 0) { drag.current = null; return; }
         const distance = (event.clientX - state.x) - (event.clientY - state.y);
         if (!state.moved && Math.abs(event.clientX - state.x) + Math.abs(event.clientY - state.y) < 3) return;
         state.moved = true;
@@ -237,12 +239,14 @@ function ScrubbingValue({ value: stored, rules, onChange, disabled, className, .
         const next = formatScrubbingParts({ number, unit: state.start.unit });
         if (next !== value) onChange(next);
       }}
-      onPointerUp={() => {
+      onPointerUp={(event) => {
         const state = drag.current;
+        if (!state || state.pointerId !== event.pointerId) return;
         drag.current = null;
-        if (state && !state.moved) { setDraft(value); setEditing(true); }
+        if (!state.moved) { setDraft(value); setEditing(true); }
       }}
-      onPointerCancel={() => { drag.current = null; }}
+      onPointerCancel={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
+      onLostPointerCapture={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') { setDraft(value); setEditing(true); }
       }}>

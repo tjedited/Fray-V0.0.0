@@ -67,7 +67,7 @@ const PROCESS_NAMES = {
   [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN]: "Engine Plugin",
   [ProcessKind.PROCESS_KIND_ELECTRON_MAIN]: "Electron Main",
   [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER]: "Electron Renderer",
-  [ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN]: "Electron Plugin",
+  [ProcessKind.PROCESS_KIND_UI_PLUGIN]: "UI Plugin",
   [ProcessKind.PROCESS_KIND_BROADCAST]: "Everyone",
   [ProcessKind.PROCESS_KIND_MULTICAST]: "Multiple recipients"
 };
@@ -75,7 +75,7 @@ function processName(kind) {
   return PROCESS_NAMES[kind] || "Unknown";
 }
 function processInstanceName(kind, id) {
-  const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? "renderer" : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_ELECTRON_PLUGIN ? "plugin" : "singleton";
+  const role = kind === ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ? "renderer" : kind === ProcessKind.PROCESS_KIND_ENGINE_PLUGIN || kind === ProcessKind.PROCESS_KIND_UI_PLUGIN ? "plugin" : "singleton";
   return process_instance.formatProcessInstance(processName(kind), id, role);
 }
 function encodePrefix(p) {

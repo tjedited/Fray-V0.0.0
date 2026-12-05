@@ -16,6 +16,12 @@ export interface ButtonStyleSetting {
   group: string;
 }
 
+/** Persistent Style Editor metadata stored alongside the button stylesheet. */
+export const buttonMinWidthLinkSetting: ButtonStyleSetting = {
+  name: '--fray-style-editor-button-min-width-linked', title: 'Minimum width link',
+  property: '--fray-style-editor-button-min-width-linked', group: 'Editor state',
+};
+
 /** Button properties exposed by the first Style Editor page. */
 export const buttonStyleSettings: readonly ButtonStyleSetting[] = [
   { name: '--fray-button-min-width', title: 'Minimum width', property: 'min-width', group: 'General' },
@@ -74,7 +80,9 @@ export function parseButtonStyle(css: string): ButtonStyleValidation {
   let invalid = '';
   root.walkDecls((declaration) => {
     const property = properties.get(declaration.prop);
-    if (property && !CSS.supports(property, declaration.value))
+    if (declaration.prop === buttonMinWidthLinkSetting.name && !['0', '1'].includes(declaration.value.trim()))
+      invalid ||= `${declaration.prop} must be 0 or 1.`;
+    else if (property && !CSS.supports(property, declaration.value))
       invalid ||= `${declaration.prop}: ${declaration.value} is not valid for ${property}.`;
     else if (!declaration.prop.startsWith('--') && CSS.supports(declaration.prop, 'initial') &&
              !CSS.supports(declaration.prop, declaration.value))

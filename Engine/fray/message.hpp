@@ -406,7 +406,7 @@ namespace fray
             case PROCESS_KIND_ENGINE_PLUGIN: return "Engine Plugin";
             case PROCESS_KIND_ELECTRON_MAIN: return "Electron Main";
             case PROCESS_KIND_ELECTRON_RENDERER: return "Electron Renderer";
-            case PROCESS_KIND_ELECTRON_PLUGIN: return "Electron Plugin";
+            case PROCESS_KIND_UI_PLUGIN: return "UI Plugin";
             case PROCESS_KIND_BROADCAST: return "Everyone";
             case PROCESS_KIND_MULTICAST: return "Multiple recipients";
             default: return "Unknown";
@@ -433,7 +433,7 @@ namespace fray
                 if (id == LOADING_WINDOW_ID) name += " (Loading)";
                 else if (id == MAIN_WINDOW_ID) name += " (Main window)";
             }
-            else if (kind == PROCESS_KIND_ENGINE_PLUGIN || kind == PROCESS_KIND_ELECTRON_PLUGIN)
+            else if (kind == PROCESS_KIND_ENGINE_PLUGIN || kind == PROCESS_KIND_UI_PLUGIN)
                 name += " " + std::to_string(id);
             return name;
         }
@@ -505,7 +505,7 @@ namespace fray
             std::set<std::pair<ProcessKind, F_ulong>> seen;
             for (const auto& recipient : header.recipients())
             {
-                if (recipient.kind() < PROCESS_KIND_ENGINE || recipient.kind() > PROCESS_KIND_ELECTRON_PLUGIN ||
+                if (recipient.kind() < PROCESS_KIND_ENGINE || recipient.kind() > PROCESS_KIND_UI_PLUGIN ||
                     !seen.emplace(recipient.kind(), recipient.id()).second)
                     return false;
             }

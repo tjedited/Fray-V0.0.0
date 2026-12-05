@@ -26,6 +26,13 @@ export default function ProjectPreferencesPanel(): React.JSX.Element {
     }
   }
 
+  /** Submits the edited project name once when editing ends. */
+  function finishName(): void {
+    if (!editing.current || !preferences) return;
+    editing.current = false;
+    if (name !== preferences.name && !change({ name })) setName(preferences.name);
+  }
+
   useEffect(() => projectPreferencesHub.subscribe((next) => {
     setPreferences(next);
     if (!next) {
@@ -40,14 +47,11 @@ export default function ProjectPreferencesPanel(): React.JSX.Element {
       <section>
         <TextField label="Project name" value={name} size="small" fullWidth
           onChange={(event) => { editing.current = true; setName(event.target.value); }}
-          onBlur={() => {
-            if (editing.current) setName(preferences.name);
-            editing.current = false;
-          }}
+          onBlur={finishName}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              editing.current = false;
-              if (!change({ name })) setName(preferences.name);
+            if (event.key === 'Enter' || event.key === 'Escape') {
+              event.stopPropagation();
+              finishName();
             }
           }} />
       </section>

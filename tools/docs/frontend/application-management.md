@@ -1,10 +1,10 @@
 ## Starting Fray
 
-The Engine launches the Electron application. While Fray starts, a loading window displays progress through startup milestones. Once the application window is ready, it replaces the loading window. Slow or failed startup is reported rather than silently hidden.
+The Engine launches the Electron application. While Fray starts, a loading window displays progress through startup milestones. Once the application window is ready, it replaces the loading window.
 
 ## Application preferences
 
-Open **File > Application Preferences** to change settings that apply to the application, even when no project is open.
+Open **File > Application Preferences** to change settings that apply to the application.
 
 - **Default project folder** chooses where new projects are saved by default.
 - **Package new projects on close by default** sets the initial packaging preference for new projects.
@@ -15,7 +15,7 @@ Open **File > Application Preferences** to change settings that apply to the app
 
 ## Restoring a session
 
-When reopening is enabled, Fray uses the saved application session to reopen projects and restore their active order. Missing or conflicting projects are reported instead of silently creating or choosing a replacement.
+When reopening is enabled, Fray uses the saved application session to reopen projects and restore their active order.
 
 ## Closing Fray
 

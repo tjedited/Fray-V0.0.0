@@ -26,6 +26,27 @@ TS_INTRINSIC_TYPES = {
     'undefined':'undefined: the undefined value.',
     'void':'void: no usable return value.',
 }
+PROTO_TYPES = {
+    'double':'A 64-bit floating-point number.',
+    'float':'A 32-bit floating-point number.',
+    'int32':'A signed 32-bit integer encoded as a varint.',
+    'int64':'A signed 64-bit integer encoded as a varint.',
+    'uint32':'An unsigned 32-bit integer encoded as a varint.',
+    'uint64':'An unsigned 64-bit integer encoded as a varint.',
+    'sint32':'A signed 32-bit integer encoded using ZigZag and a varint.',
+    'sint64':'A signed 64-bit integer encoded using ZigZag and a varint.',
+    'fixed32':'An unsigned 32-bit integer encoded in four bytes.',
+    'fixed64':'An unsigned 64-bit integer encoded in eight bytes.',
+    'sfixed32':'A signed 32-bit integer encoded in four bytes.',
+    'sfixed64':'A signed 64-bit integer encoded in eight bytes.',
+    'bool':'A boolean value: true or false.',
+    'string':'A UTF-8 encoded string.',
+    'bytes':'An arbitrary sequence of bytes.',
+    'enum':'An enumeration whose named values have numeric identifiers.',
+    'repeated':'A field containing zero or more values in order.',
+    'optional':'A field with explicit presence, even when its value is the default.',
+    'oneof':'A group in which at most one field is set at a time.',
+}
 
 def text(el):
     if el is None: return ''
@@ -71,6 +92,26 @@ def description_parts(el, known_ids):
     return parts if any(part.get('target') for part in parts) else []
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
+def proto_type_parts(value, declarations):
+    """Resolve field types and modifiers without changing their displayed text.
+
+    Linked fragments let readers inspect types without leaving a field, while unknown
+    names remain plain text. The fragments act like annotated labels; Portal.proto
+    attaches them to each generated protocol row.
+    """
+    parts=[]; cursor=0
+    for match in re.finditer(r'\b[A-Za-z_]\w*\b',value):
+        name=match.group()
+        target=stable('proto',name) if name in declarations else None
+        definition=PROTO_TYPES.get(name)
+        if not target and not definition: continue
+        if match.start()>cursor: parts.append({'text':value[cursor:match.start()]})
+        part={'text':name}
+        if target: part['target']=target
+        else: part['definition']=definition
+        parts.append(part); cursor=match.end()
+    if cursor<len(value): parts.append({'text':value[cursor:]})
+    return parts if any(part.get('target') or part.get('definition') for part in parts) else []
 def cpp_type_parts(element, known_ids, message_proto=False):
     """Keep resolved type references and known standard types within a C++ type."""
     value=text(element)
@@ -477,8 +518,21 @@ class Portal:
         if not count: raise ValueError('TypeDoc extraction returned no entries')
         return count
     def proto(self, decls):
+        """Add protocol pages with clickable field and scalar type definitions.
+
+        Resolving against all declarations lets fields link forward as well as backward.
+        Each generated row keeps its original label, like an annotated schema listing.
+        See proto_type_parts for resolution.
+        """
+        declarations={d['name'] for d in decls}
         for d in decls:
-            rows=[dict(name=m['name'],type=(m.get('type') or d['kind'])+' · '+str(m['number'])+(' · oneof '+m['group'] if m.get('group') else ''),detail=m.get('doc','')) for m in d['members']]
+            rows=[]
+            for m in d['members']:
+                typ=(m.get('type') or d['kind'])+' · '+str(m['number'])+(' · oneof '+m['group'] if m.get('group') else '')
+                row=dict(name=m['name'],type=typ,detail=m.get('doc',''))
+                parts=proto_type_parts(typ,declarations)
+                if parts: row['typeParts']=parts
+                rows.append(row)
             self.add(stable('proto',d['name']),d['name'],parent='protocol',kind='Protobuf · '+d['kind'],desc=d.get('doc',''),parameters=rows,source='Schemas/fray.proto',legacy='protocol.html#'+d['name'],language='protobuf')
         if not decls: raise ValueError('Protocol extraction returned no declarations')
         return len(decls)

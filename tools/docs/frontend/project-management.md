@@ -8,7 +8,7 @@ Fray can keep multiple projects open. Each project has its own saved state and w
 
 With a project open, use **File > Project Preferences** to manage the active project.
 
-- **Project name** renames the project when you press Enter. Fray updates its working folder and database names as part of the rename.
+- **Project name** renames the project. Fray updates its working folder and database names as part of the rename.
 - **Package this project on close** controls whether its working folder is packaged when the project closes. New projects start with the application-wide default, and each project keeps its own preference.
 
 ## Closing and packaging

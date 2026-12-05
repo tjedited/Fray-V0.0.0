@@ -9,6 +9,19 @@ test('generated portal describes Engine headers and Electron modules', () => {
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
 
+  const command = docs.find((doc) => doc.language === 'protobuf' && doc.title === 'Command');
+  assert.ok(command?.parameters.length, 'Command values must be present');
+  for (const value of command.parameters) {
+    assert.ok(value.detail, `Missing description for ${value.name}`);
+    assert.ok(value.typeParts?.some((part) => part.text === 'enum' && part.definition));
+  }
+  const session = docs.find((doc) => doc.language === 'protobuf' && doc.title === 'ProjectSession');
+  const entries = session.parameters.find((param) => param.name === 'projects');
+  assert.ok(entries.typeParts.some((part) =>
+    part.text === 'ProjectSessionEntry' && byId.get(part.target)?.title === 'ProjectSessionEntry'));
+  const active = session.parameters.find((param) => param.name === 'active_id');
+  assert.ok(active.typeParts.some((part) => part.text === 'string' && part.definition));
+
   for (const [group, title] of [
     ['main', 'main/thread_manager'],
     ['renderer', 'renderer/main'],
@@ -141,7 +154,7 @@ test('generated portal describes Engine headers and Electron modules', () => {
     }
     for (const param of doc.parameters || []) {
       if (!param.typeParts) continue;
-      assert.ok(inHeader || inMain, `${doc.title} must be in a reviewed source`);
+      assert.ok(inHeader || inMain || doc.language === 'protobuf', `${doc.title} must be in a reviewed source`);
       assert.equal(param.typeParts.map((part) => part.text).join(''), param.type);
     }
     const uidHex = docs.find((doc) => doc.title === 'fray::identity::hex');

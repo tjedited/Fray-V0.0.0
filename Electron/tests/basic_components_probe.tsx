@@ -12,6 +12,9 @@ import MuiTypography from '@mui/material/Typography';
 import MuiSnackbar from '@mui/material/Snackbar';
 import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
+import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
+import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
+import { NotificationProvider } from '../renderer/notifications';
 import {
   FrayButton, FrayIconButton, FrayCheckbox, FrayTextField, FrayLink,
   FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar, FrayAutocomplete,
@@ -245,6 +248,35 @@ export async function testBasicComponents(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 100));
     const middle = listbox.querySelector('[role="option"]')?.textContent ?? '';
     check(listbox.scrollHeight > 28 * 4900 && /^Font 24\d\d$/.test(middle), `Windowed list did not follow scrolling: scrollHeight=${listbox.scrollHeight} first=${middle}`);
+
+    const changes: ProjectPreferenceChange[] = [];
+    projectPreferencesHub.setSender((_id, change) => { if (change) changes.push(change); });
+    projectPreferencesHub.setActive('project-id');
+    projectPreferencesHub.announce({ id: 'project-id', name: 'Original', packageOnClose: false });
+    flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
+      <ProjectPreferencesPanel />
+    </NotificationProvider></ThemeProvider>));
+    const name = host.querySelector<HTMLInputElement>('input');
+    check(name, 'Project name field is missing');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    check(setter, 'Native input setter is unavailable');
+    for (const [index, ending] of ['Enter', 'Escape', 'blur'].entries()) {
+      flushSync(() => {
+        name.focus();
+        setter.call(name, `Name ${index}`);
+        name.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      check(document.activeElement === name, `${ending} field did not receive focus`);
+      flushSync(() => {
+        if (ending === 'blur') name.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        else name.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ending }));
+      });
+      flushSync(() => name.blur());
+      check(changes.length === index + 1 && 'name' in changes[index] && changes[index].name === `Name ${index}`,
+        `${ending} should submit the edited project name exactly once: ${JSON.stringify(changes)}, active=${document.activeElement === name}`);
+      flushSync(() => projectPreferencesHub.announce({ id: 'project-id', name: `Name ${index}`, packageOnClose: false }));
+    }
+    projectPreferencesHub.setSender(null);
 
   } finally {
     for (const { sheet, rule } of insertedRules) {

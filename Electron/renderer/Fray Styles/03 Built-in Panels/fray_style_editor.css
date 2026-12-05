@@ -63,8 +63,52 @@
   padding: var(--style-editor-content-padding);
 }
 
-.style-editor-min-width-title {
+.style-editor-min-width-group[hidden] {
+  display: none;
+}
+
+.style-editor-search-empty {
+  margin: 0;
+  padding: var(--style-editor-content-padding);
+}
+
+.style-editor-min-width-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-bottom: 8px;
+}
+
+.style-editor-min-width-group:focus {
+  outline: none;
+}
+
+.style-editor-min-width-title {
+  color: rgb(255 255 255 / 55%);
+  cursor: pointer;
+  user-select: none;
+  transition: color .1s ease;
+}
+
+.style-editor-min-width-title:hover,
+.style-editor-min-width-title[data-selected="true"] {
+  color: #fff;
+}
+
+.style-editor-link-toggle.MuiIconButton-root {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: rgb(255 255 255 / 55%);
+}
+
+.style-editor-link-toggle.MuiIconButton-root:hover,
+.style-editor-link-toggle.MuiIconButton-root[aria-pressed="true"] {
+  color: #fff;
+}
+
+.style-editor-link-toggle.MuiIconButton-root .MuiSvgIcon-root {
+  font-size: 13.75px;
 }
 
 .style-editor-placeholder-row {
@@ -81,6 +125,14 @@
   min-width: 0;
   min-height: calc(var(--entry-title-line-height) + var(--entry-inset) + var(--entry-inset) + 2px);
   animation: none;
+}
+
+.style-editor-placeholder-row:has([data-selected="true"]) .style-editor-placeholder {
+  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
+}
+
+.style-editor-placeholder.style-editor-placeholder-deselecting {
+  transition: --command-fill .25s ease, filter 0s, border-color 0s, box-shadow 0s;
 }
 
 .style-editor-min-width-value {
@@ -111,21 +163,23 @@
 .style-editor-status-toggle .style-editor-css-toggle.MuiIconButton-root {
   position: absolute;
   top: 50%;
-  left: 50%;
-  width: 24px;
+  right: 0;
+  width: 18px;
   height: 24px;
   padding: 0;
   opacity: 0;
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
 }
 
 .style-editor-status-toggle:hover .console-command-status,
-.style-editor-status-toggle:focus-within .console-command-status {
+.style-editor-status-toggle:focus-within .console-command-status,
+.style-editor-status-toggle:has(.style-editor-css-toggle[aria-pressed="true"]) .console-command-status {
   opacity: 0;
 }
 
 .style-editor-status-toggle:hover .style-editor-css-toggle.MuiIconButton-root,
-.style-editor-status-toggle:focus-within .style-editor-css-toggle.MuiIconButton-root {
+.style-editor-status-toggle:focus-within .style-editor-css-toggle.MuiIconButton-root,
+.style-editor-status-toggle .style-editor-css-toggle.MuiIconButton-root[aria-pressed="true"] {
   opacity: 1;
 }
 

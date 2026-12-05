@@ -1,12 +1,10 @@
 ## Working with panels
 
-The workspace holds built-in panels alongside numbered sample panels. Use the **Panel** menu to show or hide them; the Console and Style Editor are available even without an open project. Numbered sample panels other than the Console require an open project.
-
-Hover a panel's top-right indicator to reveal its controls. Panels can be made fullscreen in either workspace mode.
+The workspace holds built-in panels alongside plug-in panels. Use the **Panel** menu to show or hide them. Hover a panel's top-right indicator to reveal its controls. Panels can be made fullscreen in either workspace mode.
 
 ## Fixed workspace
 
-In Fixed mode, panels fit together in rows and columns. Drag a panel's indicator toward another panel or a workspace edge to snap it into a new position. The panel stays where it is until the pointer reaches a valid position.
+In Fixed mode, panels fit together in rows and columns. Drag a panel's indicator toward another panel or a workspace edge to snap it into a new position.
 
 Drag a divider to resize neighboring panels, or focus it and use the arrow keys. Hold **Alt** (Option on macOS) to resize only the adjacent panels or groups. Panel size limits are respected; when the workspace is too small, scroll to reach the rest of the layout.
 

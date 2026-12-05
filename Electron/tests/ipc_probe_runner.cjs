@@ -483,6 +483,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             const deadline = Date.now() + 5000;
             const editor = Menu.getApplicationMenu().getMenuItemById('style-editor');
             const consoleItem = Menu.getApplicationMenu().getMenuItemById('panel-1');
+            if (consoleItem.label !== 'Console') throw new Error('Console menu item has the wrong label.');
             let hasEditor = false;
             while (Date.now() < deadline) {
                 hasEditor = await contents.executeJavaScript(`!!document.querySelector('[aria-label="Style Editor"].panel')`);
@@ -546,6 +547,29 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                     throw new Error('Style Editor value, preview, or raw CSS did not match.');
             })()`);
             console.log('STYLE_EDITOR_CHECKED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('style-editor-link ')) {
+        try {
+            const { linked, change } = JSON.parse(Buffer.from(command.slice('style-editor-link '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 5000;
+                let button;
+                while (Date.now() < deadline) {
+                    button = document.querySelector('[aria-label="Link minimum widths"]');
+                    if (button && !button.disabled) break;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                if (!button || button.disabled) throw new Error('Minimum width link is unavailable.');
+                if (${JSON.stringify(change)}) button.click();
+                while (Date.now() < deadline && button.getAttribute('aria-pressed') !== ${JSON.stringify(String(linked))})
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (button.getAttribute('aria-pressed') !== ${JSON.stringify(String(linked))})
+                    throw new Error('Minimum width link state did not match.');
+            })()`);
+            console.log('STYLE_EDITOR_LINK_CHECKED');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

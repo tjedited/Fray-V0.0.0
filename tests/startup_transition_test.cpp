@@ -16,6 +16,8 @@ int main(int argc, char* argv[])
     assert(fray::message::processInstanceName(fray::PROCESS_KIND_ELECTRON_RENDERER, 1) == "Electron Renderer 1 (Main window)");
     assert(fray::message::processInstanceName(fray::PROCESS_KIND_ELECTRON_RENDERER, 9) == "Electron Renderer 9");
     assert(fray::message::processInstanceName(fray::PROCESS_KIND_ENGINE_PLUGIN, 9) == "Engine Plugin 9");
+    assert(fray::PROCESS_KIND_UI_PLUGIN == 5);
+    assert(fray::message::processInstanceName(fray::PROCESS_KIND_UI_PLUGIN, 9) == "UI Plugin 9");
     const bool failDuringIntro = argc > 1 && std::string(argv[1]) == "--failed-during-intro";
     const bool failStartup = failDuringIntro || (argc > 1 && std::string(argv[1]) == "--failed");
     const bool stallStartup = argc > 1 && std::string(argv[1]) == "--stalled";

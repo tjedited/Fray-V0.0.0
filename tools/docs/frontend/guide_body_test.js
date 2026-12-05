@@ -222,7 +222,9 @@ test('Architecture keeps its process model and a concise UX-focused guide', asyn
     }
     assert.ok(html.indexOf('class="architecture"') < html.indexOf('A platform for creative tools'));
     assert.match(html, /href="#state"/);
-    assert.match(html, /planned, not guarantees of the current implementation/);
+    assert.doesNotMatch(architecture.sections.map(section => section.body).join(' '), /\bplanned\b|longer-term goals/i);
+    assert.match(html, /Owns state, persistence &amp; native services/);
+    assert.match(html, /Hosts the workspace and interface/);
   } finally {
     await server.close();
   }
@@ -276,7 +278,7 @@ test('Core Features groups the implemented feature guides', async () => {
       globalThis.location = { hash: `#${doc.id}` };
       const html = renderToStaticMarkup(React.createElement(App));
       assert.ok(html.includes(`<h2>${headings[index][0]}</h2>`));
-      assert.match(html, /ON THIS PAGE/);
+      assert.match(html, /On This Page/);
       assert.doesNotMatch(html, /This feature guide has not been written yet/);
     }
     const navigation = renderToStaticMarkup(React.createElement(PrimaryNavigation, { activeId: application.id }));
@@ -343,7 +345,7 @@ test('Project State derives progress, search and section navigation from the fea
     const overview = renderToStaticMarkup(React.createElement(App));
     assert.ok(!overview.includes('class="eyebrow"'));
     assert.doesNotMatch(overview, /Explore the reference|#overview\/explore|id="explore"/);
-    assert.doesNotMatch(overview, /class="diagram process-model"|#overview\/architecture|ON THIS PAGE/);
+    assert.doesNotMatch(overview, /class="diagram process-model"|#overview\/architecture|On This Page/);
     assert.doesNotMatch(overview, /<footer>/);
     assert.doesNotMatch(overview, /class="pagination"/);
     assert.doesNotMatch(overview, /class="sidebar|aria-label="Toggle navigation"/);

@@ -87,6 +87,38 @@ class CppTypePartsTest(unittest.TestCase):
         self.assertEqual(''.join(part['text'] for part in parts), generator.text(typ))
 
 
+class ProtoTypePartsTest(unittest.TestCase):
+    def test_links_types_and_explains_scalars_and_modifiers_without_changing_text(self):
+        declarations = {'Header', 'ProcessKind'}
+        for text, token in [('repeated Header · 1', 'Header'), ('optional string · 2 · oneof choice', 'string'),
+                            ('ProcessKind · 3', 'ProcessKind'), ('enum · 4', 'enum')]:
+            parts = generator.proto_type_parts(text, declarations)
+            self.assertEqual(''.join(part['text'] for part in parts), text)
+            item = next(part for part in parts if part['text'] == token)
+            if token in declarations:
+                self.assertEqual(item['target'], generator.stable('proto', token))
+            else:
+                self.assertTrue(item['definition'])
+        self.assertEqual(generator.proto_type_parts('Unknown · 1', declarations), [])
+
+    def test_attaches_type_parts_to_protocol_rows(self):
+        portal = generator.Portal()
+        portal.group('protocol', 'Protocol', 'network', 'Protocol reference.')
+        portal.proto([
+            {'name': 'First', 'kind': 'message', 'members': [
+                {'name': 'items', 'type': 'repeated Later', 'number': '1'},
+                {'name': 'value', 'type': 'uint64', 'number': '2'},
+            ]},
+            {'name': 'Later', 'kind': 'enum', 'members': [
+                {'name': 'ZERO', 'type': '', 'number': '0'},
+            ]},
+        ])
+        first = portal.by_id[generator.stable('proto', 'First')]
+        self.assertEqual(next(p for p in first['parameters'][0]['typeParts'] if p['text'] == 'Later')['target'],
+                         generator.stable('proto', 'Later'))
+        self.assertIn('64-bit', first['parameters'][1]['typeParts'][0]['definition'])
+
+
 class CppFileLinksTest(unittest.TestCase):
     def test_links_nested_types_and_aliases_to_their_owners_and_header(self):
         with tempfile.TemporaryDirectory() as directory:

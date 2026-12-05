@@ -122,12 +122,14 @@ test('renderer identity is used for local prompts and application-only startup',
         assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 1), 'Electron Renderer 1 (Main window)');
         assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 9), 'Electron Renderer 9');
         assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_ENGINE_PLUGIN, 9), 'Engine Plugin 9');
+        assert.equal(ProcessKind.PROCESS_KIND_UI_PLUGIN, 5);
+        assert.equal(processInstanceName(ProcessKind.PROCESS_KIND_UI_PLUGIN, 9), 'UI Plugin 9');
         const mainMessage = require(process.env.FRAY_TEST_ELECTRON_MAIN
             ? path.join(path.dirname(process.env.FRAY_TEST_ELECTRON_MAIN), 'message')
             : '../Electron/dist-electron/message');
         for (const [kind, id] of [[ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 0],
             [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 1], [ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, 9],
-            [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN, 9]])
+            [ProcessKind.PROCESS_KIND_ENGINE_PLUGIN, 9], [ProcessKind.PROCESS_KIND_UI_PLUGIN, 9]])
             assert.equal(mainMessage.processInstanceName(kind, id), processInstanceName(kind, id));
         const frames = [];
         const main = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);

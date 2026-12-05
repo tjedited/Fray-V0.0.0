@@ -1,6 +1,6 @@
 ## Opening the Console
 
-Use **Panel > Panel 1** to show the Console, including when no project is open. It combines application and open-project activity into a time-ordered view, with session dividers identifying where each session began.
+Use **Panel > Console** to show the Console. It combines application and open-project activity into a time-ordered view, with session dividers identifying where each session began.
 
 ## Reading activity
 

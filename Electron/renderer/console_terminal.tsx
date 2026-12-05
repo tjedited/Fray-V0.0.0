@@ -541,8 +541,8 @@ export default function ConsoleTerminal(): React.JSX.Element {
 
   return (
     <div className="console-side console-terminal" data-console-side="terminal">
-      {active && panelHeader?.header && createPortal(<div className="console-header">
-        <input aria-label="Search console" placeholder="Search" value={search}
+      {active && panelHeader?.header && createPortal(<div className="console-header panel-search">
+        <input className="panel-search-input" aria-label="Search console" placeholder="Search" value={search}
           onChange={(event) => setSearch(event.target.value)} />
         {filtersOpen && (
           <div className="console-filter" aria-label="Console filters">
@@ -605,7 +605,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       </div>
       <footer className="console-footer">
         <button type="button" aria-label="Command documentation (coming later)" disabled><BookIcon /></button>
-        <input aria-label="Command input (coming later)" placeholder="User input" disabled />
+        <input className="panel-search-input" aria-label="Command input (coming later)" placeholder="User input" disabled />
         <button type="button" aria-label="Submit command (coming later)" disabled><SendIcon /></button>
       </footer>
     </div>
