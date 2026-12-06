@@ -1829,40 +1829,8 @@ namespace fray
             }
 
             /**
-             * @brief Loads the Engine-owned application button stylesheet.
-             * Editable component styling needs a persistent application-level source.
-             * The manager delegates loading and first-use defaults to the style helper, like retrieving a saved template.
-             * See fray::style::loadButtonStyle for file handling.
-             * @param defaults Packaged stylesheet used only on first load.
-             * @param css Receives the saved stylesheet.
-             * @return NONE on success, otherwise a file error.
-             */
-            F_err loadButtonStyle(
-                const std::string& defaults,
-                std::string& css)
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                return style::loadButtonStyle(_applicationDirectory, defaults, css);
-            }
-
-            /**
-             * @brief Saves the Engine-owned application button stylesheet.
-             * Style edits must persist outside the Renderer.
-             * The manager delegates the complete stylesheet write, like filing an updated template.
-             * See fray::style::saveButtonStyle for file handling.
-             * @param css Complete stylesheet text.
-             * @return NONE on success, otherwise a file error.
-             */
-            F_err saveButtonStyle(
-                const std::string& css)
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                return style::saveButtonStyle(_applicationDirectory, css);
-            }
-
-            /**
              * @brief Loads the application-wide native button variant registry.
-             * Native variants need their own persistent file without replacing legacy button CSS.
+             * Native variants need a persistent application-level file.
              * The manager uses the same checked file reader, like retrieving a separate style catalog.
              * See fray::style::loadStyleFile for file handling.
              * @param defaults Registry contents for first use.
@@ -1879,7 +1847,7 @@ namespace fray
 
             /**
              * @brief Saves the application-wide native button variant registry.
-             * Variant edits must survive restarts without changing the legacy stylesheet.
+             * Variant edits must survive restarts independently of the Renderer.
              * The manager uses the atomic style-file writer, like filing a separate catalog.
              * See fray::style::saveStyleFile for file handling.
              * @param contents Complete registry contents.

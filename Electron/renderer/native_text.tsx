@@ -3,11 +3,12 @@
  * @module
  */
 import React from 'react';
-import { textVariantHub } from './button_variant_hub';
+import { textVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 
 /** Packaged Text variants available before the saved registry loads. */
-export type NativeTextVariant = 'fray-text-default' | 'fray-text-panel-title';
+export type NativeTextVariant = 'fray-text-default' | 'fray-text-panel-title' | 'fray-text-notification-title' |
+  'fray-text-notification-description' | 'fray-text-notification-copy-error';
 
 /** Native element attributes and the complete Text style to apply. */
 export type NativeTextProps = (

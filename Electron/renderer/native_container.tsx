@@ -3,7 +3,7 @@
  * @module
  */
 import React from 'react';
-import { containerVariantHub } from './button_variant_hub';
+import { containerVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 
 /** Native element attributes and the complete Container style to apply. */
@@ -12,7 +12,7 @@ export type NativeContainerProps = (
   | ({ /** Render a generic block. */ as?: 'div' } & React.ComponentPropsWithRef<'div'>)
 ) & {
   /** Registered built-in or custom variant. */
-  variant?: 'fray-container-default' | (string & {});
+  variant?: 'fray-container-default' | 'fray-container-notification' | (string & {});
 };
 
 /**

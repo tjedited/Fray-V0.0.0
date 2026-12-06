@@ -331,54 +331,6 @@ namespace fray
             handleNotification(incoming, ipc);
             return;
         }
-        if (prefix.operationId == COMMAND_APPLICATION_STYLE_REQUEST)
-        {
-            ApplicationStyle request;
-            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
-                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
-                incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
-                incoming.header.message_type() != MESSAGE_TYPE_APPLICATION_STYLE ||
-                !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
-                !request.error().empty() || request.css().size() > style::maximumStyleSize ||
-                request.css().find('\0') != std::string::npos)
-            {
-                log::engineError("Cannot handle application stylesheet: invalid request.");
-                return;
-            }
-            const auto renderer = prefix.senderId;
-            // Delivers an independent stylesheet result to the requesting renderer.
-            const auto deliver = [&ipc, renderer](const ApplicationStyle& style)
-            {
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_APPLICATION_STYLE, renderer};
-                options.payload = style.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_APPLICATION_STYLE;
-                options.flags = MESSAGE_FLAG_NO_CONSOLE;
-                ipc.sendBuilt(options);
-            };
-            /** @brief Performs the filesystem operation on the application queue. */
-            if (!postApplication([this, request, deliver]
-            {
-                ApplicationStyle result;
-                result.set_save(request.save());
-                result.set_edit(request.edit());
-                std::string css = request.css();
-                const F_err status = request.save() ? saveButtonStyle(css) : loadButtonStyle(css, css);
-                if (status == errors::NONE) result.set_css(css);
-                else result.set_error(request.save() ? "Could not save button stylesheet. See the Engine log."
-                                                     : "Could not load button stylesheet. See the Engine log.");
-                deliver(result);
-            }))
-            {
-                log::engineError("Cannot handle application stylesheet: application worker is stopping.");
-                ApplicationStyle result;
-                result.set_save(request.save());
-                result.set_edit(request.edit());
-                result.set_error("Application stylesheet is unavailable during shutdown.");
-                deliver(result);
-            }
-            return;
-        }
         if (prefix.operationId == COMMAND_BUTTON_VARIANTS_REQUEST)
         {
             ButtonVariants request;

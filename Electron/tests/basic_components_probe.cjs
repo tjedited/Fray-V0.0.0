@@ -43,7 +43,7 @@ app.whenReady().then(async () => {
                 for (const size of ['small', 'medium', 'large']) {
                     const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
                     const nodeIds = [];
-                    for (let index = 1; index <= 3; index++) {
+                    for (let index = 1; index <= 2; index++) {
                         const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
                             nodeId: root.nodeId, selector: `#native-preset-state-probe [data-preset="${id}"] > button:nth-child(${index})`,
                         });
@@ -51,17 +51,13 @@ app.whenReady().then(async () => {
                         nodeIds.push(nodeId);
                     }
                     for (const [label, pseudo] of [['hover', ['hover']], ['pressed', ['hover', 'active']], ['keyboard focus', ['focus-visible']]]) {
-                        await window.webContents.executeJavaScript(`(() => {
-                            const legacy = document.querySelector('#native-preset-state-probe [data-preset="${id}"] > button');
-                            legacy.classList.toggle('Mui-focusVisible', ${label === 'keyboard focus'});
-                        })()`);
                         for (const nodeId of nodeIds)
                             await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: pseudo });
                         const mismatch = await window.webContents.executeJavaScript(`(() => {
                             const buttons = [...document.querySelectorAll('#native-preset-state-probe [data-preset="${id}"] > button')];
                             for (const property of ['background-color', 'border-color', 'color', 'outline-width', 'outline-color', 'box-shadow', 'opacity']) {
                                 const values = buttons.map((button) => getComputedStyle(button).getPropertyValue(property));
-                                if (values[0] !== values[1] || values[0] !== values[2])
+                                if (values[0] !== values[1])
                                     return property + ': ' + values.join(' / ');
                             }
                             return '';
@@ -120,6 +116,102 @@ app.whenReady().then(async () => {
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,
         );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountScrollableTextProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const key = async (name, code) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code });
+            };
+            const text = () => window.webContents.executeJavaScript(`document.querySelector('#scrollable-text-probe button')?.textContent`);
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.scrubScrollableTextProbe())`,
+            );
+            await window.webContents.debugger.sendCommand('Input.insertText', { text: '33%' });
+            await key('Enter', 'Enter');
+            if (await text() !== '33%') throw new Error('Typing and Enter did not commit the unit.');
+            await window.webContents.executeJavaScript(`document.querySelector('#scrollable-text-probe button').focus()`);
+            await key('Enter', 'Enter');
+            await window.webContents.debugger.sendCommand('Input.insertText', { text: '95px' });
+            await key('Escape', 'Escape');
+            if (await text() !== '33%') throw new Error('Escape did not cancel the typed value.');
+            await window.webContents.executeJavaScript(`document.querySelector('#scrollable-text-probe button').focus()`);
+            await key('Enter', 'Enter');
+            await window.webContents.debugger.sendCommand('Input.insertText', { text: '4em' });
+            await window.webContents.executeJavaScript(`document.querySelector('#scrollable-text-probe input').blur()`);
+            if (await text() !== '33%') throw new Error('Invalid units must not be committed on blur.');
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountScrollableTextProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountSliderProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const geometry = await window.webContents.executeJavaScript(`(() => {
+                const bounds = (label) => {
+                    const rect = document.querySelector('#slider-probe [aria-label="' + label + '"]').getBoundingClientRect();
+                    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+                };
+                const button = document.querySelector('#slider-probe button').getBoundingClientRect();
+                return { filled: bounds('Slider probe'), unfilled: bounds('Unfilled slider probe'), buttonLeft: button.left, width: innerWidth, height: innerHeight };
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            const image = await window.webContents.capturePage();
+            const bitmap = image.toBitmap();
+            const size = image.getSize();
+            /** Measures the brightest pixel in a short vertical strip across a slider rail. @param box Slider bounds. @param fraction Position along the rail. @returns Pixel brightness. */
+            const railBrightness = (box, fraction) => {
+                const x = Math.round((box.x + box.width * fraction) * size.width / geometry.width);
+                const middle = Math.round((box.y + box.height / 2) * size.height / geometry.height);
+                let brightest = 0;
+                for (let y = middle - 2; y <= middle + 2; y++) {
+                    const index = (y * size.width + x) * 4;
+                    brightest = Math.max(brightest, bitmap[index], bitmap[index + 1], bitmap[index + 2]);
+                }
+                return brightest;
+            };
+            const filledLeft = railBrightness(geometry.filled, .2);
+            const filledRight = railBrightness(geometry.filled, .8);
+            const unfilledLeft = railBrightness(geometry.unfilled, .2);
+            const unfilledRight = railBrightness(geometry.unfilled, .8);
+            if (filledLeft <= filledRight + 25 || Math.abs(unfilledLeft - unfilledRight) > 5)
+                throw new Error(`Slider track rendering is incorrect: ${[filledLeft, filledRight, unfilledLeft, unfilledRight].join(', ')} geometry=${JSON.stringify(geometry)} size=${JSON.stringify(size)} bytes=${bitmap.length}`);
+            if (Math.abs(geometry.buttonLeft - (geometry.filled.x + geometry.filled.width) - 8) > 1)
+                throw new Error('Slider must remain 8px from its adjoining Scrollable Text.');
+            await window.webContents.executeJavaScript(`document.querySelector('#slider-probe input').focus()`);
+            for (const [key, expected] of [['ArrowRight', '41%'], ['Home', '0%'], ['End', '100%']]) {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key });
+                const actual = await window.webContents.executeJavaScript(`document.querySelector('#slider-probe button').textContent`);
+                if (actual !== expected) throw new Error(`Slider ${key} should update the adjoining value to ${expected}, got ${actual}.`);
+            }
+            const position = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('#slider-probe input').getBoundingClientRect();
+                return { x: rect.left + rect.width * .75, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...position });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...position });
+            const pointerValue = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('#slider-probe input');
+                return { value: Number(input.value), text: document.querySelector('#slider-probe button').textContent };
+            })()`);
+            if (pointerValue.value < 72 || pointerValue.value > 78 || pointerValue.text !== `${pointerValue.value}%`)
+                throw new Error(`Slider pointer input did not update its value: ${JSON.stringify(pointerValue)}`);
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountSliderProbe())`,
+            );
+        }
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountStatusMenuProbe())`,
         );
@@ -226,6 +318,70 @@ app.whenReady().then(async () => {
             );
         }
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountProcessIndicatorPreviewProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const rect = await window.webContents.executeJavaScript(`(() => {
+                const indicator = document.querySelector('#process-indicator-preview-probe .fray-native-process-indicator-preview');
+                const rect = indicator.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rect });
+            const hoverOkay = await window.webContents.executeJavaScript(`(() => {
+                const indicator = document.querySelector('#process-indicator-preview-probe .fray-native-process-indicator-preview');
+                return indicator.matches(':hover') && getComputedStyle(indicator).width === '50px';
+            })()`);
+            if (!hoverOkay) throw new Error('Process Indicator real hover did not update its preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...rect });
+            const focusOkay = await window.webContents.executeJavaScript(`(() => {
+                const indicator = document.querySelector('#process-indicator-preview-probe .fray-native-process-indicator-preview');
+                return indicator.matches(':focus') && getComputedStyle(indicator).outlineWidth === '3px';
+            })()`);
+            if (!focusOkay) throw new Error('Process Indicator real focus did not update its preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...rect });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountProcessIndicatorPreviewProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountLinkPreviewProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const rect = await window.webContents.executeJavaScript(`(() => {
+                const link = document.querySelector('#link-preview-probe .fray-native-link-preview');
+                if (!link || link.disabled || getComputedStyle(link).color !== 'rgb(10, 10, 10)')
+                    throw new Error('Link default preview is missing or disabled.');
+                const rect = link.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rect });
+            const hoverOkay = await window.webContents.executeJavaScript(`(() => {
+                const link = document.querySelector('#link-preview-probe .fray-native-link-preview');
+                return link.matches(':hover') && getComputedStyle(link).color === 'rgb(30, 40, 50)';
+            })()`);
+            if (!hoverOkay) throw new Error('Link real hover did not update its preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...rect });
+            const focusOkay = await window.webContents.executeJavaScript(`(() => {
+                const link = document.querySelector('#link-preview-probe .fray-native-link-preview');
+                return link.matches(':focus') && getComputedStyle(link).outlineWidth === '3px';
+            })()`);
+            if (!focusOkay) throw new Error('Link real focus did not update its preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...rect });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountLinkPreviewProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountInteractivePreviewProbe())`,
         );
         window.webContents.debugger.attach('1.3');
@@ -291,6 +447,10 @@ app.whenReady().then(async () => {
                 `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountInteractivePreviewProbe())`,
             );
         }
+        const notificationPath = `/@fs${path.join(__dirname, 'notification_probe.tsx')}`;
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(notificationPath)}).then((probe) => probe.testNotifications())`,
+        );
         if (externalizationWarnings.length)
             throw new Error(`Renderer reported browser externalization warnings:\n${externalizationWarnings.join('\n')}`);
         console.log('BASIC_COMPONENTS:PASS');

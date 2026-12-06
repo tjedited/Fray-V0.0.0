@@ -511,98 +511,54 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             const { value, change } = JSON.parse(Buffer.from(command.slice('style-editor-check '.length), 'base64').toString('utf8'));
             const item = Menu.getApplicationMenu().getMenuItemById('style-editor');
             if (!item || !item.enabled) throw new Error('Style Editor menu is unavailable.');
-            await contents.executeJavaScript(`(async () => {
-                const { styleHub } = await import('/style_hub.ts');
-                const deadline = Date.now() + 5000;
-                while (!styleHub.current().ready && Date.now() < deadline)
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                if (!styleHub.current().ready) throw new Error('Application stylesheet did not load.');
-            })()`);
             if (!item.checked) item.click();
             await contents.executeJavaScript(`(async () => {
-                const { styleHub } = await import('/style_hub.ts');
+                const { buttonVariantHub } = await import('/component_variant_hub.ts');
                 const deadline = Date.now() + 5000;
                 let field;
                 while (Date.now() < deadline) {
-                    field = document.querySelector('#style-editor-css');
-                    if (styleHub.current().ready && field && !field.disabled) break;
+                    field = document.querySelector('[aria-label="Fray Button Medium Default CSS"]');
+                    if (buttonVariantHub.current().ready && field && !field.disabled) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 }
-                if (!field || field.disabled || !styleHub.current().ready)
+                if (!field || field.disabled || !buttonVariantHub.current().ready)
                     throw new Error('Style Editor did not load: ' + JSON.stringify({
-                        field: !!field, disabled: field?.disabled, state: styleHub.current(),
+                        field: !!field, disabled: field?.disabled, state: buttonVariantHub.current(),
                         panels: [...document.querySelectorAll('.panel')].map((panel) => panel.getAttribute('aria-label')),
                     }));
                 if (${JSON.stringify(change)}) {
-                    const css = field.value.replace(/(--fray-button-min-width:\\s*)[^;]+/, '$1' + ${JSON.stringify(value)});
+                    const css = 'min-width: ' + ${JSON.stringify(value)};
                     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, css);
                     field.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-                while (Date.now() < deadline && !field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
+                if (!document.querySelector('.console-scroll-down')) {
+                    const { revealConsole } = await import('/notification_bridge.ts');
+                    if (!revealConsole()) throw new Error('Console could not be opened.');
+                }
+                let preview;
+                let consoleButton;
+                while (Date.now() < deadline) {
+                    preview = document.querySelector('.fray-native-button-preview[data-fray-variant="fray-button-medium"]');
+                    consoleButton = document.querySelector('.console-scroll-down');
+                    if (field.value.includes('min-width: ' + ${JSON.stringify(value)}) && preview && consoleButton &&
+                        getComputedStyle(preview).minWidth === ${JSON.stringify(value)} &&
+                        getComputedStyle(consoleButton).minWidth === ${JSON.stringify(value)}) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
-                const preview = document.querySelector('.style-editor-variant-management .fray-button');
-                if (!field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}) ||
+                }
+                if (!preview || !consoleButton || !field.value.includes('min-width: ' + ${JSON.stringify(value)}) ||
                     getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
-                    !styleHub.current().css.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
-                    throw new Error('Style Editor value, preview, or raw CSS did not match.');
+                    getComputedStyle(consoleButton).minWidth !== ${JSON.stringify(value)} ||
+                    !buttonVariantHub.current().builtInOverrides.some((entry) =>
+                        entry.id === 'fray-button-medium' && entry.styles.default.includes('min-width: ' + ${JSON.stringify(value)})))
+                    throw new Error('Style Editor value, preview, or Console button did not match: ' + JSON.stringify({
+                        value: field.value, preview: preview && getComputedStyle(preview).minWidth,
+                        console: consoleButton && getComputedStyle(consoleButton).minWidth,
+                        overrides: buttonVariantHub.current().builtInOverrides,
+                    }));
+                if (document.querySelector('[aria-label="Show MUI stylesheet"]'))
+                    throw new Error('Removed MUI stylesheet editor remains available.');
             })()`);
             console.log('STYLE_EDITOR_CHECKED');
-        } catch (error) {
-            console.error(`PROBE_ERROR:${error.message}`);
-            app.exit(1);
-        }
-    } else if (command.startsWith('style-editor-link ')) {
-        try {
-            const { linked, change } = JSON.parse(Buffer.from(command.slice('style-editor-link '.length), 'base64').toString('utf8'));
-            await contents.executeJavaScript(`(async () => {
-                const { styleHub } = await import('/style_hub.ts');
-                const { parseButtonStyle, buttonStyleValue, updateButtonStyle, buttonMinWidthLinkSetting } = await import('/button_style.ts');
-                let root = parseButtonStyle(styleHub.current().css).root;
-                if (!root) throw new Error('Application stylesheet is invalid.');
-                if (${JSON.stringify(change)}) {
-                    styleHub.change(updateButtonStyle(root, buttonMinWidthLinkSetting, ${JSON.stringify(linked ? '1' : '0')}));
-                    root = parseButtonStyle(styleHub.current().css).root;
-                }
-                if (!root || buttonStyleValue(root, buttonMinWidthLinkSetting.name).trim() !== ${JSON.stringify(linked ? '1' : '0')})
-                    throw new Error('Minimum width link state did not match.');
-            })()`);
-            console.log('STYLE_EDITOR_LINK_CHECKED');
-        } catch (error) {
-            console.error(`PROBE_ERROR:${error.message}`);
-            app.exit(1);
-        }
-    } else if (command === 'style-editor-raw-check') {
-        try {
-            await contents.executeJavaScript(`(async () => {
-                const { styleHub } = await import('/style_hub.ts');
-                const deadline = Date.now() + 5000;
-                document.querySelector('[aria-label="Show MUI stylesheet"]').click();
-                let raw;
-                while (Date.now() < deadline) {
-                    raw = document.querySelector('#style-editor-css');
-                    if (raw && !raw.closest('[hidden]')) break;
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                }
-                if (!raw || raw.closest('[hidden]')) throw new Error('Raw CSS side did not open.');
-                const valid = raw.value;
-                const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-                set.call(raw, ':root { --fray-button-min-width:');
-                raw.dispatchEvent(new Event('input', { bubbles: true }));
-                if (!styleHub.current().validationError ||
-                    document.getElementById('fray-button-styles').textContent !== valid)
-                    throw new Error('Invalid raw draft replaced the live stylesheet.');
-                set.call(raw, valid.replace('--fray-button-min-width: 86px', '--fray-button-min-width: 91px'));
-                raw.dispatchEvent(new Event('input', { bubbles: true }));
-                if (styleHub.current().validationError || !styleHub.current().css.includes('--fray-button-min-width: 91px'))
-                    throw new Error('Corrected raw CSS was not applied.');
-                await new Promise((resolve) => setTimeout(resolve, 450));
-                document.querySelector('[aria-label="Show variant editor"]').click();
-                while (Date.now() < deadline && document.querySelector('.style-editor-native')?.closest('[hidden]'))
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                if (getComputedStyle(document.querySelector('.style-editor-variant-management .fray-button')).minWidth !== '91px')
-                    throw new Error('Raw CSS did not update the existing MUI button.');
-            })()`);
-            console.log('STYLE_EDITOR_RAW_CHECKED');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

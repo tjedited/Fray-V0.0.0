@@ -21,6 +21,7 @@ test('Fray basic components and the button Style Editor work in Electron', { tim
         await fetch(new URL('main.tsx', server.resolvedUrls.local[0]));
         await fetch(new URL(`/@fs${path.join(__dirname, '../Electron/tests/basic_components_probe.tsx')}`, server.resolvedUrls.local[0]));
         await fetch(new URL(`/@fs${path.join(__dirname, '../Electron/tests/style_editor_probe.tsx')}`, server.resolvedUrls.local[0]));
+        await fetch(new URL(`/@fs${path.join(__dirname, '../Electron/tests/notification_probe.tsx')}`, server.resolvedUrls.local[0]));
         await server.waitForRequestsIdle();
         const env = {
             ...process.env,

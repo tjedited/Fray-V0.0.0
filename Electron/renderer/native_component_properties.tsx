@@ -1,14 +1,14 @@
 /**
- * Presents native component state declarations as categorized property controls.
+ * Presents shared native component state declarations as categorized property controls.
  * @module
  */
 import React, { useEffect, useRef, useState } from 'react';
 import postcss from 'postcss';
 import { parseColor } from '@orshot/colorshot';
 import { FrayColorField, FraySlider } from './basic_components';
-import { buttonVariantHub, type ComponentKind } from './button_variant_hub';
+import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import { NativeText } from './native_text';
-import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './button_variants';
+import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { usePrompts } from './prompts';
 
@@ -160,7 +160,7 @@ function hasExactDeclaration(declarations: string, property: string): boolean {
 /**
  * Collects custom property names from all registered variants and states.
  * Existing variables should remain discoverable without a separate registry.
- * This reads the names on the current style cards; see {@link NativeButtonProperties}.
+ * This reads the names on the current style cards; see {@link NativeComponentProperties}.
  * @param variants Registered variants.
  * @returns Unique custom property names.
  */
@@ -193,7 +193,7 @@ function customProperties(variants: readonly ButtonVariant[]): string[] {
  * @param props.onPreviewVariant Changes the preview without changing edited variants.
  * @returns Native property editor.
  */
-export function NativeButtonProperties({ variants, hub, builtins, component, state, ready, hasDraft, hasAnyDraft, resetSignal, previewId, onPreviewVariant }: {
+export function NativeComponentProperties({ variants, hub, builtins, component, state, ready, hasDraft, hasAnyDraft, resetSignal, previewId, onPreviewVariant }: {
   variants: readonly ButtonVariant[];
   hub: typeof buttonVariantHub;
   builtins: readonly ButtonVariant[];

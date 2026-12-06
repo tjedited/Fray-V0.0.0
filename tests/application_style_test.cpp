@@ -21,44 +21,32 @@ int main(
     assert(fray::state::writeApplicationLocation(directory, secondDatabase) == fray::errors::NONE);
     assert(fray::state::writeApplicationLocation(directory, "relative.sqlite") == fray::errors::FAILED_SAVE_STATE);
     assert(fray::state::readApplicationLocation(directory, location) == fray::errors::NONE && location == secondDatabase);
-    std::string css;
-    const std::string defaults = ":root { --example: 1; }\n";
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE);
-    assert(css == defaults);
-    const auto file = directory / fray::style::buttonDirectory / fray::style::buttonFile;
+
+    const auto filename = fray::style::nativeButtonVariantsFile;
+    const std::string defaults = R"({"version":1,"variants":[]})";
+    const std::string saved = R"({"version":1,"variants":[{"id":"custom-test"}],"text":{"version":1,"variants":[{"id":"custom-text"}],"builtins":[]}})";
+    std::string contents;
+    assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::NONE && contents == defaults);
+    const auto file = directory / fray::style::buttonDirectory / filename;
     assert(fs::is_regular_file(file));
-
-    const std::string edited = "/* retained */\n:root { --example: calc(2 * 3); }\n";
-    assert(fray::style::saveButtonStyle(directory, edited) == fray::errors::NONE);
-    assert(fray::style::loadButtonStyle(directory, "different defaults", css) == fray::errors::NONE);
-    assert(css == edited);
-    assert(fray::state::writeApplicationFile(file.parent_path(), fray::style::buttonFile, "racing defaults", false) ==
-           fray::errors::NONE);
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css == edited);
-    assert(fray::style::saveButtonStyle(directory, std::string("bad\0css", 7)) == fray::errors::FAILED_SAVE_STATE);
-    assert(fray::style::saveButtonStyle(directory, std::string(fray::style::maximumStyleSize + 1, 'x')) ==
+    assert(fray::style::saveStyleFile(directory, filename, saved) == fray::errors::NONE);
+    assert(fray::style::loadStyleFile(directory, filename, "different defaults", contents) == fray::errors::NONE && contents == saved);
+    assert(fray::state::writeApplicationFile(file.parent_path(), filename, "racing defaults", false) == fray::errors::NONE);
+    assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::NONE && contents == saved);
+    assert(fray::style::saveStyleFile(directory, filename, std::string("bad\0css", 7)) == fray::errors::FAILED_SAVE_STATE);
+    assert(fray::style::saveStyleFile(directory, filename, std::string(fray::style::maximumStyleSize + 1, 'x')) ==
            fray::errors::FAILED_SAVE_STATE);
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css == edited);
-    assert(fray::style::saveButtonStyle(directory, "") == fray::errors::NONE);
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css.empty());
-
-    const std::string initialRegistry = R"({"version":1,"variants":[]})";
-    std::string registry;
-    assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
-           fray::errors::NONE && registry == initialRegistry);
-    const std::string savedRegistry = R"({"version":1,"variants":[{"id":"custom-test"}],"text":{"version":1,"variants":[{"id":"custom-text"}],"builtins":[]}})";
-    assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, savedRegistry) == fray::errors::NONE);
-    assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
-           fray::errors::NONE && registry == savedRegistry);
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css.empty());
-    assert(fray::style::saveStyleFile(directory, "../outside", savedRegistry) == fray::errors::FAILED_SAVE_STATE);
+    assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::NONE && contents == saved);
+    assert(fray::style::saveStyleFile(directory, filename, "") == fray::errors::NONE);
+    assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::NONE && contents.empty());
+    assert(fray::style::saveStyleFile(directory, "../outside", saved) == fray::errors::FAILED_SAVE_STATE);
 
     fs::remove(file);
-    const auto target = directory / "other.css";
+    const auto target = directory / "other.json";
     { std::ofstream output(target); output << "untouched"; }
     fs::create_symlink(target, file);
-    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::FAILED_OPEN_STORE);
-    assert(fray::style::saveButtonStyle(directory, "overwrite") == fray::errors::FAILED_SAVE_STATE);
+    assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::FAILED_OPEN_STORE);
+    assert(fray::style::saveStyleFile(directory, filename, "overwrite") == fray::errors::FAILED_SAVE_STATE);
     std::ifstream input(target);
     std::string content;
     input >> content;

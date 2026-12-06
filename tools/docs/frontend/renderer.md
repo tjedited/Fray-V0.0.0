@@ -4,7 +4,7 @@ The Renderer presents Fray's workspace and sends user actions to the Engine. It 
 
 [renderer/loading](ref:renderer/loading) runs the loading window, presents Engine-reported progress and logs, and reports its own readiness. [renderer/main](ref:renderer/main) starts the application Renderer: it initializes styles, mounts React providers and connects the application to messaging. [renderer/App](ref:renderer/App) renders the title bar and workspace and subscribes to active-project and workspace status.
 
-The React tree uses [renderer/fray_theme](ref:renderer/fray_theme) for MUI overrides backed by Fray style variables and [renderer/basic_components](ref:renderer/basic_components) for shared component wrappers. [renderer/style_hub](ref:renderer/style_hub) initializes the editable button stylesheet and later exchanges stylesheet operations with the Engine.
+The React tree uses [renderer/fray_theme](ref:renderer/fray_theme) for remaining MUI components and [renderer/basic_components](ref:renderer/basic_components) for their shared wrappers and native numeric compositions.
 
 ## Messaging and worker ownership
 
@@ -30,7 +30,7 @@ The router in [renderer/message_worker](ref:renderer/message_worker) validates a
 
 [renderer/prompt_messages](ref:renderer/prompt_messages) exposes prompt request and result operations through React context. [renderer/prompts](ref:renderer/prompts) displays queued prompts and returns a choice or dismissal; the message handler tracks the associated protocol requests and later responses.
 
-[renderer/notifications](ref:renderer/notifications) presents queued notifications. [renderer/notification_bridge](ref:renderer/notification_bridge) connects notification reporting and Console reveal actions without tying notification cards directly to the workspace. Notification content is also sent for Engine recording.
+[renderer/notifications](ref:renderer/notifications) presents queued notifications using native Container, Text, Link, Status Icon, and Status Icon Menu variants. Its existing controls keep their GSAP animation. [renderer/notification_bridge](ref:renderer/notification_bridge) connects notification reporting and Console reveal actions without tying notification cards directly to the workspace. Notification content is also sent for Engine recording.
 
 ## The Console
 
@@ -40,9 +40,9 @@ Individual commands and session boundaries are rendered by [renderer/console_com
 
 ## Editing styles
 
-[renderer/style_editor](ref:renderer/style_editor) renders the Style Editor's component controls and stylesheet views. [renderer/native_button_editor](ref:renderer/native_button_editor) manages Button, Text, Container, Panel, Status Icon, and Status Icon Menu variants, while [renderer/native_button_properties](ref:renderer/native_button_properties) provides their property controls. [renderer/native_button](ref:renderer/native_button), [renderer/native_text](ref:renderer/native_text), [renderer/native_container](ref:renderer/native_container), [renderer/panel](ref:renderer/panel), [renderer/native_status_icon](ref:renderer/native_status_icon), and [renderer/native_status_icon_menu](ref:renderer/native_status_icon_menu) render the styled components; [renderer/button_variants](ref:renderer/button_variants) validates and generates their styles, and [renderer/button_variant_hub](ref:renderer/button_variant_hub) shares their Engine-backed registry.
+[renderer/style_editor](ref:renderer/style_editor) renders the Style Editor's component variant workbenches. [renderer/native_component_editor](ref:renderer/native_component_editor) manages Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Scrollable Text, and Slider variants, while [renderer/native_component_properties](ref:renderer/native_component_properties) provides their property controls. [renderer/native_button](ref:renderer/native_button), [renderer/native_text](ref:renderer/native_text), [renderer/native_container](ref:renderer/native_container), [renderer/panel](ref:renderer/panel), [renderer/native_status_icon](ref:renderer/native_status_icon), [renderer/native_status_icon_menu](ref:renderer/native_status_icon_menu), [renderer/native_process_indicator](ref:renderer/native_process_indicator), [renderer/native_link](ref:renderer/native_link), [renderer/native_text_field](ref:renderer/native_text_field), [renderer/native_scrollable_text](ref:renderer/native_scrollable_text), and [renderer/native_slider](ref:renderer/native_slider) render the styled components; [renderer/component_variants](ref:renderer/component_variants) validates and generates their styles, and [renderer/component_variant_hub](ref:renderer/component_variant_hub) shares their Engine-backed registry.
 
-[renderer/button_style](ref:renderer/button_style) describes editable legacy settings and parses, validates and updates their values; [renderer/style_clipboard](ref:renderer/style_clipboard) turns clipboard text into assignments. [renderer/scrubbing_value](ref:renderer/scrubbing_value) parses and constrains numeric values and units, and [renderer/system_fonts_hub](ref:renderer/system_fonts_hub) publishes font families reported by the Engine. Style changes pass through their hubs to messaging; later Engine updates or errors arrive separately.
+[renderer/style_clipboard](ref:renderer/style_clipboard) turns clipboard text into assignments. [renderer/scrubbing_value](ref:renderer/scrubbing_value) parses and constrains numeric values and units, and [renderer/system_fonts_hub](ref:renderer/system_fonts_hub) publishes font families reported by the Engine. Style changes pass through their hubs to messaging; later Engine updates or errors arrive separately.
 
 ## Stopping the Renderer
 

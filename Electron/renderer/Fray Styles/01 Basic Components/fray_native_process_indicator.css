@@ -1,0 +1,23 @@
+.fray-native-process-indicator:where(:not([data-fray-custom]))[data-fray-variant="fray-process-indicator-default"] {
+  display: flex;
+  flex-direction: row;
+  width: 24px;
+  height: 12px;
+  gap: 1px;
+  --fray-process-indicator-bar-radius: 999px;
+  --fray-process-indicator-bar-color: currentColor;
+  --fray-process-indicator-inactive-opacity: .2;
+  --fray-process-indicator-active-opacity: 1;
+}
+
+.fray-native-process-indicator-bar {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--fray-process-indicator-bar-radius, 999px);
+  background: var(--fray-process-indicator-bar-color, currentColor);
+  opacity: var(--fray-process-indicator-inactive-opacity, .2);
+}
+
+.fray-native-process-indicator-bar[data-active="true"] {
+  opacity: var(--fray-process-indicator-active-opacity, 1);
+}

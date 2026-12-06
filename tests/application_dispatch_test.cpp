@@ -28,44 +28,6 @@ int main(int argc, char** argv)
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
 
     assert(app.openApplicationState(fs::current_path()) == fray::errors::NONE);
-    /** @brief Routes a stylesheet operation through the normal application worker.
-     * @param style Requested stylesheet operation.
-     * @param sender Renderer instance sending the operation.
-     */
-    const auto routeStyle = [&](const fray::ApplicationStyle& style, F_ulong sender)
-    {
-        const auto payload = style.SerializeAsString();
-        fray::message::Prefix prefix;
-        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
-        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
-        prefix.senderId = sender;
-        prefix.operationId = fray::COMMAND_APPLICATION_STYLE_REQUEST;
-        fray::Header header;
-        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
-        header.set_message_type(fray::MESSAGE_TYPE_APPLICATION_STYLE);
-        auto bytes = std::make_shared<std::vector<F_uchar>>();
-        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
-                                        payload.size(), *bytes) == fray::errors::NONE);
-        fray::message::InData incoming;
-        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
-        app.handleApplicationMessage(incoming, *ipc);
-        std::promise<void> barrier;
-        assert(app.postApplication([&] { barrier.set_value(); }));
-        assert(barrier.get_future().wait_for(10s) == std::future_status::ready);
-    };
-    fray::ApplicationStyle style;
-    style.set_css(":root { --example: 1; }");
-    routeStyle(style, fray::message::MAIN_WINDOW_ID);
-    std::string css;
-    assert(app.loadButtonStyle("unused", css) == fray::errors::NONE && css == style.css());
-    style.set_save(true);
-    style.set_edit(1);
-    style.set_css("/* saved */");
-    routeStyle(style, fray::message::MAIN_WINDOW_ID);
-    assert(app.loadButtonStyle("unused", css) == fray::errors::NONE && css == "/* saved */");
-    style.set_css("/* rejected */");
-    routeStyle(style, 0);
-    assert(app.loadButtonStyle("unused", css) == fray::errors::NONE && css == "/* saved */");
     /** @brief Routes a button variant operation through the application worker.
      * @param variants Requested registry operation.
      * @param sender Renderer instance sending the operation.
@@ -104,7 +66,6 @@ int main(int argc, char** argv)
     variants.set_contents("unauthorized");
     routeVariants(variants, 0);
     assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry != "unauthorized");
-    assert(app.loadButtonStyle("unused", css) == fray::errors::NONE && css == "/* saved */");
     /** @brief Sends one preference change and waits only for the test's local application queue barrier. */
     const auto changePreference = [&](const fray::ApplicationPreferenceChange& change, F_ulong sender)
     {

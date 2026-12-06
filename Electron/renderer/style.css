@@ -6,6 +6,10 @@
 @import "./Fray Styles/01 Basic Components/fray_native_panel.css";
 @import "./Fray Styles/01 Basic Components/fray_native_status_icon.css";
 @import "./Fray Styles/01 Basic Components/fray_native_status_icon_menu.css";
+@import "./Fray Styles/01 Basic Components/fray_native_process_indicator.css";
+@import "./Fray Styles/01 Basic Components/fray_native_link.css";
+@import "./Fray Styles/01 Basic Components/fray_native_text_field.css";
+@import "./Fray Styles/01 Basic Components/fray_native_slider.css";
 @import "./Fray Styles/01 Basic Components/fray_text_field.css";
 @import "./Fray Styles/01 Basic Components/fray_accordion.css";
 @import "./Fray Styles/01 Basic Components/fray_autocomplete.css";

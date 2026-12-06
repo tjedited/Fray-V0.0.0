@@ -5,7 +5,7 @@
 import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FrayIconButton as IconButton } from './basic_components';
 import { NativeText } from './native_text';
-import { panelVariantHub } from './button_variant_hub';
+import { panelVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 import MenuIcon from '@mui/icons-material/Menu';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';

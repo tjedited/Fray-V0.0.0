@@ -5,13 +5,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { gsap } from 'gsap';
 import { NativeStatusIcon } from './native_status_icon';
-import { statusIconMenuVariantHub } from './button_variant_hub';
+import { statusIconMenuVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 
 /** Configuration for a status menu and its caller-provided items. */
 export interface NativeStatusIconMenuProps {
   /** Registered built-in or custom menu-frame variant. */
-  variant?: 'fray-status-icon-menu-default' | (string & {});
+  variant?: 'fray-status-icon-menu-default' | 'fray-status-icon-menu-notification' | (string & {});
   /** Unfurl beside the icon, or replace it with the items. */
   presentation: 'beside' | 'replace';
   /** How the menu opens; external lets a caller own specialized reveal behavior. */

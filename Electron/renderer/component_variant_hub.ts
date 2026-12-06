@@ -1,12 +1,12 @@
 /**
- * Manages native component variants and independently exchanges registry operations with the Engine.
+ * Manages shared native component variants and independently exchanges registry operations with the Engine.
  * @module
  */
 import {
-  buttonVariantCss, buttonVariantStates, builtInButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants,
-  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
+  buttonVariantCss, buttonVariantStates, builtInButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInScrollableTextVariants, builtInSliderVariants,
+  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
-} from './button_variants';
+} from './component_variants';
 import * as log from './log_manager';
 
 /** Registry state exposed to native components and the Style Editor. */
@@ -32,7 +32,7 @@ export interface ButtonVariantOperation {
 }
 
 /** Component catalogs stored together in the native variant registry. */
-export type ComponentKind = 'button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu';
+export type ComponentKind = 'button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'scrollable-text' | 'slider';
 interface Catalog {
   variants: readonly ButtonVariant[];
   overrides: readonly BuiltInButtonOverride[];
@@ -43,6 +43,11 @@ const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
   button: builtInButtonVariants, text: builtInTextVariants, container: builtInContainerVariants, panel: builtInPanelVariants,
   'status-icon': builtInStatusIconVariants,
   'status-icon-menu': builtInStatusIconMenuVariants,
+  'process-indicator': builtInProcessIndicatorVariants,
+  link: builtInLinkVariants,
+  'text-field': builtInTextFieldVariants,
+  'scrollable-text': builtInScrollableTextVariants,
+  slider: builtInSliderVariants,
 };
 const listeners = new Set<() => void>();
 let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
@@ -52,6 +57,11 @@ let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   panel: { variants: builtInPanelVariants, builtInOverrides: [], ready: false, error: '' },
   'status-icon': { variants: builtInStatusIconVariants, builtInOverrides: [], ready: false, error: '' },
   'status-icon-menu': { variants: builtInStatusIconMenuVariants, builtInOverrides: [], ready: false, error: '' },
+  'process-indicator': { variants: builtInProcessIndicatorVariants, builtInOverrides: [], ready: false, error: '' },
+  link: { variants: builtInLinkVariants, builtInOverrides: [], ready: false, error: '' },
+  'text-field': { variants: builtInTextFieldVariants, builtInOverrides: [], ready: false, error: '' },
+  'scrollable-text': { variants: builtInScrollableTextVariants, builtInOverrides: [], ready: false, error: '' },
+  slider: { variants: builtInSliderVariants, builtInOverrides: [], ready: false, error: '' },
 };
 let sender: ((operation: ButtonVariantOperation) => void) | null = null;
 let buttonStyle: HTMLStyleElement | null = null;
@@ -60,6 +70,11 @@ let containerStyle: HTMLStyleElement | null = null;
 let panelStyle: HTMLStyleElement | null = null;
 let statusIconStyle: HTMLStyleElement | null = null;
 let statusIconMenuStyle: HTMLStyleElement | null = null;
+let processIndicatorStyle: HTMLStyleElement | null = null;
+let linkStyle: HTMLStyleElement | null = null;
+let textFieldStyle: HTMLStyleElement | null = null;
+let scrollableTextStyle: HTMLStyleElement | null = null;
+let sliderStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
@@ -72,9 +87,9 @@ let contents = initialContents;
  * @param error Storage error, if any.
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
-  if (!buttonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle) throw new Error('Component variant registry is not initialized.');
+  if (!buttonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
-  for (const kind of ['button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu'] as const) {
+  for (const kind of ['button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'scrollable-text', 'slider'] as const) {
     const { variants, overrides } = catalogs[kind];
     const builtins = packaged[kind].map((variant) => {
       const override = overrides.find((item) => item.id === variant.id);
@@ -90,7 +105,12 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
     else if (kind === 'container') containerStyle.textContent = containerVariantCss(styled);
     else if (kind === 'panel') panelStyle.textContent = panelVariantCss(styled);
     else if (kind === 'status-icon') statusIconStyle.textContent = statusIconVariantCss(styled);
-    else statusIconMenuStyle.textContent = statusIconMenuVariantCss(styled);
+    else if (kind === 'status-icon-menu') statusIconMenuStyle.textContent = statusIconMenuVariantCss(styled);
+    else if (kind === 'process-indicator') processIndicatorStyle.textContent = processIndicatorVariantCss(styled);
+    else if (kind === 'link') linkStyle.textContent = linkVariantCss(styled);
+    else if (kind === 'text-field') textFieldStyle.textContent = textFieldVariantCss(styled);
+    else if (kind === 'scrollable-text') scrollableTextStyle.textContent = scrollableTextVariantCss(styled);
+    else sliderStyle.textContent = sliderVariantCss(styled);
     next[kind] = {
       variants: Object.freeze([...builtins, ...variants]),
       builtInOverrides: Object.freeze([...overrides]), ready: true, error,
@@ -115,6 +135,11 @@ function publishError(error: string, ready = true): void {
     panel: { ...snapshots.panel, ready, error },
     'status-icon': { ...snapshots['status-icon'], ready, error },
     'status-icon-menu': { ...snapshots['status-icon-menu'], ready, error },
+    'process-indicator': { ...snapshots['process-indicator'], ready, error },
+    link: { ...snapshots.link, ready, error },
+    'text-field': { ...snapshots['text-field'], ready, error },
+    'scrollable-text': { ...snapshots['scrollable-text'], ready, error },
+    slider: { ...snapshots.slider, ready, error },
   };
   for (const listener of [...listeners]) listener();
 }
@@ -163,7 +188,37 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(statusIconMenuContents, builtInStatusIconMenuVariants),
     overrides: parseBuiltInButtonOverrides(statusIconMenuContents, builtInStatusIconMenuVariants),
   };
-  return { button, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu };
+  const processIndicatorContents = 'processIndicator' in parsed ? JSON.stringify(parsed.processIndicator) : initialContents;
+  if (typeof processIndicatorContents !== 'string') throw new Error('Invalid Process Indicator variant registry.');
+  const processIndicator = {
+    variants: parseButtonVariants(processIndicatorContents, builtInProcessIndicatorVariants),
+    overrides: parseBuiltInButtonOverrides(processIndicatorContents, builtInProcessIndicatorVariants),
+  };
+  const linkContents = 'link' in parsed ? JSON.stringify(parsed.link) : initialContents;
+  if (typeof linkContents !== 'string') throw new Error('Invalid Link variant registry.');
+  const link = {
+    variants: parseButtonVariants(linkContents, builtInLinkVariants),
+    overrides: parseBuiltInButtonOverrides(linkContents, builtInLinkVariants),
+  };
+  const textFieldContents = 'textField' in parsed ? JSON.stringify(parsed.textField) : initialContents;
+  if (typeof textFieldContents !== 'string') throw new Error('Invalid Text Field variant registry.');
+  const textField = {
+    variants: parseButtonVariants(textFieldContents, builtInTextFieldVariants),
+    overrides: parseBuiltInButtonOverrides(textFieldContents, builtInTextFieldVariants),
+  };
+  const scrollableTextContents = 'scrollableText' in parsed ? JSON.stringify(parsed.scrollableText) : initialContents;
+  if (typeof scrollableTextContents !== 'string') throw new Error('Invalid Scrollable Text variant registry.');
+  const scrollableText = {
+    variants: parseButtonVariants(scrollableTextContents, builtInScrollableTextVariants),
+    overrides: parseBuiltInButtonOverrides(scrollableTextContents, builtInScrollableTextVariants),
+  };
+  const sliderContents = 'slider' in parsed ? JSON.stringify(parsed.slider) : initialContents;
+  if (typeof sliderContents !== 'string') throw new Error('Invalid Slider variant registry.');
+  const slider = {
+    variants: parseButtonVariants(sliderContents, builtInSliderVariants),
+    overrides: parseBuiltInButtonOverrides(sliderContents, builtInSliderVariants),
+  };
+  return { button, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'scrollable-text': scrollableText, slider };
 }
 
 /**
@@ -189,6 +244,11 @@ function save(kind: ComponentKind, catalog: Catalog): void {
   const panel = current('panel');
   const statusIcon = current('status-icon');
   const statusIconMenu = current('status-icon-menu');
+  const processIndicator = current('process-indicator');
+  const link = current('link');
+  const textField = current('text-field');
+  const scrollableText = current('scrollable-text');
+  const slider = current('slider');
   const next = JSON.stringify({
     version: 1, variants: button.variants, builtins: button.overrides,
     text: { version: 1, variants: text.variants, builtins: text.overrides },
@@ -196,6 +256,11 @@ function save(kind: ComponentKind, catalog: Catalog): void {
     panel: { version: 1, variants: panel.variants, builtins: panel.overrides },
     statusIcon: { version: 1, variants: statusIcon.variants, builtins: statusIcon.overrides },
     statusIconMenu: { version: 1, variants: statusIconMenu.variants, builtins: statusIconMenu.overrides },
+    processIndicator: { version: 1, variants: processIndicator.variants, builtins: processIndicator.overrides },
+    link: { version: 1, variants: link.variants, builtins: link.overrides },
+    textField: { version: 1, variants: textField.variants, builtins: textField.overrides },
+    scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
+    slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
   });
   const checked = parseCatalogs(next);
   contents = next;
@@ -226,11 +291,12 @@ function save(kind: ComponentKind, catalog: Catalog): void {
  */
 function createVariantHub(kind: ComponentKind) {
   const label = kind === 'button' ? 'Button' : kind === 'text' ? 'Text' : kind === 'container' ? 'Container' :
-    kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' : 'Status Icon Menu';
+    kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' :
+      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'scrollable-text' ? 'Scrollable Text' : 'Slider';
   return {
     /** Installs variant stylesheets without changing existing MUI styles. */
     initialize(): void {
-      if (buttonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle) return;
+      if (buttonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && scrollableTextStyle && sliderStyle) return;
       buttonStyle = document.createElement('style');
       buttonStyle.id = 'fray-native-button-variants';
       textStyle = document.createElement('style');
@@ -243,7 +309,17 @@ function createVariantHub(kind: ComponentKind) {
       statusIconStyle.id = 'fray-native-status-icon-variants';
       statusIconMenuStyle = document.createElement('style');
       statusIconMenuStyle.id = 'fray-native-status-icon-menu-variants';
-      document.head.append(buttonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle);
+      processIndicatorStyle = document.createElement('style');
+      processIndicatorStyle.id = 'fray-native-process-indicator-variants';
+      linkStyle = document.createElement('style');
+      linkStyle.id = 'fray-native-link-variants';
+      textFieldStyle = document.createElement('style');
+      textFieldStyle.id = 'fray-native-text-field-variants';
+      scrollableTextStyle = document.createElement('style');
+      scrollableTextStyle.id = 'fray-scrollable-text-variants';
+      sliderStyle = document.createElement('style');
+      sliderStyle.id = 'fray-native-slider-variants';
+      document.head.append(buttonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, scrollableTextStyle, sliderStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
     current(): ButtonVariantSnapshot { return snapshots[kind]; },
@@ -428,3 +504,13 @@ export const panelVariantHub = createVariantHub('panel');
 export const statusIconVariantHub = createVariantHub('status-icon');
 /** Status Icon Menu view of the shared component-variant registry. */
 export const statusIconMenuVariantHub = createVariantHub('status-icon-menu');
+/** Process Indicator view of the shared component-variant registry. */
+export const processIndicatorVariantHub = createVariantHub('process-indicator');
+/** Link view of the shared component-variant registry. */
+export const linkVariantHub = createVariantHub('link');
+/** Text Field view of the shared component-variant registry. */
+export const textFieldVariantHub = createVariantHub('text-field');
+/** Scrollable Text view of the shared component-variant registry. */
+export const scrollableTextVariantHub = createVariantHub('scrollable-text');
+/** Slider view of the shared component-variant registry. */
+export const sliderVariantHub = createVariantHub('slider');

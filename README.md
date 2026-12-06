@@ -371,19 +371,10 @@ The renderer loads `Electron/renderer/style.css` as an ordered entry point for
 the files under `Electron/renderer/Fray Styles/`. Styles are grouped into global,
 basic component, app component, and built-in panel styles. The basic component
 wrappers in `Electron/renderer/basic_components.tsx` forward MUI props and refs
-and add stable `fray-*` root classes. Button defaults for minimum width, corner
-radius, typography, and padding for each standard variant and size are CSS
-variables in `fray_button.css`. Text buttons are borderless, outlined buttons
-use the Console buttons' dark background and light border, and contained buttons
-use a contrasting fill. Sizes differ in typography and padding; disabled buttons
-are dimmed.
-The renderer's MUI theme consumes these variables so MUI `sx` can still override
-them per instance. MUI continues to handle button behavior and other unexposed
-styles. Existing saved stylesheets retain their customized values. MUI slot and
-state classes can be used for more specific styling. The Panel menu opens the
-Style Editor even without a project.
-The separate native button in `Electron/renderer/native_button.tsx` is an
-incremental replacement, not yet used by existing button callers. The Style Editor
+for components not yet replaced and add stable `fray-*` root classes. Native
+buttons are used by the Console, prompts, Application Preferences, and variant
+management. The Panel menu opens the Style Editor even without a project.
+The Style Editor
 lets you select visible native variants, preview their states, and create, rename,
 or delete custom copies. Nine editable built-ins initially match the packaged MUI Text,
 Outlined, and Contained defaults in three sizes; the original Fray Button Small,
@@ -398,7 +389,7 @@ Rendering and performance, Specialized layout properties, and Custom property co
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
 Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
-The same registry also stores native Text, Container, Panel, Status Icon, and Status Icon Menu variants. The Style Editor's Component
+The same registry also stores native Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Scrollable Text, and Slider variants. The Style Editor's Component
 selector switches between these components while preserving drafts. Text starts with
 Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
 weight 500); both support editable defaults, resets, and independent custom copies.
@@ -409,22 +400,27 @@ matches the Console status dot, including its use in the Style Editor; pending s
 Console-specific. The reusable Status Icon Menu supports multiple items, beside or replacement
 presentation, and hover/focus or click activation. Console status labels retain their collision-aware
 animation, and the Style Editor's CSS toggle uses the replacement presentation. Each component
-supports editable defaults, resets, and independent copies.
+supports editable defaults, resets, and independent copies. Fray Process Indicator Default matches the
+Console's five bars; the Console selects the sender's bar, and the Style Editor can preview each process.
+Fray Link Default matches the Application Preferences path actions and supports native navigation anchors
+and action buttons. Notifications use separately editable Container, Text, Link, Status Icon, and
+Status Icon Menu variants while retaining their existing actions and animations.
+Text Field has independently editable Default, Scrollable Text, and CSS variants for
+search, click-to-type numeric values, and compact CSS values respectively.
+Scrollable Text Default styles the existing draggable numeric values, including those
+beside slider bars, while their click-to-type input uses its separate Text Field variant.
+Slider Default styles the native range bar and thumb; the highlighted strip is optional,
+and the existing bar-and-value control combines it with Scrollable Text.
 State rules use normal CSS cascade and specificity. Unknown variants are logged and fall
 back to the component's default. A plug-in API remains future work.
 The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.
-Flip the panel to edit the existing MUI button CSS. Valid edits apply immediately
-and are saved by the Engine in `Fray Styles/01 Basic Components/fray_button.css`
-next to the Engine. Invalid drafts remain in the editor while the last valid
-stylesheet stays applied. Storage errors and conflicting reloads are reported
-without discarding the draft. Source-map comments are preserved, but
-the editor does not load source maps. App and panel rules can also override
-basic component rules, subject to CSS specificity and inline styles. The other
-style editor pages, plug-in panel styles, and project overrides remain future work.
-Panel flipping, including access to the raw CSS side, is currently available
-only in the fixed workspace mode.
+The former MUI button stylesheet editor has been removed. Existing
+`fray_button.css` files are left untouched but are no longer loaded; edit native
+variants instead. App and panel rules can also override basic component rules,
+subject to CSS specificity and inline styles. Plug-in panel styles and project
+overrides remain future work.
 
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit has Undo and Redo, which drive project history, followed by the

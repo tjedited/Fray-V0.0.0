@@ -4,7 +4,8 @@
  */
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { FrayButton as Button, FrayIconButton as IconButton } from './basic_components';
+import { FrayIconButton as IconButton } from './basic_components';
+import { NativeButton as Button } from './native_button';
 import FilterListAltIcon from '@mui/icons-material/FilterListAlt';
 import DateRangeIcon from '@mui/icons-material/DateRange';
 import BookIcon from '@mui/icons-material/Book';
@@ -21,7 +22,8 @@ import { configureConsoleTextMeasurement, consoleColumns, type ConsoleColumnMode
 import { matchesConsoleCommand, matchesConsoleLine, processName } from './console_filter';
 import { PanelHeaderContext } from './panel';
 import { NativeText } from './native_text';
-import { textVariantHub } from './button_variant_hub';
+import { NativeTextField } from './native_text_field';
+import { textVariantHub } from './component_variant_hub';
 
 /**
  * Maps a log level to the severity a notification-style entry shows.
@@ -158,6 +160,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
     if (!list) return;
     const observedTitles = new Set<Element>();
     const visibleTitles = new Set<Element>();
+    const observedIndicators = new Set<Element>();
     let sourceWidth = 0;
     let timeWidth = 0;
     let widthsDirty = true;
@@ -194,7 +197,10 @@ export default function ConsoleTerminal(): React.JSX.Element {
         ? current : next);
     }
 
-    const resize = new ResizeObserver(updateColumns);
+    const resize = new ResizeObserver((entries) => {
+      if (entries.some((entry) => observedIndicators.has(entry.target))) widthsDirty = true;
+      updateColumns();
+    });
     resize.observe(list);
     list.addEventListener('scroll', updateColumns, { passive: true });
     const visibility = new IntersectionObserver((records) => {
@@ -206,7 +212,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       }
       updateColumns();
     }, { root: list });
-    /** Tracks titles as entries arrive or leave and invalidates their shared metadata widths. */
+    /** Tracks titles and indicators as entries arrive or leave and invalidates their shared metadata widths. */
     function updateTitles(): void {
       if (!list) return;
       for (const title of observedTitles) {
@@ -223,6 +229,16 @@ export default function ConsoleTerminal(): React.JSX.Element {
         if (box.bottom > view.top && box.top < view.bottom) visibleTitles.add(title);
         visibility.observe(title);
       }
+      for (const indicator of observedIndicators) {
+        if (list.contains(indicator)) continue;
+        resize.unobserve(indicator);
+        observedIndicators.delete(indicator);
+      }
+      for (const indicator of list.querySelectorAll<HTMLElement>('.console-command-source')) {
+        if (observedIndicators.has(indicator)) continue;
+        observedIndicators.add(indicator);
+        resize.observe(indicator);
+      }
       widthsDirty = true;
       updateColumns();
     }
@@ -233,18 +249,18 @@ export default function ConsoleTerminal(): React.JSX.Element {
     }
     let styleFrame = 0;
     /**
-     * Keeps shared column widths in sync with Text edits.
+     * Keeps shared column widths in sync with Text and Process Indicator edits.
      * React must first apply the variant attributes, so one animation frame queues a fresh measurement.
-     * Like recalibrating a ruler, this keeps timestamp widths accurate; see {@link onFontsLoaded}.
+     * The shared registry notifies this listener for all catalogs, like recalibrating a ruler; see {@link onFontsLoaded}.
      */
-    function onTextStylesChanged(): void {
+    function onVariantStylesChanged(): void {
       if (styleFrame) return;
       styleFrame = requestAnimationFrame(() => {
         styleFrame = 0;
         onFontsLoaded();
       });
     }
-    const unsubscribe = textVariantHub.subscribe(onTextStylesChanged);
+    const unsubscribe = textVariantHub.subscribe(onVariantStylesChanged);
     const mutations = new MutationObserver(updateTitles);
     mutations.observe(list, { childList: true, characterData: true, subtree: true });
     document.fonts.addEventListener('loadingdone', onFontsLoaded);
@@ -559,7 +575,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
   return (
     <div className="console-side console-terminal" data-console-side="terminal">
       {active && panelHeader?.header && createPortal(<div className="console-header panel-search">
-        <input className="panel-search-input" aria-label="Search console" placeholder="Search" value={search}
+        <NativeTextField className="panel-search-input" aria-label="Search console" placeholder="Search" value={search}
           onChange={(event) => setSearch(event.target.value)} />
         {filtersOpen && (
           <div className="console-filter" aria-label="Console filters">
@@ -599,7 +615,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       <div className="console-list" tabIndex={-1} onKeyDown={onListKeyDown}>
       <div className="console-entries" ref={listRef} role="log" aria-label="Console entries" style={columnStyle} onPointerDown={onListPointerDown}
         onPointerMove={onListPointerMove} onPointerUp={onListPointerUp} onPointerCancel={onListPointerUp} onContextMenu={onListContextMenu}>
-        {!exhausted && <Button className="console-older" type="button" variant="outlined" disableRipple data-hidden={olderRequestedAt === lines.length}
+        {!exhausted && <Button className="console-older" type="button" data-hidden={olderRequestedAt === lines.length}
           tabIndex={olderRequestedAt === lines.length ? -1 : 0}
           onClick={() => { setOlderRequestedAt(lines.length); logHub.requestOlder(); }}>Load previous</Button>}
         {visible.map(({ at, line, command }) => command ? (
@@ -617,12 +633,12 @@ export default function ConsoleTerminal(): React.JSX.Element {
         ))}
         {visible.length === 0 && <p className="console-empty"><NativeText>{lines.length || commands.length ? 'No matching entries.' : 'No log entries yet.'}</NativeText></p>}
       </div>
-      <Button className="console-older console-scroll-down" type="button" variant="outlined" disableRipple data-visible={awayFromBottom}
+      <Button className="console-older console-scroll-down" type="button" data-visible={awayFromBottom}
         tabIndex={awayFromBottom ? 0 : -1} aria-hidden={!awayFromBottom} onClick={() => { returning.current = true; setAwayFromBottom(false); consoleScroll.toBottom(); }}>Scroll down</Button>
       </div>
       <footer className="console-footer">
         <button type="button" aria-label="Command documentation (coming later)" disabled><BookIcon /></button>
-        <input className="panel-search-input" aria-label="Command input (coming later)" placeholder="User input" disabled />
+        <NativeTextField className="panel-search-input" aria-label="Command input (coming later)" placeholder="User input" disabled />
         <button type="button" aria-label="Submit command (coming later)" disabled><SendIcon /></button>
       </footer>
     </div>

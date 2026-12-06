@@ -3,7 +3,9 @@
  * @module
  */
 import React, { useEffect, useState } from 'react';
-import { FrayButton as Button, FrayCheckbox as Checkbox, FrayLink as Link } from './basic_components';
+import { FrayCheckbox as Checkbox } from './basic_components';
+import { NativeButton as Button } from './native_button';
+import { NativeLink } from './native_link';
 import { applicationPreferencesHub, type ApplicationPreferenceChange, type ApplicationPreferences } from './application_preferences_hub';
 import { useNotifications } from './notifications';
 
@@ -38,10 +40,10 @@ export default function ApplicationPreferencesPanel(): React.JSX.Element {
     <div className="preferences-panel">
       <section>
         <h3>Default project folder</h3>
-        <p><Link className="preferences-path" component="button" type="button"
+        <p><NativeLink className="preferences-path" as="button"
           onClick={() => window.frayBridge?.chooseApplicationPreferencePath('folder')}>
           {preferences.defaultSaveLocation || 'System default'}
-        </Link></p>
+        </NativeLink></p>
       </section>
       <section>
         <label>
@@ -63,12 +65,12 @@ export default function ApplicationPreferencesPanel(): React.JSX.Element {
       </section>
       <section>
         <h3>Application preferences database</h3>
-        <p><Link className="preferences-path" component="button" type="button"
+        <p><NativeLink className="preferences-path" as="button"
           onClick={() => window.frayBridge?.chooseApplicationPreferencePath('database')}>
           {preferences.databasePath}
-        </Link></p>
+        </NativeLink></p>
       </section>
-      <Button size="small" variant="outlined" onClick={() => change({ reset: true })}>Reset to defaults</Button>
+      <Button variant="fray-button-small" onClick={() => change({ reset: true })}>Reset to defaults</Button>
     </div>
   );
 }

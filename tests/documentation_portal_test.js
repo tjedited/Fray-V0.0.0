@@ -259,9 +259,9 @@ test('generated portal describes Engine headers and Electron modules', () => {
     'A single signature summary must not be repeated in Details');
   assert.ok(constructor.sections.some((section) => section.title === 'Return value'));
   assert.ok(!constructor.sections.some((section) => /^(Signature notes|Return value) \d/.test(section.title)));
-  const overloadedButton = docs.find((doc) => doc.title === 'renderer/basic_components / FrayButton');
-  assert.ok(overloadedButton.sections.some((section) => section.title === 'Signature notes (overload 1)'));
-  assert.ok(overloadedButton.sections.some((section) => section.title === 'Return value (overload 2)'));
+  const overloadedIconButton = docs.find((doc) => doc.title === 'renderer/basic_components / FrayIconButton');
+  assert.ok(overloadedIconButton.sections.some((section) => section.title === 'Signature notes (overload 1)'));
+  assert.ok(overloadedIconButton.sections.some((section) => section.title === 'Return value (overload 2)'));
 });
 
 test('Main thread manager and Engine entry point have linked lifecycle documentation', () => {

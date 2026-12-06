@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Persists application button styles and native button variants alongside the Engine.
+ * @brief Persists application component variants alongside the Engine.
  * Keeping editable files separate from packaged defaults lets changes survive application restarts.
  * The helpers validate each file and its contents, create defaults when needed, and use the shared application-file
  * writer for saves. Like personal recipe cards, saved styles can change without altering packaged originals.
@@ -16,17 +16,15 @@
 #include "application_state_location.hpp"
 
 /**
- * @brief Handles persistent application button style files.
+ * @brief Handles persistent application style files.
  * A shared location and validation rules keep stylesheet loading and saving consistent.
  * The helpers read an existing file or write a checked replacement, like maintaining editable recipe copies.
  * See fray::style::loadStyleFile for how the initial copy is created.
  */
 namespace fray::style
 {
-    /** @brief Relative directory of the editable application button stylesheet. */
+    /** @brief Relative directory of editable application styles. */
     inline const std::filesystem::path buttonDirectory = std::filesystem::path("Fray Styles") / "01 Basic Components";
-    /** @brief Editable application button stylesheet name. */
-    inline constexpr const char* buttonFile = "fray_button.css";
     /** @brief Application-wide native button variant registry. */
     inline constexpr const char* nativeButtonVariantsFile = "fray_native_button_variants.json";
     /*    * @brief Maximum style file size in bytes. */
@@ -77,7 +75,7 @@ namespace fray::style
      * @brief Loads an application style file, creating a copy of the defaults when none exists.
      * Starting from packaged defaults provides a usable stylesheet while preserving later edits. The helper
      * checks the path and file contents, creates missing defaults, and reads the complete file, like opening
-     * a personal recipe copy or making one from the original. See fray::style::saveButtonStyle for edits.
+     * a personal recipe copy or making one from the original. See fray::style::saveStyleFile for edits.
      * @param engineDirectory Directory containing the Engine's application files.
      * @param filename Simple file name within the application styles directory.
      * @param defaults Packaged contents used only when no file exists.
@@ -144,39 +142,6 @@ namespace fray::style
         return errors::NONE;
     }
 
-    /**
-     * @brief Saves the legacy button stylesheet.
-     * The separate filename keeps the existing editable stylesheet independent of native variants.
-     * This delegates to the atomic style-file writer, like filing one document in its own folder.
-     * See fray::style::saveStyleFile for validation.
-     * @param engineDirectory Directory containing application files.
-     * @param css Complete stylesheet.
-     * @return NONE on success, otherwise a file error.
-     */
-    inline F_err saveButtonStyle(
-        const std::filesystem::path& engineDirectory,
-        const std::string& css)
-    {
-        return saveStyleFile(engineDirectory, buttonFile, css);
-    }
-
-    /**
-     * @brief Loads the legacy button stylesheet.
-     * The separate filename preserves existing user styles while native variants are introduced.
-     * It delegates to the style-file reader, like retrieving the original document unchanged.
-     * See fray::style::loadStyleFile for validation.
-     * @param engineDirectory Directory containing application files.
-     * @param defaults Packaged stylesheet for first use.
-     * @param css Receives the stylesheet.
-     * @return NONE on success, otherwise a file error.
-     */
-    inline F_err loadButtonStyle(
-        const std::filesystem::path& engineDirectory,
-        const std::string& defaults,
-        std::string& css)
-    {
-        return loadStyleFile(engineDirectory, buttonFile, defaults, css);
-    }
 }
 
 #endif

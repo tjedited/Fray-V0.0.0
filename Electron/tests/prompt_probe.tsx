@@ -71,6 +71,9 @@ export async function testPrompts(): Promise<void> {
 
     const choose = [...first.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Choose');
     check(choose, 'Choice button was not found.');
+    check(choose.classList.contains('fray-native-button') && choose.dataset.frayVariant === 'fray-button-medium' &&
+      getComputedStyle(choose).fontWeight === '500' && getComputedStyle(choose).color === 'rgb(230, 230, 230)',
+    'Prompt choice must preserve its appearance with a native button.');
     choose.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, button: 0 }));
     first.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 0, clientY: 0 }));
     await delay(20);

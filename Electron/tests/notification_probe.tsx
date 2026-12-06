@@ -62,16 +62,25 @@ export async function testNotifications(): Promise<void> {
     check(firstCopy.querySelector('svg[data-testid="ContentCopyIcon"]'), 'Copy icon was not rendered.');
     const firstDismiss = first.querySelector<HTMLButtonElement>('[aria-label="Dismiss First arrival"]');
     check(firstDismiss?.querySelector('svg[data-testid="CloseIcon"]'), 'Close icon was not rendered.');
+    const menu = first.querySelector<HTMLElement>('.fray-native-status-icon-menu');
+    const marker = firstDismiss?.querySelector<HTMLElement>('.fray-native-status-icon');
+    check(menu?.dataset.frayVariant === 'fray-status-icon-menu-notification' &&
+      marker?.dataset.frayVariant === 'fray-status-icon-notification',
+    'Notification controls did not use the native status icon menu and marker.');
     firstDismiss?.focus();
     await delay(400);
     check(firstDismiss && firstCopy.getBoundingClientRect().right <= firstDismiss.getBoundingClientRect().left,
       'Copy button is not to the left of the close button.');
+    check(getComputedStyle(firstCopy).visibility === 'visible' && getComputedStyle(marker).visibility === 'hidden',
+      'Focusing the notification controls did not reveal the copy and close actions.');
     firstCopy.click();
     await waitFor(() => copied.length === 1, 'Notification was not copied.');
     check(copied[0] === 'First arrival', 'Title-only notification was copied incorrectly.');
     rejectCopy = true;
     firstCopy.click();
     await waitFor(() => !!first.querySelector('.notification-copy-error[role="alert"]'), 'Clipboard failure was not displayed.');
+    check(first.querySelector<HTMLElement>('.notification-copy-error')?.dataset.frayVariant === 'fray-text-notification-copy-error',
+      'Clipboard failure did not use the native notification error text variant.');
     rejectCopy = false;
     firstCopy.click();
     await waitFor(() => !first.querySelector('.notification-copy-error'), 'Copy error was not cleared after retry.');

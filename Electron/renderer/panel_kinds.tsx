@@ -9,7 +9,7 @@ import { applicationPreferencesPanelType, consolePanelType, projectPreferencesPa
 import ConsoleTerminal from './console_terminal';
 import ApplicationPreferencesPanel from './application_preferences_panel';
 import ProjectPreferencesPanel from './project_preferences_panel';
-import { StyleEditorBack, StyleEditorFront } from './style_editor';
+import { StyleEditorFront } from './style_editor';
 
 /** Presentation of a panel type; the front opens first and the back is revealed by flipping. */
 export interface PanelKind {
@@ -61,9 +61,8 @@ const kinds: Record<string, PanelKind> = {
   [styleEditorPanelType]: {
     title: () => 'Style Editor',
     front: <StyleEditorFront />,
-    back: <StyleEditorBack />,
-    flipLabels: { front: 'Show variant editor', back: 'Show MUI stylesheet' },
     showMenu: false,
+    canFlip: false,
   },
 };
 

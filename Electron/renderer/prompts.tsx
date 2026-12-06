@@ -3,7 +3,8 @@
  * @module
  */
 import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
-import { FrayButton as Button, FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
+import { FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
+import { NativeButton as Button } from './native_button';
 import CloseIcon from '@mui/icons-material/Close';
 
 /** Content, choices and response callback for a prompt. */
@@ -101,7 +102,7 @@ function PromptCard({ prompt, onResponse }: {
       )}
       <div className="prompt-buttons">
         {prompt.options.buttons.map((button, index) => (
-          <Button key={index} variant="outlined" onClick={() => onResponse(prompt, button.value)}>
+          <Button key={index} onClick={() => onResponse(prompt, button.value)}>
             {button.label}
           </Button>
         ))}

@@ -1,12 +1,12 @@
 ## Opening the Style Editor
 
-Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Text, Container, Panel, Status Icon, and Status Icon Menu variants. Each editor retains its drafts when switching.
+Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Scrollable Text, and Slider variants. Each editor retains its drafts when switching.
 
 ## Native button variants
 
 Open **Manage variants**, check the variants to show, then select a source and create an independent copy. Custom copies can be renamed or deleted. Confirming deletion leaves existing references intact: buttons using the removed variant fall back to Fray Button Medium and report the missing variant.
 
-There are nine built-in presets matching the packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. The existing Fray Button Small, Medium, and Large presets are the Outlined-style choices and retain their IDs. The other six can be selected in **Manage variants**. Built-in defaults do not import changes from the separately saved MUI stylesheet, and existing custom copies remain independent.
+There are nine built-in presets matching the former packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. Fray Button Small, Medium, and Large are the Outlined-style choices. The other six can be selected in **Manage variants**. Console controls, prompts, Application Preferences, and variant management use these native buttons. Existing custom copies remain independent.
 
 Select a state and a property category to edit each visible variant. Dimensions and spacing offer scrubbing for supported numeric values; background colors offer a color picker, and box sizing offers a choice. Use CSS mode or the text fields for other values. Add custom properties by name in **Custom**.
 
@@ -44,8 +44,30 @@ Select **Status Icon** under **Component** to edit and preview the status marker
 
 Select **Status Icon Menu** under **Component** to edit its frame and preview its states. The preview can switch between beside and replacement presentations and between hover/focus and click activation; it contains two interactive sample items. Menus accept multiple caller-provided items. Beside menus unfurl with GSAP and keep their items reachable by keyboard, while replacement menus show items in place of the icon. Click menus close on outside press or Escape; Escape restores trigger focus. The Console retains its specialized collision-aware status-label animation, while the Style Editor's CSS toggle uses the replacement menu and remains visible while active. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Status Icon Menu Default.
 
-## Editing the stylesheet
+## Native Process Indicator variants
 
-In Fixed workspace mode, use **Show MUI stylesheet** to flip the panel and edit the complete existing MUI button stylesheet, not native variant state CSS. Valid changes apply immediately. Invalid drafts remain available for correction while the last valid stylesheet stays active; storage errors and conflicting reloads are reported.
+Select **Process Indicator** under **Component** to edit the five-bar indicator used by Console entries. The preview's **Process** selector highlights one of the five bars; the Console instead selects the sender and retains its accessible label and hover title. Unknown process kinds leave all bars inactive. Fray Process Indicator Default uses the existing 24px by 12px indicator. In **Custom**, edit `--fray-process-indicator-bar-radius`, `--fray-process-indicator-bar-color`, `--fray-process-indicator-inactive-opacity`, and `--fray-process-indicator-active-opacity` to style its bars. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Process Indicator Default.
 
-The Engine saves the application button stylesheet and the shared native Button, Text, Container, Panel, Status Icon, and Status Icon Menu variant registry separately in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Older registries load without the newer component sections.
+## Native Link variants
+
+Select **Link** under **Component** to edit and preview link styles. Fray Link Default matches the existing Application Preferences path actions, which now use the native component. Links can render as navigation anchors or action buttons; the preview uses an action button to avoid navigation. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Link Default. Button links use their native disabled behavior; `aria-disabled` selects Disabled styles.
+
+## Notification variants
+
+Notifications use dedicated built-in variants, available under **Manage variants**: Fray Container Notification; Fray Text Notification Title, Description, and Copy Error; Fray Link Notification Description and Console; and Fray Status Icon and Status Icon Menu Notification. These preserve the notification appearance while allowing independent edits and resets. The description link inherits its text size and uses the notification severity color by default. The status menu retains the existing animated copy and dismiss controls.
+
+## Native Text Field variants
+
+Select **Text Field** under **Component** to edit and preview native single-line inputs. Fray Text Field Default is used by Console search and the disabled Console command input. Fray Text Field Scrollable Text is used when typing a scrubbable numeric value, and Fray Text Field CSS styles compact CSS inputs. The previews accept text and show the selected state; Disabled previews cannot be edited. Built-in overrides can be reset and copies edited independently. Unknown variants are reported and fall back to Fray Text Field Default. Labeled project fields and autocomplete continue to use MUI.
+
+## Native Scrollable Text variants
+
+Select **Scrollable Text** under **Component** to edit and preview the compact numeric control. Fray Scrollable Text Default preserves the dim, underlined value used by Style Editor numeric properties, both alone and beside slider bars. Drag right or up to increase the value, or click or press Enter to type; Enter or blur commits valid values and Escape cancels. Accepted units, precision, and limits remain specific to each property. The preview is interactive and shows the selected state, while its typing appearance uses the separately editable Fray Text Field Scrollable Text variant. Built-in overrides can be reset, copies remain independent, and unknown variants are reported and fall back to the default.
+
+## Native Slider variants
+
+Select **Slider** under **Component** to edit and preview the range bar used beside Scrollable Text values. Fray Slider Default has a dim gray, 2px rail and a 9.5px thumb that turns white on hover or keyboard focus. The highlighted strip is optional; the preview includes a toggle for it. In **Custom**, edit `--fray-slider-rail-height`, `--fray-slider-rail-color`, `--fray-slider-track-color`, `--fray-slider-thumb-color`, and `--fray-slider-thumb-size` to style its parts. Native range controls support pointer and keyboard input. Built-in overrides can be reset, copies remain independent, and unknown variants are reported and fall back to the default. Use the native Slider for standalone range inputs; the scrubbing composition provides the value and bar-value variations.
+
+## Storage
+
+The Engine saves the shared native component variant registry in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Older registries load without the newer component sections. The former MUI button stylesheet editor is removed; existing `fray_button.css` files are left untouched but are no longer loaded or migrated.

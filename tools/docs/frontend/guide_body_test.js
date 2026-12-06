@@ -6,9 +6,20 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
-test('guide sections render paragraphs, lists, and code without raw HTML', async () => {
+/**
+ * Creates an SSR-only Vite server without an unnecessary client dependency scan.
+ * The scan can otherwise still be running when a short test closes the server.
+ * See the guide rendering tests below for its use.
+ * @returns {Promise<import('vite').ViteDevServer>} The test server.
+ */
+function createTestServer() {
   const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  return createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom',
+    logLevel: 'error', optimizeDeps: { noDiscovery: true } });
+}
+
+test('guide sections render paragraphs, lists, and code without raw HTML', async () => {
+  const server = await createTestServer();
   try {
     const { GuideBody } = await server.ssrLoadModule('/src/GuideBody.tsx');
     const source = readFileSync(new URL('./src/generated.ts', import.meta.url), 'utf8');
@@ -30,8 +41,7 @@ test('guide sections render paragraphs, lists, and code without raw HTML', async
 });
 
 test('descriptions link to related reference pages and retain plain text', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { Description } = await server.ssrLoadModule('/src/Description.tsx');
     const source = readFileSync(new URL('./src/generated.ts', import.meta.url), 'utf8');
@@ -55,8 +65,7 @@ test('descriptions link to related reference pages and retain plain text', async
 });
 
 test('type targets preserve signature text and source is the final reference section', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { Reference } = await server.ssrLoadModule('/src/App.tsx');
     const { docs } = await server.ssrLoadModule('/src/data.ts');
@@ -93,8 +102,7 @@ test('type targets preserve signature text and source is the final reference sec
 });
 
 test('consolidated members render on their parent and old links remain searchable', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { Reference, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
     const { docs, searchableDocs } = await server.ssrLoadModule('/src/data.ts');
@@ -116,8 +124,7 @@ test('consolidated members render on their parent and old links remain searchabl
 });
 
 test('search ranks exact titles and member names before incidental matches', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { searchReference } = await server.ssrLoadModule('/src/App.tsx');
     const { searchableDocs } = await server.ssrLoadModule('/src/data.ts');
@@ -148,8 +155,7 @@ test('search ranks exact titles and member names before incidental matches', asy
 });
 
 test('reference navigation places Engine declarations under their files and types', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { PrimaryNavigation, ReferenceNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
     const { docs } = await server.ssrLoadModule('/src/data.ts');
@@ -257,8 +263,7 @@ test('reference navigation places Engine declarations under their files and type
 });
 
 test('Architecture keeps its process model and a concise UX-focused guide', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   try {
     const { Reference } = await server.ssrLoadModule('/src/App.tsx');
     const { docs } = await server.ssrLoadModule('/src/data.ts');
@@ -284,8 +289,7 @@ test('Architecture keeps its process model and a concise UX-focused guide', asyn
 });
 
 test('primary pages omit breadcrumb categories without changing reference breadcrumbs', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   const previousLocation = globalThis.location;
   try {
     const { App } = await server.ssrLoadModule('/src/App.tsx');
@@ -308,8 +312,7 @@ test('primary pages omit breadcrumb categories without changing reference breadc
 });
 
 test('Core Features groups the implemented feature guides', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   const previousLocation = globalThis.location;
   try {
     const { App, PrimaryNavigation, resolveRoute } = await server.ssrLoadModule('/src/App.tsx');
@@ -323,7 +326,8 @@ test('Core Features groups the implemented feature guides', async () => {
       ['Creating and opening projects', 'Project preferences', 'Closing and packaging', 'Protecting project data'],
       ['Working with panels', 'Fixed workspace', 'Canvas workspace', 'Saving and revisiting layouts'],
       ['Opening the Console', 'Reading activity', 'Searching, filtering and history', 'Selecting entries and notifications'],
-      ['Opening the Style Editor', 'Previewing and editing buttons', 'Editing the stylesheet'],
+      Array.from(readFileSync(new URL('./style-theme-editor.md', import.meta.url), 'utf8')
+        .matchAll(/^##\s+(.+?)\s*$/gm), match => match[1]),
     ];
     for (const [index, doc] of features.slice(1).entries()) {
       assert.deepEqual(doc.sections.map(section => section.title), headings[index]);
@@ -356,8 +360,7 @@ test('Core Features groups the implemented feature guides', async () => {
 });
 
 test('page navigation uses the sidebar titles for reference roots', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   const previousLocation = globalThis.location;
   try {
     const { App } = await server.ssrLoadModule('/src/App.tsx');
@@ -381,8 +384,7 @@ test('page navigation uses the sidebar titles for reference roots', async () => 
 });
 
 test('Project State derives progress, search and section navigation from the feature checklist', async () => {
-  const root = fileURLToPath(new URL('.', import.meta.url));
-  const server = await createServer({ root, configFile: false, server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+  const server = await createTestServer();
   const previousLocation = globalThis.location;
   try {
     const { App, ProjectProgress, Reference, resolveRoute, searchReference } = await server.ssrLoadModule('/src/App.tsx');

@@ -1,0 +1,58 @@
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-default"] {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  transition: border-color .1s ease;
+}
+
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-default"]:focus {
+  outline: none;
+  border-color: #fff;
+}
+
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-scrollable-text"] {
+  box-sizing: content-box;
+  width: auto;
+  min-width: 3ch;
+  height: auto;
+  field-sizing: content;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #8a8a8a;
+  border-radius: 0;
+  outline: 0;
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+  font: inherit;
+  line-height: 1.4;
+  cursor: text;
+}
+
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-css"] {
+  box-sizing: content-box;
+  width: auto;
+  min-width: 3ch;
+  height: auto;
+  field-sizing: content;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+  font: inherit;
+  line-height: 1.4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  cursor: text;
+}
+
+.fray-native-text-field:is([data-fray-variant="fray-text-field-scrollable-text"], [data-fray-variant="fray-text-field-css"])[aria-invalid="true"] {
+  outline: 1px solid #f20505;
+  border-bottom-color: #f20505;
+}

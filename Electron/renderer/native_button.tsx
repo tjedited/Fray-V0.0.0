@@ -1,9 +1,9 @@
 /**
- * Provides the first native Fray button alongside the existing MUI-backed button.
+ * Provides native Fray buttons with editable variants.
  * @module
  */
 import React from 'react';
-import { buttonVariantHub } from './button_variant_hub';
+import { buttonVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 
 /** Built-in complete button styles available before custom variant registration. */
@@ -18,7 +18,7 @@ export type NativeButtonProps = React.ComponentPropsWithRef<'button'> & {
 
 /**
  * Renders a native button without relying on MUI.
- * A separate component lets existing buttons and their saved styles continue to work during migration.
+ * Shared variants give application buttons editable styles without an MUI dependency.
  * The variant selects a complete registered style, like choosing a named preset. The button defaults to
  * type="button" so placing it in a form does not submit unexpectedly; callers can explicitly request submission.
  * See {@link NativeButtonVariant} for the currently available presets.

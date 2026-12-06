@@ -4,6 +4,13 @@
   align-items: center;
 }
 
+.fray-native-status-icon-menu:where(:not([data-fray-custom]))[data-fray-variant="fray-status-icon-menu-notification"] {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .fray-status-menu-trigger {
   display: inline-flex;
   border: 0;

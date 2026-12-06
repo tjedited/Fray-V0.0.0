@@ -3,13 +3,13 @@
  * @module
  */
 import React from 'react';
-import { statusIconVariantHub } from './button_variant_hub';
+import { statusIconVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
 
 /** Native span attributes and the registered Status Icon appearance. */
 export type NativeStatusIconProps = React.ComponentPropsWithRef<'span'> & {
   /** Registered built-in or custom variant. */
-  variant?: 'fray-status-icon-default' | (string & {});
+  variant?: 'fray-status-icon-default' | 'fray-status-icon-notification' | (string & {});
 };
 
 /**

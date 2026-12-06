@@ -48,7 +48,7 @@ app.whenReady().then(async () => {
         await page(async () => {
             const { consoleHub } = await import('/console_hub.ts');
             const { logHub } = await import('/log_hub.ts');
-            const { textVariantHub } = await import('/button_variant_hub.ts');
+            const { textVariantHub } = await import('/component_variant_hub.ts');
             textVariantHub.setSender(() => {});
             textVariantHub.receive({ ...textVariantHub.loadOperation(), error: '' });
             for (let i = 1; i <= 5; i++) consoleHub.apply({
@@ -71,6 +71,67 @@ app.whenReady().then(async () => {
         });
         await wait(1600);
 
+        const indicatorBefore = await page((selector) => {
+            const entry = document.querySelector(selector);
+            const source = entry.querySelector('.console-command-source');
+            return { width: source.getBoundingClientRect().width, reserve: parseFloat(entry.style.getPropertyValue('--console-meta-width')) };
+        }, shortEntry);
+        await page(async () => {
+            const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
+            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-default', 'default',
+                'width: 64px; height: 20px; --fray-process-indicator-bar-color: rgb(7, 8, 9); --fray-process-indicator-inactive-opacity: .4');
+        });
+        await wait(450);
+        const styledIndicator = await page((selector) => {
+            const entry = document.querySelector(selector);
+            const source = entry.querySelector('.console-command-source');
+            const title = entry.querySelector('.console-command-title');
+            const sourceBox = source.getBoundingClientRect();
+            const titleBox = title.getBoundingClientRect();
+            return { variant: source.dataset.frayVariant, width: sourceBox.width, height: sourceBox.height,
+                reserve: parseFloat(entry.style.getPropertyValue('--console-meta-width')),
+                centerOffset: (sourceBox.top + sourceBox.bottom - titleBox.top - titleBox.bottom) / 2,
+                label: source.getAttribute('aria-label'), tooltip: source.title,
+                bars: [...source.children].map((bar) => ({ active: bar.dataset.active,
+                    color: getComputedStyle(bar).backgroundColor, opacity: getComputedStyle(bar).opacity })) };
+        }, shortEntry);
+        assert.equal(styledIndicator.variant, 'fray-process-indicator-default');
+        assert.equal(styledIndicator.width, 64);
+        assert.equal(styledIndicator.height, 20);
+        assert.ok(styledIndicator.reserve >= indicatorBefore.reserve + 39,
+            `Indicator width changes must update the shared metadata reserve: ${JSON.stringify({ indicatorBefore, styledIndicator })}`);
+        assert.ok(Math.abs(styledIndicator.centerOffset) < 1, 'Edited indicator height must remain centered on the entry title');
+        assert.equal(styledIndicator.label, 'Fray Engine');
+        assert.equal(styledIndicator.tooltip, 'Fray Engine');
+        assert.ok(styledIndicator.bars.every((bar, index) => bar.color === 'rgb(7, 8, 9)' &&
+            bar.active === String(index === 1) && bar.opacity === (index === 1 ? '1' : '0.4')),
+        'Console indicator bars must retain process selection while following variant edits');
+        await page(async () => {
+            const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
+            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-default');
+        });
+        await wait(450);
+        await page(async () => {
+            const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
+            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-default', 'hover', 'width: 50px');
+        });
+        await moveTo(`${shortEntry} .console-command-source`);
+        await wait(450);
+        const hoveredIndicator = await page((selector) => {
+            const entry = document.querySelector(selector);
+            return { width: entry.querySelector('.console-command-source').getBoundingClientRect().width,
+                reserve: parseFloat(entry.style.getPropertyValue('--console-meta-width')) };
+        }, shortEntry);
+        assert.equal(hoveredIndicator.width, 50, 'Hovered Process Indicator must apply its variant state');
+        assert.ok(hoveredIndicator.reserve >= indicatorBefore.reserve + 25,
+            `Hover resizing must update shared metadata columns: ${JSON.stringify({ indicatorBefore, hoveredIndicator })}`);
+        contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+        await page(async () => {
+            const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
+            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-default');
+        });
+        await wait(450);
+
         const statusBefore = await page((selector) => {
             const icon = document.querySelector(`${selector} .console-command-status`);
             return { variant: icon.dataset.frayVariant, width: getComputedStyle(icon).width,
@@ -79,7 +140,7 @@ app.whenReady().then(async () => {
         assert.deepEqual(statusBefore, { variant: 'fray-status-icon-default', width: '9.5px',
             opacity: '0.3', role: 'img', label: 'Pending' }, 'Pending status marker must retain its appearance and label');
         await page(async () => {
-            const { statusIconVariantHub } = await import('/button_variant_hub.ts');
+            const { statusIconVariantHub } = await import('/component_variant_hub.ts');
             statusIconVariantHub.updateBuiltInState('fray-status-icon-default', 'default', 'width: 14px; background: rgb(7, 8, 9); opacity: 1');
         });
         const styledStatus = await page((selector) => {
@@ -90,11 +151,11 @@ app.whenReady().then(async () => {
         assert.deepEqual(styledStatus, { width: '14px', color: 'rgb(7, 8, 9)', opacity: '0.3' },
             'Console status icons must follow variant edits while preserving pending dimming');
         await page(async () => {
-            const { statusIconVariantHub } = await import('/button_variant_hub.ts');
+            const { statusIconVariantHub } = await import('/component_variant_hub.ts');
             statusIconVariantHub.resetBuiltIn('fray-status-icon-default');
         });
         await page(async () => {
-            const { statusIconMenuVariantHub } = await import('/button_variant_hub.ts');
+            const { statusIconMenuVariantHub } = await import('/component_variant_hub.ts');
             statusIconMenuVariantHub.updateBuiltInState('fray-status-icon-menu-default', 'default', 'outline: 2px solid rgb(7, 8, 9)');
         });
         const styledMenu = await page((selector) => {
@@ -105,12 +166,12 @@ app.whenReady().then(async () => {
         assert.deepEqual(styledMenu, { variant: 'fray-status-icon-menu-default', width: '2px', color: 'rgb(7, 8, 9)' },
             'Console status menu must follow its editable frame variant');
         await page(async () => {
-            const { statusIconMenuVariantHub } = await import('/button_variant_hub.ts');
+            const { statusIconMenuVariantHub } = await import('/component_variant_hub.ts');
             statusIconMenuVariantHub.resetBuiltIn('fray-status-icon-menu-default');
         });
 
         await page(async () => {
-            const { panelVariantHub } = await import('/button_variant_hub.ts');
+            const { panelVariantHub } = await import('/component_variant_hub.ts');
             panelVariantHub.updateBuiltInState('fray-panel-default', 'default', 'border-radius: 13px');
             panelVariantHub.updateBuiltInState('fray-panel-default', 'hover', 'border-color: rgb(11, 12, 13)');
         });
@@ -127,13 +188,13 @@ app.whenReady().then(async () => {
         'Fullscreen panels must apply live default and hover variant styles');
         contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
         await page(async () => {
-            const { panelVariantHub } = await import('/button_variant_hub.ts');
+            const { panelVariantHub } = await import('/component_variant_hub.ts');
             panelVariantHub.resetBuiltIn('fray-panel-default');
         });
         await wait(300);
 
         await page(async () => {
-            const { containerVariantHub } = await import('/button_variant_hub.ts');
+            const { containerVariantHub } = await import('/component_variant_hub.ts');
             containerVariantHub.updateBuiltInState('fray-container-default', 'default', 'border-radius: 17px');
             containerVariantHub.updateBuiltInState('fray-container-default', 'hover', 'border-radius: 23px');
         });
@@ -163,7 +224,7 @@ app.whenReady().then(async () => {
         await page((selector) => { document.querySelector(selector).dataset.selected = 'false'; }, shortEntry);
         contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
         await page(async () => {
-            const { containerVariantHub } = await import('/button_variant_hub.ts');
+            const { containerVariantHub } = await import('/component_variant_hub.ts');
             containerVariantHub.resetBuiltIn('fray-container-default');
         });
         await wait(300);
@@ -175,7 +236,7 @@ app.whenReady().then(async () => {
         const initialStatusWidth = await page((selector) =>
             parseFloat(getComputedStyle(document.querySelector(`${selector} .console-command-status-label`)).width), shortEntry);
         await page(async () => {
-            const { textVariantHub } = await import('/button_variant_hub.ts');
+            const { textVariantHub } = await import('/component_variant_hub.ts');
             textVariantHub.updateBuiltInState('fray-text-default', 'default', 'font-size: 18px; letter-spacing: 3px; color: rgb(7, 8, 9)');
             document.querySelector('[aria-label="Filter logs"]').click();
         });
@@ -232,7 +293,7 @@ app.whenReady().then(async () => {
             input.dispatchEvent(new Event('input', { bubbles: true }));
             document.querySelector('.console-filter label .fray-native-text').click();
             document.querySelector('[aria-label="Filter logs"]').click();
-            const { textVariantHub } = await import('/button_variant_hub.ts');
+            const { textVariantHub } = await import('/component_variant_hub.ts');
             textVariantHub.resetBuiltIn('fray-text-default');
         });
         await wait(500);

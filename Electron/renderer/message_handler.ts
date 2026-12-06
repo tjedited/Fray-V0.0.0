@@ -7,11 +7,10 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ApplicationStyle, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { systemFontsHub } from './system_fonts_hub';
-import { styleHub, type ButtonStyleOperation } from './style_hub';
-import { buttonVariantHub, type ButtonVariantOperation } from './button_variant_hub';
+import { buttonVariantHub, type ButtonVariantOperation } from './component_variant_hub';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
 import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
@@ -346,7 +345,6 @@ export function createMessageHandler(
   sendLogPage: (request: PageRequest) => void;
   sendNotification: (report: NotificationReport) => void;
   sendApplicationPreference: (change: PreferenceChange) => void;
-  sendApplicationStyle: (operation: ButtonStyleOperation) => void;
   sendButtonVariants: (operation: ButtonVariantOperation) => void;
   sendProjectPreference: (id: string, change?: ProjectChange) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
@@ -382,16 +380,6 @@ export function createMessageHandler(
     send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE,
       destination: ProcessKind.PROCESS_KIND_BROADCAST }));
     send(frames.build({ operation: Command.COMMAND_REQUEST_READY, destination: ProcessKind.PROCESS_KIND_BROADCAST }));
-  }
-
-  /** Sends an application stylesheet operation without waiting. @param operation Requested load or save. */
-  function sendApplicationStyle(operation: ButtonStyleOperation): void {
-    const payload = ApplicationStyle.encode(ApplicationStyle.fromObject(operation)).finish();
-    send(frames.build({
-      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_APPLICATION_STYLE_REQUEST,
-      payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_APPLICATION_STYLE,
-      flags: MESSAGE_FLAG_NO_CONSOLE,
-    }));
   }
 
   /** Sends a native button registry operation without waiting. @param operation Requested load or save. */
@@ -494,7 +482,6 @@ export function createMessageHandler(
         flags: MESSAGE_FLAG_NO_CONSOLE,
       }));
     },
-    sendApplicationStyle,
     sendButtonVariants,
     /** Requests or changes the settings for one stable project. @param id Stable project identity. @param change Optional change; absent requests a snapshot. */
     sendProjectPreference(id, change) {
@@ -890,22 +877,6 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if (prefix.operationId === Command.COMMAND_APPLICATION_STYLE && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
-        try {
-          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
-              header.messageType !== MessageType.MESSAGE_TYPE_APPLICATION_STYLE)
-            throw new Error('Unexpected application stylesheet format.');
-          const result = ApplicationStyle.decode(payload);
-          const edit = Number(result.edit.toString());
-          if (!Number.isSafeInteger(edit) || edit < 0) throw new Error('Invalid stylesheet edit number.');
-          styleHub.receive({ css: result.css, save: result.save, error: result.error, edit });
-          if (result.error) setStatus(`Application stylesheet: ${result.error}`);
-        } catch (error) {
-          const status = `Application stylesheet: ${(error as Error).message}`;
-          log.electronError(status);
-          setStatus(status);
-        }
-      }
       if (prefix.operationId === Command.COMMAND_BUTTON_VARIANTS && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
@@ -1035,7 +1006,6 @@ export function createMessageHandler(
       log.electronInfo(`${processInstanceName(kind, id)} is connected to ${processInstanceName(SELF, windowId)}.`);
       send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
       if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
-        sendApplicationStyle(styleHub.loadOperation());
         sendButtonVariants(buttonVariantHub.loadOperation());
         send(frames.build({ operation: Command.COMMAND_APPLICATION_PREFERENCES_REQUEST, destination: kind,
           flags: MESSAGE_FLAG_NO_CONSOLE }));

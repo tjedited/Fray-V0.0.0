@@ -15,7 +15,8 @@ import { NativeText } from './native_text';
 import { NativeContainer } from './native_container';
 import { NativeStatusIcon } from './native_status_icon';
 import { NativeStatusIconMenu } from './native_status_icon_menu';
-import { textVariantHub } from './button_variant_hub';
+import { NativeProcessIndicator } from './native_process_indicator';
+import { textVariantHub } from './component_variant_hub';
 
 /** Presentation data for a command whose lifecycle will be supplied by the messaging system. */
 export interface ConsoleCommandEntryProps {
@@ -50,7 +51,6 @@ export interface ConsoleCommandEntryProps {
 const NOTIFICATION_ICONS = { info: InfoIcon, success: CheckBoxIcon, warning: WarningIcon, error: ErrorIcon };
 const STATUS_LABELS = { pending: 'Pending', received: 'Received', complete: 'Complete' };
 const NOTIFICATION_LABELS = { info: 'Info', success: 'Success', warning: 'Warning', error: 'Error' };
-const PROCESS_INDICATORS = [2, 1, 3, 4, 5];
 /** Minimum gap in CSS pixels before moving metadata snaps away from the message. */
 const SNAP_MARGIN = 24;
 let titleCanvas: HTMLCanvasElement | undefined;
@@ -447,10 +447,8 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       </div>
       <div className="console-command-meta" ref={metaRef} data-display={columnMode}>
         <div className="console-command-clock" ref={clockRef}>
-          <div className="console-command-source" ref={sourceRef} role="img" aria-label={processName(sender)} title={processName(sender)}>
-            {PROCESS_INDICATORS.map((process) => <span key={process} className="console-command-source-bar"
-              data-active={process === sender} />)}
-          </div>
+          <NativeProcessIndicator className="console-command-source" ref={sourceRef} selectedProcess={sender}
+            label={processName(sender)} title={processName(sender)} barClassName="console-command-source-bar" />
           <div className="console-command-time-mask" ref={maskRef}><NativeText as="time" ref={timeRef}>{time}</NativeText></div>
         </div>
       </div>

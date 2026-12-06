@@ -50,22 +50,7 @@
 }
 
 .panel-search-input {
-  box-sizing: border-box;
   flex: 1;
-  min-width: 0;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  transition: border-color .1s ease;
-}
-
-.panel-search-input:focus {
-  outline: none;
-  border-color: #fff;
 }
 
 .panel-side {

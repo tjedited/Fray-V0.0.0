@@ -1,0 +1,52 @@
+.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"] {
+  appearance: none;
+  box-sizing: content-box;
+  width: 100%;
+  min-width: 0;
+  height: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #8a8a8a;
+  cursor: pointer;
+  --fray-slider-rail-height: 2px;
+  --fray-slider-rail-color: color-mix(in srgb, currentColor 38%, transparent);
+  --fray-slider-track-color: currentColor;
+  --fray-slider-thumb-color: currentColor;
+  --fray-slider-thumb-size: 9.5px;
+}
+
+.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:hover:not(:disabled) {
+  --fray-slider-thumb-color: #fff;
+}
+
+.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:focus-visible {
+  --fray-slider-thumb-color: #fff;
+}
+
+.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:disabled {
+  cursor: default;
+}
+
+.fray-native-slider::-webkit-slider-runnable-track {
+  height: var(--fray-slider-rail-height, 2px);
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fray-slider-track-color, currentColor) var(--fray-slider-progress),
+    var(--fray-slider-rail-color, color-mix(in srgb, currentColor 38%, transparent)) var(--fray-slider-progress));
+}
+
+.fray-native-slider[data-strip="false"]::-webkit-slider-runnable-track {
+  background: var(--fray-slider-rail-color, color-mix(in srgb, currentColor 38%, transparent));
+}
+
+.fray-native-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--fray-slider-thumb-size, 9.5px);
+  height: var(--fray-slider-thumb-size, 9.5px);
+  margin-top: calc((var(--fray-slider-rail-height, 2px) - var(--fray-slider-thumb-size, 9.5px)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--fray-slider-thumb-color, currentColor);
+}

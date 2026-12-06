@@ -3,7 +3,12 @@
  * @module
  */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
+import { FrayIconButton as IconButton } from './basic_components';
+import { NativeContainer } from './native_container';
+import { NativeText } from './native_text';
+import { NativeLink } from './native_link';
+import { NativeStatusIcon } from './native_status_icon';
+import { NativeStatusIconMenu } from './native_status_icon_menu';
 import ErrorIcon from '@mui/icons-material/Error';
 import WarningIcon from '@mui/icons-material/Warning';
 import CheckBoxIcon from '@mui/icons-material/CheckBox';
@@ -111,7 +116,7 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   const trackRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
-  const circleRef = useRef<SVGSVGElement>(null);
+  const circleRef = useRef<HTMLSpanElement>(null);
   const closeRef = useRef<HTMLSpanElement>(null);
   const controlsAnimation = useRef<gsap.core.Timeline | null>(null);
   const [controlsHovered, setControlsHovered] = useState(false);
@@ -213,10 +218,10 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
   }, [hovered, exiting, notification.timeoutMs, timerCycle]);
 
   return (
-    <Paper
+    <NativeContainer
       ref={cardRef}
       className="notification"
-      elevation={0}
+      variant="fray-container-notification"
       data-notification-id={notification.id}
       data-notification-type={notification.type}
       onMouseEnter={() => { if (!exiting) onHover(notification.id); }}
@@ -232,24 +237,24 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
       <div className="notification-content" role={notification.type === 'error' || notification.type === 'warning' ? 'alert' : 'status'}>
         {icon != null && <span className="notification-icon" aria-hidden="true">{icon}</span>}
         <div className="notification-text">
-          <div className="notification-title">{notification.title}</div>
+          <NativeText as="div" variant="fray-text-notification-title" className="notification-title">{notification.title}</NativeText>
           {notification.description && (
-            <div className="notification-description">
+            <NativeText as="div" variant="fray-text-notification-description" className="notification-description">
               {notification.onDescriptionClick ? (
-                <button type="button" className="notification-link" onClick={notification.onDescriptionClick}>
+                <NativeLink as="button" variant="fray-link-notification-description" className="notification-link" onClick={notification.onDescriptionClick}>
                   {notification.description}
-                </button>
+                </NativeLink>
               ) : notification.description}
-            </div>
+            </NativeText>
           )}
-          <button type="button" className="notification-show-console" onClick={() => {
+          <NativeLink as="button" variant="fray-link-notification-console" className="notification-show-console" onClick={() => {
             revealConsole();
             consoleScroll.toNotification({ type: notification.type, title: notification.title, description: notification.description });
             setExiting(true);
           }}>
             Show in Console
-          </button>
-          {copyFailed && <div className="notification-copy-error" role="alert">Could not copy notification.</div>}
+          </NativeLink>
+          {copyFailed && <NativeText as="div" variant="fray-text-notification-copy-error" className="notification-copy-error" role="alert">Could not copy notification.</NativeText>}
         </div>
       </div>
       <div
@@ -261,6 +266,19 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
           if (!event.currentTarget.contains(event.relatedTarget)) setControlsFocused(false);
         }}
       >
+        <NativeStatusIconMenu variant="fray-status-icon-menu-notification" presentation="beside" activation="external"
+          icon={<IconButton
+            className="notification-control"
+            aria-label={`Dismiss ${notification.title}`}
+            size="small"
+            disabled={exiting}
+            disableRipple
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setExiting(true)}
+          >
+            <NativeStatusIcon ref={circleRef} className="notification-circle" variant="fray-status-icon-notification" aria-hidden="true" />
+            <span ref={closeRef} className="notification-close" aria-hidden="true"><CloseIcon /></span>
+          </IconButton>}>
         <IconButton
           ref={copyRef}
           className="notification-control"
@@ -275,20 +293,7 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
         >
           <ContentCopyIcon />
         </IconButton>
-        <IconButton
-          className="notification-control"
-          aria-label={`Dismiss ${notification.title}`}
-          size="small"
-          disabled={exiting}
-          disableRipple
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => setExiting(true)}
-        >
-          <svg ref={circleRef} className="notification-circle" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="6" fill="currentColor" />
-          </svg>
-          <span ref={closeRef} className="notification-close" aria-hidden="true"><CloseIcon /></span>
-        </IconButton>
+        </NativeStatusIconMenu>
       </div>
       {notification.timeoutMs !== null && (
         <div ref={trackRef} className="notification-progress-track" aria-hidden="true">
@@ -303,7 +308,7 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
           />
         </div>
       )}
-    </Paper>
+    </NativeContainer>
   );
 }
 

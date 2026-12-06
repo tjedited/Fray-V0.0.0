@@ -1,33 +1,3 @@
-/* Global slider overrides. Target MUI rail, track and thumb slots beneath this root. */
-.fray-slider.MuiSlider-root {
-  /* Dim gray until hovered, like the scrubbing value. */
-  --fray-slider-color: #8a8a8a;
-  color: var(--fray-slider-color);
-  padding: 0;
-  /* The thin bar is thinner than the 9.5px dragger, which matches the console status icon. */
-  height: 2px;
-}
-
-.fray-slider.MuiSlider-root:hover:not(.Mui-disabled) .MuiSlider-thumb,
-.fray-slider.MuiSlider-root .MuiSlider-thumb:focus-visible {
-  background-color: #fff;
-}
-
-.fray-slider.MuiSlider-root .MuiSlider-thumb {
-  width: 9.5px;
-  height: 9.5px;
-  box-shadow: none;
-}
-
-.fray-slider.MuiSlider-root .MuiSlider-rail {
-  height: 2px;
-}
-
-.fray-slider.MuiSlider-root .MuiSlider-track {
-  height: 2px;
-  border: 0;
-}
-
 /* Bar variation with a scrubbing value at its right. */
 .fray-slider-with-value {
   display: flex;
@@ -35,7 +5,7 @@
   gap: 0;
 }
 
-.fray-slider-with-value .fray-slider.MuiSlider-root {
+.fray-slider-with-value .fray-native-slider {
   flex: 1 1 0;
   width: auto;
   min-width: 0;
