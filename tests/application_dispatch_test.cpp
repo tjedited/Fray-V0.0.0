@@ -18,7 +18,18 @@ using namespace std::chrono_literals;
 void dispatchFromOtherTranslationUnit(fray::FrayManager& app, const fray::message::InData& incoming,
                                       fray::ipc::IPCManager& ipc);
 
-int main(int argc, char** argv)
+/**
+ * @brief Exercises asynchronous application and project message dispatch.
+ * Requests must reach the right workers while invalid requests leave state unchanged.
+ * This sends commands and inspects their results, like checking work orders at several desks.
+ * See fray::FrayManager::handleApplicationMessage for the dispatcher.
+ * @param argc Argument count.
+ * @param argv Test directory argument.
+ * @return Zero when all checks pass.
+ */
+int main(
+    int argc,
+    char** argv)
 {
     assert(argc == 2);
     fs::current_path(argv[1]);
@@ -94,6 +105,9 @@ int main(int argc, char** argv)
     fray::ApplicationPreferences snapshot;
     assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE);
     assert(snapshot.package_on_close() && !snapshot.database_path().empty());
+    std::optional<fray::history::Node> preferenceHead;
+    assert(app.applicationHistory().head("application:preferences", preferenceHead) == fray::errors::NONE &&
+           preferenceHead && preferenceHead->revision == 1);
     preference.set_package_on_close(false);
     changePreference(preference, 0);
     assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.package_on_close());
@@ -102,6 +116,61 @@ int main(int argc, char** argv)
     assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.default_save_location().empty());
     preference.set_reset(true);
     changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && !snapshot.package_on_close());
+    assert(app.applicationHistory().head("application:preferences", preferenceHead) == fray::errors::NONE &&
+           preferenceHead && preferenceHead->revision == 2);
+
+    /**
+     * @brief Sends an application-scoped preference history request through the Engine dispatcher.
+     * The test uses a local queue barrier to observe the independently queued operation.
+     * See fray::FrayManager::handleApplicationMessage for dispatch.
+     * @param direction Undo or redo direction.
+     * @param domain Requested history domain.
+     * @param sender Renderer instance sending the operation.
+     */
+    const auto stepApplication = [&](fray::HistoryDirection direction, const std::string& domain, F_ulong sender)
+    {
+        fray::HistoryStep request;
+        request.set_direction(direction);
+        request.set_domain(domain);
+        const auto payload = request.SerializeAsString();
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = sender;
+        prefix.operationId = fray::COMMAND_HISTORY_STEP;
+        fray::Header header;
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_HISTORY_STEP);
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                        payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+        std::promise<void> barrier;
+        assert(app.postApplication([&] { barrier.set_value(); }));
+        assert(barrier.get_future().wait_for(10s) == std::future_status::ready);
+    };
+    stepApplication(fray::HISTORY_DIRECTION_UNDO, fray::applicationPreferencesDomain, fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.package_on_close());
+    assert(app.applicationHistory().head(fray::applicationPreferencesDomain, preferenceHead) == fray::errors::NONE);
+    fray::message::FrameOptions historyFrame{fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_HISTORY_RESTORED,
+                                             fray::message::MAIN_WINDOW_ID};
+    assert(fray::applicationPreferenceHistoryFrame(fray::message::MAIN_WINDOW_ID, snapshot, preferenceHead,
+                                                   true, historyFrame) == fray::errors::NONE);
+    fray::HistoryRestored restoredPreferences;
+    assert(restoredPreferences.ParseFromString(historyFrame.payload));
+    assert(restoredPreferences.id().empty() && restoredPreferences.domain() == fray::applicationPreferencesDomain &&
+           restoredPreferences.changed() && restoredPreferences.revision() == 1);
+    fray::ApplicationPreferences decodedPreferences;
+    assert(google::protobuf::util::JsonStringToMessage(restoredPreferences.payload(), &decodedPreferences).ok());
+    assert(decodedPreferences.package_on_close() && decodedPreferences.database_path() == snapshot.database_path());
+    stepApplication(fray::HISTORY_DIRECTION_REDO, fray::applicationPreferencesDomain, 0);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.package_on_close());
+    stepApplication(fray::HISTORY_DIRECTION_REDO, "", fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && snapshot.package_on_close());
+    stepApplication(fray::HISTORY_DIRECTION_REDO, fray::applicationPreferencesDomain, fray::message::MAIN_WINDOW_ID);
     assert(app.readApplicationPreferences(snapshot) == fray::errors::NONE && !snapshot.package_on_close());
 
     assert(openProjectForTest(app, "Target") == fray::errors::NONE);
@@ -219,6 +288,10 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(10ms);
     }
     assert(layoutNode && layoutNode->revision == 7 && layoutNode->payload == "{\"version\":1}");
+    std::optional<std::int64_t> projectOrder;
+    assert(app.applicationHistory().orderFor(layoutNode->uid, projectOrder) == fray::errors::NONE && projectOrder);
+    assert(app.applicationHistory().head(fray::applicationPreferencesDomain, preferenceHead) == fray::errors::NONE &&
+           preferenceHead && *projectOrder > preferenceHead->sequence);
 
     fs::create_directories("one");
     fs::create_directories("two");

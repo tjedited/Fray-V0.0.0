@@ -59,7 +59,7 @@ namespace
         const fray::ProjectMessageResult& result)
     {
         assert(result.status == fray::errors::NONE && result.response);
-        assert(result.response->command == fray::COMMAND_HISTORY_RESTORED);
+        assert(result.response->operation == fray::COMMAND_HISTORY_RESTORED);
         fray::HistoryRestored message;
         assert(message.ParseFromString(result.response->payload));
         return message;
@@ -108,7 +108,7 @@ int main(int argc, char** argv)
     // A revision the Engine never recorded is requested from the renderer, then the step finishes on arrival.
     auto pending = project.handleProjectMessage(step(fray::HISTORY_DIRECTION_UNDO, 7));
     assert(pending.status == fray::errors::NONE && pending.response);
-    assert(pending.response->command == fray::COMMAND_HISTORY_REQUESTED);
+    assert(pending.response->operation == fray::COMMAND_HISTORY_REQUESTED);
     fray::HistoryRequested request;
     assert(request.ParseFromString(pending.response->payload));
     assert(request.after_revision() == 4 && request.through_revision() == 7 && request.id() == project.id());

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "console_list.hpp"
 #include "application_state_location.hpp"
 #include "application_style.hpp"
+#include "history_manager.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
 #include "thread_manager.hpp"
@@ -36,6 +38,9 @@ namespace fray
 {
     namespace ipc { class IPCManager; }
     namespace message { struct InData; }
+
+    /** @brief History domain for application preference snapshots. */
+    inline constexpr const char* applicationPreferencesDomain = "application:preferences";
 
     /**
      * @brief Owns and coordinates projects, their queues, application work, prompts, and logs.
@@ -257,6 +262,8 @@ namespace fray
             bool _shutdownSessionCaptured = false;
             /** @brief Monotonic ordering for active-project announcements; guarded by _mutex. */
             std::uint64_t _activeAnnouncementRevision = 0;
+            /** @brief Changes whenever the selected application database changes; guarded by _mutex. */
+            std::uint64_t _applicationHistoryEpoch = 0;
             /** @brief Identifies application work accepted before shutdown on its worker thread. */
             inline static thread_local FrayManager* _acceptedApplicationTask = nullptr;
             /**
@@ -1825,6 +1832,7 @@ namespace fray
                     return result;
                 }
                 _states.emplace("Fray", std::move(manager));
+                ++_applicationHistoryEpoch;
                 return errors::NONE;
             }
 
@@ -1935,6 +1943,7 @@ namespace fray
                 auto previousStates = std::move(_states);
                 _files = std::move(files);
                 _states = std::move(states);
+                ++_applicationHistoryEpoch;
                 for (auto& entry : previousStates)
                     if (entry.second->isOpen() && entry.second->close() != errors::NONE)
                         log::engineError("Cannot close previous application state: %s", entry.first.c_str());
@@ -1981,6 +1990,115 @@ namespace fray
             }
 
             /**
+             * @brief Identifies the current application database selection within this Engine session.
+             * Queued cross-scope history work must not apply after a database switch.
+             * The counter changes when ownership switches, like a generation number on a filing cabinet.
+             * See fray::FrayManager::switchApplicationState for database selection.
+             * @return Current selection generation.
+             */
+            std::uint64_t applicationHistoryEpoch()
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return _applicationHistoryEpoch;
+            }
+
+        private:
+            /**
+             * @brief Reads the preference values without the selected database path.
+             * History must not treat a database switch as a preference edit.
+             * The helper copies the three stored values into a snapshot, like copying a settings card without its cabinet label.
+             * See fray::FrayManager::readApplicationPreferences for the complete public snapshot.
+             * @param state Open application state.
+             * @param output Receives the preference values.
+             * @return NONE on success, otherwise a state error.
+             */
+            static F_err readPreferenceValues(
+                state::StateManager& state,
+                ApplicationPreferences& output)
+            {
+                std::string folder;
+                bool reopen = false;
+                bool package = false;
+                F_err result = state.get("application.preferences.defaultSaveLocation", folder);
+                if (result == errors::NONE)
+                    result = state.get("application.preferences.reopenProjectsOnLaunch", reopen);
+                if (result == errors::NONE)
+                    result = state.get("application.preferences.packageOnClose", package);
+                if (result != errors::NONE)
+                    return result;
+                output.Clear();
+                output.set_default_save_location(folder);
+                output.set_reopen_projects_on_launch(reopen);
+                output.set_package_on_close(package);
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Writes all preference values from a history snapshot.
+             * Reset and restoration must update the values together without changing the selected database.
+             * The helper writes the three fields, like replacing a settings card inside its existing cabinet.
+             * See fray::FrayManager::preferenceTransaction for the enclosing transaction.
+             * @param state Open application state.
+             * @param values Preference values to write.
+             * @return NONE on success, otherwise the first state error.
+             */
+            static F_err writePreferenceValues(
+                state::StateManager& state,
+                const ApplicationPreferences& values)
+            {
+                F_err result = state.set("application.preferences.defaultSaveLocation", values.default_save_location());
+                if (result == errors::NONE)
+                    result = state.set("application.preferences.reopenProjectsOnLaunch", values.reopen_projects_on_launch());
+                if (result == errors::NONE)
+                    result = state.set("application.preferences.packageOnClose", values.package_on_close());
+                return result;
+            }
+
+            /**
+             * @brief Runs a preference and history operation in one application database transaction.
+             * A failed preference write or journal operation must not leave the two out of sync.
+             * The helper holds the manager and state locks and commits or rolls back both, like filing a card and its
+             * journal entry together. See fray::FrayManager::changeApplicationPreferences for a caller.
+             * @tparam Function Callable receiving the open state and its history manager.
+             * @param function Transaction body.
+             * @return NONE on commit, otherwise the operation or transaction error.
+             */
+            template<typename Function>
+            F_err preferenceTransaction(
+                Function&& function)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot update application preferences: store is not open.");
+                    return errors::FAILED_SAVE_STATE;
+                }
+                auto& state = *found->second;
+                history::HistoryManager history(state);
+                return state.withDatabase([&](sqlite3* db) -> F_err
+                {
+                    if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot start preferences transaction: %s", sqlite3_errmsg(db));
+                        return errors::FAILED_SAVE_STATE;
+                    }
+                    F_err result = function(state, history);
+                    if (result == errors::NONE)
+                    {
+                        if (sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
+                            return errors::NONE;
+                        log::engineError("Cannot commit preferences transaction: %s", sqlite3_errmsg(db));
+                        result = errors::FAILED_SAVE_STATE;
+                    }
+                    if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
+                        log::engineError("Cannot roll back preferences transaction: %s", sqlite3_errmsg(db));
+                    return result;
+                });
+            }
+
+        public:
+            /**
              * @brief Reads an authoritative application preferences snapshot.
              * Consumers need a consistent set of saved preferences and the current database path.
              * Values are read under the manager lock before the output is populated, like copying a complete settings card.
@@ -1998,60 +2116,181 @@ namespace fray
                     log::engineError("Cannot read application preferences: store is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
-                std::string folder;
-                bool reopen = false;
-                bool package = false;
-                F_err result = found->second->get("application.preferences.defaultSaveLocation", folder);
-                if (result == errors::NONE)
-                    result = found->second->get("application.preferences.reopenProjectsOnLaunch", reopen);
-                if (result == errors::NONE)
-                    result = found->second->get("application.preferences.packageOnClose", package);
+                const F_err result = readPreferenceValues(*found->second, output);
                 if (result != errors::NONE)
                     return result;
-                output.Clear();
-                output.set_default_save_location(folder);
-                output.set_reopen_projects_on_launch(reopen);
-                output.set_package_on_close(package);
                 output.set_database_path((_files->workingDirectory() / _files->databaseFileName()).string());
                 return errors::NONE;
             }
 
             /**
-             * @brief Resets only application preference values in one database transaction.
-             * A reset should not partly update preferences or erase unrelated application state.
-             * The manager writes the three defaults in a transaction and rolls back on failure, like replacing a settings card as one operation.
-             * See fray::FrayManager::readApplicationPreferences for the snapshot.
-             * @return NONE on success, otherwise a state error.
+             * @brief Applies one preference change and records its before and after snapshots.
+             * Undo needs durable preference values without treating a database switch as an edit.
+             * The transaction validates the request, saves a baseline if needed, and records the new card,
+             * like filing settings alongside a journal entry. See fray::FrayManager::stepApplicationPreferences.
+             * Invoke on the application queue; selecting a database is handled separately.
+             * @param change One preference change or reset request.
+             * @return NONE on success, otherwise an invalid request, state, or history error.
+             */
+            F_err changeApplicationPreferences(
+                const ApplicationPreferenceChange& change)
+            {
+                if (change.change_case() == ApplicationPreferenceChange::kDefaultSaveLocation)
+                {
+                    const auto& folder = change.default_save_location();
+                    const std::filesystem::path path(folder);
+                    std::error_code error;
+                    if ((!folder.empty() && (!path.is_absolute() || folder.find('\0') != std::string::npos ||
+                                             !std::filesystem::is_directory(path, error))) || error)
+                    {
+                        log::engineError("Cannot set default project location: folder is unavailable.");
+                        return errors::INVALID_MESSAGE;
+                    }
+                }
+                return preferenceTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                {
+                    ApplicationPreferences before;
+                    F_err result = readPreferenceValues(state, before);
+                    if (result != errors::NONE)
+                        return result;
+                    ApplicationPreferences after = before;
+                    switch (change.change_case())
+                    {
+                        case ApplicationPreferenceChange::kDefaultSaveLocation:
+                            after.set_default_save_location(change.default_save_location());
+                            break;
+                        case ApplicationPreferenceChange::kReopenProjectsOnLaunch:
+                            after.set_reopen_projects_on_launch(change.reopen_projects_on_launch());
+                            break;
+                        case ApplicationPreferenceChange::kPackageOnClose:
+                            after.set_package_on_close(change.package_on_close());
+                            break;
+                        case ApplicationPreferenceChange::kReset:
+                            if (!change.reset())
+                            {
+                                log::engineError("Cannot reset application preferences: invalid request.");
+                                return errors::INVALID_MESSAGE;
+                            }
+                            after.Clear();
+                            break;
+                        default:
+                            log::engineError("Cannot update application preferences: invalid change.");
+                            return errors::INVALID_MESSAGE;
+                    }
+
+                    std::optional<history::Node> head;
+                    if (history.head(applicationPreferencesDomain, head) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    const std::string original = before.SerializeAsString();
+                    if (head && head->payload != original)
+                    {
+                        log::engineError("Cannot update application preferences: history does not match stored values.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    const std::string updated = after.SerializeAsString();
+                    if (original == updated)
+                        return errors::NONE;
+
+                    std::optional<history::Node> latest;
+                    if (history.latest(applicationPreferencesDomain, latest) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    if ((!head && latest) || (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
+                    {
+                        log::engineError("Cannot update application preferences: invalid history head or revision.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    bool created = false;
+                    if (!head && (history.record(applicationPreferencesDomain, 0, original, created) != errors::NONE || !created))
+                        return errors::FAILED_HISTORY;
+                    const std::uint64_t revision = latest ? latest->revision + 1 : 1;
+                    if (history.record(applicationPreferencesDomain, revision, updated, created) != errors::NONE || !created)
+                        return errors::FAILED_HISTORY;
+                    return writePreferenceValues(state, after);
+                });
+            }
+
+            /**
+             * @brief Restores the preceding or following application preference snapshot.
+             * Preferences and their journal head must move together during history navigation.
+             * The transaction moves the bookmark and replaces its settings card, like reopening a saved form.
+             * See fray::FrayManager::changeApplicationPreferences for recording.
+             * Invoke on the application queue.
+             * @param redo True for redo, false for undo.
+             * @param changed Set true only when a snapshot was restored.
+             * @param selected Optional previously selected action to apply without selecting again.
+             * @param selectionEpoch Database generation captured when the action was selected.
+             * @return NONE on success, otherwise a state or history error.
+             */
+            F_err stepApplicationPreferences(
+                bool redo,
+                bool& changed,
+                const history::Step* selected = nullptr,
+                std::uint64_t selectionEpoch = 0)
+            {
+                changed = false;
+                bool restored = false;
+                const F_err result = preferenceTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                {
+                    if (selected && (selectionEpoch != _applicationHistoryEpoch ||
+                                     selected->action.domain != applicationPreferencesDomain))
+                    {
+                        log::engineError("Cannot restore application preferences: history selection is stale or invalid.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    ApplicationPreferences current;
+                    F_err status = readPreferenceValues(state, current);
+                    if (status != errors::NONE)
+                        return status;
+                    std::optional<history::Node> head;
+                    if (history.head(applicationPreferencesDomain, head) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    if (head && head->payload != current.SerializeAsString())
+                    {
+                        log::engineError("Cannot restore application preferences: history does not match stored values.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    std::optional<history::Node> target;
+                    if (selected)
+                    {
+                        if (history.apply(*selected, redo) != errors::NONE)
+                            return errors::FAILED_HISTORY;
+                        if (history.head(applicationPreferencesDomain, target) != errors::NONE || !target)
+                        {
+                            log::engineError("Cannot restore application preferences: selected history target is missing.");
+                            return errors::FAILED_HISTORY;
+                        }
+                    }
+                    else if (history.step(applicationPreferencesDomain, redo, target) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    if (!target)
+                        return errors::NONE;
+                    ApplicationPreferences values;
+                    if (!values.ParseFromString(target->payload) || !values.database_path().empty() || !values.error().empty())
+                    {
+                        log::engineError("Cannot restore application preferences: invalid history snapshot.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    status = writePreferenceValues(state, values);
+                    if (status == errors::NONE)
+                        restored = true;
+                    return status;
+                });
+                changed = result == errors::NONE && restored;
+                return result;
+            }
+
+            /**
+             * @brief Resets application preferences as one undoable change.
+             * A reset must preserve unrelated state and record its previous values.
+             * The helper submits a reset to the transactional preference writer, like filing a default settings card.
+             * See fray::FrayManager::changeApplicationPreferences for persistence.
+             * @return NONE on success, otherwise a state or history error.
              */
             F_err resetApplicationPreferences()
             {
-                std::lock_guard<std::mutex> lock(_mutex);
-                const auto found = _states.find("Fray");
-                if (found == _states.end() || !found->second->isOpen())
-                {
-                    log::engineError("Cannot reset application preferences: store is not open.");
-                    return errors::FAILED_SAVE_STATE;
-                }
-                auto& state = *found->second;
-                return state.withDatabase([&](sqlite3* db)
-                {
-                    if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
-                    {
-                        log::engineError("Cannot start preferences reset: %s", sqlite3_errmsg(db));
-                        return errors::FAILED_SAVE_STATE;
-                    }
-                    F_err result = state.set("application.preferences.defaultSaveLocation", "");
-                    if (result == errors::NONE)
-                        result = state.set("application.preferences.reopenProjectsOnLaunch", false);
-                    if (result == errors::NONE)
-                        result = state.set("application.preferences.packageOnClose", false);
-                    if (result == errors::NONE && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
-                        return errors::NONE;
-                    log::engineError("Cannot reset application preferences: %s", sqlite3_errmsg(db));
-                    if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
-                        log::engineError("Cannot roll back preferences reset: %s", sqlite3_errmsg(db));
-                    return errors::FAILED_SAVE_STATE;
-                });
+                ApplicationPreferenceChange change;
+                change.set_reset(true);
+                return changeApplicationPreferences(change);
             }
 
             /**
@@ -2099,6 +2338,20 @@ namespace fray
                 if (found == _states.end() || !found->second->isOpen())
                     throw std::out_of_range("Application state manager is not open: " + name);
                 return *found->second;
+            }
+
+            /**
+             * @brief Returns a history manager borrowing the open application state store.
+             * Application-level history must remain separate from each project's journal and follow database switches.
+             * This opens a journal in the current application cabinet using the same storage as project history.
+             * See fray::history::HistoryManager for recording and navigation.
+             * Use on the application queue, and do not retain the manager across a database switch or shutdown.
+             * @return History manager borrowing the current application state store.
+             * @throws std::out_of_range If the application state is not open.
+             */
+            history::HistoryManager applicationHistory()
+            {
+                return history::HistoryManager(state("Fray"));
             }
 
             /**
@@ -3370,6 +3623,20 @@ namespace fray
             void handleProjectMessage(
                 const message::InData& incoming,
                 ipc::IPCManager& ipc);
+
+            /**
+             * @brief Dispatches a validated project message with an optional preordered action identity.
+             * The application worker can reserve a shared history order before forwarding a layout change.
+             * This posts the work to the project queue, like delivering a numbered work order.
+             * See fray::FrayManager::handleProjectMessage for the application-queue entry point.
+             * @param incoming Parsed message to route.
+             * @param ipc IPC manager for asynchronous replies.
+             * @param actionUid Optional preordered layout action identity.
+             */
+            void dispatchProjectMessage(
+                const message::InData& incoming,
+                ipc::IPCManager& ipc,
+                const std::string& actionUid);
 
             /**
              * @brief Announces the most recently opened eligible project and its saved layout.

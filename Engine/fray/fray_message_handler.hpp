@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <google/protobuf/util/json_util.h>
 
 namespace fray
 {
@@ -52,6 +53,49 @@ namespace fray
         options.messageType = MESSAGE_TYPE_APPLICATION_PREFERENCES;
         options.flags = MESSAGE_FLAG_NO_CONSOLE;
         ipc.sendBuilt(options);
+    }
+
+    /**
+     * @brief Builds the result of an application preference history step.
+     * The shared history response needs a UTF-8 payload that identifies the restored application values.
+     * This encodes the snapshot as protobuf JSON, like including a readable settings card with the result.
+     * See fray::sendApplicationPreferences for the separately published authoritative snapshot.
+     * @param renderer Destination renderer instance.
+     * @param preferences Current application preference snapshot.
+     * @param head Current preference history head, if one exists.
+     * @param changed Whether the step restored a snapshot.
+     * @param options Receives the outgoing frame options on success.
+     * @return NONE on success, or FAILED_HISTORY if the snapshot cannot be encoded.
+     */
+    inline F_err applicationPreferenceHistoryFrame(
+        F_ulong renderer,
+        const ApplicationPreferences& preferences,
+        const std::optional<history::Node>& head,
+        bool changed,
+        message::FrameOptions& options)
+    {
+        HistoryRestored restored;
+        restored.set_domain(applicationPreferencesDomain);
+        restored.set_changed(changed);
+        if (head)
+            restored.set_revision(head->revision);
+        if (changed)
+        {
+            std::string payload;
+            const auto jsonStatus = google::protobuf::util::MessageToJsonString(preferences, &payload);
+            if (!jsonStatus.ok())
+            {
+                log::engineError("Cannot encode restored application preferences: %s", jsonStatus.ToString().c_str());
+                return errors::FAILED_HISTORY;
+            }
+            restored.set_payload(payload);
+        }
+        options = message::FrameOptions{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_HISTORY_RESTORED, renderer};
+        options.payload = restored.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_HISTORY_RESTORED;
+        options.flags = MESSAGE_FLAG_NO_CONSOLE;
+        return errors::NONE;
     }
 
     /**
@@ -252,7 +296,8 @@ namespace fray
 
     /**
      * @details A quit begins local shutdown, prompt replies update pending state, and project creation is posted to the
-     * application queue. No send guarantees that another process received or executed the message.
+     * application queue. An explicitly scoped application-preferences history step also runs there.
+     * No send guarantees that another process received or executed the message.
      */
     inline void FrayManager::handleApplicationMessage(
         const message::InData& incoming,
@@ -404,39 +449,9 @@ namespace fray
                 F_err result = errors::NONE;
                 if (changing)
                 {
-                    switch (change.change_case())
-                    {
-                        case ApplicationPreferenceChange::kDefaultSaveLocation:
-                        {
-                            const auto& folder = change.default_save_location();
-                            const std::filesystem::path path(folder);
-                            std::error_code error;
-                            if ((!folder.empty() && (!path.is_absolute() || folder.find('\0') != std::string::npos ||
-                                                     !std::filesystem::is_directory(path, error))) || error)
-                            {
-                                log::engineError("Cannot set default project location: folder is unavailable.");
-                                result = errors::INVALID_MESSAGE;
-                            }
-                            else
-                                result = set("application.preferences.defaultSaveLocation", folder);
-                            break;
-                        }
-                        case ApplicationPreferenceChange::kReopenProjectsOnLaunch:
-                            result = set("application.preferences.reopenProjectsOnLaunch", change.reopen_projects_on_launch());
-                            break;
-                        case ApplicationPreferenceChange::kPackageOnClose:
-                            result = set("application.preferences.packageOnClose", change.package_on_close());
-                            break;
-                        case ApplicationPreferenceChange::kDatabasePath:
-                            result = switchApplicationState(change.database_path());
-                            break;
-                        case ApplicationPreferenceChange::kReset:
-                            result = change.reset() ? resetApplicationPreferences() : errors::INVALID_MESSAGE;
-                            break;
-                        default:
-                            result = errors::INVALID_MESSAGE;
-                            break;
-                    }
+                    result = change.change_case() == ApplicationPreferenceChange::kDatabasePath
+                        ? switchApplicationState(change.database_path())
+                        : changeApplicationPreferences(change);
                 }
                 if (result != errors::NONE)
                     log::engineError("Cannot update application preferences: %s", errors::description(result));
@@ -445,6 +460,64 @@ namespace fray
             }))
             {
                 log::engineError("Cannot handle application preferences: application worker is stopping.");
+                sendApplicationPreferences(*this, ipc, renderer, "Application preferences are unavailable during shutdown.");
+            }
+            return;
+        }
+        if (prefix.operationId == COMMAND_HISTORY_STEP && !incoming.header.has_target_project())
+        {
+            HistoryStep request;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_HISTORY_STEP ||
+                !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+                request.domain() != applicationPreferencesDomain || request.from_revision() != 0 ||
+                (request.direction() != HISTORY_DIRECTION_UNDO && request.direction() != HISTORY_DIRECTION_REDO))
+            {
+                log::engineError("Cannot step application history: invalid request.");
+                return;
+            }
+            const auto renderer = prefix.senderId;
+            const bool redo = request.direction() == HISTORY_DIRECTION_REDO;
+            if (!postApplication([this, &ipc, renderer, redo]
+            {
+                bool changed = false;
+                F_err status = stepApplicationPreferences(redo, changed);
+                ApplicationPreferences preferences;
+                if (status == errors::NONE)
+                    status = readApplicationPreferences(preferences);
+                std::optional<history::Node> head;
+                if (status == errors::NONE)
+                {
+                    try
+                    {
+                        status = applicationHistory().head(applicationPreferencesDomain, head);
+                    }
+                    catch (const std::out_of_range&)
+                    {
+                        log::engineError("Cannot read application history: store is not open.");
+                        status = errors::FAILED_HISTORY;
+                    }
+                }
+                if (status != errors::NONE)
+                {
+                    log::engineError("Cannot step application preferences history: %s", errors::description(status));
+                    sendApplicationPreferences(*this, ipc, renderer, "Could not restore application preferences. See the Engine log.");
+                    return;
+                }
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_HISTORY_RESTORED, renderer};
+                if (applicationPreferenceHistoryFrame(renderer, preferences, head, changed, options) != errors::NONE)
+                {
+                    sendApplicationPreferences(*this, ipc, renderer,
+                        "Preferences were restored, but the history result could not be encoded. See the Engine log.");
+                    return;
+                }
+                ipc.sendBuilt(options);
+                sendApplicationPreferences(*this, ipc, renderer);
+            }))
+            {
+                log::engineError("Cannot step application preferences history: application worker is stopping.");
                 sendApplicationPreferences(*this, ipc, renderer, "Application preferences are unavailable during shutdown.");
             }
             return;

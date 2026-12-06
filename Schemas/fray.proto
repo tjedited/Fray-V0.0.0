@@ -507,8 +507,9 @@ enum HistoryDirection {
   HISTORY_DIRECTION_REDO = 2;
 }
 
-// An empty domain means global: the Engine picks the domain whose action is the most recent still in effect
-// (undo) or the earliest one undone (redo). from_revision is the layout revision the renderer is showing.
+// For project requests, an empty domain means global within the project; from_revision is the displayed
+// layout revision. An application request has no target project, names application:preferences, and uses
+// from_revision zero. Combined application/project navigation is not yet available.
 message HistoryStep {
   HistoryDirection direction = 1;
   string domain = 2;
@@ -516,6 +517,7 @@ message HistoryStep {
 }
 
 // Result of a history step, including the revision and payload when a change occurred.
+// Application preference results have an empty id and a JSON-encoded ApplicationPreferences payload.
 message HistoryRestored {
   // Stable project identity.
   string id = 1;

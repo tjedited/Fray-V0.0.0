@@ -1622,10 +1622,12 @@ namespace fray
              * It validates and handles the command, returning a status and optional reply like a completed work order.
              * See fray::stepHistory for history navigation.
              * @param incoming Incoming framed request and payload.
+             * @param actionUid Optional Engine-assigned identity for a layout action.
              * @return Status and optional response frame; invalid or unsupported requests report errors::INVALID_MESSAGE, and history failures report errors::FAILED_HISTORY.
              */
             ProjectMessageResult handleProjectMessage(
-                const message::InData& incoming);
+                const message::InData& incoming,
+                const std::string& actionUid = "");
 
             /**
              * @brief Requests a project close without waiting for it to finish.

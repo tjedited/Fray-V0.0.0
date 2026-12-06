@@ -182,44 +182,14 @@ namespace fray
         if (history.moveHead(layoutDomain, current->id) != errors::NONE)
             return {errors::FAILED_HISTORY, std::nullopt};
 
-        std::vector<history::Node> heads;
-        if (history.heads(heads) != errors::NONE)
-            return {errors::FAILED_HISTORY, std::nullopt};
         std::optional<history::Node> target;
-        std::int64_t best = 0;
-        for (const auto& head : heads)
-        {
-            if (!step.domain.empty() && head.domain != step.domain)
-                continue;
-            std::optional<history::Node> candidate;
-            std::int64_t order = 0;
-            if (step.redo)
-            {
-                if (history.child(head, candidate) != errors::NONE)
-                    return {errors::FAILED_HISTORY, std::nullopt};
-                if (candidate)
-                    order = -candidate->sequence;
-            }
-            else if (head.parentId != 0)
-            {
-                if (history.parent(head, candidate) != errors::NONE)
-                    return {errors::FAILED_HISTORY, std::nullopt};
-                order = head.sequence;
-            }
-            if (candidate && (!target || order > best))
-            {
-                target = candidate;
-                best = order;
-            }
-        }
+        if (history.step(step.domain, step.redo, target) != errors::NONE)
+            return {errors::FAILED_HISTORY, std::nullopt};
         HistoryRestored restored;
         restored.set_id(project.id());
         restored.set_from_revision(step.fromRevision);
         if (target)
         {
-            const F_err moved = history.moveHead(target->domain, target->id);
-            if (moved != errors::NONE)
-                return {moved, std::nullopt};
             restored.set_domain(target->domain);
             restored.set_changed(true);
             restored.set_revision(target->revision);
@@ -237,7 +207,8 @@ namespace fray
      * @details Layout updates from the renderer are limited to maxLayoutBytes; a matching update can resume a pending step.
      */
     inline ProjectMessageResult ProjectManager::handleProjectMessage(
-        const message::InData& incoming)
+        const message::InData& incoming,
+        const std::string& actionUid)
     {
         if (incoming.prefix.category != MESSAGE_CATEGORY_COMMAND)
         {
@@ -280,7 +251,7 @@ namespace fray
             F_err result;
             try
             {
-                result = history().record(layoutDomain, request.revision(), request.layout(), created);
+                result = history().record(layoutDomain, request.revision(), request.layout(), created, actionUid);
             }
             catch (const std::out_of_range&)
             {
@@ -455,11 +426,70 @@ namespace fray
     }
 
     /**
-     * @details Close failures receive a reply; failed layout dispatch triggers an active-project resync.
+     * @details Layout, history, and close commands first pass through the application queue so their
+     * ordering reservations and project dispatch follow the same order as application edits.
      */
     inline void FrayManager::handleProjectMessage(
         const message::InData& incoming,
         ipc::IPCManager& ipc)
+    {
+        const auto operation = incoming.prefix.operationId;
+        if (operation != COMMAND_LAYOUT_CHANGED && operation != COMMAND_HISTORY_STEP && operation != COMMAND_CLOSE_PROJECT)
+        {
+            dispatchProjectMessage(incoming, ipc, "");
+            return;
+        }
+        if (!postApplication([this, incoming, &ipc, operation]
+        {
+            std::string actionUid;
+            if (operation == COMMAND_LAYOUT_CHANGED)
+            {
+                LayoutChanged request;
+                if (incoming.prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER &&
+                    incoming.header.payload_type() == PAYLOAD_TYPE_PROTOBUF &&
+                    incoming.header.message_type() == MESSAGE_TYPE_LAYOUT_CHANGED &&
+                    request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) &&
+                    !request.layout().empty() && request.layout().size() <= maxLayoutBytes)
+                {
+                    actionUid = identity::hex(identity::generate());
+                    std::int64_t sequence = 0;
+                    F_err result = errors::FAILED_HISTORY;
+                    try
+                    {
+                        result = applicationHistory().reserveOrder(actionUid, sequence);
+                    }
+                    catch (const std::out_of_range&)
+                    {
+                        log::engineError("Cannot order project history: application state is unavailable.");
+                    }
+                    if (result != errors::NONE)
+                    {
+                        actionUid.clear();
+                        addNotification(PROCESS_KIND_ENGINE, NOTIFICATION_SEVERITY_ERROR,
+                            "Could not order project history",
+                            "The project edit will be saved, but its order in application history is unavailable.",
+                            "", 0, ipc);
+                    }
+                }
+            }
+            dispatchProjectMessage(incoming, ipc, actionUid);
+        }))
+        {
+            log::engineError("Cannot dispatch project message: application worker is stopping.");
+            if (operation == COMMAND_CLOSE_PROJECT)
+                ipc.sendBuilt(projectCloseResult(incoming, incoming.header.target_project(), errors::FAILED_CLOSE_PROJECT, false));
+            else if (operation == COMMAND_LAYOUT_CHANGED)
+                announceActiveProject(ipc);
+        }
+    }
+
+    /**
+     * @details Close failures receive a reply; failed layout dispatch triggers an active-project resync.
+     */
+    inline void FrayManager::dispatchProjectMessage(
+        const message::InData& incoming,
+        ipc::IPCManager& ipc,
+        const std::string& actionUid)
     {
         const auto& prefix = incoming.prefix;
         const bool closing = prefix.operationId == COMMAND_CLOSE_PROJECT;
@@ -482,11 +512,11 @@ namespace fray
             return;
         }
         const F_err result = enqueueProjectTask(target, closing, closing,
-            [this, incoming, &ipc, closing](ProjectManager& project,
+            [this, incoming, &ipc, closing, actionUid](ProjectManager& project,
                 const std::shared_ptr<threads::TaskQueue>& queue)
             {
                 CloseTaskGuard guard{*this, project, queue, closing};
-                auto result = project.handleProjectMessage(incoming);
+                auto result = project.handleProjectMessage(incoming, actionUid);
                 guard.finish(result.status);
                 if (result.response)
                     ipc.sendBuilt(*result.response);

@@ -551,8 +551,12 @@ mode switch) it sends the Engine the whole
 document as JSON with a per-project revision number (`COMMAND_LAYOUT_CHANGED`) and
 does not wait for a reply. The Engine records it in the project's database
 through `fray::history::HistoryManager`, a generic history tree kept per domain
-(the layout uses `layout:default`). Every node gets a never-reused revision, a
-parent and a global sequence number, and each domain has a head. Recording after
+(the layout uses `layout:default`). Every node gets a revision, a stable action
+UID, a parent and a store-local sequence number, and each domain has a head.
+UIDs survive database snapshots, so different edits made after restoring a
+snapshot remain distinguishable even if their revisions match. Existing
+history receives UIDs when it is first opened; separately restored snapshots
+made before that migration may therefore have unlinked older history. Recording after
 moving the head back starts a branch and keeps the abandoned one. Whenever the
 active project changes, the Engine sends `COMMAND_ACTIVE_PROJECT_CHANGED` with
 that project's head layout and latest revision, and the renderer continues
@@ -570,7 +574,10 @@ layouts for that. Nobody waits: an unanswered step simply times out in the
 renderer. Reconciliation after an Engine restart is not implemented yet. Undo and
 redo for application-level changes made while no project is open (the projectless
 workspace and application styles, for example) is future work; only project
-history is supported today. Each project
+history is connected to the menu today. Application preference changes are
+already recorded transactionally in the selected application database, but
+preference undo and combined application/project ordering are not yet connected
+to the menu. Each project
 has a stable `project.info.id` stored in its database, and the renderer keys its
 layout cache by that ID; the path is only the address used for messages. When a
 project is renamed the Engine sends `COMMAND_PROJECT_RENAMED` so the renderer
