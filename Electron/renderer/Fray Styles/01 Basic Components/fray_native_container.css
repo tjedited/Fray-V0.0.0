@@ -42,6 +42,17 @@
 .fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-prompt"]:hover:not([aria-disabled="true"]) {
 }
 
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-style-editor-header"] {
+  padding: 8px 18px;
+  border: 0;
+  border-bottom: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 0;
+  background: #000;
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-style-editor-header"]:hover:not([aria-disabled="true"]) {
+}
+
 @property --command-fill {
   syntax: "<percentage>";
   inherits: false;

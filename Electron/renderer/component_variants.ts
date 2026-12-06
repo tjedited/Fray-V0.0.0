@@ -14,6 +14,9 @@ import processIndicatorCss from './Fray Styles/01 Basic Components/fray_native_p
 import linkCss from './Fray Styles/01 Basic Components/fray_native_link.css?raw';
 import textFieldCss from './Fray Styles/01 Basic Components/fray_native_text_field.css?raw';
 import colorFieldCss from './Fray Styles/01 Basic Components/fray_native_color_field.css?raw';
+import dropdownCss from './Fray Styles/01 Basic Components/fray_native_dropdown.css?raw';
+import autocompleteCss from './Fray Styles/01 Basic Components/fray_native_autocomplete.css?raw';
+import accordionCss from './Fray Styles/01 Basic Components/fray_native_accordion.css?raw';
 import scrollableTextCss from './Fray Styles/01 Basic Components/fray_scrubbing_value.css?raw';
 import sliderCss from './Fray Styles/01 Basic Components/fray_native_slider.css?raw';
 
@@ -156,6 +159,7 @@ export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze(
   ['fray-container-default', 'Fray Container Default'],
   ['fray-container-notification', 'Fray Container Notification'],
   ['fray-container-prompt', 'Fray Container Prompt'],
+  ['fray-container-style-editor-header', 'Fray Container Style Editor Header'],
 ].map(([id, name]) => Object.freeze({
   id, name,
   styles: Object.freeze({
@@ -244,6 +248,35 @@ export const builtInColorFieldVariants: readonly ButtonVariant[] = Object.freeze
   id: 'fray-color-field-default', name: 'Fray Color Field Default',
   styles: Object.freeze({
     default: builtInDeclarations('.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] > button', colorFieldCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
+
+/** Packaged Dropdown Menu appearance, including properties used by its portaled list. */
+export const builtInDropdownVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-dropdown-default', name: 'Fray Dropdown Menu Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-dropdown:where(:not([data-fray-custom]))[data-fray-variant="fray-dropdown-default"]', dropdownCss),
+    disabled: builtInDeclarations('.fray-native-dropdown:where(:not([data-fray-custom]))[data-fray-variant="fray-dropdown-default"]:disabled', dropdownCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '',
+  }),
+})]);
+
+/** Packaged Autocomplete input and suggestion-list appearance. */
+export const builtInAutocompleteVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-autocomplete-default', name: 'Fray Autocomplete Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]', autocompleteCss),
+    disabled: builtInDeclarations('.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:disabled', autocompleteCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '',
+  }),
+})]);
+
+/** Packaged Accordion Group appearance and its heading and content properties. */
+export const builtInAccordionVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-accordion-default', name: 'Fray Accordion Group Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-accordion:where(:not([data-fray-custom]))[data-fray-variant="fray-accordion-default"]', accordionCss),
     enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
   }),
 })]);
@@ -557,6 +590,56 @@ export function colorFieldVariantCss(variants: readonly ButtonVariant[], preview
     const simulated = preview && attribute ? `, ${root}[data-preview-${attribute}] > button:not(:disabled)` : '';
     return `${normal}${simulated} {\n${variant.styles[state]}\n}`;
   })).join('\n');
+}
+
+/**
+ * Generates scoped trigger rules for Dropdown Menu controls and previews.
+ * The native button uses the same states as other interactive controls.
+ * Custom properties also style its portaled list; see {@link builtInDropdownVariants}.
+ * @param variants Dropdown Menu variants.
+ * @param preview Whether to target interactive previews.
+ * @returns Scoped stylesheet text.
+ */
+export function dropdownVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return variantCss(variants, preview ? 'fray-native-dropdown-preview' : 'fray-native-dropdown',
+    preview ? previewSelectors : selectors);
+}
+
+/**
+ * Generates scoped Autocomplete styles for inputs and interactive previews.
+ * The input owns editable list variables copied into its portal.
+ * This addresses Autocomplete style cards; see {@link builtInAutocompleteVariants}.
+ * @param variants Autocomplete variants.
+ * @param preview Whether to target interactive previews.
+ * @returns Scoped stylesheet text.
+ */
+export function autocompleteVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return variantCss(variants, preview ? 'fray-native-autocomplete-preview' : 'fray-native-autocomplete',
+    preview ? previewSelectors : selectors);
+}
+
+/**
+ * Generates Accordion Group styles for real groups or interactive previews.
+ * The group owns the declarations while its heading button supplies interaction states.
+ * These selectors address the drawer and its handle together; see {@link builtInAccordionVariants}.
+ * @param variants Accordion Group variants.
+ * @param preview Whether to include simulated preview states.
+ * @returns Scoped stylesheet text.
+ */
+export function accordionVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  const states: Record<ButtonVariantState, string> = {
+    default: '', enabled: ':not([aria-disabled="true"])',
+    hover: ':has(> .fray-native-accordion-heading > button:hover:not(:disabled))', pressed: ':has(> .fray-native-accordion-heading > button:active:not(:disabled))',
+    focused: ':has(> .fray-native-accordion-heading > button:focus)', keyboardFocus: ':has(> .fray-native-accordion-heading > button:focus-visible)',
+    disabled: '[aria-disabled="true"]',
+  };
+  if (preview) {
+    states.hover = ':is(:has(> .fray-native-accordion-heading > button:hover:not(:disabled)), [data-preview-hover]):not([aria-disabled="true"])';
+    states.pressed = ':is(:has(> .fray-native-accordion-heading > button:active:not(:disabled)), [data-preview-pressed]):not([aria-disabled="true"])';
+    states.focused = ':is(:has(> .fray-native-accordion-heading > button:focus), [data-preview-focused]):not([aria-disabled="true"])';
+    states.keyboardFocus = ':is(:has(> .fray-native-accordion-heading > button:focus-visible), [data-preview-keyboard-focus]):not([aria-disabled="true"])';
+  }
+  return variantCss(variants, preview ? 'fray-native-accordion-preview' : 'fray-native-accordion', states);
 }
 
 /**

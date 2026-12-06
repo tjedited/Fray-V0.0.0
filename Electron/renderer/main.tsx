@@ -4,9 +4,7 @@
  */
 import React, { useEffect, useMemo, useRef } from 'react';
 import ReactDOM from 'react-dom/client';
-import { ThemeProvider } from '@mui/material/styles';
 import App from './App';
-import { frayTheme } from './fray_theme';
 import { buttonVariantHub } from './component_variant_hub';
 import { IPCManager } from './ipc_manager';
 import { layoutHub } from './layout_hub';
@@ -103,13 +101,11 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
 buttonVariantHub.initialize();
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 root.render(
-  <ThemeProvider theme={frayTheme}>
-    <NotificationProvider>
-      <PromptProvider>
-        <RendererMessaging>
-          <App />
-        </RendererMessaging>
-      </PromptProvider>
-    </NotificationProvider>
-  </ThemeProvider>,
+  <NotificationProvider>
+    <PromptProvider>
+      <RendererMessaging>
+        <App />
+      </RendererMessaging>
+    </PromptProvider>
+  </NotificationProvider>,
 );

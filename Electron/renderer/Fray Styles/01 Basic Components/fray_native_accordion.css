@@ -1,0 +1,48 @@
+.fray-native-accordion:where(:not([data-fray-custom]))[data-fray-variant="fray-accordion-default"] {
+  color: inherit;
+  background: transparent;
+  margin: 0 0 8px;
+  --fray-accordion-title-min-height: calc(12px * 1.35 + 18px);
+  --fray-accordion-title-padding: 8px 1px;
+  --fray-accordion-title-radius: 8px;
+  --fray-accordion-title-weight: 600;
+  --fray-accordion-title-color: inherit;
+  --fray-accordion-title-background: transparent;
+  --fray-accordion-icon-color: rgb(255 255 255 / 55%);
+  --fray-accordion-icon-size: 16px;
+  --fray-accordion-content-padding: 0;
+}
+
+.fray-native-accordion-title {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: var(--fray-accordion-title-min-height, calc(12px * 1.35 + 18px));
+  padding: var(--fray-accordion-title-padding, 8px 1px);
+  border: 0;
+  border-radius: var(--fray-accordion-title-radius, 8px);
+  color: var(--fray-accordion-title-color, inherit);
+  background: var(--fray-accordion-title-background, transparent);
+  font: inherit;
+  font-weight: var(--fray-accordion-title-weight, 600);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fray-native-accordion-title:disabled {
+  cursor: default;
+}
+
+.fray-native-accordion-icon {
+  flex: none;
+  width: var(--fray-accordion-icon-size, 16px);
+  height: var(--fray-accordion-icon-size, 16px);
+  color: var(--fray-accordion-icon-color, rgb(255 255 255 / 55%));
+  transform-origin: center;
+}
+
+.fray-native-accordion-content {
+  padding: var(--fray-accordion-content-padding, 0);
+}

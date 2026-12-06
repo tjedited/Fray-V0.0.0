@@ -7,6 +7,9 @@ import postcss from 'postcss';
 import { parseColor, parseGradient } from '@orshot/colorshot';
 import { FraySlider } from './basic_components';
 import { NativeColorField } from './native_color_field';
+import { NativeDropdown } from './native_dropdown';
+import { NativeAutocomplete } from './native_autocomplete';
+import { useSystemFonts } from './system_fonts_hub';
 import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
@@ -178,6 +181,20 @@ function customProperties(variants: readonly ButtonVariant[]): string[] {
 }
 
 /**
+ * Serializes an installed family as one CSS string, including unusual names.
+ * Font names may contain quotes or controls that cannot be inserted verbatim.
+ * Escaping keeps the selected name one family; see {@link NativeComponentProperties}.
+ * @param family Installed font family name.
+ * @returns A quoted CSS family.
+ */
+function cssFontFamily(family: string): string {
+  return `"${family.replace(/[\\"\u0000-\u001f\u007f]/g, (character) => {
+    if (character === '\\' || character === '"') return `\\${character}`;
+    return `\\${character.codePointAt(0)!.toString(16)} `;
+  })}"`;
+}
+
+/**
  * Renders categorized controls without replacing the state CSS escape hatch.
  * CSS shorthand, priority, and duplicate declarations must remain intact when a property is edited.
  * The controls add targeted overrides like notes on a style card; see {@link updateVariantDeclaration}.
@@ -208,6 +225,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
   onPreviewVariant: (variantId: string) => void;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
+  const fonts = useSystemFonts();
   const [category, setCategory] = useState<Category>('Dimensions');
   const [activeProperties, setActiveProperties] = useState<Partial<Record<Category, string>>>({});
   const [customNames, setCustomNames] = useState<readonly string[]>([]);
@@ -360,27 +378,25 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
       </nav>
       <div className="style-editor-property-compact">
         <label><NativeText>Category</NativeText>
-          <select aria-label="Compact property category" value={category} onChange={(event) => {
-            const next = categories.find((name) => name === event.target.value);
-            if (!next) throw new Error('Unknown property category.');
-            setCategory(next);
-          }}>
-            {categories.map((name) => <option key={name}>{name}</option>)}
-          </select>
+          <NativeDropdown label="Compact property category" value={category}
+            options={categories.map((name) => ({ value: name, label: name }))}
+            onChange={(value) => {
+              const next = categories.find((name) => name === value);
+              if (!next) throw new Error('Unknown property category.');
+              setCategory(next);
+            }} />
         </label>
         <label><NativeText>Property</NativeText>
-          <select aria-label="Compact property" value={activeProperty?.name ?? ''} disabled={!activeProperty}
-            onChange={(event) => setActiveProperties((previous) => ({ ...previous, [category]: event.target.value }))}>
-            {!activeProperty && <option value="">No properties</option>}
-            {properties.map((property) => <option key={property.name} value={property.name}>{property.label}</option>)}
-          </select>
+          <NativeDropdown label="Compact property" value={activeProperty?.name ?? ''} disabled={!activeProperty}
+            options={activeProperty ? properties.map((property) => ({ value: property.name, label: property.label })) :
+              [{ value: '', label: 'No properties' }]}
+            onChange={(value) => setActiveProperties((previous) => ({ ...previous, [category]: value }))} />
         </label>
         <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
-          <select aria-label="Compact variant" value={previewId} disabled={!variants.length}
-            onChange={(event) => onPreviewVariant(event.target.value)}>
-            {!variants.length && <option value="">No variants</option>}
-            {variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.name}</option>)}
-          </select>
+          <NativeDropdown label="Compact variant" value={variants.length ? previewId : ''} disabled={!variants.length}
+            options={variants.length ? variants.map((variant) => ({ value: variant.id, label: variant.name })) :
+              [{ value: '', label: 'No variants' }]}
+            onChange={onPreviewVariant} />
         </label>
       </div>
       {category === 'Custom' && (
@@ -438,7 +454,19 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
                     <NativeText>{variant.name}{inherited && ' (Default)'}</NativeText>
                   </button>
                   <div className="style-editor-property-input">
-                    {graphical && property.rules ? (
+                    {property.name === 'font-family' ? (
+                      <NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
+                        invalid={invalid} placeholder="No value shown"
+                        onChange={(next) => editText(key, variant.id, property.name, next)}
+                        onSelect={(family) => {
+                          if (apply(variant.id, property.name, cssFontFamily(family)))
+                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                        }}
+                        onBlur={() => {
+                          if (drafts.get(key) === '' && apply(variant.id, property.name, ''))
+                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                        }} />
+                    ) : graphical && property.rules ? (
                       <FraySlider variant="value" aria-label={label} value={value} rules={property.rules} disabled={disabled}
                         onValueChange={(next) => { apply(variant.id, property.name, next); }} />
                     ) : graphical && color ? (
@@ -448,11 +476,9 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
                         disabled={disabled}
                         onChange={(next) => { apply(variant.id, property.name, next); }} />
                     ) : graphical && box ? (
-                      <select aria-label={label} value={value} disabled={disabled}
-                        onChange={(event) => { apply(variant.id, property.name, event.target.value); }}>
-                        <option value="content-box">Content box</option>
-                        <option value="border-box">Border box</option>
-                      </select>
+                      <NativeDropdown label={label} value={value} disabled={disabled}
+                        options={[{ value: 'content-box', label: 'Content box' }, { value: 'border-box', label: 'Border box' }]}
+                        onChange={(next) => { apply(variant.id, property.name, next); }} />
                     ) : (
                       <input aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
                         aria-invalid={invalid}

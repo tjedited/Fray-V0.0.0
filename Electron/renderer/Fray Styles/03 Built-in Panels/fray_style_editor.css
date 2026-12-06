@@ -13,8 +13,7 @@
   margin: 0 0 8px;
 }
 
-.style-editor section,
-.style-editor .fray-accordion {
+.style-editor section {
   margin-top: 20px;
 }
 
@@ -30,8 +29,7 @@
   min-height: 0;
 }
 
-.style-editor-native select,
-.style-editor-native input:not([type="checkbox"]):not(.fray-native-text-field):not(.fray-native-slider) {
+.style-editor-native input:not([type="checkbox"]):not(.fray-native-text-field):not(.fray-native-slider):not(.fray-native-autocomplete) {
   color: inherit;
   background: #161616;
   border: 1px solid #555;
@@ -56,7 +54,18 @@
   height: 100%;
   overflow: auto;
   scrollbar-width: none;
-  padding: 8px 18px 24px;
+  padding: 0 18px 24px;
+}
+
+.style-editor-native-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  max-height: 65cqh;
+  overflow: auto;
+  scrollbar-width: none;
+  margin: 0 -18px 8px;
 }
 
 .style-editor-native-toolbar {
@@ -83,15 +92,9 @@
 }
 
 .style-editor-native-preview {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   max-height: 35cqh;
   overflow: auto;
-  margin: 8px 0;
-  border-bottom: 1px solid rgb(255 255 255 / 28%);
-  padding-bottom: 8px;
-  background: #000;
+  margin: 16px 0 8px;
 }
 
 .style-editor-native-preview-items {
@@ -175,7 +178,7 @@
 
 .style-editor-variant-management form,
 .style-editor-variant-management input,
-.style-editor-variant-management select {
+.style-editor-variant-management .fray-native-dropdown {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -297,7 +300,7 @@
 }
 
 .style-editor-property-input input,
-.style-editor-property-input select {
+.style-editor-property-input .fray-native-dropdown {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
@@ -370,7 +373,7 @@
     max-width: 100%;
   }
 
-  .style-editor-property-compact select {
+  .style-editor-property-compact .fray-native-dropdown {
     min-width: 0;
     max-width: 100%;
   }

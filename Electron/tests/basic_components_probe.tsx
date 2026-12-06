@@ -1,9 +1,6 @@
 import React, { createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import MuiIconButton from '@mui/material/IconButton';
-import { ThemeProvider } from '@mui/material/styles';
-import { frayTheme } from '../renderer/fray_theme';
 import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
 import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
 import { NotificationProvider } from '../renderer/notifications';
@@ -12,10 +9,12 @@ import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeCheckbox } from '../renderer/native_checkbox';
 import { NativeLabeledTextField } from '../renderer/native_text_field';
 import { NativeText } from '../renderer/native_text';
+import { NativeAutocomplete } from '../renderer/native_autocomplete';
+import { NativeAccordion } from '../renderer/native_accordion';
 import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
 import { builtInButtonVariants, buttonVariantCss, parseButtonVariants } from '../renderer/component_variants';
 import {
-  FrayAccordion, FraySlider, FrayAutocomplete,
+  FraySlider,
 } from '../renderer/basic_components';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
@@ -42,7 +41,7 @@ export function mountNativePresetStateProbe(): void {
   document.head.append(style);
   const root = createRoot(host);
   presetStateProbe = { host, root, style };
-  flushSync(() => root.render(<ThemeProvider theme={frayTheme}>
+  flushSync(() => root.render(<>
     {(['outlined', 'text', 'contained'] as const).flatMap((appearance) =>
       (['small', 'medium', 'large'] as const).map((size) => {
         const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
@@ -52,7 +51,7 @@ export function mountNativePresetStateProbe(): void {
             data-fray-variant={`custom-copy-${id}`}>Button</button>
         </div>;
       }))}
-  </ThemeProvider>));
+  </>));
 }
 
 /**
@@ -325,7 +324,7 @@ export function testNativeButtonPresetDefaults(): void {
   document.head.append(style);
   try {
     check(builtInButtonVariants.length === 9, 'Nine built-in presets are required');
-    flushSync(() => root.render(<ThemeProvider theme={frayTheme}>
+    flushSync(() => root.render(<>
       {(['outlined', 'text', 'contained'] as const).flatMap((appearance) =>
         (['small', 'medium', 'large'] as const).flatMap((size) =>
           [false, true].map((disabled) => {
@@ -336,7 +335,7 @@ export function testNativeButtonPresetDefaults(): void {
                 data-fray-variant={`custom-copy-${id}`} disabled={disabled}>Button</button>
             </div>;
           })))}
-    </ThemeProvider>));
+    </>));
     const properties = [
       'display', 'box-sizing', 'position', 'min-width', 'padding', 'border', 'border-radius',
       'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'line-height',
@@ -396,7 +395,7 @@ export async function testBasicComponents(): Promise<void> {
 
   try {
     flushSync(() => root.render(<>
-      <div data-pair="icon"><MuiIconButton aria-label="Icon">+</MuiIconButton><NativeIconButton ref={iconRef} aria-label="Icon">+</NativeIconButton></div>
+      <NativeIconButton ref={iconRef} aria-label="Icon">+</NativeIconButton>
       <label>Preference checkbox<NativeCheckbox ref={checkboxRef} defaultChecked /></label>
       <NativeLabeledTextField ref={textRef} label="Name" defaultValue="Fray" />
       <form onSubmit={(event) => { event.preventDefault(); submissions++; }}>
@@ -407,24 +406,11 @@ export async function testBasicComponents(): Promise<void> {
         <NativeButton disabled onClick={() => { nativeClicks++; }}>Disabled</NativeButton>
         <NativeButton type="submit">Submit</NativeButton>
       </form>
-      <FrayAccordion title="Group" defaultExpanded><span>Body</span></FrayAccordion>
+      <NativeAccordion title="Group" defaultExpanded><span>Body</span></NativeAccordion>
       <FraySlider variant="bar-value" aria-label="Amount" value="40%" rules={{ units: ['%'], min: 0, max: 100, step: 1 }} onValueChange={() => {}} />
       <div className="prompt-buttons"><NativeButton>Prompt</NativeButton></div>
     </>));
 
-    const pairs = [
-      ['icon', 'fray-native-icon-button'],
-    ];
-    for (const [name, hook] of pairs) {
-      const pair = host.querySelector(`[data-pair="${name}"]`);
-      check(pair && pair.children.length === 2, `Missing ${name} components`);
-      const [original, wrapped] = Array.from(pair.children);
-      check(wrapped.classList.contains(hook), `Missing ${hook}`);
-      for (const property of ['color', 'background-color', 'font-size', 'padding', 'border-radius', 'display']) {
-        check(getComputedStyle(original).getPropertyValue(property) === getComputedStyle(wrapped).getPropertyValue(property),
-          `${name} changed its ${property}`);
-      }
-    }
     const promptStyle = getComputedStyle(host.querySelector('.prompt-buttons .fray-native-button')!);
     check(promptStyle.fontWeight === '500' && promptStyle.color === 'rgb(230, 230, 230)',
       'Prompt styling no longer overrides native button defaults');
@@ -440,7 +426,6 @@ export async function testBasicComponents(): Promise<void> {
     check(parseFloat(getComputedStyle(nativeButtons[1]).fontSize) < parseFloat(getComputedStyle(native).fontSize) &&
       parseFloat(getComputedStyle(native).fontSize) < parseFloat(getComputedStyle(nativeButtons[2]).fontSize),
     'Native variants do not have distinct sizes');
-    check(!native.classList.contains('MuiButton-root'), 'Native button unexpectedly uses MUI');
     check(getComputedStyle(nativeButtons[2]).color === 'rgb(1, 2, 3)', 'Native per-instance styling was lost');
     check(getComputedStyle(nativeButtons[3]).opacity === '0.4', 'Native disabled styling was lost');
     native.click();
@@ -462,21 +447,29 @@ export async function testBasicComponents(): Promise<void> {
     check(!checkboxRef.current.checked, 'Clicking the label did not toggle the native checkbox');
     textRef.current.labels[0].click();
     check(document.activeElement === textRef.current, 'Clicking the field label did not focus the native input');
-    check(host.querySelector('.fray-accordion .fray-accordion-summary')?.textContent === 'Group' && host.querySelector('.fray-accordion .fray-accordion-details')?.textContent === 'Body',
+    check(host.querySelector('.fray-native-accordion .fray-native-accordion-title')?.textContent === 'Group' && host.querySelector('.fray-native-accordion .fray-native-accordion-content')?.textContent === 'Body',
       'Accordion did not render its title and body');
     check(host.querySelector('.fray-slider-with-value .fray-slider') && host.querySelector('.fray-slider-with-value button.fray-slider-value')?.textContent === '40%',
       'Slider bar-value variation did not render its bar and scrubbing value');
 
     const fonts = Array.from({ length: 5000 }, (_, index) => `Font ${index}`);
     let chosen = '';
-    flushSync(() => root.render(
-      <FrayAutocomplete open options={fonts} value="" onInputChange={(_event, value) => { chosen = value; }} />));
+    /** Keeps the autocomplete controlled for the windowing probe. @returns Test combobox. */
+    function AutocompleteProbe(): React.JSX.Element {
+      const [value, setValue] = React.useState('');
+      return <NativeAutocomplete label="Font probe" options={fonts} value={value}
+        onChange={setValue} onSelect={(next) => { chosen = next; setValue(next); }} />;
+    }
+    flushSync(() => root.render(<AutocompleteProbe />));
+    const fontInput = host.querySelector<HTMLInputElement>('[aria-label="Font probe"]');
+    check(fontInput, 'Autocomplete input is missing');
+    flushSync(() => fontInput.click());
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const listbox = document.querySelector<HTMLElement>('.fray-autocomplete-listbox');
+    const listbox = document.getElementById(fontInput.getAttribute('aria-controls') ?? '');
     check(listbox, 'Autocomplete listbox did not open');
     const mounted = listbox.querySelectorAll('[role="option"]').length;
     check(mounted > 0 && mounted < 100, `Windowed list mounted ${mounted} of 5000 options`);
-    const spanned = Number.parseFloat(listbox.querySelector<HTMLElement>('[data-spacer="bottom"]')!.style.height) + mounted * 28;
+    const spanned = listbox.scrollHeight;
     check(Math.abs(spanned - 5000 * 28) < 28 * 8, `Windowed list does not span all options: ${spanned}`);
     check(chosen === '', 'Autocomplete reported unexpected input');
     listbox.scrollTop = 28 * 2500;
@@ -489,9 +482,9 @@ export async function testBasicComponents(): Promise<void> {
     projectPreferencesHub.setSender((_id, change) => { if (change) changes.push(change); });
     projectPreferencesHub.setActive('project-id');
     projectPreferencesHub.announce({ id: 'project-id', name: 'Original', packageOnClose: false });
-    flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
+    flushSync(() => root.render(<NotificationProvider>
       <ProjectPreferencesPanel />
-    </NotificationProvider></ThemeProvider>));
+    </NotificationProvider>));
     const name = host.querySelector<HTMLInputElement>('input');
     check(name, 'Project name field is missing');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;

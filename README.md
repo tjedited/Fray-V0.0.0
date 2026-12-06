@@ -389,7 +389,7 @@ Rendering and performance, Specialized layout properties, and Custom property co
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
 Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
-The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Scrollable Text, and Slider variants. The Style Editor's Component
+The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Dropdown Menu, Autocomplete, Accordion Group, Scrollable Text, and Slider variants. The Style Editor's Component
 selector switches between these components while preserving drafts. Text starts with
 Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
 weight 500); both support editable defaults, resets, and independent custom copies.
@@ -410,6 +410,11 @@ Text Field has independently editable Default, Scrollable Text, CSS, and Labeled
 search, click-to-type numeric values, compact CSS values, and Project Preferences respectively.
 Color Field Default styles the Colorshot picker trigger used for color properties; the picker
 retains solid, gradient, and alpha support as allowed by each caller.
+Dropdown Menu provides a custom, editable option list used by the Style Editor's
+selectors and box-sizing property.
+Autocomplete provides searchable installed-font suggestions for the Style Editor's
+font-family property while retaining free-form CSS and fallback lists.
+Accordion Group provides independently expandable sections with editable heading and content styles.
 Prompts use a separate editable Container variant, and preference checkboxes use native inputs.
 Scrollable Text Default styles the existing draggable numeric values, including those
 beside slider bars, while their click-to-type input uses its separate Text Field variant.

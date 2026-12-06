@@ -2,7 +2,7 @@
  * Renders the Style Editor's native component variant workbenches.
  * @module
  */
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { NativeComponentEditor } from './native_component_editor';
 import type { ComponentKind } from './component_variant_hub';
 
@@ -14,6 +14,8 @@ import type { ComponentKind } from './component_variant_hub';
  */
 export function StyleEditorFront(): React.JSX.Element {
   const [component, setComponent] = useState<ComponentKind>('button');
+  const host = useRef<HTMLDivElement>(null);
+  const restoreSelectorFocus = useRef(false);
   const [iconButtonOpened, setIconButtonOpened] = useState(false);
   const [textOpened, setTextOpened] = useState(false);
   const [containerOpened, setContainerOpened] = useState(false);
@@ -24,8 +26,17 @@ export function StyleEditorFront(): React.JSX.Element {
   const [linkOpened, setLinkOpened] = useState(false);
   const [textFieldOpened, setTextFieldOpened] = useState(false);
   const [colorFieldOpened, setColorFieldOpened] = useState(false);
+  const [dropdownOpened, setDropdownOpened] = useState(false);
+  const [autocompleteOpened, setAutocompleteOpened] = useState(false);
+  const [accordionOpened, setAccordionOpened] = useState(false);
   const [scrollableTextOpened, setScrollableTextOpened] = useState(false);
   const [sliderOpened, setSliderOpened] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!restoreSelectorFocus.current) return;
+    restoreSelectorFocus.current = false;
+    host.current?.querySelector<HTMLButtonElement>('[data-component-editor]:not([hidden]) [aria-label="Style component"]')?.focus();
+  }, [component]);
 
   /**
    * Selects a component while keeping each opened editor's drafts mounted.
@@ -34,6 +45,7 @@ export function StyleEditorFront(): React.JSX.Element {
    * @param next Component to edit.
    */
   function selectComponent(next: ComponentKind): void {
+    if (next !== component) restoreSelectorFocus.current = true;
     if (next === 'icon-button') setIconButtonOpened(true);
     if (next === 'text') setTextOpened(true);
     if (next === 'container') setContainerOpened(true);
@@ -44,12 +56,15 @@ export function StyleEditorFront(): React.JSX.Element {
     if (next === 'link') setLinkOpened(true);
     if (next === 'text-field') setTextFieldOpened(true);
     if (next === 'color-field') setColorFieldOpened(true);
+    if (next === 'dropdown') setDropdownOpened(true);
+    if (next === 'autocomplete') setAutocompleteOpened(true);
+    if (next === 'accordion') setAccordionOpened(true);
     if (next === 'scrollable-text') setScrollableTextOpened(true);
     if (next === 'slider') setSliderOpened(true);
     setComponent(next);
   }
   return (
-    <div className="style-editor-host">
+    <div className="style-editor-host" ref={host}>
       <div className="style-editor-page" data-component-editor="button" hidden={component !== 'button'}>
         <NativeComponentEditor component="button" onComponentChange={selectComponent} />
       </div>
@@ -82,6 +97,15 @@ export function StyleEditorFront(): React.JSX.Element {
       </div>}
       {colorFieldOpened && <div className="style-editor-page" data-component-editor="color-field" hidden={component !== 'color-field'}>
         <NativeComponentEditor component="color-field" onComponentChange={selectComponent} />
+      </div>}
+      {dropdownOpened && <div className="style-editor-page" data-component-editor="dropdown" hidden={component !== 'dropdown'}>
+        <NativeComponentEditor component="dropdown" onComponentChange={selectComponent} />
+      </div>}
+      {autocompleteOpened && <div className="style-editor-page" data-component-editor="autocomplete" hidden={component !== 'autocomplete'}>
+        <NativeComponentEditor component="autocomplete" onComponentChange={selectComponent} />
+      </div>}
+      {accordionOpened && <div className="style-editor-page" data-component-editor="accordion" hidden={component !== 'accordion'}>
+        <NativeComponentEditor component="accordion" onComponentChange={selectComponent} />
       </div>}
       {scrollableTextOpened && <div className="style-editor-page" data-component-editor="scrollable-text" hidden={component !== 'scrollable-text'}>
         <NativeComponentEditor component="scrollable-text" onComponentChange={selectComponent} />

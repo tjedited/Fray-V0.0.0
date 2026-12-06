@@ -1,0 +1,66 @@
+.fray-native-dropdown:where(:not([data-fray-custom]))[data-fray-variant="fray-dropdown-default"] {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 4px 6px;
+  font: inherit;
+  cursor: pointer;
+  --fray-dropdown-list-background: #222;
+  --fray-dropdown-list-color: #eee;
+  --fray-dropdown-list-border: #555;
+  --fray-dropdown-list-radius: 4px;
+  --fray-dropdown-list-padding: 4px 0;
+  --fray-dropdown-list-shadow: none;
+  --fray-dropdown-option-padding: 4px 8px;
+  --fray-dropdown-option-color: inherit;
+  --fray-dropdown-option-highlight: #444;
+  --fray-dropdown-option-selected: #333;
+  --fray-dropdown-option-disabled-opacity: .5;
+}
+
+.fray-native-dropdown:where(:not([data-fray-custom]))[data-fray-variant="fray-dropdown-default"]:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.fray-native-dropdown-list {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  overflow: auto;
+  background: var(--fray-dropdown-list-background, #222);
+  color: var(--fray-dropdown-list-color, #eee);
+  border: 1px solid var(--fray-dropdown-list-border, #555);
+  border-radius: var(--fray-dropdown-list-radius, 4px);
+  padding: var(--fray-dropdown-list-padding, 4px 0);
+  box-shadow: var(--fray-dropdown-list-shadow, none);
+}
+
+.fray-native-dropdown-option {
+  padding: var(--fray-dropdown-option-padding, 4px 8px);
+  color: var(--fray-dropdown-option-color, inherit);
+  cursor: pointer;
+}
+
+.fray-native-dropdown-option[aria-selected="true"] {
+  background: var(--fray-dropdown-option-selected, #333);
+}
+
+.fray-native-dropdown-list[aria-multiselectable="true"] .fray-native-dropdown-option[aria-selected="true"]::after {
+  content: "\2713";
+  float: right;
+  margin-left: 12px;
+}
+
+.fray-native-dropdown-option[data-active] {
+  background: var(--fray-dropdown-option-highlight, #444);
+}
+
+.fray-native-dropdown-option[aria-disabled="true"] {
+  opacity: var(--fray-dropdown-option-disabled-opacity, .5);
+  cursor: default;
+}

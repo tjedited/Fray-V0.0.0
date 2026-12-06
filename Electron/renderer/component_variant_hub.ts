@@ -3,8 +3,8 @@
  * @module
  */
 import {
-  buttonVariantCss, iconButtonVariantCss, buttonVariantStates, builtInButtonVariants, builtInIconButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInScrollableTextVariants, builtInSliderVariants,
-  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
+  buttonVariantCss, iconButtonVariantCss, buttonVariantStates, builtInButtonVariants, builtInIconButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants,
+  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
@@ -32,7 +32,7 @@ export interface ButtonVariantOperation {
 }
 
 /** Component catalogs stored together in the native variant registry. */
-export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'scrollable-text' | 'slider';
+export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'dropdown' | 'autocomplete' | 'accordion' | 'scrollable-text' | 'slider';
 interface Catalog {
   variants: readonly ButtonVariant[];
   overrides: readonly BuiltInButtonOverride[];
@@ -47,6 +47,9 @@ const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
   link: builtInLinkVariants,
   'text-field': builtInTextFieldVariants,
   'color-field': builtInColorFieldVariants,
+  dropdown: builtInDropdownVariants,
+  autocomplete: builtInAutocompleteVariants,
+  accordion: builtInAccordionVariants,
   'scrollable-text': builtInScrollableTextVariants,
   slider: builtInSliderVariants,
 };
@@ -63,6 +66,9 @@ let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   link: { variants: builtInLinkVariants, builtInOverrides: [], ready: false, error: '' },
   'text-field': { variants: builtInTextFieldVariants, builtInOverrides: [], ready: false, error: '' },
   'color-field': { variants: builtInColorFieldVariants, builtInOverrides: [], ready: false, error: '' },
+  dropdown: { variants: builtInDropdownVariants, builtInOverrides: [], ready: false, error: '' },
+  autocomplete: { variants: builtInAutocompleteVariants, builtInOverrides: [], ready: false, error: '' },
+  accordion: { variants: builtInAccordionVariants, builtInOverrides: [], ready: false, error: '' },
   'scrollable-text': { variants: builtInScrollableTextVariants, builtInOverrides: [], ready: false, error: '' },
   slider: { variants: builtInSliderVariants, builtInOverrides: [], ready: false, error: '' },
 };
@@ -78,6 +84,9 @@ let processIndicatorStyle: HTMLStyleElement | null = null;
 let linkStyle: HTMLStyleElement | null = null;
 let textFieldStyle: HTMLStyleElement | null = null;
 let colorFieldStyle: HTMLStyleElement | null = null;
+let dropdownStyle: HTMLStyleElement | null = null;
+let autocompleteStyle: HTMLStyleElement | null = null;
+let accordionStyle: HTMLStyleElement | null = null;
 let scrollableTextStyle: HTMLStyleElement | null = null;
 let sliderStyle: HTMLStyleElement | null = null;
 let edit = 0;
@@ -92,9 +101,9 @@ let contents = initialContents;
  * @param error Storage error, if any.
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
-  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
+  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
-  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'scrollable-text', 'slider'] as const) {
+  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider'] as const) {
     const { variants, overrides } = catalogs[kind];
     const builtins = packaged[kind].map((variant) => {
       const override = overrides.find((item) => item.id === variant.id);
@@ -116,6 +125,9 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
     else if (kind === 'link') linkStyle.textContent = linkVariantCss(styled);
     else if (kind === 'text-field') textFieldStyle.textContent = textFieldVariantCss(styled);
     else if (kind === 'color-field') colorFieldStyle.textContent = colorFieldVariantCss(styled);
+    else if (kind === 'dropdown') dropdownStyle.textContent = dropdownVariantCss(styled);
+    else if (kind === 'autocomplete') autocompleteStyle.textContent = autocompleteVariantCss(styled);
+    else if (kind === 'accordion') accordionStyle.textContent = accordionVariantCss(styled);
     else if (kind === 'scrollable-text') scrollableTextStyle.textContent = scrollableTextVariantCss(styled);
     else sliderStyle.textContent = sliderVariantCss(styled);
     next[kind] = {
@@ -147,6 +159,9 @@ function publishError(error: string, ready = true): void {
     link: { ...snapshots.link, ready, error },
     'text-field': { ...snapshots['text-field'], ready, error },
     'color-field': { ...snapshots['color-field'], ready, error },
+    dropdown: { ...snapshots.dropdown, ready, error },
+    autocomplete: { ...snapshots.autocomplete, ready, error },
+    accordion: { ...snapshots.accordion, ready, error },
     'scrollable-text': { ...snapshots['scrollable-text'], ready, error },
     slider: { ...snapshots.slider, ready, error },
   };
@@ -227,6 +242,24 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(colorFieldContents, builtInColorFieldVariants),
     overrides: parseBuiltInButtonOverrides(colorFieldContents, builtInColorFieldVariants),
   };
+  const dropdownContents = 'dropdown' in parsed ? JSON.stringify(parsed.dropdown) : initialContents;
+  if (typeof dropdownContents !== 'string') throw new Error('Invalid Dropdown Menu variant registry.');
+  const dropdown = {
+    variants: parseButtonVariants(dropdownContents, builtInDropdownVariants),
+    overrides: parseBuiltInButtonOverrides(dropdownContents, builtInDropdownVariants),
+  };
+  const autocompleteContents = 'autocomplete' in parsed ? JSON.stringify(parsed.autocomplete) : initialContents;
+  if (typeof autocompleteContents !== 'string') throw new Error('Invalid Autocomplete variant registry.');
+  const autocomplete = {
+    variants: parseButtonVariants(autocompleteContents, builtInAutocompleteVariants),
+    overrides: parseBuiltInButtonOverrides(autocompleteContents, builtInAutocompleteVariants),
+  };
+  const accordionContents = 'accordion' in parsed ? JSON.stringify(parsed.accordion) : initialContents;
+  if (typeof accordionContents !== 'string') throw new Error('Invalid Accordion Group variant registry.');
+  const accordion = {
+    variants: parseButtonVariants(accordionContents, builtInAccordionVariants),
+    overrides: parseBuiltInButtonOverrides(accordionContents, builtInAccordionVariants),
+  };
   const scrollableTextContents = 'scrollableText' in parsed ? JSON.stringify(parsed.scrollableText) : initialContents;
   if (typeof scrollableTextContents !== 'string') throw new Error('Invalid Scrollable Text variant registry.');
   const scrollableText = {
@@ -239,7 +272,7 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(sliderContents, builtInSliderVariants),
     overrides: parseBuiltInButtonOverrides(sliderContents, builtInSliderVariants),
   };
-  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, 'scrollable-text': scrollableText, slider };
+  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, dropdown, autocomplete, accordion, 'scrollable-text': scrollableText, slider };
 }
 
 /**
@@ -270,6 +303,9 @@ function save(kind: ComponentKind, catalog: Catalog): void {
   const link = current('link');
   const textField = current('text-field');
   const colorField = current('color-field');
+  const dropdown = current('dropdown');
+  const autocomplete = current('autocomplete');
+  const accordion = current('accordion');
   const scrollableText = current('scrollable-text');
   const slider = current('slider');
   const next = JSON.stringify({
@@ -284,6 +320,9 @@ function save(kind: ComponentKind, catalog: Catalog): void {
     link: { version: 1, variants: link.variants, builtins: link.overrides },
     textField: { version: 1, variants: textField.variants, builtins: textField.overrides },
     colorField: { version: 1, variants: colorField.variants, builtins: colorField.overrides },
+    dropdown: { version: 1, variants: dropdown.variants, builtins: dropdown.overrides },
+    autocomplete: { version: 1, variants: autocomplete.variants, builtins: autocomplete.overrides },
+    accordion: { version: 1, variants: accordion.variants, builtins: accordion.overrides },
     scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
   });
@@ -317,11 +356,11 @@ function save(kind: ComponentKind, catalog: Catalog): void {
 function createVariantHub(kind: ComponentKind) {
   const label = kind === 'button' ? 'Button' : kind === 'icon-button' ? 'Icon Button' : kind === 'text' ? 'Text' : kind === 'container' ? 'Container' :
     kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' :
-      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'scrollable-text' ? 'Scrollable Text' : 'Slider';
+      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'dropdown' ? 'Dropdown Menu' : kind === 'autocomplete' ? 'Autocomplete' : kind === 'accordion' ? 'Accordion Group' : kind === 'scrollable-text' ? 'Scrollable Text' : 'Slider';
   return {
     /** Installs variant stylesheets without changing existing MUI styles. */
     initialize(): void {
-      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && scrollableTextStyle && sliderStyle) return;
+      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && dropdownStyle && autocompleteStyle && accordionStyle && scrollableTextStyle && sliderStyle) return;
       buttonStyle = document.createElement('style');
       buttonStyle.id = 'fray-native-button-variants';
       iconButtonStyle = document.createElement('style');
@@ -344,11 +383,17 @@ function createVariantHub(kind: ComponentKind) {
       textFieldStyle.id = 'fray-native-text-field-variants';
       colorFieldStyle = document.createElement('style');
       colorFieldStyle.id = 'fray-native-color-field-variants';
+      dropdownStyle = document.createElement('style');
+      dropdownStyle.id = 'fray-native-dropdown-variants';
+      autocompleteStyle = document.createElement('style');
+      autocompleteStyle.id = 'fray-native-autocomplete-variants';
+      accordionStyle = document.createElement('style');
+      accordionStyle.id = 'fray-native-accordion-variants';
       scrollableTextStyle = document.createElement('style');
       scrollableTextStyle.id = 'fray-scrollable-text-variants';
       sliderStyle = document.createElement('style');
       sliderStyle.id = 'fray-native-slider-variants';
-      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, scrollableTextStyle, sliderStyle);
+      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
     current(): ButtonVariantSnapshot { return snapshots[kind]; },
@@ -543,6 +588,12 @@ export const linkVariantHub = createVariantHub('link');
 export const textFieldVariantHub = createVariantHub('text-field');
 /** Color Field view of the shared component-variant registry. */
 export const colorFieldVariantHub = createVariantHub('color-field');
+/** Dropdown Menu view of the shared component-variant registry. */
+export const dropdownVariantHub = createVariantHub('dropdown');
+/** Independently editable Autocomplete variants. */
+export const autocompleteVariantHub = createVariantHub('autocomplete');
+/** Independently editable Accordion Group variants. */
+export const accordionVariantHub = createVariantHub('accordion');
 /** Scrollable Text view of the shared component-variant registry. */
 export const scrollableTextVariantHub = createVariantHub('scrollable-text');
 /** Slider view of the shared component-variant registry. */

@@ -1,13 +1,10 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ThemeProvider } from '@mui/material/styles';
 import { ColorField } from '@orshot/colorshot/react';
-import MuiLink from '@mui/material/Link';
-import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
 import { builtInContainerVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
@@ -18,6 +15,10 @@ import { NativeProcessIndicator } from '../renderer/native_process_indicator';
 import { NativeLink } from '../renderer/native_link';
 import { NativeLabeledTextField, NativeTextField } from '../renderer/native_text_field';
 import { NativeColorField } from '../renderer/native_color_field';
+import { NativeDropdown } from '../renderer/native_dropdown';
+import { NativeAutocomplete } from '../renderer/native_autocomplete';
+import { NativeAccordion } from '../renderer/native_accordion';
+import { systemFontsHub } from '../renderer/system_fonts_hub';
 import { NativeScrollableText } from '../renderer/native_scrollable_text';
 import { NativeSlider } from '../renderer/native_slider';
 import { FraySlider } from '../renderer/basic_components';
@@ -47,11 +48,466 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
+/**
+ * Selects an option through a dropdown's rendered list.
+ * The probes must exercise the same interaction as users rather than mutate a hidden select.
+ * This opens the menu and chooses its matching card; see {@link NativeDropdown}.
+ * @param dropdown Dropdown trigger.
+ * @param value Option value.
+ */
+function selectDropdown(dropdown: HTMLButtonElement, value: string): void {
+  flushSync(() => dropdown.click());
+  const list = document.getElementById(dropdown.getAttribute('aria-controls') ?? '');
+  const option = Array.from(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])
+    .find((item) => item.dataset.value === value);
+  check(option && option.getAttribute('aria-disabled') !== 'true',
+    `Dropdown ${dropdown.getAttribute('aria-label')} is missing enabled option ${value}`);
+  flushSync(() => option.click());
+}
+
+/**
+ * Reads a dropdown's available option labels and values.
+ * Menus are portaled and only exist while open; see {@link selectDropdown}.
+ * @param dropdown Dropdown trigger.
+ * @returns The rendered option labels and values.
+ */
+function dropdownOptions(dropdown: HTMLButtonElement): { value: string; label: string }[] {
+  flushSync(() => dropdown.click());
+  const list = document.getElementById(dropdown.getAttribute('aria-controls') ?? '');
+  check(list, 'Dropdown options are missing');
+  const options = Array.from(list.querySelectorAll<HTMLElement>('[role="option"]'),
+    (option) => ({ value: option.dataset.value ?? '', label: option.textContent ?? '' }));
+  flushSync(() => dropdown.click());
+  return options;
+}
+
 let interactivePreviewProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; id: string } | undefined;
 
 let scrollableProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let sliderProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let colorFieldProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let dropdownProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let autocompleteProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let accordionProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; closeFirst: () => void } | undefined;
+
+/**
+ * Mounts independent groups for real pointer and keyboard interaction.
+ * The native headings and animated panels must remain usable together.
+ * This places three drawers on a test rack; see {@link NativeAccordion}.
+ */
+export function mountAccordionProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'accordion-probe';
+  host.style.cssText = 'position:fixed;inset:30px auto auto 30px;width:300px;z-index:999;background:#222;color:white';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let setFirst: React.Dispatch<React.SetStateAction<boolean>> | undefined;
+  /** Owns the first group's expansion while leaving the second independent. @returns Test groups. */
+  function Probe(): React.JSX.Element {
+    const [expanded, setExpanded] = React.useState(false);
+    setFirst = setExpanded;
+    return <>
+      <NativeAccordion title="First group" expanded={expanded} onExpandedChange={setExpanded}><button type="button">First content</button></NativeAccordion>
+      <NativeAccordion title="Second group"><span>Second content</span></NativeAccordion>
+      <NativeAccordion title="Disabled group" disabled><span>Disabled content</span></NativeAccordion>
+    </>;
+  }
+  accordionProbe = { host, root, closeFirst: () => {
+    if (!setFirst) throw new Error('Accordion probe state is unavailable.');
+    flushSync(() => setFirst!(false));
+  } };
+  flushSync(() => root.render(<Probe />));
+}
+
+/**
+ * Closes the controlled group while its content may own focus.
+ * The group must return focus before hiding its content; see {@link NativeAccordion}.
+ */
+export function closeAccordionProbe(): void {
+  if (!accordionProbe) throw new Error('Accordion probe is not mounted.');
+  accordionProbe.closeFirst();
+}
+
+/**
+ * Removes the isolated accordion rack and its animations.
+ * Later probes require an unobstructed page; see {@link mountAccordionProbe}.
+ */
+export function unmountAccordionProbe(): void {
+  if (!accordionProbe) throw new Error('Accordion probe is not mounted.');
+  flushSync(() => accordionProbe!.root.unmount());
+  accordionProbe.host.remove();
+  accordionProbe = undefined;
+}
+
+/**
+ * Exercises independent expansion and editable Accordion Group variants.
+ * Controlled callers, preview states, and persisted copies must stay independent.
+ * This tests both drawers and their style cards; see {@link NativeAccordion}.
+ */
+export function testAccordionVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  accordionVariantHub.setSender((operation) => operations.push(operation));
+  accordionVariantHub.receive({ ...accordionVariantHub.loadOperation(), error: '' });
+  check(accordionVariantHub.current().ready, 'Older registry did not load Accordion Group defaults');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let requested: boolean | undefined;
+  let copy = '';
+  /** Renders controlled and uncontrolled groups alongside the editor. @returns Test rack. */
+  function Probe(): React.JSX.Element {
+    const [controlled, setControlled] = React.useState(false);
+    return <PromptProvider>
+      <NativeAccordion title="Uncontrolled"><span>First body</span></NativeAccordion>
+      <NativeAccordion title="Controlled" expanded={controlled} onExpandedChange={(value) => { requested = value; }}>
+        <span>Second body</span>
+      </NativeAccordion>
+      <button type="button" onClick={() => setControlled(true)}>Open controlled</button>
+      <StyleEditorFront />
+    </PromptProvider>;
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    const titles = host.querySelectorAll<HTMLButtonElement>('.fray-native-accordion-title');
+    const [uncontrolled, controlled, opener] = [titles[0], titles[1],
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Open controlled')];
+    check(uncontrolled && controlled && opener, 'Accordion probe headings are missing');
+    const panel = document.getElementById(uncontrolled.getAttribute('aria-controls') ?? '');
+    check(panel?.inert && panel.getAttribute('aria-hidden') === 'true', 'Collapsed content must be inert and hidden');
+    flushSync(() => uncontrolled.click());
+    check(uncontrolled.getAttribute('aria-expanded') === 'true' && !panel.inert &&
+      controlled.getAttribute('aria-expanded') === 'false', 'Groups must expand independently');
+    flushSync(() => controlled.click());
+    check(requested === true && controlled.getAttribute('aria-expanded') === 'false', 'Controlled groups must wait for their owner');
+    flushSync(() => opener.click());
+    check(controlled.getAttribute('aria-expanded') === 'true', 'Controlled expansion did not update');
+    flushSync(() => accordionVariantHub.updateBuiltInState('fray-accordion-default', 'default',
+      '--fray-accordion-title-color: rgb(7, 8, 9); --fray-accordion-content-padding: 7px'));
+    check(getComputedStyle(uncontrolled).color === 'rgb(7, 8, 9)' &&
+      getComputedStyle(panel.firstElementChild!).paddingTop === '7px', 'Accordion styles did not reach the live group');
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
+    check(component, 'Component selector is missing');
+    selectDropdown(component, 'accordion');
+    const workbench = host.querySelector<HTMLElement>('[data-component-editor="accordion"] .style-editor-native');
+    check(workbench, 'Accordion workbench is missing');
+    workbench.style.cssText = 'width: 900px; height: 600px';
+    const preview = host.querySelector<HTMLButtonElement>('[aria-label="Fray Accordion Group Default, Default preview"]');
+    check(preview && getComputedStyle(preview).color === 'rgb(7, 8, 9)', 'Accordion preview did not use the edited appearance');
+    flushSync(() => accordionVariantHub.updateBuiltInState('fray-accordion-default', 'hover', '--fray-accordion-title-color: rgb(10, 11, 12)'));
+    const state = host.querySelector<HTMLButtonElement>('[aria-label="Accordion Group variant state"]');
+    check(state, 'Accordion state selector is missing');
+    selectDropdown(state, 'hover');
+    check(getComputedStyle(preview).color === 'rgb(10, 11, 12)', 'Accordion preview did not simulate hover');
+    selectDropdown(state, 'disabled');
+    check(preview.disabled, 'Disabled accordion preview must not activate');
+    flushSync(() => { copy = accordionVariantHub.copy('fray-accordion-default', 'Copied accordion'); });
+    const saved = operations.at(-1);
+    check(saved && JSON.parse(saved.contents).accordion.variants.some((item: { id: string }) => item.id === copy),
+      'Accordion copy was not saved');
+    accordionVariantHub.receive({ ...saved, error: '' });
+    accordionVariantHub.receive({ ...saved, save: false, error: '' });
+    check(accordionVariantHub.current().variants.some((item) => item.id === copy), 'Accordion copy did not reload');
+    const invalid = JSON.parse(saved.contents);
+    invalid.accordion.variants = [{}];
+    accordionVariantHub.receive({ ...saved, save: false, contents: JSON.stringify(invalid), error: '' });
+    check(!accordionVariantHub.current().ready && accordionVariantHub.current().error.includes('Invalid'),
+      'Malformed Accordion Group catalog was not reported');
+    accordionVariantHub.receive({ ...saved, save: false, error: '' });
+    flushSync(() => accordionVariantHub.resetBuiltIn('fray-accordion-default'));
+    check(accordionVariantHub.current().variants.find((item) => item.id === copy)?.styles.default.includes('rgb(7, 8, 9)'),
+      'Reset must not change copied Accordion Group variants');
+    flushSync(() => root.render(<NativeAccordion title="Copied" variant={copy}><span>Body</span></NativeAccordion>));
+    const copied = host.querySelector<HTMLButtonElement>('.fray-native-accordion-title');
+    check(copied && getComputedStyle(copied).color === 'rgb(7, 8, 9)', 'Copied Accordion Group style did not apply');
+    const previousError = console.error;
+    let reported = false;
+    try {
+      console.error = (...args) => { if (args.some((arg) => String(arg).includes(`Unknown accordion variant: ${copy}`))) reported = true; };
+      flushSync(() => accordionVariantHub.remove(copy));
+      check(copied.closest('.fray-native-accordion')?.getAttribute('data-fray-variant') === 'fray-accordion-default' && reported,
+        'Missing Accordion Group variants must report and fall back');
+      copy = '';
+    } finally {
+      console.error = previousError;
+    }
+  } finally {
+    if (copy && accordionVariantHub.current().variants.some((item) => item.id === copy))
+      flushSync(() => accordionVariantHub.remove(copy));
+    const last = operations.at(-1);
+    if (last) accordionVariantHub.receive({ ...last, error: '' });
+    accordionVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
+ * Mounts an autocomplete near the viewport edge for real input testing.
+ * The portaled list must remain reachable above a clipped parent.
+ * This places the suggestions at a panel boundary; see {@link NativeAutocomplete}.
+ */
+export function mountAutocompleteProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'autocomplete-probe';
+  host.style.cssText = 'position:fixed;inset:auto 10px 10px auto;z-index:999;overflow:hidden';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Holds the probe text. @returns Controlled autocomplete. */
+  function Probe(): React.JSX.Element {
+    const [value, setValue] = React.useState('');
+    return <NativeAutocomplete label="Autocomplete probe" value={value}
+      options={['Arial', 'Roboto', 'Verdana']} onChange={setValue} onSelect={setValue} />;
+  }
+  autocompleteProbe = { host, root };
+  flushSync(() => root.render(<Probe />));
+}
+
+/**
+ * Removes the isolated autocomplete and its portal.
+ * Later probes need a clean document; see {@link mountAutocompleteProbe}.
+ */
+export function unmountAutocompleteProbe(): void {
+  if (!autocompleteProbe) throw new Error('Autocomplete probe is not mounted.');
+  flushSync(() => autocompleteProbe!.root.unmount());
+  autocompleteProbe.host.remove();
+  autocompleteProbe = undefined;
+}
+
+/**
+ * Exercises installed-font suggestions and editable Autocomplete variants.
+ * Font selections and free-form CSS must both update the shared registry.
+ * The probe checks the picker and its style card together; see {@link NativeAutocomplete}.
+ */
+export function testAutocompleteVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  autocompleteVariantHub.setSender((operation) => operations.push(operation));
+  autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), error: '' });
+  systemFontsHub.receive(['Arial', 'Font "Quoted"', 'Roboto']);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let copy = '';
+  try {
+    flushSync(() => root.render(<PromptProvider><StyleEditorFront /></PromptProvider>));
+    const workbench = host.querySelector<HTMLElement>('.style-editor-native');
+    check(workbench, 'Style workbench is missing');
+    workbench.style.cssText = 'width: 900px; height: 600px';
+    const typography = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Typography');
+    check(typography, 'Typography category is missing');
+    flushSync(() => typography.click());
+    const font = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
+    check(font?.getAttribute('role') === 'combobox', 'Font family autocomplete is missing');
+    flushSync(() => font.click());
+    editText(font, 'quoted');
+    const list = document.getElementById(font.getAttribute('aria-controls') ?? '');
+    const choices = list?.querySelectorAll<HTMLElement>('[role="option"]');
+    check(choices?.length === 1 && choices[0].textContent === 'Font "Quoted"', `Installed fonts did not filter: ${font.value}, ${font.getAttribute('aria-expanded')}, ${list?.textContent}`);
+    flushSync(() => choices[0].click());
+    check(font.value === '"Font \\"Quoted\\""', 'Selected font was not safely quoted as CSS');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+      'font-family') === '"Font \\"Quoted\\""', 'Selected font did not reach the registry');
+    editText(font, 'serif,');
+    check(font.getAttribute('aria-invalid') === 'true' &&
+      variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+        'font-family') === '"Font \\"Quoted\\""', 'Invalid font CSS must not replace the last valid value');
+    editText(font, '"Custom Font", serif');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+      'font-family') === '"Custom Font", serif', 'Free-form font stacks must remain editable');
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
+    check(component, 'Component selector is missing');
+    selectDropdown(component, 'autocomplete');
+    const autocompleteWorkbench = host.querySelector<HTMLElement>('[data-component-editor="autocomplete"] .style-editor-native');
+    check(autocompleteWorkbench, 'Autocomplete workbench is missing');
+    autocompleteWorkbench.style.cssText = 'width: 900px; height: 600px';
+    const preview = host.querySelector<HTMLInputElement>('[aria-label="Fray Autocomplete Default, Default preview"]');
+    check(preview, 'Autocomplete preview is missing');
+    flushSync(() => autocompleteVariantHub.updateBuiltInState('fray-autocomplete-default', 'default', 'color: rgb(7, 8, 9)'));
+    check(getComputedStyle(preview).color === 'rgb(7, 8, 9)', 'Autocomplete style did not reach the preview');
+    flushSync(() => { copy = autocompleteVariantHub.copy('fray-autocomplete-default', 'Copied autocomplete'); });
+    const saved = operations.at(-1);
+    check(saved && JSON.parse(saved.contents).autocomplete.variants.some((item: { id: string }) => item.id === copy),
+      'Autocomplete copy was not saved');
+    autocompleteVariantHub.receive({ ...saved, error: '' });
+    autocompleteVariantHub.receive({ ...saved, save: false, error: '' });
+    check(autocompleteVariantHub.current().variants.some((item) => item.id === copy), 'Autocomplete copy did not reload');
+    const invalid = JSON.parse(saved.contents);
+    invalid.autocomplete.variants = [{}];
+    autocompleteVariantHub.receive({ ...saved, save: false, contents: JSON.stringify(invalid), error: '' });
+    check(!autocompleteVariantHub.current().ready && autocompleteVariantHub.current().error.includes('Invalid'),
+      'Malformed Autocomplete catalog was not reported');
+    autocompleteVariantHub.receive({ ...saved, save: false, error: '' });
+    flushSync(() => autocompleteVariantHub.resetBuiltIn('fray-autocomplete-default'));
+    check(autocompleteVariantHub.current().variants.find((item) => item.id === copy)?.styles.default.includes('rgb(7, 8, 9)'),
+      'Reset must not change copied Autocomplete variants');
+  } finally {
+    if (copy && autocompleteVariantHub.current().variants.some((item) => item.id === copy))
+      flushSync(() => autocompleteVariantHub.remove(copy));
+    flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
+    const last = operations.at(-1);
+    if (last) autocompleteVariantHub.receive({ ...last, error: '' });
+    autocompleteVariantHub.setSender(null);
+    systemFontsHub.receive([]);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
+ * Mounts a dropdown near the viewport edge for real pointer and keyboard input.
+ * The portal must flip above it and remain usable outside clipped ancestors.
+ * This puts the control at a panel edge; see {@link NativeDropdown}.
+ */
+export function mountDropdownProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'dropdown-probe';
+  host.style.cssText = 'position:fixed;inset:auto 10px 10px auto;z-index:999;overflow:hidden';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Holds the probe selection. @returns A controlled dropdown. */
+  function Probe(): React.JSX.Element {
+    const [value, setValue] = React.useState('one');
+    return <NativeDropdown label="Dropdown probe" value={value} onChange={setValue}
+      options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }]} />;
+  }
+  dropdownProbe = { host, root };
+  flushSync(() => root.render(<Probe />));
+}
+
+/**
+ * Removes the isolated dropdown after the interaction probe.
+ * Later tests need a clear document; see {@link mountDropdownProbe}.
+ */
+export function unmountDropdownProbe(): void {
+  if (!dropdownProbe) throw new Error('Dropdown probe is not mounted.');
+  flushSync(() => dropdownProbe!.root.unmount());
+  dropdownProbe.host.remove();
+  dropdownProbe = undefined;
+}
+
+/**
+ * Verifies editable dropdowns, keyboard selection, and independently saved variants.
+ * The property editor and preview must share a usable, unclipped menu.
+ * This exercises the trigger and its portaled choices like two parts of one control; see {@link NativeDropdown}.
+ */
+export function testDropdownVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  dropdownVariantHub.setSender((operation) => operations.push(operation));
+  const load = dropdownVariantHub.loadOperation();
+  dropdownVariantHub.receive({ ...load, error: '' });
+  check(dropdownVariantHub.current().ready, 'Older registry did not load dropdown defaults');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let copy = '';
+  /** Keeps a selected value for the interaction probe. @returns Controlled dropdown and editor. */
+  function Probe(): React.JSX.Element {
+    const [value, setValue] = React.useState('one');
+    const [values, setValues] = React.useState<string[]>(['one']);
+    return <PromptProvider>
+      <NativeDropdown label="Live dropdown" value={value} onChange={setValue} options={[
+        { value: 'one', label: 'One' }, { value: 'disabled', label: 'Disabled', disabled: true }, { value: 'two', label: 'Two' },
+      ]} />
+      <NativeDropdown label="Multi dropdown" multiple value={values} onChange={setValues} options={[
+        { value: 'one', label: 'One' }, { value: 'disabled', label: 'Disabled', disabled: true }, { value: 'two', label: 'Two' },
+      ]} />
+      <StyleEditorFront />
+    </PromptProvider>;
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
+    check(component, 'Component selector is missing');
+    selectDropdown(component, 'dropdown');
+    const activeComponent = host.querySelector<HTMLButtonElement>('[data-component-editor="dropdown"] [aria-label="Style component"]');
+    check(activeComponent && document.activeElement === activeComponent,
+      'Switching components must move focus to the newly visible selector');
+    const live = host.querySelector<HTMLButtonElement>('[aria-label="Live dropdown"]');
+    const multi = host.querySelector<HTMLButtonElement>('[aria-label="Multi dropdown"]');
+    const preview = host.querySelector<HTMLButtonElement>('[aria-label="Fray Dropdown Menu Default, Default preview"]');
+    check(live && multi && preview, 'Dropdown control or preview is missing');
+    check(getComputedStyle(live).borderTopWidth === '0px' && getComputedStyle(live).backgroundColor === 'rgba(0, 0, 0, 0)',
+      'Default dropdown trigger should have no border or background');
+    flushSync(() => multi.click());
+    const multiList = document.getElementById(multi.getAttribute('aria-controls') ?? '');
+    check(multiList?.getAttribute('aria-multiselectable') === 'true', 'Multi-select list must expose its selection mode');
+    flushSync(() => multi.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    flushSync(() => multi.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    check(multi.getAttribute('aria-expanded') === 'true' && multi.textContent?.includes('One, Two') &&
+      multiList.querySelector('[data-value="two"]')?.getAttribute('aria-selected') === 'true',
+    'Keyboard selection must add an option without closing the list');
+    flushSync(() => multiList.querySelector<HTMLElement>('[data-value="one"]')!.click());
+    check(multi.textContent?.includes('Two') && !multi.textContent.includes('One') &&
+      multiList.querySelector('[data-value="one"]')?.getAttribute('aria-selected') === 'false',
+    'Pointer selection must toggle an existing selection');
+    flushSync(() => multiList.querySelector<HTMLElement>('[data-value="disabled"]')!.click());
+    check(!multi.textContent?.includes('Disabled'), 'Disabled options must not be selectable');
+    flushSync(() => multiList.querySelector<HTMLElement>('[data-value="two"]')!.click());
+    check(multi.textContent?.includes('Select') &&
+      multiList.querySelectorAll('[aria-selected="true"]').length === 0,
+    'Removing the final selection must leave an empty multi-select');
+    flushSync(() => multi.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    check(multi.getAttribute('aria-expanded') === 'false' && multi.textContent?.includes('Select'),
+      'Escape must close a multi-select without discarding changes');
+    flushSync(() => dropdownVariantHub.updateBuiltInState('fray-dropdown-default', 'default',
+      'min-width: 123px; --fray-dropdown-list-background: rgb(20, 40, 60)'));
+    check(getComputedStyle(live).minWidth === '123px' && getComputedStyle(preview).minWidth === '123px',
+      'Dropdown variant edit did not reach both controls');
+    flushSync(() => live.click());
+    const menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="Live dropdown"]');
+    check(menu && getComputedStyle(menu).backgroundColor === 'rgb(20, 40, 60)',
+      'Portaled dropdown list did not inherit editable styling');
+    flushSync(() => dropdownVariantHub.updateBuiltInState('fray-dropdown-default', 'default',
+      'min-width: 123px; --fray-dropdown-list-background: rgb(30, 50, 70)'));
+    check(getComputedStyle(menu).backgroundColor === 'rgb(30, 50, 70)',
+      'Open dropdown did not reflect a list style edit');
+    flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    check(document.getElementById(live.getAttribute('aria-activedescendant') ?? '')?.textContent === 'Two',
+      'Arrow navigation did not skip a disabled option');
+    flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(live.textContent?.includes('Two') && live.getAttribute('aria-expanded') === 'false',
+      'Keyboard selection did not commit and close');
+    flushSync(() => live.click());
+    flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    check(live.textContent?.includes('Two') && live.getAttribute('aria-expanded') === 'false',
+      'Escape did not close without changing the selection');
+    flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', bubbles: true })));
+    check(live.getAttribute('aria-expanded') === 'true' &&
+      document.getElementById(live.getAttribute('aria-activedescendant') ?? '')?.textContent === 'One',
+    'Typing did not find and highlight a matching option');
+    flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    flushSync(() => dropdownVariantHub.updateBuiltInState('fray-dropdown-default', 'hover', 'opacity: 0.4'));
+    const state = host.querySelector<HTMLButtonElement>('[aria-label="Dropdown Menu variant state"]');
+    check(state, 'Dropdown state selector is missing');
+    selectDropdown(state, 'hover');
+    check(getComputedStyle(preview).opacity === '0.4', 'Selected dropdown preview state did not apply');
+    flushSync(() => { copy = dropdownVariantHub.copy('fray-dropdown-default', 'Copied dropdown'); });
+    const saved = operations.at(-1);
+    check(saved && JSON.parse(saved.contents).dropdown.variants.some((item: { id: string }) => item.id === copy),
+      'Dropdown copy was not included in the shared registry');
+    dropdownVariantHub.receive({ ...saved, error: '' });
+    dropdownVariantHub.receive({ ...saved, save: false, error: '' });
+    flushSync(() => dropdownVariantHub.resetBuiltIn('fray-dropdown-default'));
+    check(getComputedStyle(live).minWidth !== '123px' &&
+      dropdownVariantHub.current().variants.find((item) => item.id === copy)?.styles.default.includes('123px'),
+    'Reset did not preserve the independent dropdown copy');
+    const reset = operations.at(-1);
+    check(reset, 'Dropdown reset was not saved');
+    dropdownVariantHub.receive({ ...reset, error: '' });
+    dropdownVariantHub.receive({ ...reset, save: false, contents: '{"version":1,"variants":[],"dropdown":{}}', error: '' });
+    check(!dropdownVariantHub.current().ready && dropdownVariantHub.current().error.includes('Invalid'),
+      'Malformed dropdown registry did not surface an error');
+    dropdownVariantHub.receive({ ...reset, save: false, error: '' });
+  } finally {
+    if (copy && dropdownVariantHub.current().variants.some((item) => item.id === copy))
+      flushSync(() => dropdownVariantHub.remove(copy));
+    const last = operations.at(-1);
+    if (last) dropdownVariantHub.receive({ ...last, error: '' });
+    dropdownVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
 
 /**
  * Verifies Color Field variants, persistence, reset, and the interactive editor preview.
@@ -76,9 +532,9 @@ export function testColorFieldVariants(): void {
       </div>
       <StyleEditorFront />
     </PromptProvider>));
-    const component = host.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
-    flushSync(() => { component.value = 'color-field'; component.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(component, 'color-field');
     const live = host.querySelector<HTMLButtonElement>('[aria-label^="Live color:"]');
     const previous = host.querySelector<HTMLButtonElement>('[aria-label^="Previous color:"]');
     const preview = host.querySelector<HTMLButtonElement>('[aria-label^="Fray Color Field Default, Default preview:"]');
@@ -92,9 +548,9 @@ export function testColorFieldVariants(): void {
     check(getComputedStyle(live).height === '43px' && getComputedStyle(preview).height === '43px',
       'Color Field edit did not reach the live control and preview');
     flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'hover', 'opacity: 0.4'));
-    const state = host.querySelector<HTMLSelectElement>('[aria-label="Color Field variant state"]');
+    const state = host.querySelector<HTMLButtonElement>('[aria-label="Color Field variant state"]');
     check(state, 'Color Field state selector is missing');
-    flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'hover');
     check(getComputedStyle(preview).opacity === '0.4', 'Selected Color Field preview state was not applied');
     flushSync(() => { copy = colorFieldVariantHub.copy('fray-color-field-default', 'Copied color field'); });
     const saved = operations.at(-1);
@@ -185,12 +641,9 @@ export function testIconButtonVariants(): void {
       <NativeIconButton variant="fray-icon-button-panel" aria-label="Live icon">+</NativeIconButton>
       <StyleEditorFront />
     </PromptProvider>));
-    const component = host.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
-    flushSync(() => {
-      component.value = 'icon-button';
-      component.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    selectDropdown(component, 'icon-button');
     const live = host.querySelector<HTMLButtonElement>('[aria-label="Live icon"]');
     const preview = host.querySelector<HTMLButtonElement>('[aria-label="Fray Icon Button Panel, Default preview"]');
     check(live && preview, 'Icon Button live control or preview is missing');
@@ -345,9 +798,9 @@ export function mountInteractivePreviewProbe(): void {
   document.body.appendChild(host);
   const root = createRoot(host);
   interactivePreviewProbe = { host, root, id };
-  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+  flushSync(() => root.render(<NotificationProvider><PromptProvider>
     <NativeComponentEditor />
-  </PromptProvider></NotificationProvider></ThemeProvider>));
+  </PromptProvider></NotificationProvider>));
   const inputs = host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input');
   flushSync(() => {
     for (const input of inputs) {
@@ -355,7 +808,7 @@ export function mountInteractivePreviewProbe(): void {
       if (input.checked !== selected) input.click();
     }
   });
-  const state = host.querySelector<HTMLSelectElement>('[aria-label="Button variant state"]');
+  const state = host.querySelector<HTMLButtonElement>('[aria-label="Button variant state"]');
   check(state, 'Interactive preview state selector is missing');
   const preview = host.querySelector<HTMLButtonElement>('.fray-native-button-preview');
   check(preview, 'Interactive preview is missing');
@@ -398,9 +851,9 @@ export function mountStatusIconPreviewProbe(): void {
   document.body.appendChild(host);
   const root = createRoot(host);
   interactivePreviewProbe = { host, root, id };
-  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+  flushSync(() => root.render(<NotificationProvider><PromptProvider>
     <NativeComponentEditor component="status-icon" />
-  </PromptProvider></NotificationProvider></ThemeProvider>));
+  </PromptProvider></NotificationProvider>));
   flushSync(() => {
     for (const input of host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input')) {
       const selected = input.parentElement?.textContent === variant.name;
@@ -444,9 +897,9 @@ export function mountProcessIndicatorPreviewProbe(): void {
   document.body.appendChild(host);
   const root = createRoot(host);
   interactivePreviewProbe = { host, root, id };
-  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+  flushSync(() => root.render(<NotificationProvider><PromptProvider>
     <NativeComponentEditor component="process-indicator" />
-  </PromptProvider></NotificationProvider></ThemeProvider>));
+  </PromptProvider></NotificationProvider>));
   flushSync(() => {
     for (const input of host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input')) {
       const selected = input.parentElement?.textContent === variant.name;
@@ -490,9 +943,9 @@ export function mountLinkPreviewProbe(): void {
   document.body.appendChild(host);
   const root = createRoot(host);
   interactivePreviewProbe = { host, root, id };
-  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+  flushSync(() => root.render(<NotificationProvider><PromptProvider>
     <NativeComponentEditor component="link" />
-  </PromptProvider></NotificationProvider></ThemeProvider>));
+  </PromptProvider></NotificationProvider>));
   flushSync(() => {
     for (const input of host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input')) {
       const selected = input.parentElement?.textContent === variant.name;
@@ -573,11 +1026,11 @@ export async function testStyleEditor(): Promise<void> {
   try {
     const kind = panelKindOf(styleEditorPanelType);
     check(kind.canFlip === false && !kind.back, 'Style Editor must not expose the removed MUI stylesheet');
-    flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+    flushSync(() => panelRoot.render(<NotificationProvider><PromptProvider>
       <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu} canFlip={kind.canFlip}
         front={kind.front} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
         onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
-    </PromptProvider></NotificationProvider></ThemeProvider>));
+    </PromptProvider></NotificationProvider>));
     const panel = panelHost.querySelector<HTMLElement>('.panel')!;
     const consoleSearch = document.querySelector<HTMLElement>('[aria-label="Search console"]');
     const older = document.querySelector<HTMLElement>('.console-older:not(.console-scroll-down)');
@@ -630,11 +1083,29 @@ export async function testStyleEditor(): Promise<void> {
       Math.abs(widthValues[0].getBoundingClientRect().top - widthValues[1].getBoundingClientRect().top) < 1,
     'Wide, tall panels should show property columns side by side');
     const nativeContent = native.querySelector<HTMLElement>('.style-editor-native-content');
-    check(nativeContent, 'Native editor scroll area is missing');
+    const header = native.querySelector<HTMLElement>('.style-editor-native-header');
+    const toolbar = native.querySelector<HTMLElement>('.style-editor-native-toolbar');
+    check(nativeContent && header && toolbar && header.contains(toolbar) && header.contains(previewArea) &&
+      header.dataset.frayVariant === 'fray-container-style-editor-header',
+    'Style Editor controls and preview must share a native Container header');
+    const contentBounds = nativeContent.getBoundingClientRect();
+    const headerBounds = header.getBoundingClientRect();
+    const headerStyle = getComputedStyle(header);
+    check(Math.abs(headerBounds.top - contentBounds.top) < 1 &&
+      Math.abs(headerBounds.left - contentBounds.left) < 1 && Math.abs(headerBounds.right - contentBounds.right) < 1 &&
+      headerStyle.borderTopWidth === '0px' && headerStyle.borderLeftWidth === '0px' &&
+      headerStyle.borderRightWidth === '0px' && headerStyle.borderBottomWidth === '1px',
+    'Header should meet the scroll area edges without doubling the panel border');
     nativeContent.scrollTop = nativeContent.scrollHeight;
-    check(Math.abs(previewArea.getBoundingClientRect().top - nativeContent.getBoundingClientRect().top) < 12,
-      `Preview should remain visible while scrolling through properties: preview=${previewArea.getBoundingClientRect().top}, area=${nativeContent.getBoundingClientRect().top}, scroll=${nativeContent.scrollTop}`);
+    check(Math.abs(header.getBoundingClientRect().top - nativeContent.getBoundingClientRect().top) < 1 &&
+      toolbar.getBoundingClientRect().top >= header.getBoundingClientRect().top &&
+      previewArea.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom,
+    'Header controls and preview should remain visible while scrolling through properties');
     nativeContent.scrollTop = 0;
+    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-style-editor-header', 'default', 'background: rgb(1, 2, 3)'));
+    check(getComputedStyle(header).backgroundColor === 'rgb(1, 2, 3)', 'Header Container variant should update live');
+    flushSync(() => containerVariantHub.resetBuiltIn('fray-container-style-editor-header'));
+    check(getComputedStyle(header).backgroundColor === 'rgb(0, 0, 0)', 'Header Container variant should reset');
     const widthOverhead = panelHost.clientWidth - native.clientWidth;
     panelHost.style.width = `${widthOverhead + 561}px`;
     check(native.clientWidth > 560 && previews.every((preview) => preview.getBoundingClientRect().width > 0) &&
@@ -676,30 +1147,30 @@ export async function testStyleEditor(): Promise<void> {
     check(Math.abs(native.clientHeight - 241) < .1 && getComputedStyle(previewArea).display !== 'none',
       'The tall layout should remain active above the height breakpoint');
     panelHost.style.height = `${heightOverhead + 240}px`;
-    const compactProperty = native.querySelector<HTMLSelectElement>('[aria-label="Compact property"]');
-    const compactCategory = native.querySelector<HTMLSelectElement>('[aria-label="Compact property category"]');
-    const compactVariant = native.querySelector<HTMLSelectElement>('[aria-label="Compact variant"]');
+    const compactProperty = native.querySelector<HTMLButtonElement>('[aria-label="Compact property"]');
+    const compactCategory = native.querySelector<HTMLButtonElement>('[aria-label="Compact property category"]');
+    const compactVariant = native.querySelector<HTMLButtonElement>('[aria-label="Compact variant"]');
     check(compactProperty && compactCategory && compactVariant &&
       native.clientHeight === 240 && getComputedStyle(previewArea).display === 'none' && compactProperty.getBoundingClientRect().width > 0,
     'Wide, short panels should show compact property selectors instead of previews');
     check(widthValues.every((value) => value.getBoundingClientRect().width > 0) &&
       compactVariant.getBoundingClientRect().width === 0,
     'Wide, short panels should retain all variant columns');
-    flushSync(() => { compactProperty.value = 'height'; compactProperty.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(compactProperty, 'height');
     check(widthRow.getBoundingClientRect().height === 0 &&
       native.querySelector<HTMLElement>('.style-editor-property-row[data-current="true"]')?.textContent?.includes('Height'),
     'Compact property selection did not change the visible row');
-    flushSync(() => { compactCategory.value = 'Background'; compactCategory.dispatchEvent(new Event('change', { bubbles: true })); });
-    check(Array.from(compactProperty.options).some((option) => option.value === 'background-image'),
+    selectDropdown(compactCategory, 'Background');
+    check(dropdownOptions(compactProperty).some((option) => option.value === 'background-image'),
       'The compact category selector did not expose background properties');
-    flushSync(() => { compactCategory.value = 'Dimensions'; compactCategory.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(compactCategory, 'Dimensions');
     check(compactProperty.value === 'height', 'Compact property choice should survive switching categories');
     panelHost.style.width = '390px';
     check(compactVariant.getBoundingClientRect().width > 0, 'Narrow, short panels need a variant selector');
     const heightValues = Array.from(native.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'));
     check(heightValues.filter((value) => value.getBoundingClientRect().width > 0).length === 1 &&
       heightValues[2].getBoundingClientRect().width > 0, 'Narrow, short panels should show only the selected variant');
-    flushSync(() => { compactVariant.value = 'fray-button-small'; compactVariant.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(compactVariant, 'fray-button-small');
     check(heightValues[0].getBoundingClientRect().width > 0 && heightValues[2].getBoundingClientRect().width === 0,
       'Compact variant selection did not change the visible field');
     panelHost.style.height = '700px';
@@ -711,7 +1182,11 @@ export async function testStyleEditor(): Promise<void> {
     check(nativeContent && management, 'Native editor management is missing');
     management.open = true;
     check(nativeContent.scrollWidth <= nativeContent.clientWidth + 1, 'Variant management overflows a narrow panel');
+    check(header.scrollHeight > header.clientHeight, 'Expanded management should scroll inside the constrained sticky header');
+    header.scrollTop = header.scrollHeight;
+    check(header.scrollTop > 0, 'Expanded header controls should remain reachable');
     management.open = false;
+    header.scrollTop = 0;
     panelHost.style.width = '480px';
     const visibleInputs = native.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input');
     check(visibleInputs.length === 9 && Array.from(visibleInputs).every((input, index) => input.checked === (index < 3)),
@@ -763,12 +1238,21 @@ export async function testStyleEditor(): Promise<void> {
     const created = buttonVariantHub.current().variants.find((variant) => variant.name === 'Test variant');
     check(created && variantOperations.length === 1 && native.querySelector('[aria-label="Test variant"]'),
       'Creating a copy did not register, save, and show it');
+    check(management, 'Variant management is missing');
+    management.open = true;
+    const managedVariant = native.querySelector<HTMLButtonElement>('[aria-label="Variant to manage"]');
+    check(managedVariant, 'Variant management dropdown is missing');
+    selectDropdown(managedVariant, 'fray-button-small');
+    check(!native.querySelector('[aria-label="Rename variant"]'), 'Selecting a built-in must hide custom rename');
+    selectDropdown(managedVariant, created.id);
+    check(native.querySelector('[aria-label="Rename variant"]'), 'Selecting the copy must restore custom rename');
+    management.open = false;
     const customCss = native.querySelector<HTMLTextAreaElement>('[aria-label="Test variant Default CSS"]');
     check(customCss && !customCss.readOnly, 'Custom variant declarations are not editable');
     const defaultCss = customCss.value;
-    const state = native.querySelector<HTMLSelectElement>('[aria-label="Button variant state"]');
+    const state = native.querySelector<HTMLButtonElement>('[aria-label="Button variant state"]');
     check(state, 'State selector is missing');
-    check(Array.from(state.options, (option) => option.textContent).join(',') ===
+    check(dropdownOptions(state).map((option) => option.label).join(',') ===
       'Default,Hover,Pressed,Focused,Keyboard focus,Disabled,Enabled', 'State selector options are incorrect');
     const sampleVariant = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
     flushSync(() => buttonVariantHub.update(sampleVariant.id, sampleVariant.name, {
@@ -790,10 +1274,7 @@ export async function testStyleEditor(): Promise<void> {
     actual.dataset.frayCustom = '';
     document.body.append(actual);
     try {
-      const chooseState = (value: string) => flushSync(() => {
-        state.value = value;
-        state.dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      const chooseState = (value: string) => selectDropdown(state, value);
       check(getComputedStyle(preview).color === getComputedStyle(actual).color &&
         getComputedStyle(preview).backgroundColor === getComputedStyle(actual).backgroundColor,
       'Default preview did not match the enabled native button');
@@ -823,7 +1304,7 @@ export async function testStyleEditor(): Promise<void> {
       actual.remove();
     }
     flushSync(() => buttonVariantHub.update(sampleVariant.id, sampleVariant.name, sampleVariant.styles));
-    flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'default');
     panelHost.style.width = '480px';
     const declarations = '/* retained */ padding: 2px 4px !important; color: red; padding-left: 9px;';
     const updated = updateVariantDeclaration(declarations, 'padding-left', '12px');
@@ -929,6 +1410,15 @@ export async function testStyleEditor(): Promise<void> {
     const backgroundCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Background');
     check(dimensionsCategory && backgroundCategory, 'Dimensions or Background category is missing');
     flushSync(() => dimensionsCategory.click());
+    const boxControl = native.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Test variant box-sizing"]');
+    check(boxControl, 'Box sizing dropdown is missing');
+    flushSync(() => boxControl.click());
+    const contentBox = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Test variant box-sizing"] [role="option"]'))
+      .find((option) => option.textContent === 'Content box');
+    check(contentBox, 'Box sizing option is missing');
+    flushSync(() => contentBox.click());
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+      'box-sizing') === 'content-box', 'Dropdown selection did not save box sizing');
     let width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
     check(width, 'Width control is missing');
     const beforeInvalidProperty = variantOperations.length;
@@ -1017,7 +1507,7 @@ export async function testStyleEditor(): Promise<void> {
     width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
     check(width?.value === 'not-a-width', 'Switching categories discarded an invalid property draft');
     editText(width, '100px');
-    flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'hover');
     const inheritedWidth = native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value');
     check(inheritedWidth?.classList.contains('is-inherited') && inheritedWidth.textContent?.includes('(Default)'),
       'An absent state value should show the dimmed default declaration');
@@ -1033,7 +1523,7 @@ export async function testStyleEditor(): Promise<void> {
     'Editing a state changed its default declaration');
     check(!native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value')?.classList.contains('is-inherited'),
       'An edited state value should no longer be dimmed');
-    flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'default');
     flushSync(() => customCategory.click());
     editText(customCss, `${defaultCss}; min-width: 93px`);
     check(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)?.styles.default.includes('93px'),
@@ -1045,14 +1535,14 @@ export async function testStyleEditor(): Promise<void> {
     'Invalid CSS should remain a draft without replacing the last valid variant');
     check(native.querySelector<HTMLInputElement>('[aria-label="Test variant --accent"]')?.disabled,
       'Property controls must not overwrite an invalid raw CSS draft');
-    flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'hover');
     check(native.querySelector('[aria-label="Test variant Hover CSS"]'), 'Hover state declarations are missing');
-    flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(state, 'default');
     check(native.querySelector<HTMLTextAreaElement>('[aria-label="Test variant Default CSS"]')?.value === 'min-width: invalid-value',
       'Switching states discarded the invalid draft');
-    const componentPicker = native.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const componentPicker = native.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(componentPicker, 'Component selector is missing');
-    flushSync(() => { componentPicker.value = 'text'; componentPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(componentPicker, 'text');
     const textEditor = panel.querySelector<HTMLElement>('[data-component-editor="text"]');
     check(textEditor && !textEditor.hidden && native.closest<HTMLElement>('[data-component-editor="button"]')?.hidden,
       'Switching to Text did not show its editor');
@@ -1092,9 +1582,9 @@ export async function testStyleEditor(): Promise<void> {
     const createdText = textVariantHub.current().variants.find((variant) => variant.name === 'Custom text');
     check(createdText && textEditor.querySelector('[aria-label="Custom text"]'), 'Text copy was not created and shown');
     flushSync(() => textVariantHub.resetBuiltIn('fray-text-default'));
-    const textPicker = textEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const textPicker = textEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(textPicker, 'Text component selector is missing');
-    flushSync(() => { textPicker.value = 'container'; textPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(textPicker, 'container');
     const containerEditor = panel.querySelector<HTMLElement>('[data-component-editor="container"]');
     check(containerEditor && !containerEditor.hidden && textEditor.hidden, 'Switching to Container did not show its editor');
     const containerCss = containerEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Container Default Default CSS"]');
@@ -1102,14 +1592,14 @@ export async function testStyleEditor(): Promise<void> {
     check(containerCss && containerPreview, 'Container controls or preview are missing');
     editText(containerCss, 'border-radius: 19px');
     check(getComputedStyle(containerPreview).borderRadius === '19px', 'Container preview did not apply the override');
-    const containerState = containerEditor.querySelector<HTMLSelectElement>('[aria-label="Container variant state"]');
+    const containerState = containerEditor.querySelector<HTMLButtonElement>('[aria-label="Container variant state"]');
     check(containerState, 'Container state selector is missing');
-    flushSync(() => { containerState.value = 'hover'; containerState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(containerState, 'hover');
     const hoverCss = containerEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Container Default Hover CSS"]');
     check(hoverCss, 'Container hover editor is missing');
     editText(hoverCss, 'border-radius: 24px');
     check(getComputedStyle(containerPreview).borderRadius === '24px', 'Container preview did not show the selected hover state');
-    flushSync(() => { containerState.value = 'default'; containerState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(containerState, 'default');
     const containerName = containerEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
     const containerCreate = Array.from(containerEditor.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === 'Create copy');
@@ -1159,9 +1649,9 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => containerRoot.unmount());
       containerHost.remove();
     }
-    const containerPicker = containerEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const containerPicker = containerEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(containerPicker, 'Container component selector is missing');
-    flushSync(() => { containerPicker.value = 'panel'; containerPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(containerPicker, 'panel');
     const panelEditor = panel.querySelector<HTMLElement>('[data-component-editor="panel"]');
     const panelCss = panelEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Panel Default Default CSS"]');
     const panelPreview = panelEditor?.querySelector<HTMLElement>('.fray-native-panel-preview');
@@ -1175,14 +1665,14 @@ export async function testStyleEditor(): Promise<void> {
     check(getComputedStyle(panel).borderRadius === '14px' && getComputedStyle(panel).borderTopColor === 'rgb(7, 8, 9)' &&
       getComputedStyle(panelPreview).borderRadius === '14px',
     'Panel edits must update both the workspace panel and its preview');
-    const panelState = panelEditor.querySelector<HTMLSelectElement>('[aria-label="Panel variant state"]');
+    const panelState = panelEditor.querySelector<HTMLButtonElement>('[aria-label="Panel variant state"]');
     check(panelState, 'Panel state selector is missing');
-    flushSync(() => { panelState.value = 'hover'; panelState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(panelState, 'hover');
     const panelHover = panelEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Panel Default Hover CSS"]');
     check(panelHover, 'Panel hover editor is missing');
     editText(panelHover, 'border-radius: 21px');
     check(getComputedStyle(panelPreview).borderRadius === '21px', 'Panel preview must show its selected hover state');
-    flushSync(() => { panelState.value = 'default'; panelState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(panelState, 'default');
     const panelName = panelEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
     const panelCreate = Array.from(panelEditor.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === 'Create copy');
@@ -1222,10 +1712,10 @@ export async function testStyleEditor(): Promise<void> {
     const previousPanelError = console.error;
     let missingPanelReported = false;
     try {
-      flushSync(() => customPanelRoot.render(<ThemeProvider theme={frayTheme}>
+      flushSync(() => customPanelRoot.render(
         <Panel title="Custom panel" variant={createdPanel.id} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
           onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
-      </ThemeProvider>));
+      ));
       const customPanel = customPanelHost.querySelector<HTMLElement>('section.panel');
       check(customPanel && getComputedStyle(customPanel).borderRadius === '14px', 'Custom Panel styling did not apply');
       console.error = (...args) => {
@@ -1240,9 +1730,9 @@ export async function testStyleEditor(): Promise<void> {
       customPanelHost.remove();
     }
     flushSync(() => containerVariantHub.remove(sharedContainer));
-    const panelPicker = panelEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const panelPicker = panelEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(panelPicker, 'Panel component selector is missing');
-    flushSync(() => { panelPicker.value = 'status-icon'; panelPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(panelPicker, 'status-icon');
     const statusEditor = panel.querySelector<HTMLElement>('[data-component-editor="status-icon"]');
     const statusCss = statusEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Default Default CSS"]');
     const statusPreview = statusEditor?.querySelector<HTMLElement>('.fray-native-status-icon-preview');
@@ -1260,9 +1750,9 @@ export async function testStyleEditor(): Promise<void> {
       editText(statusCss, 'width: 14px; background: rgb(7, 8, 9)');
       check(getComputedStyle(icon).width === '14px' && getComputedStyle(icon).backgroundColor === 'rgb(7, 8, 9)' &&
         getComputedStyle(statusPreview).width === '14px', 'Status Icon edits must reach markers and previews');
-      const statusState = statusEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon variant state"]');
+      const statusState = statusEditor.querySelector<HTMLButtonElement>('[aria-label="Status Icon variant state"]');
       check(statusState, 'Status Icon state selector is missing');
-      flushSync(() => { statusState.value = 'hover'; statusState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(statusState, 'hover');
       const statusHover = statusEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Default Hover CSS"]');
       check(statusHover, 'Status Icon hover editor is missing');
       editText(statusHover, 'width: 18px');
@@ -1319,29 +1809,27 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => iconRoot.unmount());
       iconHost.remove();
     }
-    const statusPicker = statusEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const statusPicker = statusEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(statusPicker, 'Status Icon component selector is missing');
-    flushSync(() => { statusPicker.value = 'status-icon-menu'; statusPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(statusPicker, 'status-icon-menu');
     const menuEditor = panel.querySelector<HTMLElement>('[data-component-editor="status-icon-menu"]');
     const menuCss = menuEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Menu Default Default CSS"]');
     const menuPreview = menuEditor?.querySelector<HTMLElement>('.fray-native-status-icon-menu-preview');
     check(menuEditor && !menuEditor.hidden && statusEditor.hidden && menuCss && menuPreview,
       'Status Icon Menu editor and preview are missing');
-    const previewActivation = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu preview activation"]');
-    const previewPresentation = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu preview presentation"]');
+    const previewActivation = menuEditor.querySelector<HTMLButtonElement>('[aria-label="Status Icon Menu preview activation"]');
+    const previewPresentation = menuEditor.querySelector<HTMLButtonElement>('[aria-label="Status Icon Menu preview presentation"]');
     check(previewActivation && previewPresentation, 'Status menu preview options are missing');
-    flushSync(() => { previewActivation.value = 'click'; previewActivation.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(previewActivation, 'click');
     flushSync(() => menuEditor.querySelector<HTMLButtonElement>('.fray-native-status-icon-menu-preview .fray-status-menu-trigger')!.click());
     check(menuEditor.querySelector('.fray-native-status-icon-menu-preview .fray-status-menu-trigger')?.getAttribute('aria-expanded') === 'true' &&
       menuEditor.querySelectorAll('.fray-native-status-icon-menu-preview .fray-status-menu-items button').length === 2,
     'Menu preview must open interactively with multiple items');
-    flushSync(() => { previewPresentation.value = 'replace'; previewPresentation.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(previewPresentation, 'replace');
     check(menuEditor.querySelector('.fray-native-status-icon-menu-preview')?.getAttribute('data-presentation') === 'replace',
       'Menu preview must switch presentation');
-    flushSync(() => {
-      previewActivation.value = 'hover-focus'; previewActivation.dispatchEvent(new Event('change', { bubbles: true }));
-      previewPresentation.value = 'beside'; previewPresentation.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    selectDropdown(previewActivation, 'hover-focus');
+    selectDropdown(previewPresentation, 'beside');
     const activeMenuPreview = menuEditor.querySelector<HTMLElement>('.fray-native-status-icon-menu-preview');
     check(activeMenuPreview, 'Status menu preview is missing after switching modes');
     const menuHost = document.createElement('div');
@@ -1357,9 +1845,9 @@ export async function testStyleEditor(): Promise<void> {
       editText(menuCss, 'border: 2px solid rgb(7, 8, 9)');
       check(getComputedStyle(menu).borderTopWidth === '2px' && getComputedStyle(activeMenuPreview).borderTopColor === 'rgb(7, 8, 9)',
         'Status Icon Menu edits must reach real menus and previews');
-      const menuState = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu variant state"]');
+      const menuState = menuEditor.querySelector<HTMLButtonElement>('[aria-label="Status Icon Menu variant state"]');
       check(menuState, 'Status Icon Menu state selector is missing');
-      flushSync(() => { menuState.value = 'hover'; menuState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(menuState, 'hover');
       const menuHover = menuEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Menu Default Hover CSS"]');
       check(menuHover, 'Status Icon Menu hover editor is missing');
       editText(menuHover, 'border-width: 4px');
@@ -1413,13 +1901,13 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => menuRoot.unmount());
       menuHost.remove();
     }
-    const menuPicker = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const menuPicker = menuEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(menuPicker, 'Status Icon Menu component selector is missing');
-    flushSync(() => { menuPicker.value = 'process-indicator'; menuPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(menuPicker, 'process-indicator');
     const processEditor = panel.querySelector<HTMLElement>('[data-component-editor="process-indicator"]');
     const processCss = processEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Default Default CSS"]');
     const processPreview = processEditor?.querySelector<HTMLElement>('.fray-native-process-indicator-preview');
-    const processSelect = processEditor?.querySelector<HTMLSelectElement>('[aria-label="Process Indicator preview process"]');
+    const processSelect = processEditor?.querySelector<HTMLButtonElement>('[aria-label="Process Indicator preview process"]');
     check(processEditor && !processEditor.hidden && menuEditor.hidden && processCss && processPreview && processSelect,
       'Process Indicator editor, selector, or preview is missing');
     const previewBars = Array.from(processPreview.querySelectorAll<HTMLElement>('.fray-native-process-indicator-bar'));
@@ -1427,7 +1915,7 @@ export async function testStyleEditor(): Promise<void> {
       getComputedStyle(processPreview).width === '24px' && getComputedStyle(processPreview).height === '12px',
     'Process Indicator preview must match the existing Engine indicator');
     for (const [index, process] of ['2', '1', '3', '4', '5'].entries()) {
-      flushSync(() => { processSelect.value = process; processSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(processSelect, process);
       check(previewBars.every((bar, barIndex) => bar.dataset.active === String(index === barIndex)),
         `Process preview did not select the correct bar for ${process}`);
     }
@@ -1444,9 +1932,9 @@ export async function testStyleEditor(): Promise<void> {
         getComputedStyle(previewBars[0]).backgroundColor === 'rgb(7, 8, 9)' &&
         getComputedStyle(previewBars[0]).opacity === '0.4' && getComputedStyle(previewBars[4]).opacity === '1',
       'Indicator edits must reach real indicators, preview bars, and selected states');
-      const processState = processEditor.querySelector<HTMLSelectElement>('[aria-label="Process Indicator variant state"]');
+      const processState = processEditor.querySelector<HTMLButtonElement>('[aria-label="Process Indicator variant state"]');
       check(processState, 'Process Indicator state selector is missing');
-      flushSync(() => { processState.value = 'hover'; processState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(processState, 'hover');
       const processHover = processEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Default Hover CSS"]');
       check(processHover, 'Process Indicator hover editor is missing');
       editText(processHover, 'width: 55px');
@@ -1500,9 +1988,9 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => processRoot.unmount());
       processHost.remove();
     }
-    const processPicker = processEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const processPicker = processEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(processPicker, 'Process Indicator component selector is missing');
-    flushSync(() => { processPicker.value = 'link'; processPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(processPicker, 'link');
     const linkEditor = panel.querySelector<HTMLElement>('[data-component-editor="link"]');
     const linkCss = linkEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Link Default Default CSS"]');
     const linkPreview = linkEditor?.querySelector<HTMLButtonElement>('.fray-native-link-preview');
@@ -1515,22 +2003,21 @@ export async function testStyleEditor(): Promise<void> {
     let activations = 0;
     let submissions = 0;
     try {
-      flushSync(() => linkRoot.render(<ThemeProvider theme={frayTheme}>
-        <MuiLink component="button" type="button">Legacy</MuiLink>
+      flushSync(() => linkRoot.render(
         <form onSubmit={(event) => { event.preventDefault(); submissions++; }}>
           <NativeLink as="button" onClick={() => { activations++; }}>Action</NativeLink>
           <NativeLink href="#link-probe">Navigation</NativeLink>
         </form>
-      </ThemeProvider>));
-      const legacy = linkHost.querySelector<HTMLElement>('.MuiLink-root');
+      ));
       const action = linkHost.querySelector<HTMLButtonElement>('.fray-native-link');
       const anchor = linkHost.querySelector<HTMLAnchorElement>('a.fray-native-link');
-      check(legacy && action && anchor && anchor.getAttribute('href') === '#link-probe',
+      check(action && anchor && anchor.getAttribute('href') === '#link-probe',
         'Link must preserve native action and navigation semantics');
+      const defaultColor = getComputedStyle(action).color;
       for (const property of ['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing',
-        'text-decoration-line', 'text-decoration-color', 'background-color', 'border-width', 'padding', 'vertical-align', 'cursor']) {
-        check(getComputedStyle(action).getPropertyValue(property) === getComputedStyle(legacy).getPropertyValue(property),
-          `Native Link must match the existing action's ${property}`);
+        'text-decoration-line', 'text-decoration-color', 'cursor']) {
+        check(getComputedStyle(action).getPropertyValue(property) === getComputedStyle(anchor).getPropertyValue(property),
+          `Native Link actions and anchors must share ${property}`);
       }
       action.click();
       check(activations === 1 && submissions === 0, 'Link actions must not submit forms by default');
@@ -1538,14 +2025,14 @@ export async function testStyleEditor(): Promise<void> {
       check(getComputedStyle(action).color === 'rgb(7, 8, 9)' &&
         getComputedStyle(anchor).color === 'rgb(7, 8, 9)' && getComputedStyle(linkPreview).color === 'rgb(7, 8, 9)',
       'Link edits must update actions, anchors, and previews');
-      const linkState = linkEditor.querySelector<HTMLSelectElement>('[aria-label="Link variant state"]');
+      const linkState = linkEditor.querySelector<HTMLButtonElement>('[aria-label="Link variant state"]');
       check(linkState, 'Link state selector is missing');
-      flushSync(() => { linkState.value = 'hover'; linkState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(linkState, 'hover');
       const linkHover = linkEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Link Default Hover CSS"]');
       check(linkHover, 'Link hover editor is missing');
       editText(linkHover, 'color: rgb(10, 11, 12)');
       check(getComputedStyle(linkPreview).color === 'rgb(10, 11, 12)', 'Link preview must show its selected state');
-      flushSync(() => { linkState.value = 'disabled'; linkState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(linkState, 'disabled');
       check(linkPreview.disabled && linkPreview.getAttribute('aria-disabled') === 'true',
         'Disabled Link previews must be non-interactive and expose their state');
       let copiedLink = '';
@@ -1570,7 +2057,7 @@ export async function testStyleEditor(): Promise<void> {
         'Malformed Link data must be reported');
       linkVariantHub.receive({ ...operation, save: false, error: '' });
       flushSync(() => linkVariantHub.resetBuiltIn('fray-link-default'));
-      check(getComputedStyle(action).color === getComputedStyle(legacy).color &&
+      check(getComputedStyle(action).color === defaultColor &&
         linkVariantHub.current().variants.find((item) => item.id === copiedLink)?.styles.default.includes('rgb(7, 8, 9)'),
       'Reset must restore the Link without altering copies');
       flushSync(() => linkRoot.render(<NativeLink as="button" variant={copiedLink}>Custom</NativeLink>));
@@ -1593,11 +2080,11 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => linkRoot.unmount());
       linkHost.remove();
     }
-    const linkPicker = linkEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const linkPicker = linkEditor.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(linkPicker, 'Link component selector is missing');
-    flushSync(() => { linkPicker.value = 'text-field'; linkPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(linkPicker, 'text-field');
     const fieldEditor = panel.querySelector<HTMLElement>('[data-component-editor="text-field"]');
-    const fieldPicker = fieldEditor?.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const fieldPicker = fieldEditor?.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     const fieldCss = fieldEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Text Field Default Default CSS"]');
     const fieldPreview = fieldEditor?.querySelector<HTMLInputElement>('.fray-native-text-field-preview[data-fray-variant="fray-text-field-default"]');
     check(fieldEditor && !fieldEditor.hidden && fieldPicker && fieldCss && fieldPreview &&
@@ -1632,9 +2119,9 @@ export async function testStyleEditor(): Promise<void> {
         consoleSearch.dataset.frayVariant === 'fray-text-field-default' &&
         getComputedStyle(consoleSearch).backgroundColor === 'rgb(7, 8, 9)',
       'Text Field edits must update real inputs and previews');
-      const state = fieldEditor.querySelector<HTMLSelectElement>('[aria-label="Text Field variant state"]');
+      const state = fieldEditor.querySelector<HTMLButtonElement>('[aria-label="Text Field variant state"]');
       check(state, 'Text Field state selector is missing');
-      flushSync(() => { state.value = 'disabled'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(state, 'disabled');
       check(fieldPreview.disabled, 'Disabled Text Field previews must actually be disabled');
       let copied = '';
       flushSync(() => { copied = textFieldVariantHub.copy('fray-text-field-default', 'Custom field'); });
@@ -1661,9 +2148,9 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => fieldRoot.unmount());
       fieldHost.remove();
     }
-    flushSync(() => { fieldPicker.value = 'scrollable-text'; fieldPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(fieldPicker, 'scrollable-text');
     const scrollEditor = panel.querySelector<HTMLElement>('[data-component-editor="scrollable-text"]');
-    const scrollPicker = scrollEditor?.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const scrollPicker = scrollEditor?.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     const scrollCss = scrollEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Scrollable Text Default Default CSS"]');
     let scrollPreview = scrollEditor?.querySelector<HTMLButtonElement>('button.fray-scrollable-text-preview');
     check(scrollEditor && !scrollEditor.hidden && scrollPicker && scrollCss && scrollPreview,
@@ -1690,11 +2177,11 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => scrollInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     scrollPreview = scrollEditor.querySelector<HTMLButtonElement>('button.fray-scrollable-text-preview');
     check(scrollPreview?.textContent === '75%', 'The Scrollable Text preview must accept typed values');
-    const scrollState = scrollEditor.querySelector<HTMLSelectElement>('[aria-label="Scrollable Text variant state"]');
+    const scrollState = scrollEditor.querySelector<HTMLButtonElement>('[aria-label="Scrollable Text variant state"]');
     check(scrollState, 'Scrollable Text state selector is missing');
-    flushSync(() => { scrollState.value = 'hover'; scrollState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(scrollState, 'hover');
     check(getComputedStyle(scrollPreview).color === 'rgb(255, 255, 255)', 'Selected hover state must reach the preview');
-    flushSync(() => { scrollState.value = 'disabled'; scrollState.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(scrollState, 'disabled');
     check(scrollPreview.disabled, 'Disabled Scrollable Text previews must not be interactive');
     let scrollCopy = '';
     flushSync(() => { scrollCopy = scrollableTextVariantHub.copy('fray-scrollable-text-default', 'Custom scrollable text'); });
@@ -1738,9 +2225,9 @@ export async function testStyleEditor(): Promise<void> {
     }
     flushSync(() => actualRoot.unmount());
     actualHost.remove();
-    flushSync(() => { scrollPicker.value = 'slider'; scrollPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(scrollPicker, 'slider');
     const sliderEditor = panel.querySelector<HTMLElement>('[data-component-editor="slider"]');
-    const sliderPicker = sliderEditor?.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    const sliderPicker = sliderEditor?.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     const sliderCss = sliderEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Slider Default Default CSS"]');
     const sliderPreview = sliderEditor?.querySelector<HTMLInputElement>('.fray-native-slider-preview');
     check(sliderEditor && !sliderEditor.hidden && sliderPicker && sliderCss && sliderPreview && sliderPreview.value === '50',
@@ -1769,12 +2256,12 @@ export async function testStyleEditor(): Promise<void> {
       check(strip?.checked, 'Slider preview strip toggle is missing');
       flushSync(() => strip.click());
       check(sliderPreview.dataset.strip === 'false', 'Slider preview must toggle its highlighted strip');
-      const sliderState = sliderEditor.querySelector<HTMLSelectElement>('[aria-label="Slider variant state"]');
+      const sliderState = sliderEditor.querySelector<HTMLButtonElement>('[aria-label="Slider variant state"]');
       check(sliderState, 'Slider state selector is missing');
-      flushSync(() => { sliderState.value = 'hover'; sliderState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(sliderState, 'hover');
       check(getComputedStyle(sliderPreview).getPropertyValue('--fray-slider-thumb-color').trim() === '#fff',
         'Slider preview must show its selected hover state');
-      flushSync(() => { sliderState.value = 'disabled'; sliderState.dispatchEvent(new Event('change', { bubbles: true })); });
+      selectDropdown(sliderState, 'disabled');
       check(sliderPreview.disabled, 'Disabled Slider previews must not be interactive');
       let copiedSlider = '';
       flushSync(() => { copiedSlider = sliderVariantHub.copy('fray-slider-default', 'Custom slider'); });
@@ -1812,7 +2299,7 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => sliderRoot.unmount());
       sliderHost.remove();
     }
-    flushSync(() => { sliderPicker.value = 'link'; sliderPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    selectDropdown(sliderPicker, 'link');
     for (const [editor, name, id] of [
       [containerEditor, 'Fray Container Notification', 'fray-container-notification'],
       [textEditor, 'Fray Text Notification Title', 'fray-text-notification-title'],
@@ -1823,10 +2310,16 @@ export async function testStyleEditor(): Promise<void> {
       [statusEditor, 'Fray Status Icon Notification', 'fray-status-icon-notification'],
       [menuEditor, 'Fray Status Icon Menu Notification', 'fray-status-icon-menu-notification'],
     ] as const) {
-      const stateSelect = editor.querySelector<HTMLSelectElement>('[aria-label$="variant state"]');
+      if (editor.hidden) {
+        const currentPicker = panel.querySelector<HTMLButtonElement>('[data-component-editor]:not([hidden]) [aria-label="Style component"]');
+        const target = editor.dataset.componentEditor;
+        check(currentPicker && target, 'Visible component selector or target is missing');
+        selectDropdown(currentPicker, target);
+      }
+      const stateSelect = editor.querySelector<HTMLButtonElement>('[aria-label$="variant state"]');
       check(stateSelect, `${name} state selector is missing`);
       if (stateSelect.value !== 'default')
-        flushSync(() => { stateSelect.value = 'default'; stateSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+        selectDropdown(stateSelect, 'default');
       const input = Array.from(editor.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input'))
         .find((item) => item.parentElement?.textContent === name);
       check(input, `${name} is missing from variant management`);
@@ -1929,7 +2422,9 @@ export async function testStyleEditor(): Promise<void> {
       });
       notificationHost.remove();
     }
-    flushSync(() => { linkPicker.value = 'button'; linkPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+    const activePicker = panel.querySelector<HTMLButtonElement>('[data-component-editor]:not([hidden]) [aria-label="Style component"]');
+    check(activePicker, 'Visible component selector is missing');
+    selectDropdown(activePicker, 'button');
     check(customCss.value === 'min-width: invalid-value' && !native.closest<HTMLElement>('[data-component-editor="button"]')?.hidden,
       'Switching components discarded the button draft');
     flushSync(() => textVariantHub.remove(createdText.id));

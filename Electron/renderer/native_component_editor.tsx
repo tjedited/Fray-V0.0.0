@@ -4,6 +4,7 @@
  */
 import React, { useState, useSyncExternalStore } from 'react';
 import { NativeButton } from './native_button';
+import { NativeContainer } from './native_container';
 import CloseIcon from '@mui/icons-material/Close';
 import { NativeComponentProperties } from './native_component_properties';
 import { NativeText } from './native_text';
@@ -12,11 +13,14 @@ import { NativeProcessIndicator, PROCESS_INDICATOR_PROCESSES } from './native_pr
 import { NativeLink } from './native_link';
 import { NativeLabeledTextField, NativeTextField } from './native_text_field';
 import { NativeColorField } from './native_color_field';
+import { NativeDropdown } from './native_dropdown';
+import { NativeAutocomplete } from './native_autocomplete';
+import { NativeAccordion } from './native_accordion';
 import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
 import { processName } from './console_filter';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
-import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, scrollableTextVariantCss, sliderVariantCss, textVariantCss, type ButtonVariant, type ButtonVariantState } from './component_variants';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
+import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, textVariantCss, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { usePrompts } from './prompts';
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -52,6 +56,12 @@ const components = {
     visible: ['fray-text-field-default', 'fray-text-field-scrollable-text', 'fray-text-field-css', 'fray-text-field-labeled'] },
   'color-field': { hub: colorFieldVariantHub, builtins: builtInColorFieldVariants, fallback: 'fray-color-field-default',
     fallbackName: 'Fray Color Field Default', label: 'Color Field', visible: ['fray-color-field-default'] },
+  dropdown: { hub: dropdownVariantHub, builtins: builtInDropdownVariants, fallback: 'fray-dropdown-default',
+    fallbackName: 'Fray Dropdown Menu Default', label: 'Dropdown Menu', visible: ['fray-dropdown-default'] },
+  autocomplete: { hub: autocompleteVariantHub, builtins: builtInAutocompleteVariants, fallback: 'fray-autocomplete-default',
+    fallbackName: 'Fray Autocomplete Default', label: 'Autocomplete', visible: ['fray-autocomplete-default'] },
+  accordion: { hub: accordionVariantHub, builtins: builtInAccordionVariants, fallback: 'fray-accordion-default',
+    fallbackName: 'Fray Accordion Group Default', label: 'Accordion Group', visible: ['fray-accordion-default'] },
   'scrollable-text': { hub: scrollableTextVariantHub, builtins: builtInScrollableTextVariants, fallback: 'fray-scrollable-text-default',
     fallbackName: 'Fray Scrollable Text Default', label: 'Scrollable Text', visible: ['fray-scrollable-text-default'] },
   slider: { hub: sliderVariantHub, builtins: builtInSliderVariants, fallback: 'fray-slider-default',
@@ -240,32 +250,17 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
   return (
     <div className="style-editor style-editor-native">
       <div className="style-editor-native-content">
+      <NativeContainer className="style-editor-native-header" variant="fray-container-style-editor-header">
       <div className="style-editor-native-toolbar">
-      {onComponentChange && <label><NativeText>Component</NativeText>
-        <select aria-label="Style component" value={component} onChange={(event) => {
-          if (event.target.value !== 'button' && event.target.value !== 'icon-button' && event.target.value !== 'text' &&
-              event.target.value !== 'container' && event.target.value !== 'panel' &&
-              event.target.value !== 'status-icon' && event.target.value !== 'status-icon-menu' &&
-              event.target.value !== 'process-indicator' && event.target.value !== 'link' &&
-              event.target.value !== 'text-field' && event.target.value !== 'color-field' && event.target.value !== 'scrollable-text' &&
-              event.target.value !== 'slider') throw new Error('Unknown style component.');
-          onComponentChange(event.target.value);
-        }}>
-          <option value="button">Button</option>
-          <option value="icon-button">Icon Button</option>
-          <option value="text">Text</option>
-          <option value="container">Container</option>
-          <option value="panel">Panel</option>
-          <option value="status-icon">Status Icon</option>
-          <option value="status-icon-menu">Status Icon Menu</option>
-          <option value="process-indicator">Process Indicator</option>
-          <option value="link">Link</option>
-          <option value="text-field">Text Field</option>
-          <option value="color-field">Color Field</option>
-          <option value="scrollable-text">Scrollable Text</option>
-          <option value="slider">Slider</option>
-        </select>
-      </label>}
+      {onComponentChange && <>
+        <NativeDropdown label="Style component" value={component}
+          options={Object.entries(components).map(([value, entry]) => ({ value, label: entry.label }))}
+          onChange={(value) => {
+            const next = (Object.keys(components) as ComponentKind[]).find((key) => key === value);
+            if (!next) throw new Error('Unknown style component.');
+            onComponentChange(next);
+          }} />
+      </>}
       <details className="style-editor-native-management">
         <summary><NativeText>Manage variants</NativeText></summary>
         <fieldset className="style-editor-variant-picker">
@@ -286,11 +281,10 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
         </fieldset>
         <div className="style-editor-variant-management">
         <label><NativeText>Variant</NativeText>
-          <select aria-label="Variant to manage" value={source ? sourceId : ''} disabled={!snapshot.ready}
-            onChange={(event) => { setSourceId(event.target.value); setRename(''); setError(''); }}>
-            {!source && <option value="">Select a variant</option>}
-            {snapshot.variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.name}</option>)}
-          </select>
+          <NativeDropdown label="Variant to manage" value={source ? sourceId : ''} disabled={!snapshot.ready}
+            options={[...(!source ? [{ value: '', label: 'Select a variant' }] : []),
+              ...snapshot.variants.map((variant) => ({ value: variant.id, label: variant.name }))]}
+            onChange={(value) => { setSourceId(value); setRename(''); setError(''); }} />
         </label>
         <form onSubmit={createVariant}>
           <label><NativeText>New variant name</NativeText>
@@ -320,14 +314,13 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
         </div>
       </details>
       <label className="style-editor-native-state"><NativeText>State</NativeText>
-        <select aria-label={`${componentLabel} variant state`} value={state}
-          onChange={(event) => {
-            const next = buttonVariantStates.find((value) => value === event.target.value);
+        <NativeDropdown label={`${componentLabel} variant state`} value={state}
+          options={editorStates.map((value) => ({ value, label: stateLabels[value] }))}
+          onChange={(value) => {
+            const next = buttonVariantStates.find((candidate) => candidate === value);
             if (!next) throw new Error('Unknown component variant state.');
             setState(next);
-          }}>
-          {editorStates.map((value) => <option key={value} value={value}>{stateLabels[value]}</option>)}
-        </select>
+          }} />
       </label>
       </div>
       {!snapshot.ready && <p role="status">Loading {component} variants...</p>}
@@ -346,6 +339,9 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
           component === 'link' ? linkVariantCss(selected, true) :
           component === 'text-field' ? textFieldVariantCss(selected, true) :
           component === 'color-field' ? colorFieldVariantCss(selected, true) :
+          component === 'dropdown' ? dropdownVariantCss(selected, true) :
+          component === 'autocomplete' ? autocompleteVariantCss(selected, true) :
+          component === 'accordion' ? accordionVariantCss(selected, true) :
           component === 'scrollable-text' ? scrollableTextVariantCss(selected, true) : sliderVariantCss(selected, true)}</style>
         <button type="button" className="style-editor-native-preview-toggle"
           aria-expanded={showPreview} onClick={() => setShowPreview((previous) => !previous)}>
@@ -353,30 +349,30 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
         </button>
         {component === 'status-icon-menu' && <div>
           <label><NativeText>Presentation</NativeText>
-            <select aria-label="Status Icon Menu preview presentation" value={menuPresentation} onChange={(event) => {
-              if (event.target.value !== 'beside' && event.target.value !== 'replace') throw new Error('Unknown status menu presentation.');
-              setMenuPresentation(event.target.value);
-            }}>
-              <option value="beside">Beside</option><option value="replace">Replace</option>
-            </select>
+            <NativeDropdown label="Status Icon Menu preview presentation" value={menuPresentation}
+              options={[{ value: 'beside', label: 'Beside' }, { value: 'replace', label: 'Replace' }]}
+              onChange={(value) => {
+                if (value !== 'beside' && value !== 'replace') throw new Error('Unknown status menu presentation.');
+                setMenuPresentation(value);
+              }} />
           </label>
           <label><NativeText>Activation</NativeText>
-            <select aria-label="Status Icon Menu preview activation" value={menuActivation} onChange={(event) => {
-              if (event.target.value !== 'hover-focus' && event.target.value !== 'click') throw new Error('Unknown status menu activation.');
-              setMenuActivation(event.target.value);
-            }}>
-              <option value="hover-focus">Hover or focus</option><option value="click">Click</option>
-            </select>
+            <NativeDropdown label="Status Icon Menu preview activation" value={menuActivation}
+              options={[{ value: 'hover-focus', label: 'Hover or focus' }, { value: 'click', label: 'Click' }]}
+              onChange={(value) => {
+                if (value !== 'hover-focus' && value !== 'click') throw new Error('Unknown status menu activation.');
+                setMenuActivation(value);
+              }} />
           </label>
         </div>}
         {component === 'process-indicator' && <label><NativeText>Process</NativeText>
-          <select aria-label="Process Indicator preview process" value={previewProcess} onChange={(event) => {
-            const next = PROCESS_INDICATOR_PROCESSES.find((process) => String(process) === event.target.value);
-            if (next === undefined) throw new Error('Unknown process indicator selection.');
-            setPreviewProcess(next);
-          }}>
-            {PROCESS_INDICATOR_PROCESSES.map((process) => <option key={process} value={process}>{processName(process)}</option>)}
-          </select>
+          <NativeDropdown label="Process Indicator preview process" value={String(previewProcess)}
+            options={PROCESS_INDICATOR_PROCESSES.map((process) => ({ value: String(process), label: processName(process) }))}
+            onChange={(value) => {
+              const next = PROCESS_INDICATOR_PROCESSES.find((process) => String(process) === value);
+              if (next === undefined) throw new Error('Unknown process indicator selection.');
+              setPreviewProcess(next);
+            }} />
         </label>}
         {component === 'slider' && <label><input type="checkbox" checked={previewStrip}
           onChange={(event) => setPreviewStrip(event.target.checked)} /> <NativeText>Highlighted strip</NativeText></label>}
@@ -429,6 +425,29 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
                   aria-label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
                   value={previewText[variant.id] ?? '50px'}
                   rules={{ units: ['px', '%'], min: 0, max: 100, step: 1, decimals: 0 }}
+                  onChange={(value) => setPreviewText((previous) => ({ ...previous, [variant.id]: value }))}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed',
+                    focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }} /> :
+                component === 'accordion' ?
+                <NativeAccordion className="fray-native-accordion-preview" variant={variant.id} title="Group"
+                  label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed',
+                    focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }}>
+                  <NativeText>Group content</NativeText>
+                </NativeAccordion> :
+                component === 'autocomplete' ?
+                <NativeAutocomplete className="fray-native-autocomplete-preview" variant={variant.id}
+                  label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
+                  options={['First', 'Second', 'Third']} value={previewText[variant.id] ?? ''}
+                  onChange={(value) => setPreviewText((previous) => ({ ...previous, [variant.id]: value }))}
+                  onSelect={(value) => setPreviewText((previous) => ({ ...previous, [variant.id]: value }))}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed',
+                    focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }} /> :
+                component === 'dropdown' ?
+                <NativeDropdown className="fray-native-dropdown-preview" variant={variant.id}
+                  label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
+                  options={[{ value: 'first', label: 'First' }, { value: 'second', label: 'Second' }]}
+                  value={previewText[variant.id] ?? 'first'}
                   onChange={(value) => setPreviewText((previous) => ({ ...previous, [variant.id]: value }))}
                   previewState={{ hover: state === 'hover', pressed: state === 'pressed',
                     focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }} /> :
@@ -497,6 +516,7 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
           ))}
         </div>
       </div>
+      </NativeContainer>
       <NativeComponentProperties variants={selected} hub={hub} builtins={builtins} component={component} state={state} ready={snapshot.ready}
         hasDraft={(variantId, selectedState) => drafts.has(`${variantId}:${selectedState}`)}
         hasAnyDraft={drafts.size > 0}

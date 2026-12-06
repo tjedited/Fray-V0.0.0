@@ -120,6 +120,173 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorFieldVariants())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testDropdownVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAutocompleteVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAccordionVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountAccordionProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            await window.webContents.executeJavaScript(`document.querySelector('#accordion-probe .fray-native-accordion-title').focus()`);
+            const key = async (value, code, windowsVirtualKeyCode) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: value, code, windowsVirtualKeyCode });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'char', key: value, code, windowsVirtualKeyCode, text: value === 'Enter' ? '\r' : value });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: value, code, windowsVirtualKeyCode });
+            };
+            const click = async (position) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
+            };
+            await key('Enter', 'Enter', 13);
+            const openingError = await window.webContents.executeJavaScript(`(() => {
+                const title = document.querySelector('#accordion-probe .fray-native-accordion-title');
+                const panel = document.getElementById(title.getAttribute('aria-controls'));
+                if (title.getAttribute('aria-expanded') !== 'true' || panel.inert || panel.getAttribute('aria-hidden') !== 'false')
+                    return 'Keyboard expansion did not expose accordion content: ' + title.outerHTML + ', panel=' + panel.outerHTML.slice(0, 180);
+                return '';
+            })()`);
+            if (openingError) throw new Error(openingError);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const point = await window.webContents.executeJavaScript(`(() => {
+                const titles = document.querySelectorAll('#accordion-probe .fray-native-accordion-title');
+                const panel = document.getElementById(titles[0].getAttribute('aria-controls'));
+                const rect = titles[1].getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, height: panel.getBoundingClientRect().height, style: panel.style.height, overflow: panel.style.overflow };
+            })()`);
+            if (point.height <= 0 || point.style !== 'auto' || point.overflow !== 'visible') throw new Error(`Accordion expansion did not finish: ${JSON.stringify(point)}`);
+            await click({ x: point.x, y: point.y });
+            const independent = await window.webContents.executeJavaScript(`(() => {
+                const titles = document.querySelectorAll('#accordion-probe .fray-native-accordion-title');
+                if (titles[0].getAttribute('aria-expanded') !== 'true' || titles[1].getAttribute('aria-expanded') !== 'true' || !titles[2].disabled)
+                    return false;
+                titles[0].focus();
+                return true;
+            })()`);
+            if (!independent) throw new Error('Accordion groups did not remain independent or disabled');
+            await key(' ', 'Space', 32);
+            const collapsed = await window.webContents.executeJavaScript(`(() => {
+                const title = document.querySelector('#accordion-probe .fray-native-accordion-title');
+                const panel = document.getElementById(title.getAttribute('aria-controls'));
+                return title.getAttribute('aria-expanded') === 'false' && panel.inert && panel.getAttribute('aria-hidden') === 'true';
+            })()`);
+            if (!collapsed) throw new Error('Keyboard collapse did not hide accordion content');
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            if (await window.webContents.executeJavaScript(`document.getElementById(document.querySelector('#accordion-probe .fray-native-accordion-title').getAttribute('aria-controls')).getBoundingClientRect().height`) !== 0)
+                throw new Error('Accordion collapse did not finish');
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+            });
+            await key('Enter', 'Enter', 13);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (await window.webContents.executeJavaScript(`document.getElementById(document.querySelector('#accordion-probe .fray-native-accordion-title').getAttribute('aria-controls')).style.height`) !== 'auto')
+                throw new Error('Accordion did not respect reduced motion');
+            await window.webContents.executeJavaScript(`document.querySelector('#accordion-probe .fray-native-accordion-content button').focus()`);
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.closeAccordionProbe())`,
+            );
+            if (!await window.webContents.executeJavaScript(`document.activeElement === document.querySelector('#accordion-probe .fray-native-accordion-title')`))
+                throw new Error('Closing a controlled accordion did not restore focus from its content');
+        } finally {
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountAccordionProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountDropdownProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const point = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Dropdown probe"]').getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            const click = async (position) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
+            };
+            await click(point);
+            const option = await window.webContents.executeJavaScript(`(() => {
+                const trigger = document.querySelector('[aria-label="Dropdown probe"]');
+                const list = document.querySelector('[role="listbox"][aria-label="Dropdown probe"]');
+                if (!list || list.getBoundingClientRect().bottom > trigger.getBoundingClientRect().top + 1)
+                    throw new Error('Dropdown did not flip above the viewport edge');
+                const target = Array.from(list.querySelectorAll('[role="option"]')).find((item) => item.textContent === 'Two');
+                const rect = target.getBoundingClientRect();
+                if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== target)
+                    throw new Error('Dropdown option is clipped or obscured');
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            await click(option);
+            const selected = await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Dropdown probe"]').textContent`);
+            if (!selected.includes('Two')) throw new Error('Pointer selection failed');
+            await click(point);
+            await click({ x: 1, y: 1 });
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Dropdown probe"]').getAttribute('aria-expanded')`) !== 'false')
+                throw new Error('Outside pointer did not close the dropdown');
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountDropdownProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountAutocompleteProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const point = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Autocomplete probe"]').getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            const click = async (position) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
+            };
+            await click(point);
+            await window.webContents.debugger.sendCommand('Input.insertText', { text: 'rob' });
+            for (const [key, code, windowsVirtualKeyCode] of [['ArrowDown', 'ArrowDown', 40], ['Enter', 'Enter', 13]]) {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+            }
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').value`) !== 'Roboto')
+                throw new Error('Autocomplete keyboard selection failed');
+            await click(point);
+            const option = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Autocomplete probe"]');
+                const list = document.getElementById(input.getAttribute('aria-controls'));
+                if (!list || list.getBoundingClientRect().bottom > input.getBoundingClientRect().top + 1)
+                    throw new Error('Autocomplete did not flip above the viewport edge');
+                const target = Array.from(list.querySelectorAll('[role="option"]')).find((item) => item.textContent === 'Verdana');
+                const rect = target.getBoundingClientRect();
+                if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== target)
+                    throw new Error('Autocomplete option is clipped or obscured');
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            await click(option);
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').value`) !== 'Verdana')
+                throw new Error('Autocomplete pointer selection failed');
+            await click(point);
+            await click({ x: 1, y: 1 });
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').getAttribute('aria-expanded')`) !== 'false')
+                throw new Error('Outside pointer did not close autocomplete');
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountAutocompleteProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountColorFieldProbe())`,
         );
         window.webContents.debugger.attach('1.3');
@@ -452,10 +619,14 @@ app.whenReady().then(async () => {
                 const button = document.querySelector('#interactive-preview-probe .fray-native-button-preview');
                 if (!button.matches(':hover') || getComputedStyle(button).backgroundColor !== 'rgb(30, 40, 50)')
                     throw new Error('Real hover did not update the default preview.');
-                const select = document.querySelector('#interactive-preview-probe [aria-label="Button variant state"]');
-                select.value = 'hover';
-                select.dispatchEvent(new Event('change', { bubbles: true }));
             })()`);
+            await window.webContents.executeJavaScript(`document.querySelector('#interactive-preview-probe [aria-label="Button variant state"]').focus()`);
+            for (const [key, code, windowsVirtualKeyCode] of [['ArrowDown', 'ArrowDown', 40], ['ArrowDown', 'ArrowDown', 40], ['Enter', 'Enter', 13]]) {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+            }
+            if (await window.webContents.executeJavaScript(`document.querySelector('#interactive-preview-probe [aria-label="Button variant state"]').value`) !== 'hover')
+                throw new Error('Keyboard selection did not change the editor state');
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
             await window.webContents.executeJavaScript(`(() => {
                 const button = document.querySelector('#interactive-preview-probe .fray-native-button-preview');
