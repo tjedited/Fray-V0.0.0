@@ -2,6 +2,40 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { test } = require('node:test');
 
+test('button variant registry operations use independent Engine messages', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ButtonVariants } = await server.ssrLoadModule('/message_schema.ts');
+        const frames = [];
+        const errors = [];
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), (error) => errors.push(error), undefined, 1);
+        handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        const load = frames.find((frame) => frame.prefix.operationId === Command.COMMAND_BUTTON_VARIANTS_REQUEST);
+        assert.ok(load);
+        assert.equal(load.header.messageType, MessageType.MESSAGE_TYPE_BUTTON_VARIANTS);
+        assert.deepEqual(JSON.parse(ButtonVariants.decode(load.payload).contents), { version: 1, variants: [] });
+        handler.sendButtonVariants({ contents: '{"version":1,"variants":[]}', save: true, edit: 4 });
+        const save = frames.at(-1);
+        assert.equal(save.prefix.operationId, Command.COMMAND_BUTTON_VARIANTS_REQUEST);
+        assert.equal(ButtonVariants.decode(save.payload).save, true);
+        assert.equal(Number(ButtonVariants.decode(save.payload).edit), 4);
+        handler.onMessage({
+            prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_BUTTON_VARIANTS },
+            header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS },
+            payload: ButtonVariants.encode(ButtonVariants.fromObject({ error: 'disk error' })).finish(),
+        });
+        assert.deepEqual(errors, ['Button variants: disk error']);
+    } finally {
+        await server.close();
+    }
+});
+
 test('application preferences are synchronized and changes are sent independently', async () => {
     const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
     const server = await createServer({

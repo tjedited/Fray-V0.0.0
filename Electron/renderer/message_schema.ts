@@ -18,6 +18,8 @@ export const ApplicationPreferences = fray.ApplicationPreferences;
 export const ApplicationPreferenceChange = fray.ApplicationPreferenceChange;
 /** Generated protobuf binding for the Engine-owned application button stylesheet. */
 export const ApplicationStyle = fray.ApplicationStyle;
+/** Generated protobuf binding for the Engine-owned native button variant registry. */
+export const ButtonVariants = fray.ButtonVariants;
 /** Generated protobuf binding for the installed font families the Engine reports. */
 export const SystemFonts = fray.SystemFonts;
 /** Generated protobuf bindings for project preference operations and snapshots. */

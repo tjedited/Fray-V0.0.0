@@ -28,6 +28,41 @@ app.whenReady().then(async () => {
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(modulePath)}).then((probe) => probe.testBasicComponents())`,
         );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(modulePath)}).then((probe) => probe.testNativeButtonVariants())`,
+            );
+        } finally {
+            window.webContents.debugger.detach();
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(modulePath)}).then((probe) => probe.mountNativeButtonKeyboardProbe())`,
+        );
+        await window.webContents.executeJavaScript(`document.querySelector('#native-button-keyboard-probe button').focus()`);
+        window.webContents.debugger.attach('1.3');
+        try {
+            for (const [index, key] of ['Enter', ' '].entries()) {
+                const code = key === 'Enter' ? 'Enter' : 'Space';
+                const windowsVirtualKeyCode = key === 'Enter' ? 13 : 32;
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                    { type: 'rawKeyDown', key, code, windowsVirtualKeyCode });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                    { type: 'char', key, code, windowsVirtualKeyCode, text: key === 'Enter' ? '\r' : key });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                    { type: 'keyUp', key, code, windowsVirtualKeyCode });
+                const activations = await window.webContents.executeJavaScript(
+                    `Number(document.querySelector('#native-button-keyboard-probe').dataset.activations)`,
+                );
+                if (activations !== index + 1) throw new Error(`${code} did not activate the native button`);
+            }
+        } finally {
+            window.webContents.debugger.detach();
+        }
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(modulePath)}).then((probe) => probe.unmountNativeButtonKeyboardProbe())`,
+        );
         const editorPath = `/@fs${path.join(__dirname, 'style_editor_probe.tsx')}`;
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,

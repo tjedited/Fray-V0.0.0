@@ -1860,6 +1860,38 @@ namespace fray
                 return style::saveButtonStyle(_applicationDirectory, css);
             }
 
+            /**
+             * @brief Loads the application-wide native button variant registry.
+             * Native variants need their own persistent file without replacing legacy button CSS.
+             * The manager uses the same checked file reader, like retrieving a separate style catalog.
+             * See fray::style::loadStyleFile for file handling.
+             * @param defaults Registry contents for first use.
+             * @param contents Receives the saved registry.
+             * @return NONE on success, otherwise a file error.
+             */
+            F_err loadNativeButtonVariants(
+                const std::string& defaults,
+                std::string& contents)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, defaults, contents);
+            }
+
+            /**
+             * @brief Saves the application-wide native button variant registry.
+             * Variant edits must survive restarts without changing the legacy stylesheet.
+             * The manager uses the atomic style-file writer, like filing a separate catalog.
+             * See fray::style::saveStyleFile for file handling.
+             * @param contents Complete registry contents.
+             * @return NONE on success, otherwise a file error.
+             */
+            F_err saveNativeButtonVariants(
+                const std::string& contents)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::saveStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, contents);
+            }
+
         private:
             /**
              * @brief Switches to an existing application database while retaining the current one on failure.

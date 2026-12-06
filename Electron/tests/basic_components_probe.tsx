@@ -15,6 +15,9 @@ import { frayTheme } from '../renderer/fray_theme';
 import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
 import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
 import { NotificationProvider } from '../renderer/notifications';
+import { NativeButton } from '../renderer/native_button';
+import { buttonVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
+import { parseButtonVariants } from '../renderer/button_variants';
 import {
   FrayButton, FrayIconButton, FrayCheckbox, FrayTextField, FrayLink,
   FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar, FrayAutocomplete,
@@ -25,12 +28,128 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
+let keyboardProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+
+/**
+ * Mounts a native button for Electron's real keyboard input test.
+ * The host records activations so the outer test can verify browser behavior.
+ */
+export function mountNativeButtonKeyboardProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'native-button-keyboard-probe';
+  host.dataset.activations = '0';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  keyboardProbe = { host, root };
+  flushSync(() => root.render(<NativeButton onClick={() => {
+    host.dataset.activations = String(Number(host.dataset.activations) + 1);
+  }}>Keyboard button</NativeButton>));
+}
+
+/** Removes the keyboard probe and its React root after the input test. */
+export function unmountNativeButtonKeyboardProbe(): void {
+  const probe = keyboardProbe;
+  if (!probe) throw new Error('Native button keyboard probe is not mounted.');
+  flushSync(() => probe.root.unmount());
+  probe.host.remove();
+  keyboardProbe = undefined;
+}
+
+/**
+ * Exercises custom variant creation, independent editing, validation, and reload in the renderer.
+ * The Engine sender is captured so persistence operations can be checked without waiting for IPC.
+ */
+export function testNativeButtonVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  buttonVariantHub.setSender((operation) => operations.push(operation));
+  const load = buttonVariantHub.loadOperation();
+  buttonVariantHub.receive({ ...load, error: '' });
+  check(buttonVariantHub.current().ready, 'Native button variants did not load');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    let id = '';
+    flushSync(() => { id = buttonVariantHub.copy('fray-button-medium', 'My button'); });
+    const copy = buttonVariantHub.current().variants.find((variant) => variant.id === id);
+    check(copy && operations.length === 1 && operations[0].save, 'Variant copy was not registered and sent');
+    flushSync(() => root.render(<>
+      <NativeButton variant="fray-button-medium" style={{ transition: 'none' }}>Built-in</NativeButton>
+      <NativeButton variant={id} style={{ transition: 'none' }}>Custom</NativeButton>
+    </>));
+    const [builtIn, custom] = Array.from(host.querySelectorAll('button'));
+    for (const property of ['font-size', 'padding', 'border', 'background-color', 'color']) {
+      check(getComputedStyle(builtIn).getPropertyValue(property) === getComputedStyle(custom).getPropertyValue(property),
+        `Copied variant differs from its source: ${property}`);
+    }
+    flushSync(() => buttonVariantHub.update(id, 'My button', {
+      ...copy.styles, default: `${copy.styles.default}; color: rgb(1, 2, 3)`,
+    }));
+    check(getComputedStyle(custom).color === 'rgb(1, 2, 3)' &&
+      getComputedStyle(builtIn).color !== 'rgb(1, 2, 3)', 'Editing a copy changed its built-in source');
+    check(Number(operations.length) === 2, 'Variant edit was not sent independently');
+    let secondId = '';
+    flushSync(() => { secondId = buttonVariantHub.copy(id, 'Another button'); });
+    const second = buttonVariantHub.current().variants.find((variant) => variant.id === secondId);
+    check(second?.styles.default.includes('rgb(1, 2, 3)'), 'Copy of custom variant missed the current styles');
+    flushSync(() => buttonVariantHub.update(id, 'My button', {
+      ...copy.styles, default: `${copy.styles.default}; color: rgb(4, 5, 6)`,
+      enabled: 'color: rgb(7, 8, 9)', focused: 'color: rgb(10, 11, 12)',
+    }));
+    check(buttonVariantHub.current().variants.find((variant) => variant.id === secondId)?.styles.default.includes('rgb(1, 2, 3)'),
+      'Copy inherited a later edit to its source');
+    custom.focus();
+    check(getComputedStyle(custom).color === 'rgb(10, 11, 12)',
+      `Overlapping enabled and focused states did not follow CSS cascade: ${getComputedStyle(custom).color}, focused=${custom.matches(':focus')}, hovered=${custom.matches(':hover')}, active=${document.activeElement?.outerHTML}, connected=${custom.isConnected}, disabled=${custom.disabled}`);
+    custom.blur();
+    buttonVariantHub.receive({ ...operations[0], error: '' });
+    check(buttonVariantHub.current().variants.find((variant) => variant.id === id)?.styles.default.includes('rgb(4, 5, 6)'),
+      'An older save result replaced a newer variant edit');
+    const saved = operations[3];
+    buttonVariantHub.receive({ ...saved, error: '' });
+    buttonVariantHub.receive({ ...saved, save: false, error: '' });
+    check(buttonVariantHub.current().variants.some((variant) => variant.id === id), 'Saved variant did not reload');
+    for (const invalid of [
+      '{"version":1,"variants":[{}]}',
+      JSON.stringify({ version: 1, variants: [{ ...copy, styles: { ...copy.styles, hover: '} body { color: red' } }] }),
+      JSON.stringify({ version: 1, variants: [copy, copy] }),
+    ]) {
+      let rejected = false;
+      try { parseButtonVariants(invalid); } catch { rejected = true; }
+      check(rejected, 'Invalid or unscoped variant data was accepted');
+    }
+    let rejectedBuiltIn = false;
+    try { buttonVariantHub.update('fray-button-medium', 'Changed', copy.styles); } catch { rejectedBuiltIn = true; }
+    check(rejectedBuiltIn, 'Built-in variant was editable');
+    let rejectedInvalid = false;
+    try { buttonVariantHub.update(id, 'My button', { ...copy.styles, default: 'color: definitely-not-a-color' }); }
+    catch { rejectedInvalid = true; }
+    check(rejectedInvalid && buttonVariantHub.current().variants.find((variant) => variant.id === id)?.styles.default.includes('rgb(4, 5, 6)'),
+      'Invalid variant edit replaced the last valid styles');
+    let missingReported = false;
+    const originalError = console.error;
+    try {
+      console.error = (...args) => { if (args.some((arg) => String(arg).includes('Unknown button variant: missing'))) missingReported = true; };
+      flushSync(() => root.render(<NativeButton variant="missing">Missing</NativeButton>));
+      check(host.querySelector('button')?.dataset.frayVariant === 'fray-button-medium' && missingReported,
+        'Missing variant did not report an error and use the default');
+    } finally {
+      console.error = originalError;
+    }
+  } finally {
+    buttonVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
 /** Tests defaults, props, refs and stylesheet hooks in a real renderer. @returns A promise that resolves when the probe completes. */
 export async function testBasicComponents(): Promise<void> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const buttonRef = createRef<HTMLButtonElement>();
+  const nativeRef = createRef<HTMLButtonElement>();
   const linkRef = createRef<HTMLButtonElement>();
   const anchorRef = createRef<HTMLAnchorElement>();
   const iconRef = createRef<HTMLButtonElement>();
@@ -41,6 +160,8 @@ export async function testBasicComponents(): Promise<void> {
   const typographyRef = createRef<HTMLHeadingElement>();
   const snackbarRef = createRef<HTMLDivElement>();
   let clicked = false;
+  let nativeClicks = 0;
+  let submissions = 0;
   const insertedRules: { sheet: CSSStyleSheet; rule: CSSRule }[] = [];
 
   try {
@@ -55,6 +176,14 @@ export async function testBasicComponents(): Promise<void> {
       <div data-pair="typography"><MuiTypography component="h2">Text</MuiTypography><FrayTypography component="h2" ref={typographyRef}>Text</FrayTypography></div>
       <div data-pair="snackbar"><MuiSnackbar open message="Message" transitionDuration={0} /><FraySnackbar ref={snackbarRef} open message="Message" transitionDuration={0} /></div>
       <FrayButton href="#test" ref={anchorRef}>Anchor</FrayButton>
+      <form onSubmit={(event) => { event.preventDefault(); submissions++; }}>
+        <NativeButton ref={nativeRef} className="caller-class" aria-label="Native button"
+          onClick={() => { nativeClicks++; }}>Native</NativeButton>
+        <NativeButton variant="fray-button-small">Small</NativeButton>
+        <NativeButton variant="fray-button-large" style={{ color: 'rgb(1, 2, 3)' }}>Large</NativeButton>
+        <NativeButton disabled onClick={() => { nativeClicks++; }}>Disabled</NativeButton>
+        <NativeButton type="submit">Submit</NativeButton>
+      </form>
       <FrayAccordion title="Group" defaultExpanded><span>Body</span></FrayAccordion>
       <FraySlider value={25} onChange={(_event, value) => { value.toFixed(1); }} />
       <FraySlider variant="bar-value" aria-label="Amount" value="40%" rules={{ units: ['%'], min: 0, max: 100, step: 1 }} onValueChange={() => {}} />
@@ -177,6 +306,25 @@ export async function testBasicComponents(): Promise<void> {
     check(button.classList.contains('caller-class'), 'Caller class was lost');
     button.click();
     check(clicked, 'Button click was not forwarded');
+    const native = nativeRef.current;
+    check(native?.tagName === 'BUTTON' && native.classList.contains('caller-class') &&
+      native.getAttribute('aria-label') === 'Native button', 'Native button lost its ref or attributes');
+    const form = native.closest('form');
+    check(form, 'Native button form is missing');
+    const nativeButtons = form.querySelectorAll<HTMLButtonElement>('.fray-native-button');
+    check(nativeButtons.length === 5 && native.dataset.frayVariant === 'fray-button-medium',
+      'Native built-in buttons or default variant are missing');
+    check(parseFloat(getComputedStyle(nativeButtons[1]).fontSize) < parseFloat(getComputedStyle(native).fontSize) &&
+      parseFloat(getComputedStyle(native).fontSize) < parseFloat(getComputedStyle(nativeButtons[2]).fontSize),
+    'Native variants do not have distinct sizes');
+    check(!native.classList.contains('MuiButton-root'), 'Native button unexpectedly uses MUI');
+    check(getComputedStyle(nativeButtons[2]).color === 'rgb(1, 2, 3)', 'Native per-instance styling was lost');
+    check(getComputedStyle(nativeButtons[3]).opacity === '0.4', 'Native disabled styling was lost');
+    native.click();
+    nativeButtons[3].click();
+    check(nativeClicks === 1 && submissions === 0, 'Native button click, disabled, or default type behavior failed');
+    nativeButtons[4].click();
+    check(Number(submissions) === 1, 'Native submit button did not submit its form');
     check(linkRef.current?.tagName === 'BUTTON', 'Custom link component or ref was lost');
     check(anchorRef.current?.tagName === 'A', 'Button href or anchor ref was lost');
     for (const [hook, ref] of [

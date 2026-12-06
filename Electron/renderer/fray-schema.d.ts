@@ -67,6 +67,18 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): ApplicationStyleMessage;
   }
 
+  interface ButtonVariantsMessage {
+    contents: string;
+    save: boolean;
+    error: string;
+    edit: number | { toString(): string };
+  }
+  interface ButtonVariantsStatic {
+    fromObject(object: { contents: string; save: boolean; edit: number }): object;
+    encode(message: object): { finish(): Uint8Array };
+    decode(bytes: Uint8Array): ButtonVariantsMessage;
+  }
+
   interface SystemFontsMessage {
     families: string[];
   }
@@ -294,6 +306,7 @@ declare module 'virtual:fray-schema' {
     const ApplicationPreferences: ApplicationPreferencesStatic;
     const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
     const ApplicationStyle: ApplicationStyleStatic;
+    const ButtonVariants: ButtonVariantsStatic;
     const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;
     const ProjectPreferenceChange: ProjectPreferenceChangeStatic;

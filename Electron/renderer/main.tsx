@@ -8,6 +8,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import App from './App';
 import { frayTheme } from './fray_theme';
 import { styleHub } from './style_hub';
+import { buttonVariantHub } from './button_variant_hub';
 import { IPCManager } from './ipc_manager';
 import { layoutHub } from './layout_hub';
 import { applicationPreferencesHub } from './application_preferences_hub';
@@ -64,6 +65,8 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
         notify({ type: 'error', title: 'Application preferences', description: status.slice('Application preferences: '.length) });
       if (status.startsWith('Application stylesheet:'))
         notify({ type: 'error', title: 'Application stylesheet', description: status.slice('Application stylesheet: '.length) });
+      if (status.startsWith('Button variants:'))
+        notify({ type: 'error', title: 'Button variants', description: status.slice('Button variants: '.length) });
       if (status.startsWith('Project preferences:'))
         notify({ type: 'error', title: 'Project preferences', description: status.slice('Project preferences: '.length) });
     }, showPrompt, bridge.windowId);
@@ -72,6 +75,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     layoutHub.setSender(messages.sendLayout);
     applicationPreferencesHub.setSender(messages.sendApplicationPreference);
     styleHub.setSender(messages.sendApplicationStyle);
+    buttonVariantHub.setSender(messages.sendButtonVariants);
     projectPreferencesHub.setSender(messages.sendProjectPreference);
     const removePreferenceActive = layoutHub.subscribe((active) => projectPreferencesHub.setActive(active?.id ?? null));
     layoutHub.setStepSender(messages.sendHistoryStep);
@@ -87,6 +91,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       layoutHub.setSender(null);
       applicationPreferencesHub.setSender(null);
       styleHub.setSender(null);
+      buttonVariantHub.setSender(null);
       removePreferenceActive();
       projectPreferencesHub.setSender(null);
       layoutHub.setStepSender(null);
@@ -101,6 +106,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
 }
 
 styleHub.initialize();
+buttonVariantHub.initialize();
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 root.render(
   <ThemeProvider theme={frayTheme}>

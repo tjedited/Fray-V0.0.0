@@ -41,6 +41,7 @@ test('renderer schema is regenerated and interoperates in development and produc
         await fs.mkdir(path.dirname(tempSchema), { recursive: true });
         await fs.mkdir(root, { recursive: true });
         for (const file of ['vite.config.ts', 'vite.schema.ts', 'package.json', 'renderer/message_schema.ts', 'renderer/message.ts', 'renderer/fray-schema.d.ts',
+            'shared/process_instance.ts', 'shared/window_ids.ts',
             'tests/schema_probe.html', 'tests/schema_probe.js', 'tests/schema_probe_worker.js']) {
             const target = path.join(root, file);
             await fs.mkdir(path.dirname(target), { recursive: true });

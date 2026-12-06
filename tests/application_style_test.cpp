@@ -42,6 +42,17 @@ int main(
     assert(fray::style::saveButtonStyle(directory, "") == fray::errors::NONE);
     assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css.empty());
 
+    const std::string initialRegistry = R"({"version":1,"variants":[]})";
+    std::string registry;
+    assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
+           fray::errors::NONE && registry == initialRegistry);
+    const std::string savedRegistry = R"({"version":1,"variants":[{"id":"custom-test"}]})";
+    assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, savedRegistry) == fray::errors::NONE);
+    assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
+           fray::errors::NONE && registry == savedRegistry);
+    assert(fray::style::loadButtonStyle(directory, defaults, css) == fray::errors::NONE && css.empty());
+    assert(fray::style::saveStyleFile(directory, "../outside", savedRegistry) == fray::errors::FAILED_SAVE_STATE);
+
     fs::remove(file);
     const auto target = directory / "other.css";
     { std::ofstream output(target); output << "untouched"; }

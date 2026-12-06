@@ -382,6 +382,15 @@ them per instance. MUI continues to handle button behavior and other unexposed
 styles. Existing saved stylesheets retain their customized values. The other basic component
 stylesheets are initially empty; MUI slot and state classes can be used for
 more specific styling. The Panel menu opens the Style Editor even without a project.
+The separate native button in `Electron/renderer/native_button.tsx` is an
+incremental replacement, not yet used by the Style Editor or existing button
+callers. Its built-in named variants are read-only; `buttonVariantHub.copy`
+creates an independent application-wide variant and `buttonVariantHub.update`
+changes a custom variant's name and state declarations. The Engine stores those
+variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
+State rules use normal CSS cascade and specificity. An unknown variant is logged
+and falls back to Fray Button Medium. Variant management UI and a plug-in API
+remain future work.
 The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.

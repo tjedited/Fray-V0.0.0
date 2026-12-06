@@ -379,6 +379,55 @@ namespace fray
             }
             return;
         }
+        if (prefix.operationId == COMMAND_BUTTON_VARIANTS_REQUEST)
+        {
+            ButtonVariants request;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_BUTTON_VARIANTS ||
+                !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+                !request.error().empty() || request.contents().size() > style::maximumStyleSize ||
+                request.contents().find('\0') != std::string::npos)
+            {
+                log::engineError("Cannot handle button variants: invalid request.");
+                return;
+            }
+            const auto renderer = prefix.senderId;
+            /** @brief Sends the independently produced registry result to the renderer. */
+            const auto deliver = [&ipc, renderer](const ButtonVariants& variants)
+            {
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_BUTTON_VARIANTS, renderer};
+                options.payload = variants.SerializeAsString();
+                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                options.messageType = MESSAGE_TYPE_BUTTON_VARIANTS;
+                options.flags = MESSAGE_FLAG_NO_CONSOLE;
+                ipc.sendBuilt(options);
+            };
+            /** @brief Performs the registry file operation on the application queue. */
+            if (!postApplication([this, request, deliver]
+            {
+                ButtonVariants result;
+                result.set_save(request.save());
+                result.set_edit(request.edit());
+                std::string contents = request.contents();
+                const F_err status = request.save() ? saveNativeButtonVariants(contents)
+                                                    : loadNativeButtonVariants(contents, contents);
+                if (status == errors::NONE) result.set_contents(contents);
+                else result.set_error(request.save() ? "Could not save button variants. See the Engine log."
+                                                     : "Could not load button variants. See the Engine log.");
+                deliver(result);
+            }))
+            {
+                log::engineError("Cannot handle button variants: application worker is stopping.");
+                ButtonVariants result;
+                result.set_save(request.save());
+                result.set_edit(request.edit());
+                result.set_error("Button variants are unavailable during shutdown.");
+                deliver(result);
+            }
+            return;
+        }
         if (prefix.operationId == COMMAND_APPLICATION_PREFERENCES_REQUEST ||
             prefix.operationId == COMMAND_APPLICATION_PREFERENCE_CHANGE)
         {

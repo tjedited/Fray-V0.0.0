@@ -88,6 +88,7 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
   MESSAGE_TYPE_APPLICATION_STYLE = 33;
   MESSAGE_TYPE_SYSTEM_FONTS = 34;
+  MESSAGE_TYPE_BUTTON_VARIANTS = 35;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -192,6 +193,10 @@ enum Command {
   COMMAND_APPLICATION_STYLE = 48;
   // Engine to the application Renderer: the font families installed on this computer, sent unprompted.
   COMMAND_SYSTEM_FONTS = 49;
+  // Renderer requests or saves the application-wide native button variants.
+  COMMAND_BUTTON_VARIANTS_REQUEST = 50;
+  // Engine sends the result of a button variant registry operation.
+  COMMAND_BUTTON_VARIANTS = 51;
 }
 
 // Request or result for an application stylesheet; edit identifies the edit associated with the operation.
@@ -199,6 +204,18 @@ message ApplicationStyle {
   // Request: packaged defaults when loading, edited stylesheet when saving.
   // Result: loaded or saved stylesheet; empty is valid.
   string css = 1;
+  // True for a save operation, false for a load.
+  bool save = 2;
+  // Error text if the operation failed.
+  string error = 3;
+  // Renderer edit number echoed in the result.
+  uint64 edit = 4;
+}
+
+// Request or result for the application-wide native button variant registry.
+message ButtonVariants {
+  // Request: initial registry when loading, edited registry when saving. Result: persisted registry.
+  string contents = 1;
   // True for a save operation, false for a load.
   bool save = 2;
   // Error text if the operation failed.
