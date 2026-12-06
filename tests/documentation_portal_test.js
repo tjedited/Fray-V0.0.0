@@ -186,7 +186,8 @@ test('generated portal describes Engine headers and Electron modules', () => {
       ['Engine/fray/message_router.hpp', 'fray::message::Prefix'],
       ['Engine/fray/process_manager.hpp', 'fray::process::spawn'],
       ['Engine/fray/console_list.hpp', 'fray::console::EntryList'],
-      ['Engine/fray/application_style.hpp', 'fray::style::loadButtonStyle'],
+      ['Engine/fray/application_style.hpp', 'fray::style::loadStyleFile'],
+      ['Engine/fray/application_style.hpp', 'fray::style::saveStyleFile'],
       ['Engine/fray/system_fonts.hpp', 'fray::fonts::installedFamilies'],
     ]) {
       const header = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === source);

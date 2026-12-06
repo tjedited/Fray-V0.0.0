@@ -1,13 +1,14 @@
 /**
- * Manages application-wide native Button and Text variants in the Style Editor.
+ * Manages application-wide native component variants in the Style Editor.
  * @module
  */
 import React, { useState, useSyncExternalStore } from 'react';
 import { FrayButton } from './basic_components';
 import { NativeButtonProperties } from './native_button_properties';
 import { NativeText } from './native_text';
-import { buttonVariantHub, textVariantHub } from './button_variant_hub';
-import { builtInButtonVariants, builtInTextVariants, buttonVariantPreviewCss, buttonVariantStates, textVariantCss, type ButtonVariant, type ButtonVariantState } from './button_variants';
+import { NativeStatusIconMenu } from './native_status_icon_menu';
+import { buttonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, textVariantHub, type ComponentKind } from './button_variant_hub';
+import { builtInButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, buttonVariantPreviewCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, textVariantCss, type ButtonVariant, type ButtonVariantState } from './button_variants';
 import { usePrompts } from './prompts';
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -17,6 +18,25 @@ const stateLabels: Record<ButtonVariantState, string> = {
 const editorStates: readonly ButtonVariantState[] = [
   'default', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled', 'enabled',
 ];
+
+/** Variant catalogs and initial selection for each component editor. */
+const components = {
+  button: { hub: buttonVariantHub, builtins: builtInButtonVariants, fallback: 'fray-button-medium',
+    fallbackName: 'Fray Button Medium', label: 'Button', visible: ['fray-button-small', 'fray-button-medium', 'fray-button-large'] },
+  text: { hub: textVariantHub, builtins: builtInTextVariants, fallback: 'fray-text-default',
+    fallbackName: 'Fray Text Default', label: 'Text', visible: ['fray-text-default', 'fray-text-panel-title'] },
+  container: { hub: containerVariantHub, builtins: builtInContainerVariants, fallback: 'fray-container-default',
+    fallbackName: 'Fray Container Default', label: 'Container', visible: ['fray-container-default'] },
+  panel: { hub: panelVariantHub, builtins: builtInPanelVariants, fallback: 'fray-panel-default',
+    fallbackName: 'Fray Panel Default', label: 'Panel', visible: ['fray-panel-default'] },
+  'status-icon': { hub: statusIconVariantHub, builtins: builtInStatusIconVariants, fallback: 'fray-status-icon-default',
+    fallbackName: 'Fray Status Icon Default', label: 'Status Icon', visible: ['fray-status-icon-default'] },
+  'status-icon-menu': { hub: statusIconMenuVariantHub, builtins: builtInStatusIconMenuVariants, fallback: 'fray-status-icon-menu-default',
+    fallbackName: 'Fray Status Icon Menu Default', label: 'Status Icon Menu', visible: ['fray-status-icon-menu-default'] },
+} satisfies Record<ComponentKind, {
+  hub: typeof buttonVariantHub; builtins: readonly ButtonVariant[]; fallback: string;
+  fallbackName: string; label: string; visible: readonly string[];
+}>;
 
 /** Unfinished state CSS and its validation error, retained while another state is selected. */
 interface Draft {
@@ -36,24 +56,21 @@ interface Draft {
  * @returns Native component variant editor.
  */
 export function NativeButtonEditor({ component = 'button', onComponentChange }: {
-  component?: 'button' | 'text';
-  onComponentChange?: (component: 'button' | 'text') => void;
+  component?: ComponentKind;
+  onComponentChange?: (component: ComponentKind) => void;
 }): React.JSX.Element {
-  const hub = component === 'button' ? buttonVariantHub : textVariantHub;
-  const builtins = component === 'button' ? builtInButtonVariants : builtInTextVariants;
-  const fallback = component === 'button' ? 'fray-button-medium' : 'fray-text-default';
-  const fallbackName = component === 'button' ? 'Fray Button Medium' : 'Fray Text Default';
+  const { hub, builtins, fallback, fallbackName, label: componentLabel, visible: defaultVisible } = components[component];
   const snapshot = useSyncExternalStore(hub.subscribe, hub.current);
   const showPrompt = usePrompts();
-  const [visible, setVisible] = useState<ReadonlySet<string>>(
-    () => new Set(component === 'button' ? ['fray-button-small', 'fray-button-medium', 'fray-button-large'] :
-      ['fray-text-default', 'fray-text-panel-title']));
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set(defaultVisible));
   const [sourceId, setSourceId] = useState(fallback);
   const [newName, setNewName] = useState('');
   const [rename, setRename] = useState('');
   const [state, setState] = useState<ButtonVariantState>('default');
   const [previewId, setPreviewId] = useState(fallback);
   const [showPreview, setShowPreview] = useState(true);
+  const [menuPresentation, setMenuPresentation] = useState<'beside' | 'replace'>('beside');
+  const [menuActivation, setMenuActivation] = useState<'hover-focus' | 'click'>('hover-focus');
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
   const [resetSignal, setResetSignal] = useState<{ id: string; revision: number } | null>(null);
@@ -110,7 +127,7 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
   function confirmDelete(variant: ButtonVariant): void {
     showPrompt({
       title: `Delete ${component} variant?`,
-      description: `Delete "${variant.name}"? ${component === 'button' ? 'Buttons' : 'Text'} using it will fall back to ${fallbackName} and report the missing variant.`,
+      description: `Delete "${variant.name}"? ${componentLabel} instances using it will fall back to ${fallbackName} and report the missing variant.`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Delete', value: 'delete' }],
       onResponse: (response) => {
         if (response !== 'delete') return;
@@ -199,11 +216,17 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
       <div className="style-editor-native-toolbar">
       {onComponentChange && <label><NativeText>Component</NativeText>
         <select aria-label="Style component" value={component} onChange={(event) => {
-          if (event.target.value !== 'button' && event.target.value !== 'text') throw new Error('Unknown style component.');
+          if (event.target.value !== 'button' && event.target.value !== 'text' &&
+              event.target.value !== 'container' && event.target.value !== 'panel' &&
+              event.target.value !== 'status-icon' && event.target.value !== 'status-icon-menu') throw new Error('Unknown style component.');
           onComponentChange(event.target.value);
         }}>
           <option value="button">Button</option>
           <option value="text">Text</option>
+          <option value="container">Container</option>
+          <option value="panel">Panel</option>
+          <option value="status-icon">Status Icon</option>
+          <option value="status-icon-menu">Status Icon Menu</option>
         </select>
       </label>}
       <details className="style-editor-native-management">
@@ -260,10 +283,10 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
         </div>
       </details>
       <label className="style-editor-native-state"><NativeText>State</NativeText>
-        <select aria-label={`${component === 'button' ? 'Button' : 'Text'} variant state`} value={state}
+        <select aria-label={`${componentLabel} variant state`} value={state}
           onChange={(event) => {
             const next = buttonVariantStates.find((value) => value === event.target.value);
-            if (!next) throw new Error('Unknown button variant state.');
+            if (!next) throw new Error('Unknown component variant state.');
             setState(next);
           }}>
           {editorStates.map((value) => <option key={value} value={value}>{stateLabels[value]}</option>)}
@@ -275,11 +298,33 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
       {drafts.size > 0 && <p className="style-editor-error" role="alert">An invalid state CSS draft needs attention. Open State CSS to edit it.</p>}
       {!selected.length && <p role="status">Choose variants in Manage variants to preview and edit.</p>}
       <div className="style-editor-native-preview" aria-label="Variant previews" data-preview-shown={showPreview}>
-        <style>{component === 'button' ? buttonVariantPreviewCss(selected) : textVariantCss(selected, true)}</style>
+        <style>{component === 'button' ? buttonVariantPreviewCss(selected) :
+          component === 'text' ? textVariantCss(selected, true) :
+          component === 'container' ? containerVariantCss(selected, true) :
+          component === 'panel' ? panelVariantCss(selected, true) :
+          component === 'status-icon' ? statusIconVariantCss(selected, true) : statusIconMenuVariantCss(selected, true)}</style>
         <button type="button" className="style-editor-native-preview-toggle"
           aria-expanded={showPreview} onClick={() => setShowPreview((previous) => !previous)}>
           {showPreview ? 'Hide preview' : 'Show preview'}
         </button>
+        {component === 'status-icon-menu' && <div>
+          <label><NativeText>Presentation</NativeText>
+            <select aria-label="Status Icon Menu preview presentation" value={menuPresentation} onChange={(event) => {
+              if (event.target.value !== 'beside' && event.target.value !== 'replace') throw new Error('Unknown status menu presentation.');
+              setMenuPresentation(event.target.value);
+            }}>
+              <option value="beside">Beside</option><option value="replace">Replace</option>
+            </select>
+          </label>
+          <label><NativeText>Activation</NativeText>
+            <select aria-label="Status Icon Menu preview activation" value={menuActivation} onChange={(event) => {
+              if (event.target.value !== 'hover-focus' && event.target.value !== 'click') throw new Error('Unknown status menu activation.');
+              setMenuActivation(event.target.value);
+            }}>
+              <option value="hover-focus">Hover or focus</option><option value="click">Click</option>
+            </select>
+          </label>
+        </div>}
         <div className="style-editor-native-preview-items">
           {selected.map((variant) => (
             <div className="style-editor-native-preview-item" key={variant.id}
@@ -291,7 +336,7 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
                 data-preview-pressed={state === 'pressed' ? '' : undefined}
                 data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                 data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}
-                disabled={state === 'disabled'}>Button</button> :
+                disabled={state === 'disabled'}>Button</button> : component === 'text' ?
                 <span className="fray-native-text-preview" data-fray-variant={variant.id}
                   aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
                   aria-disabled={state === 'disabled'}
@@ -300,7 +345,28 @@ export function NativeButtonEditor({ component = 'button', onComponentChange }: 
                   data-preview-hover={state === 'hover' ? '' : undefined}
                   data-preview-pressed={state === 'pressed' ? '' : undefined}
                   data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
-                  data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>Text</span>}
+                  data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>Text</span> :
+                component === 'status-icon-menu' ?
+                <NativeStatusIconMenu key={`${variant.id}:${menuPresentation}:${menuActivation}`}
+                  className="fray-native-status-icon-menu-preview" variant={variant.id} presentation={menuPresentation} activation={menuActivation}
+                  triggerLabel={`${variant.name}, ${stateLabels[state]} preview`}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed', focused: state === 'focused' || state === 'keyboardFocus',
+                    keyboardFocus: state === 'keyboardFocus', disabled: state === 'disabled', enabled: state === 'enabled' }}>
+                  <button type="button">First</button><button type="button">Second</button>
+                </NativeStatusIconMenu> :
+                <div className={`fray-native-${component}-preview`} data-fray-variant={variant.id}
+                  role={component === 'panel' ? 'region' : component === 'status-icon' ? 'img' : undefined}
+                  aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
+                  aria-disabled={state === 'disabled'}
+                  data-preview-enabled={state === 'enabled' ? '' : undefined}
+                  data-preview-disabled={state === 'disabled' ? '' : undefined}
+                  data-preview-hover={state === 'hover' ? '' : undefined}
+                  data-preview-pressed={state === 'pressed' ? '' : undefined}
+                  data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
+                  data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>
+                  {component === 'status-icon' ? null : component === 'panel' ? <NativeText as="div" variant="fray-text-panel-title" className="panel-title">Panel</NativeText> :
+                    <NativeText>Container</NativeText>}
+                </div>}
             </div>
           ))}
         </div>

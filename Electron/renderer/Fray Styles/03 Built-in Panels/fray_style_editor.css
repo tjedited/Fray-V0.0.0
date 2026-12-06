@@ -115,6 +115,17 @@
   overflow-wrap: anywhere;
 }
 
+.fray-native-panel-preview {
+  box-sizing: border-box;
+  width: 150px;
+  min-height: 85px;
+}
+
+.fray-native-status-icon-menu-preview {
+  align-self: flex-end;
+  margin-right: 8px;
+}
+
 .style-editor-native-preview-toggle,
 .style-editor-property-preview {
   display: none;
@@ -482,7 +493,7 @@
   gap: 8px;
 }
 
-.style-editor-placeholder {
+.fray-native-container.style-editor-placeholder[data-setting] {
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -496,7 +507,7 @@
   transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
 }
 
-.style-editor-placeholder.style-editor-placeholder-deselecting {
+.style-editor-placeholder-row .fray-native-container.style-editor-placeholder[data-setting].style-editor-placeholder-deselecting {
   transition: --command-fill .25s ease, filter 0s, border-color 0s, box-shadow 0s;
 }
 
@@ -517,35 +528,14 @@
 .style-editor-status-toggle {
   position: relative;
   flex: none;
-  width: 9.5px;
-  height: 9.5px;
-}
-
-.style-editor-status-toggle .console-command-status {
-  display: block;
+  display: inline-flex;
+  align-items: center;
 }
 
 .style-editor-status-toggle .style-editor-css-toggle.MuiIconButton-root {
-  position: absolute;
-  top: 50%;
-  right: 0;
   width: 18px;
   height: 24px;
   padding: 0;
-  opacity: 0;
-  transform: translateY(-50%);
-}
-
-.style-editor-status-toggle:hover .console-command-status,
-.style-editor-status-toggle:focus-within .console-command-status,
-.style-editor-status-toggle:has(.style-editor-css-toggle[aria-pressed="true"]) .console-command-status {
-  opacity: 0;
-}
-
-.style-editor-status-toggle:hover .style-editor-css-toggle.MuiIconButton-root,
-.style-editor-status-toggle:focus-within .style-editor-css-toggle.MuiIconButton-root,
-.style-editor-status-toggle .style-editor-css-toggle.MuiIconButton-root[aria-pressed="true"] {
-  opacity: 1;
 }
 
 /* Every table row shares one column template so titles and values line up down the page. */

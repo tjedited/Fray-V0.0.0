@@ -22,6 +22,10 @@ import { useNotifications } from './notifications';
 import { PanelHeaderContext } from './panel';
 import { NativeButtonEditor } from './native_button_editor';
 import { NativeText } from './native_text';
+import { NativeContainer } from './native_container';
+import { NativeStatusIcon } from './native_status_icon';
+import { NativeStatusIconMenu } from './native_status_icon_menu';
+import type { ComponentKind } from './button_variant_hub';
 
 /**
  * Renders one editable :root setting, retaining incomplete field input locally. A CSS toggle beside it swaps a graphical control (select or scrubbing value) for free-form CSS.
@@ -152,14 +156,14 @@ function Setting({ setting, value, disabled, onChange, statusToggle = false, onM
               onBlur={() => { if (!draft.trim()) { setDraft(value); setError(''); } }} />
           )}
         </span>
-        <span className="style-editor-status-toggle">
-          <span className="console-command-status" aria-hidden="true" />
+        <NativeStatusIconMenu className="style-editor-status-toggle" presentation="replace" active={showCss}
+          icon={<NativeStatusIcon className="console-command-status" aria-hidden="true" />}>
           <FrayIconButton className="style-editor-css-toggle" size="small" aria-label={`Custom CSS for ${setting.title}`}
             aria-pressed={showCss} disabled={disabled || (showCss && !representable && !lastGraphical.current)} disableRipple
             onClick={toggleCss}>
             {showCss ? <CssIcon /> : <CssOutlinedIcon />}
           </FrayIconButton>
-        </span>
+        </NativeStatusIconMenu>
       </>
     );
   }
@@ -769,7 +773,7 @@ export function LegacyStyleEditorFront({ active }: { active: boolean }): React.J
             const setting = minimumWidthSettings[index];
             const value = widths[index]?.value ?? '';
             return (
-              <div key={column} className="console-command style-editor-placeholder" data-setting={setting.name}
+              <NativeContainer key={column} className="console-command style-editor-placeholder" data-setting={setting.name}
                 data-selected={selected.has(setting.name)}
                 onPointerDownCapture={(event) => {
                   if (event.target instanceof Element && event.target.closest('.fray-scrubbing-value')) beginEdit(setting);
@@ -788,7 +792,7 @@ export function LegacyStyleEditorFront({ active }: { active: boolean }): React.J
                     cssModes.current.set(setting.name, css);
                   }}
                   onChange={(next, graphical) => change(setting, next, graphical)} />
-              </div>
+              </NativeContainer>
             );
           })}
         </div>
@@ -804,16 +808,24 @@ export function LegacyStyleEditorFront({ active }: { active: boolean }): React.J
  * @returns The Style Editor front.
  */
 export function StyleEditorFront(): React.JSX.Element {
-  const [component, setComponent] = useState<'button' | 'text'>('button');
+  const [component, setComponent] = useState<ComponentKind>('button');
   const [textOpened, setTextOpened] = useState(false);
+  const [containerOpened, setContainerOpened] = useState(false);
+  const [panelOpened, setPanelOpened] = useState(false);
+  const [statusIconOpened, setStatusIconOpened] = useState(false);
+  const [statusIconMenuOpened, setStatusIconMenuOpened] = useState(false);
   /**
    * Selects a component while keeping each opened editor's drafts mounted.
    * Users can return to incomplete CSS without losing their work.
    * This changes workbenches without clearing their notebooks; see {@link NativeButtonEditor}.
    * @param next Component to edit.
    */
-  function selectComponent(next: 'button' | 'text'): void {
+  function selectComponent(next: ComponentKind): void {
     if (next === 'text') setTextOpened(true);
+    if (next === 'container') setContainerOpened(true);
+    if (next === 'panel') setPanelOpened(true);
+    if (next === 'status-icon') setStatusIconOpened(true);
+    if (next === 'status-icon-menu') setStatusIconMenuOpened(true);
     setComponent(next);
   }
   return (
@@ -823,6 +835,18 @@ export function StyleEditorFront(): React.JSX.Element {
       </div>
       {textOpened && <div className="style-editor-page" data-component-editor="text" hidden={component !== 'text'}>
         <NativeButtonEditor component="text" onComponentChange={selectComponent} />
+      </div>}
+      {containerOpened && <div className="style-editor-page" data-component-editor="container" hidden={component !== 'container'}>
+        <NativeButtonEditor component="container" onComponentChange={selectComponent} />
+      </div>}
+      {panelOpened && <div className="style-editor-page" data-component-editor="panel" hidden={component !== 'panel'}>
+        <NativeButtonEditor component="panel" onComponentChange={selectComponent} />
+      </div>}
+      {statusIconOpened && <div className="style-editor-page" data-component-editor="status-icon" hidden={component !== 'status-icon'}>
+        <NativeButtonEditor component="status-icon" onComponentChange={selectComponent} />
+      </div>}
+      {statusIconMenuOpened && <div className="style-editor-page" data-component-editor="status-icon-menu" hidden={component !== 'status-icon-menu'}>
+        <NativeButtonEditor component="status-icon-menu" onComponentChange={selectComponent} />
       </div>}
     </div>
   );

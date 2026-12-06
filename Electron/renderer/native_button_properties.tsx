@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import postcss from 'postcss';
 import { parseColor } from '@orshot/colorshot';
 import { FrayColorField, FraySlider } from './basic_components';
-import { buttonVariantHub } from './button_variant_hub';
+import { buttonVariantHub, type ComponentKind } from './button_variant_hub';
 import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './button_variants';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
@@ -197,7 +197,7 @@ export function NativeButtonProperties({ variants, hub, builtins, component, sta
   variants: readonly ButtonVariant[];
   hub: typeof buttonVariantHub;
   builtins: readonly ButtonVariant[];
-  component: 'button' | 'text';
+  component: ComponentKind;
   state: ButtonVariantState;
   ready: boolean;
   hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
@@ -351,7 +351,7 @@ export function NativeButtonProperties({ variants, hub, builtins, component, sta
   }
 
   return (
-    <section className="style-editor-native-properties" aria-label={`${component === 'button' ? 'Button' : 'Text'} properties`}>
+    <section className="style-editor-native-properties" aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}>
       <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
           <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}><NativeText>{name}</NativeText></button>

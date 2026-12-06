@@ -1,0 +1,7 @@
+.fray-native-status-icon:where(:not([data-fray-custom]))[data-fray-variant="fray-status-icon-default"] {
+  display: block;
+  width: 9.5px;
+  height: 9.5px;
+  border-radius: 50%;
+  background: #fff;
+}

@@ -2,9 +2,11 @@
  * Renders a workspace panel, its header controls, and front and back content.
  * @module
  */
-import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FrayIconButton as IconButton } from './basic_components';
 import { NativeText } from './native_text';
+import { panelVariantHub } from './button_variant_hub';
+import * as log from './log_manager';
 import MenuIcon from '@mui/icons-material/Menu';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
@@ -29,8 +31,12 @@ export const PanelHeaderContext = createContext<{
 } | null>(null);
 
 /**
- * Renders a flippable panel with persistent front and back content, animated controls and drag handling. Owns hover, focus, press and side state and manages animation and pointer listeners.
+ * Renders a flippable workspace panel with persistent front and back content.
+ * Panels need independently editable surfaces without losing their controls or layout behavior.
+ * This section acts as a two-sided frame, managing interaction and applying a shared appearance.
+ * See {@link panelVariantHub} for its saved variants.
  * @param title Panel title and accessible label.
+ * @param variant Registered panel appearance; defaults to Fray Panel Default.
  * @param showTitle Whether to show the title; defaults to true.
  * @param showIcons Whether to show the control icons; the drag handle remains.
  * @param showMenu Whether the panel menu control is shown.
@@ -49,10 +55,12 @@ export const PanelHeaderContext = createContext<{
  * @param onHandleLostPointerCapture Handles lost handle pointer capture.
  * @returns The panel and its controls.
  */
-export default function Panel({ title, showTitle = true, showIcons = true, showMenu = true, canFlip = true, canFullscreen = true, fullscreen = false, onToggleFullscreen, front, back, flipLabels, flipIcons, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
+export default function Panel({ title, variant = 'fray-panel-default', showTitle = true, showIcons = true, showMenu = true, canFlip = true, canFullscreen = true, fullscreen = false, onToggleFullscreen, front, back, flipLabels, flipIcons, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp,
   onHandlePointerCancel, onHandleLostPointerCapture }: {
   /** Panel title and accessible label. */
   title: string;
+  /** Registered built-in or custom panel appearance. */
+  variant?: 'fray-panel-default' | (string & {});
   /** Whether to show the title; defaults to true. */
   showTitle?: boolean;
   /** Whether to show menu, fullscreen and flip icons; the drag handle stays. */
@@ -86,6 +94,14 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
   /** Handles loss of handle pointer capture. */
   onHandleLostPointerCapture: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }): React.JSX.Element {
+  const variantSnapshot = useSyncExternalStore(panelVariantHub.subscribe, panelVariantHub.current);
+  const foundVariant = variantSnapshot.variants.find((candidate) => candidate.id === variant);
+  useEffect(() => {
+    if (variantSnapshot.ready && !foundVariant) log.electronError(`Unknown panel variant: ${variant}. Using Fray Panel Default.`);
+  }, [foundVariant, variantSnapshot.ready, variant]);
+  const resolvedVariant = foundVariant?.id ?? 'fray-panel-default';
+  const customizedVariant = resolvedVariant.startsWith('custom-') ||
+    variantSnapshot.builtInOverrides.some((item) => item.id === resolvedVariant);
   const [panelHovered, setPanelHovered] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -342,7 +358,9 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
   return (
     <section
       ref={sectionRef}
-      className="panel"
+      className="panel fray-native-panel"
+      data-fray-variant={resolvedVariant}
+      data-fray-custom={customizedVariant ? '' : undefined}
       aria-label={title}
       onPointerEnter={() => setPanelHovered(true)}
       onPointerLeave={() => setPanelHovered(false)}

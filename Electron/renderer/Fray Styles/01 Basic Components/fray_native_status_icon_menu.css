@@ -1,0 +1,53 @@
+.fray-native-status-icon-menu:where(:not([data-fray-custom]))[data-fray-variant="fray-status-icon-menu-default"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fray-status-menu-trigger {
+  display: inline-flex;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fray-status-menu-items {
+  position: absolute;
+  z-index: 1;
+}
+
+.fray-status-menu-items[data-presentation="beside"] {
+  right: 100%;
+  top: 50%;
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateY(-50%);
+}
+
+.fray-status-menu-items[data-presentation="replace"] {
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.fray-status-menu-items-inner {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  gap: 8px;
+}
+
+.fray-status-menu-items[data-presentation="replace"][data-open="false"] {
+  opacity: 0;
+}
+
+.fray-native-status-icon-menu[data-presentation="replace"][data-open="true"] > .fray-native-status-icon,
+.fray-native-status-icon-menu[data-presentation="replace"][data-open="true"] > .fray-status-menu-trigger > .fray-native-status-icon {
+  opacity: 0;
+}
+
+.fray-native-status-icon-menu[data-activation="click"] .fray-status-menu-items[data-open="false"] {
+  pointer-events: none;
+}

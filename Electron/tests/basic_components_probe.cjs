@@ -121,6 +121,111 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountStatusMenuProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            /** Locates a visible probe element for real pointer input. @param selector CSS selector. @returns Center point. */
+            const point = (selector) => window.webContents.executeJavaScript(`(() => {
+                const element = document.querySelector(${JSON.stringify(selector)});
+                const rect = element.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            /** Clicks at a previously measured point. @param position Pointer position. */
+            const click = async (position) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
+            };
+            const hoverTrigger = '#status-menu-probe [aria-label="Hover menu"]';
+            const clickTrigger = '#status-menu-probe [aria-label="Click menu"]';
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(hoverTrigger) });
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            const hoverOpen = await window.webContents.executeJavaScript(`(() => {
+                const trigger = document.querySelector(${JSON.stringify(hoverTrigger)});
+                const items = trigger.parentElement.querySelector('.fray-status-menu-items');
+                return trigger.getAttribute('aria-expanded') === 'true' && !items.inert &&
+                    items.getBoundingClientRect().width >= items.firstElementChild.scrollWidth - 1;
+            })()`);
+            if (!hoverOpen) throw new Error('Hover menu did not unfurl its complete item list.');
+            await click(await point('#status-menu-probe button:nth-child(2)'));
+            if (await window.webContents.executeJavaScript(`document.querySelector('#status-menu-probe').dataset.activations`) !== '1')
+                throw new Error('Hover menu item was not reachable.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            await window.webContents.executeJavaScript(`document.activeElement.blur()`);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(hoverTrigger)}).focus()`);
+            if (await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(hoverTrigger)}).getAttribute('aria-expanded')`) !== 'true')
+                throw new Error('Keyboard focus did not open the hover menu.');
+            await window.webContents.executeJavaScript(`document.activeElement.blur()`);
+            await click(await point(clickTrigger));
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            const clickOpen = await window.webContents.executeJavaScript(`(() => {
+                const trigger = document.querySelector(${JSON.stringify(clickTrigger)});
+                const items = trigger.parentElement.querySelector('.fray-status-menu-items');
+                return trigger.getAttribute('aria-expanded') === 'true' && !items.inert &&
+                    items.getBoundingClientRect().width >= items.firstElementChild.scrollWidth - 1;
+            })()`);
+            if (!clickOpen) throw new Error('Click menu did not unfurl its complete item list.');
+            await click(await point('#status-menu-probe > div:nth-child(2) .fray-status-menu-items button:nth-child(2)'));
+            if (await window.webContents.executeJavaScript(`document.querySelector('#status-menu-probe').dataset.activations`) !== '2')
+                throw new Error('Click menu item was not reachable.');
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            const escaped = await window.webContents.executeJavaScript(`(() => {
+                const trigger = document.querySelector(${JSON.stringify(clickTrigger)});
+                return trigger.getAttribute('aria-expanded') === 'false' && document.activeElement === trigger &&
+                    trigger.parentElement.querySelector('.fray-status-menu-items').inert;
+            })()`);
+            if (!escaped) throw new Error('Escape did not close the click menu and restore focus.');
+            await click(await point(clickTrigger));
+            await click({ x: 1, y: 1 });
+            if (await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(clickTrigger)}).getAttribute('aria-expanded')`) !== 'false')
+                throw new Error('Clicking outside did not close the click menu.');
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountStatusMenuProbe())`,
+            );
+        }
+        const statusMountError = await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => { try { probe.mountStatusIconPreviewProbe(); return ''; } catch (error) { return error.stack; } })`,
+        );
+        if (statusMountError) throw new Error(statusMountError);
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const rect = await window.webContents.executeJavaScript(`(() => {
+                const icon = document.querySelector('#status-icon-preview-probe .fray-native-status-icon-preview');
+                if (!icon || icon.tabIndex !== 0 || getComputedStyle(icon).backgroundColor !== 'rgb(10, 10, 10)')
+                    return { error: 'Status Icon default preview is missing or not focusable: ' + (icon ? getComputedStyle(icon).backgroundColor : 'missing') };
+                const rect = icon.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            if (rect.error) throw new Error(rect.error);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rect });
+            const hoverOkay = await window.webContents.executeJavaScript(`(() => {
+                const icon = document.querySelector('#status-icon-preview-probe .fray-native-status-icon-preview');
+                return icon.matches(':hover') && getComputedStyle(icon).backgroundColor === 'rgb(30, 40, 50)';
+            })()`);
+            if (!hoverOkay) throw new Error('Status Icon real hover did not update the preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...rect });
+            const pressOkay = await window.webContents.executeJavaScript(`(() => {
+                const icon = document.querySelector('#status-icon-preview-probe .fray-native-status-icon-preview');
+                return icon.matches(':active') && getComputedStyle(icon).opacity === '0.3' &&
+                    getComputedStyle(icon).outlineWidth === '3px';
+            })()`);
+            if (!pressOkay) throw new Error('Status Icon press and focus did not update the preview.');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...rect });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountStatusIconPreviewProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountInteractivePreviewProbe())`,
         );
         window.webContents.debugger.attach('1.3');

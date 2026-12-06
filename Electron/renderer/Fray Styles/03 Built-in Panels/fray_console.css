@@ -168,42 +168,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: 8px var(--entry-inset);
-  padding: 8px;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 8px;
   user-select: none;
-  background: color-mix(in srgb, color-mix(in srgb, var(--entry-color) 55%, #111) var(--command-fill), transparent);
-  animation: console-command-flash 3s ease-out;
-  filter: opacity(var(--command-opacity));
-  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
-  /* Leaving an entry fades it out slowly; the faster hover transition below brings it up. */
-  transition: --command-fill .25s ease, filter 3s ease, border-color 3s ease, box-shadow 3s ease;
-}
-
-.console-command:hover {
-  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
-  filter: opacity(1);
-  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
-  border-color: var(--entry-border, rgb(255 255 255 / 22%));
-}
-
-@property --command-fill {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 0%;
-}
-
-@property --command-opacity {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: .55;
-}
-
-/* New entries and the entry shown from a notification flash toward their type color at full brightness, then go clear and dim again. */
-@keyframes console-command-flash {
-  from { --command-fill: 75%; --command-opacity: 1; }
-  6% { --command-fill: 100%; --command-opacity: 1; }
-  to { --command-fill: 0%; --command-opacity: .55; }
 }
 
 .console-command[data-severity="command"],
@@ -219,8 +184,8 @@
 }
 
 /* A selected entry stays bright, with a lightened background and a white outline. */
-.console-command[data-selected="true"],
-.console-command[data-selected="true"]:hover {
+.fray-native-container.console-command[data-selected="true"]:is([data-entry-uid], [data-setting]),
+.fray-native-container.console-command[data-selected="true"]:is([data-entry-uid], [data-setting]):hover {
   transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
   filter: opacity(1);
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
@@ -381,15 +346,7 @@
   width: 8px;
 }
 
-.console-command-status {
-  /* Matches the visible circle of the panel handle: a radius of 6 in a 24 unit icon drawn at 19px. */
-  width: 9.5px;
-  height: 9.5px;
-  border-radius: 50%;
-  background: #fff;
-}
-
-.console-command-status[data-status="pending"] {
+.fray-native-status-icon.console-command-status[data-status="pending"] {
   opacity: .3;
 }
 

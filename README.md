@@ -379,9 +379,9 @@ use a contrasting fill. Sizes differ in typography and padding; disabled buttons
 are dimmed.
 The renderer's MUI theme consumes these variables so MUI `sx` can still override
 them per instance. MUI continues to handle button behavior and other unexposed
-styles. Existing saved stylesheets retain their customized values. The other basic component
-stylesheets are initially empty; MUI slot and state classes can be used for
-more specific styling. The Panel menu opens the Style Editor even without a project.
+styles. Existing saved stylesheets retain their customized values. MUI slot and
+state classes can be used for more specific styling. The Panel menu opens the
+Style Editor even without a project.
 The separate native button in `Electron/renderer/native_button.tsx` is an
 incremental replacement, not yet used by existing button callers. The Style Editor
 lets you select visible native variants, preview their states, and create, rename,
@@ -398,13 +398,20 @@ Rendering and performance, Specialized layout properties, and Custom property co
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
 Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
-The same registry also stores native Text variants. The Style Editor's Component
-selector switches between Button and Text while preserving drafts. Text starts with
+The same registry also stores native Text, Container, Panel, Status Icon, and Status Icon Menu variants. The Style Editor's Component
+selector switches between these components while preserving drafts. Text starts with
 Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
 weight 500); both support editable defaults, resets, and independent custom copies.
-Console entry text and panel titles use these native variants.
-State rules use normal CSS cascade and specificity. An unknown variant is logged
-and falls back to Fray Button Medium. A plug-in API remains future work.
+Console entry text and panel titles use these native variants. Fray Container Default
+matches Console entry surfaces and styles Console entries and their matching Style Editor
+containers. Fray Panel Default matches the existing workspace panel surface. Fray Status Icon Default
+matches the Console status dot, including its use in the Style Editor; pending status dimming remains
+Console-specific. The reusable Status Icon Menu supports multiple items, beside or replacement
+presentation, and hover/focus or click activation. Console status labels retain their collision-aware
+animation, and the Style Editor's CSS toggle uses the replacement presentation. Each component
+supports editable defaults, resets, and independent copies.
+State rules use normal CSS cascade and specificity. Unknown variants are logged and fall
+back to the component's default. A plug-in API remains future work.
 The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.

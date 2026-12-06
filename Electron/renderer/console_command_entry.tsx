@@ -12,6 +12,9 @@ import InfoIcon from '@mui/icons-material/Info';
 import { processName } from './console_filter';
 import { configureConsoleTextMeasurement, consoleColumns, consoleEntryColumns, type ConsoleColumnMode } from './console_columns';
 import { NativeText } from './native_text';
+import { NativeContainer } from './native_container';
+import { NativeStatusIcon } from './native_status_icon';
+import { NativeStatusIconMenu } from './native_status_icon_menu';
 import { textVariantHub } from './button_variant_hub';
 
 /** Presentation data for a command whose lifecycle will be supplied by the messaging system. */
@@ -433,7 +436,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
     detailResize.current.observe(content);
   }
   return (
-    <article onMouseEnter={() => revealDetail(true)} onMouseLeave={() => revealDetail(false)} className={notification ? 'console-command console-notification' : 'console-command'}
+    <NativeContainer as="article" onMouseEnter={() => revealDetail(true)} onMouseLeave={() => revealDetail(false)} className={notification ? 'console-command console-notification' : 'console-command'}
       style={{ '--console-meta-width': `${metadataWidth}px` } as React.CSSProperties}
       data-entry-uid={uid} data-selected={selected} data-severity={notification ?? 'command'}>
       <div className="console-command-type" role="img" aria-label={notification ? NOTIFICATION_LABELS[notification] : 'Command'}
@@ -451,11 +454,11 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
           <div className="console-command-time-mask" ref={maskRef}><NativeText as="time" ref={timeRef}>{time}</NativeText></div>
         </div>
       </div>
-      <div className="console-command-state">
+      <NativeStatusIconMenu className="console-command-state" presentation="beside" activation="external"
+        icon={<NativeStatusIcon className="console-command-status" ref={statusDot} data-status={shown} role="img" aria-label={statusText}
+          onPointerEnter={beginStatusHover} onPointerLeave={leaveStatusHover} />}>
         <NativeText className="console-command-status-label" ref={statusLabel} aria-hidden="true">{statusText}</NativeText>
-        <span className="console-command-status" ref={statusDot} data-status={shown} role="img" aria-label={statusText}
-          onPointerEnter={beginStatusHover} onPointerLeave={leaveStatusHover} />
-      </div>
-    </article>
+      </NativeStatusIconMenu>
+    </NativeContainer>
   );
 }

@@ -1,6 +1,6 @@
 ## Opening the Style Editor
 
-Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button and Text variants. Each editor retains its drafts when switching.
+Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Text, Container, Panel, Status Icon, and Status Icon Menu variants. Each editor retains its drafts when switching.
 
 ## Native button variants
 
@@ -28,8 +28,24 @@ The previews show the selected state and also respond to real hover, focus, and 
 
 Select **Text** under **Component** to edit and preview its variants using the same property controls, custom copies, and built-in resets. Fray Text Default uses 12px system text with a 16px line height and is used by Style Editor labels and headings, and by Console entry titles, details, timestamps, status labels, session dividers, filter text, and empty states. Fray Text Panel Titles uses 12px system text at weight 500 with an 18px line height and 50% white; application panel titles use this variant. Text previews support hover and focus. Text is considered enabled unless its native element has `aria-disabled="true"`; that attribute selects its Disabled styles.
 
+## Native Container variants
+
+Select **Container** under **Component** to edit and preview its variants using the same state and property controls. Fray Container Default matches the Console entry surface and is used by Console entries and the matching Style Editor containers. Console-specific layout, selection, and severity indicators remain separate. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Container Default. Like Text, a Container is disabled when it has `aria-disabled="true"`.
+
+## Native Panel variants
+
+Select **Panel** under **Component** to edit its surface and preview state styles. Fray Panel Default matches the existing workspace panel border and background and is used by workspace panels, including the Style Editor. Panel controls, layout, and flip and drag behavior remain separate from the surface style. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Panel Default. The preview responds to hover, focus, and press while showing the selected state.
+
+## Native Status Icon variants
+
+Select **Status Icon** under **Component** to edit and preview the status marker. Fray Status Icon Default matches the Console's 9.5px white dot and is also used in the Style Editor's status toggle. The Console keeps its pending-state dimming and hover label separately; pending opacity takes precedence over variant opacity. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Status Icon Default. The preview shows the selected state and responds to interaction.
+
+## Native Status Icon Menu variants
+
+Select **Status Icon Menu** under **Component** to edit its frame and preview its states. The preview can switch between beside and replacement presentations and between hover/focus and click activation; it contains two interactive sample items. Menus accept multiple caller-provided items. Beside menus unfurl with GSAP and keep their items reachable by keyboard, while replacement menus show items in place of the icon. Click menus close on outside press or Escape; Escape restores trigger focus. The Console retains its specialized collision-aware status-label animation, while the Style Editor's CSS toggle uses the replacement menu and remains visible while active. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Status Icon Menu Default.
+
 ## Editing the stylesheet
 
 In Fixed workspace mode, use **Show MUI stylesheet** to flip the panel and edit the complete existing MUI button stylesheet, not native variant state CSS. Valid changes apply immediately. Invalid drafts remain available for correction while the last valid stylesheet stays active; storage errors and conflicting reloads are reported.
 
-The Engine saves the application button stylesheet and the shared native Button and Text variant registry separately in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Existing button registries load without a Text section.
+The Engine saves the application button stylesheet and the shared native Button, Text, Container, Panel, Status Icon, and Status Icon Menu variant registry separately in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Older registries load without the newer component sections.

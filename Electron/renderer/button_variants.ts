@@ -1,16 +1,20 @@
 /**
- * Describes native Button and Text variants and translates their state declarations into CSS.
+ * Describes native component variants and translates their state declarations into CSS.
  * @module
  */
 import postcss from 'postcss';
 import builtInCss from './Fray Styles/01 Basic Components/fray_native_button.css?raw';
 import textCss from './Fray Styles/01 Basic Components/fray_native_text.css?raw';
+import containerCss from './Fray Styles/01 Basic Components/fray_native_container.css?raw';
+import panelCss from './Fray Styles/01 Basic Components/fray_native_panel.css?raw';
+import statusIconCss from './Fray Styles/01 Basic Components/fray_native_status_icon.css?raw';
+import statusIconMenuCss from './Fray Styles/01 Basic Components/fray_native_status_icon_menu.css?raw';
 
 /** CSS states in stylesheet order; ordinary CSS specificity and cascade decide overlapping states. */
 export const buttonVariantStates = ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const;
-/** A state which may hold declarations in a button variant. */
+/** A state which may hold declarations in a component variant. */
 export type ButtonVariantState = typeof buttonVariantStates[number];
-/** Complete declarations for every button state. */
+/** Complete declarations for every component state. */
 export type ButtonVariantStyles = Readonly<Record<ButtonVariantState, string>>;
 /** An application-wide, independently editable component variant. */
 export interface ButtonVariant {
@@ -50,7 +54,7 @@ const previewSelectors: Record<ButtonVariantState, string> = {
  */
 function builtInDeclarations(selector: string, stylesheet = builtInCss): string {
   const rule = postcss.parse(stylesheet).nodes.find((node) => node.type === 'rule' && node.selector === selector);
-  if (!rule || rule.type !== 'rule') throw new Error(`Missing built-in button rule: ${selector}`);
+  if (!rule || rule.type !== 'rule') throw new Error(`Missing built-in component rule: ${selector}`);
   return rule.nodes.map((node) => node.toString()).join(';\n');
 }
 
@@ -109,6 +113,43 @@ export const builtInTextVariants: readonly ButtonVariant[] = Object.freeze([
   }),
 })));
 
+/** Packaged Container variant, sourced from the same stylesheet used before registry loading. */
+export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-container-default', name: 'Fray Container Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-default"]', containerCss),
+    hover: builtInDeclarations('.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-default"]:hover:not([aria-disabled="true"])', containerCss),
+    enabled: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
+
+/** Packaged Panel variant, sourced from the stylesheet used before registry loading. */
+export const builtInPanelVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-panel-default', name: 'Fray Panel Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-panel:where(:not([data-fray-custom]))[data-fray-variant="fray-panel-default"]', panelCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
+
+/** Packaged Status Icon appearance, matching the Console status marker. */
+export const builtInStatusIconVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-status-icon-default', name: 'Fray Status Icon Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-status-icon:where(:not([data-fray-custom]))[data-fray-variant="fray-status-icon-default"]', statusIconCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
+
+/** Packaged Status Icon Menu appearance for the shared menu frame. */
+export const builtInStatusIconMenuVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-status-icon-menu-default', name: 'Fray Status Icon Menu Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-status-icon-menu:where(:not([data-fray-custom]))[data-fray-variant="fray-status-icon-menu-default"]', statusIconMenuCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
+
 /**
  * Validates declaration text without allowing extra selectors or rules to escape the variant.
  * Variant CSS must remain scoped even when imported from persisted data.
@@ -124,7 +165,7 @@ function validateDeclarations(text: string): void {
   for (const node of rule.nodes) {
     if (node.type === 'comment') continue;
     if (node.type !== 'decl' || !CSS.supports(node.prop, node.value))
-      throw new Error(`Invalid button variant declaration: ${node.toString()}`);
+      throw new Error(`Invalid component variant declaration: ${node.toString()}`);
   }
 }
 
@@ -139,11 +180,11 @@ function validateDeclarations(text: string): void {
  */
 export function parseButtonVariants(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants): ButtonVariant[] {
   if (new TextEncoder().encode(contents).length > 1024 * 1024 || contents.includes('\0'))
-    throw new Error('Button variant registry must be at most 1 MiB and cannot contain NUL characters.');
+    throw new Error('Component variant registry must be at most 1 MiB and cannot contain NUL characters.');
   const parsed: unknown = JSON.parse(contents);
   if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 ||
       !('variants' in parsed) || !Array.isArray(parsed.variants))
-    throw new Error('Invalid button variant registry.');
+    throw new Error('Invalid component variant registry.');
   const ids = new Set<string>();
   // Newly introduced preset names may already belong to independently saved custom variants.
   const protectedBuiltins = builtins === builtInButtonVariants ? builtins.slice(0, 3) : builtins;
@@ -154,14 +195,14 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
         !('name' in item) || typeof item.name !== 'string' || !item.name.trim() ||
         item.name !== item.name.trim() || names.has(item.name.toLocaleLowerCase()) ||
         !('styles' in item) || !item.styles || typeof item.styles !== 'object')
-      throw new Error('Invalid or duplicate button variant.');
+      throw new Error('Invalid or duplicate component variant.');
     const styles = {} as Record<ButtonVariantState, string>;
     if (Object.keys(item.styles).length !== buttonVariantStates.length)
-      throw new Error(`Invalid states for button variant ${item.name}.`);
+      throw new Error(`Invalid states for component variant ${item.name}.`);
     for (const state of buttonVariantStates) {
       const value: unknown = Reflect.get(item.styles, state);
       if (typeof value !== 'string')
-        throw new Error(`Missing ${state} styles for button variant ${item.name}.`);
+        throw new Error(`Missing ${state} styles for component variant ${item.name}.`);
       validateDeclarations(value);
       styles[state] = value;
     }
@@ -181,20 +222,20 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
  */
 export function parseBuiltInButtonOverrides(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants): BuiltInButtonOverride[] {
   const parsed: unknown = JSON.parse(contents);
-  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid button variant registry.');
+  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid component variant registry.');
   if (!('builtins' in parsed)) return [];
-  if (!Array.isArray(parsed.builtins)) throw new Error('Invalid built-in button overrides.');
+  if (!Array.isArray(parsed.builtins)) throw new Error('Invalid built-in component overrides.');
   const ids = new Set<string>();
   return parsed.builtins.map((item: unknown) => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
         !builtins.some((variant) => variant.id === item.id) || ids.has(item.id) ||
         !('styles' in item) || !item.styles || typeof item.styles !== 'object' ||
         Object.keys(item.styles).length !== buttonVariantStates.length)
-      throw new Error('Invalid or duplicate built-in button override.');
+      throw new Error('Invalid or duplicate built-in component override.');
     const styles = {} as Record<ButtonVariantState, string>;
     for (const state of buttonVariantStates) {
       const value: unknown = Reflect.get(item.styles, state);
-      if (typeof value !== 'string') throw new Error(`Missing ${state} built-in button override.`);
+      if (typeof value !== 'string') throw new Error(`Missing ${state} built-in component override.`);
       validateDeclarations(value);
       styles[state] = value;
     }
@@ -242,23 +283,84 @@ export function buttonVariantPreviewCss(variants: readonly ButtonVariant[]): str
 }
 
 /**
- * Generates scoped Text variant rules for real elements or editor previews.
- * The shared declaration model keeps Text edits consistent with button edits.
+ * Generates scoped rules for a non-button component or its editor previews.
+ * ARIA state selectors keep interaction behavior consistent for non-button elements.
  * This addresses a different set of style cards; see {@link buttonVariantCss}.
+ * @param variants Component variants.
+ * @param className Target component or preview class.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+function nonButtonVariantCss(variants: readonly ButtonVariant[], className: string, preview: boolean): string {
+  const textSelectors: Record<ButtonVariantState, string> = {
+    ...selectors, enabled: ':not([aria-disabled="true"])', disabled: '[aria-disabled="true"]',
+    hover: ':hover:not([aria-disabled="true"])', pressed: ':active:not([aria-disabled="true"])',
+  };
+  return variantCss(variants, className,
+    preview ? { ...previewSelectors, enabled: ':is(:not([aria-disabled="true"]), [data-preview-enabled])',
+      hover: ':is(:hover, [data-preview-hover]):not([aria-disabled="true"])',
+      pressed: ':is(:active, [data-preview-pressed]):not([aria-disabled="true"])',
+      disabled: ':is([aria-disabled="true"], [data-preview-disabled])' } : textSelectors);
+}
+
+/**
+ * Generates scoped Text variant rules for real elements or editor previews.
+ * Non-button elements share ARIA-based disabled and live interaction handling.
+ * This addresses a set of style cards; see {@link nonButtonVariantCss}.
  * @param variants Text variants.
  * @param preview Whether to target editor previews.
  * @returns Scoped stylesheet text.
  */
 export function textVariantCss(variants: readonly ButtonVariant[], preview = false): string {
-  const textSelectors: Record<ButtonVariantState, string> = {
-    ...selectors, enabled: ':not([aria-disabled="true"])', disabled: '[aria-disabled="true"]',
-    hover: ':hover:not([aria-disabled="true"])', pressed: ':active:not([aria-disabled="true"])',
-  };
-  return variantCss(variants, preview ? 'fray-native-text-preview' : 'fray-native-text',
-    preview ? { ...previewSelectors, enabled: ':is(:not([aria-disabled="true"]), [data-preview-enabled])',
-      hover: ':is(:hover, [data-preview-hover]):not([aria-disabled="true"])',
-      pressed: ':is(:active, [data-preview-pressed]):not([aria-disabled="true"])',
-      disabled: ':is([aria-disabled="true"], [data-preview-disabled])' } : textSelectors);
+  return nonButtonVariantCss(variants, preview ? 'fray-native-text-preview' : 'fray-native-text', preview);
+}
+
+/**
+ * Generates scoped Container variant rules for real elements or editor previews.
+ * Non-button elements share ARIA-based disabled and live interaction handling.
+ * This addresses Container style cards; see {@link nonButtonVariantCss}.
+ * @param variants Container variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function containerVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return nonButtonVariantCss(variants, preview ? 'fray-native-container-preview' : 'fray-native-container', preview);
+}
+
+/**
+ * Generates scoped Panel variant rules for panels or editor previews.
+ * The shared non-button selectors support ARIA and interactive state styles.
+ * This addresses Panel style cards; see {@link nonButtonVariantCss}.
+ * @param variants Panel variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function panelVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return nonButtonVariantCss(variants, preview ? 'fray-native-panel-preview' : 'fray-native-panel', preview);
+}
+
+/**
+ * Generates scoped Status Icon rules for markers or editor previews.
+ * The shared non-button selectors support ARIA and interactive state styles.
+ * This addresses Status Icon style cards; see {@link nonButtonVariantCss}.
+ * @param variants Status Icon variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function statusIconVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return nonButtonVariantCss(variants, preview ? 'fray-native-status-icon-preview' : 'fray-native-status-icon', preview);
+}
+
+/**
+ * Generates scoped Status Icon Menu rules for menus or editor previews.
+ * The shared non-button selectors support ARIA and interactive state styles.
+ * This addresses menu style cards; see {@link nonButtonVariantCss}.
+ * @param variants Menu variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function statusIconMenuVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return nonButtonVariantCss(variants, preview ? 'fray-native-status-icon-menu-preview' : 'fray-native-status-icon-menu', preview);
 }
 
 /**

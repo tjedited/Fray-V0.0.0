@@ -71,6 +71,105 @@ app.whenReady().then(async () => {
         });
         await wait(1600);
 
+        const statusBefore = await page((selector) => {
+            const icon = document.querySelector(`${selector} .console-command-status`);
+            return { variant: icon.dataset.frayVariant, width: getComputedStyle(icon).width,
+                opacity: getComputedStyle(icon).opacity, role: icon.getAttribute('role'), label: icon.getAttribute('aria-label') };
+        }, shortEntry);
+        assert.deepEqual(statusBefore, { variant: 'fray-status-icon-default', width: '9.5px',
+            opacity: '0.3', role: 'img', label: 'Pending' }, 'Pending status marker must retain its appearance and label');
+        await page(async () => {
+            const { statusIconVariantHub } = await import('/button_variant_hub.ts');
+            statusIconVariantHub.updateBuiltInState('fray-status-icon-default', 'default', 'width: 14px; background: rgb(7, 8, 9); opacity: 1');
+        });
+        const styledStatus = await page((selector) => {
+            const icon = document.querySelector(`${selector} .console-command-status`);
+            return { width: getComputedStyle(icon).width, color: getComputedStyle(icon).backgroundColor,
+                opacity: getComputedStyle(icon).opacity };
+        }, shortEntry);
+        assert.deepEqual(styledStatus, { width: '14px', color: 'rgb(7, 8, 9)', opacity: '0.3' },
+            'Console status icons must follow variant edits while preserving pending dimming');
+        await page(async () => {
+            const { statusIconVariantHub } = await import('/button_variant_hub.ts');
+            statusIconVariantHub.resetBuiltIn('fray-status-icon-default');
+        });
+        await page(async () => {
+            const { statusIconMenuVariantHub } = await import('/button_variant_hub.ts');
+            statusIconMenuVariantHub.updateBuiltInState('fray-status-icon-menu-default', 'default', 'outline: 2px solid rgb(7, 8, 9)');
+        });
+        const styledMenu = await page((selector) => {
+            const menu = document.querySelector(`${selector} .console-command-state`);
+            return { variant: menu.dataset.frayVariant, width: getComputedStyle(menu).outlineWidth,
+                color: getComputedStyle(menu).outlineColor };
+        }, shortEntry);
+        assert.deepEqual(styledMenu, { variant: 'fray-status-icon-menu-default', width: '2px', color: 'rgb(7, 8, 9)' },
+            'Console status menu must follow its editable frame variant');
+        await page(async () => {
+            const { statusIconMenuVariantHub } = await import('/button_variant_hub.ts');
+            statusIconMenuVariantHub.resetBuiltIn('fray-status-icon-menu-default');
+        });
+
+        await page(async () => {
+            const { panelVariantHub } = await import('/button_variant_hub.ts');
+            panelVariantHub.updateBuiltInState('fray-panel-default', 'default', 'border-radius: 13px');
+            panelVariantHub.updateBuiltInState('fray-panel-default', 'hover', 'border-color: rgb(11, 12, 13)');
+        });
+        await moveTo('[aria-label="Console"].panel');
+        await wait(300);
+        const panelAppearance = await page(() => {
+            const panel = document.querySelector('[aria-label="Console"].panel');
+            return { variant: panel.dataset.frayVariant, radius: getComputedStyle(panel).borderRadius,
+                border: getComputedStyle(panel).borderTopColor,
+                fullscreen: !!panel.querySelector('[aria-label="Exit fullscreen"]') };
+        });
+        assert.deepEqual(panelAppearance, { variant: 'fray-panel-default', radius: '13px',
+            border: 'rgb(11, 12, 13)', fullscreen: true },
+        'Fullscreen panels must apply live default and hover variant styles');
+        contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+        await page(async () => {
+            const { panelVariantHub } = await import('/button_variant_hub.ts');
+            panelVariantHub.resetBuiltIn('fray-panel-default');
+        });
+        await wait(300);
+
+        await page(async () => {
+            const { containerVariantHub } = await import('/button_variant_hub.ts');
+            containerVariantHub.updateBuiltInState('fray-container-default', 'default', 'border-radius: 17px');
+            containerVariantHub.updateBuiltInState('fray-container-default', 'hover', 'border-radius: 23px');
+        });
+        await wait(300);
+        await page((selector) => { document.querySelector(selector).dataset.selected = 'true'; }, shortEntry);
+        await wait(250);
+        const containers = await page((selector) => {
+            const items = [...document.querySelectorAll('.console-command')];
+            const target = document.querySelector(selector);
+            const selectedBorder = getComputedStyle(target).borderTopColor;
+            return { items: items.map((item) => ({
+                tag: item.tagName, variant: item.dataset.frayVariant, radius: getComputedStyle(item).borderRadius,
+            })), selectedBorder };
+        }, shortEntry);
+        assert.ok(containers.items.length > 0 && containers.items.every((item) => item.tag === 'ARTICLE' &&
+            item.variant === 'fray-container-default' && item.radius === '17px'),
+        'Console entries must follow the editable Container variant and retain article semantics');
+        assert.equal(containers.selectedBorder, 'rgb(255, 255, 255)', 'Selected entries must retain their selection outline');
+        await moveTo(shortEntry);
+        await wait(300);
+        const hoveredContainer = await page((selector) => {
+            const target = document.querySelector(selector);
+            return { radius: getComputedStyle(target).borderRadius, border: getComputedStyle(target).borderTopColor };
+        }, shortEntry);
+        assert.deepEqual(hoveredContainer, { radius: '23px', border: 'rgb(255, 255, 255)' },
+            'Selected entries must retain their outline while applying editable Container hover styles');
+        await page((selector) => { document.querySelector(selector).dataset.selected = 'false'; }, shortEntry);
+        contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+        await page(async () => {
+            const { containerVariantHub } = await import('/button_variant_hub.ts');
+            containerVariantHub.resetBuiltIn('fray-container-default');
+        });
+        await wait(300);
+        assert.equal(await page((selector) => getComputedStyle(document.querySelector(selector)).borderRadius, shortEntry), '8px',
+            'Resetting Container must restore the Console entry appearance');
+
         await moveTo(`${shortEntry} .console-command-status`);
         await wait(650);
         const initialStatusWidth = await page((selector) =>

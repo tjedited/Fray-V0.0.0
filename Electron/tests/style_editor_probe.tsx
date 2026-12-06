@@ -5,9 +5,12 @@ import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
+import { buttonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
 import { updateVariantDeclaration, variantDeclarationValue } from '../renderer/button_variants';
 import { NativeButton } from '../renderer/native_button';
+import { NativeContainer } from '../renderer/native_container';
+import { NativeStatusIcon } from '../renderer/native_status_icon';
+import { NativeStatusIconMenu } from '../renderer/native_status_icon_menu';
 import { NativeButtonEditor } from '../renderer/native_button_editor';
 import { LegacyStyleEditorFront, StyleEditorBack, StyleEditorControls, StyleEditorHeader } from '../renderer/style_editor';
 import { styleHub, type ButtonStyleOperation } from '../renderer/style_hub';
@@ -94,6 +97,96 @@ export function unmountInteractivePreviewProbe(): void {
   probe.host.remove();
   buttonVariantHub.remove(probe.id);
   buttonVariantHub.setSender(null);
+  interactivePreviewProbe = undefined;
+}
+
+/**
+ * Mounts a Status Icon preview with distinct interaction styles.
+ * The sample must respond to real input as well as the editor's selected state.
+ * This supplies an isolated workbench; see {@link NativeButtonEditor}.
+ */
+export function mountStatusIconPreviewProbe(): void {
+  statusIconVariantHub.setSender(() => {});
+  const id = statusIconVariantHub.copy('fray-status-icon-default', `Status preview ${crypto.randomUUID()}`);
+  const variant = statusIconVariantHub.current().variants.find((item) => item.id === id);
+  check(variant, 'Status preview variant is missing');
+  statusIconVariantHub.update(id, variant.name, {
+    ...variant.styles, default: `${variant.styles.default}; width: 30px; height: 30px; background: rgb(10, 10, 10)`,
+    hover: 'background: rgb(30, 40, 50)', pressed: 'opacity: .3', focused: 'outline: 3px solid rgb(2, 4, 6)',
+  });
+  const host = document.createElement('div');
+  host.id = 'status-icon-preview-probe';
+  host.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;width:800px;height:600px';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  interactivePreviewProbe = { host, root, id };
+  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+    <NativeButtonEditor component="status-icon" />
+  </PromptProvider></NotificationProvider></ThemeProvider>));
+  flushSync(() => {
+    for (const input of host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input')) {
+      const selected = input.parentElement?.textContent === variant.name;
+      if (input.checked !== selected) input.click();
+    }
+  });
+}
+
+/**
+ * Removes the isolated Status Icon preview and its temporary variant.
+ * Test edits must not affect later component probes.
+ * This clears the workbench; see {@link mountStatusIconPreviewProbe}.
+ */
+export function unmountStatusIconPreviewProbe(): void {
+  const probe = interactivePreviewProbe;
+  if (!probe) throw new Error('Status Icon preview probe is not mounted.');
+  flushSync(() => probe.root.unmount());
+  probe.host.remove();
+  statusIconVariantHub.remove(probe.id);
+  statusIconVariantHub.setSender(null);
+  interactivePreviewProbe = undefined;
+}
+
+/**
+ * Mounts hover and click menus with multiple independently clickable items.
+ * Real pointer and keyboard input must be able to reach them after they unfurl.
+ * This supplies an isolated interaction fixture; see {@link NativeStatusIconMenu}.
+ */
+export function mountStatusMenuProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'status-menu-probe';
+  host.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;width:800px;height:600px';
+  host.dataset.activations = '0';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  interactivePreviewProbe = { host, root, id: '' };
+  /** Records an item activation. */
+  function activate(): void { host.dataset.activations = String(Number(host.dataset.activations) + 1); }
+  flushSync(() => root.render(<>
+    <div style={{ position: 'absolute', top: 100, left: 250 }}>
+      <NativeStatusIconMenu presentation="beside" triggerLabel="Hover menu">
+        <button type="button" onClick={activate}>Hover first</button>
+        <button type="button" onClick={activate}>Hover second</button>
+      </NativeStatusIconMenu>
+    </div>
+    <div style={{ position: 'absolute', top: 200, left: 250 }}>
+      <NativeStatusIconMenu presentation="beside" activation="click" triggerLabel="Click menu">
+        <button type="button" onClick={activate}>Click first</button>
+        <button type="button" onClick={activate}>Click second</button>
+      </NativeStatusIconMenu>
+    </div>
+  </>));
+}
+
+/**
+ * Removes the isolated status menu interaction fixture.
+ * Temporary React roots must not affect later component probes.
+ * This clears the workbench; see {@link mountStatusMenuProbe}.
+ */
+export function unmountStatusMenuProbe(): void {
+  const probe = interactivePreviewProbe;
+  if (!probe) throw new Error('Status menu interaction probe is not mounted.');
+  flushSync(() => probe.root.unmount());
+  probe.host.remove();
   interactivePreviewProbe = undefined;
 }
 
@@ -189,7 +282,8 @@ export async function testStyleEditor(): Promise<void> {
       check(!group.hidden && group.querySelector('.style-editor-placeholder-row') === placeholders,
         'Clearing search should restore the existing parameter controls');
       const reference = document.createElement('div');
-      reference.className = 'console-command';
+      reference.className = 'console-command fray-native-container';
+      reference.dataset.frayVariant = 'fray-container-default';
       reference.style.animation = 'none';
       const sample = document.createElement('div');
       sample.className = 'console-command-type';
@@ -197,9 +291,23 @@ export async function testStyleEditor(): Promise<void> {
       const sampleState = document.createElement('div');
       sampleState.className = 'console-command-state';
       const sampleStatus = document.createElement('span');
-      sampleStatus.className = 'console-command-status';
+      sampleStatus.className = 'console-command-status fray-native-status-icon';
+      sampleStatus.dataset.frayVariant = 'fray-status-icon-default';
       sampleState.appendChild(sampleStatus);
       reference.appendChild(sampleState);
+      let containerSave: ButtonVariantOperation | undefined;
+      containerVariantHub.setSender((operation) => { containerSave = operation; });
+      flushSync(() => containerVariantHub.updateBuiltInState('fray-container-default', 'default', 'border-radius: 17px'));
+      check(Array.from(placeholders.children).every((element) =>
+        element.getAttribute('data-fray-variant') === 'fray-container-default' &&
+        getComputedStyle(element).borderRadius === '17px' && getComputedStyle(element).animationName === 'none'),
+      'Style Editor containers must follow the default Container variant');
+      flushSync(() => containerVariantHub.resetBuiltIn('fray-container-default'));
+      check(Array.from(placeholders.children).every((element) => getComputedStyle(element).borderRadius === '8px'),
+        'Resetting Container must restore Style Editor containers');
+      check(containerSave, 'Container reset was not saved');
+      containerVariantHub.receive({ ...containerSave, error: '' });
+      containerVariantHub.setSender(null);
       panelHost.appendChild(reference);
       try {
         const referenceStyle = getComputedStyle(reference);
@@ -310,11 +418,24 @@ export async function testStyleEditor(): Promise<void> {
       const rowHeight = smallBox.getBoundingClientRect().height;
       const status = smallBox.querySelector<HTMLElement>('.console-command-status')!;
       const toggle = smallBox.querySelector<HTMLButtonElement>('[aria-label="Custom CSS for small minimum width"]');
+      const toggleItems = smallBox.querySelector<HTMLElement>('.fray-status-menu-items');
+      check(toggleItems, 'Status menu items are missing');
+      const statusMenu = smallBox.querySelector<HTMLElement>('.fray-native-status-icon-menu');
+      check(statusMenu, 'Style Editor must use the native status menu');
+      let menuSave: ButtonVariantOperation | undefined;
+      statusIconMenuVariantHub.setSender((operation) => { menuSave = operation; });
+      flushSync(() => statusIconMenuVariantHub.updateBuiltInState('fray-status-icon-menu-default', 'default', 'outline: 2px solid rgb(7, 8, 9)'));
+      check(getComputedStyle(statusMenu).outlineWidth === '2px' && getComputedStyle(statusMenu).outlineColor === 'rgb(7, 8, 9)',
+        'Status menu edits must reach the Style Editor toggle');
+      flushSync(() => statusIconMenuVariantHub.resetBuiltIn('fray-status-icon-menu-default'));
+      check(menuSave, 'Status menu reset was not saved');
+      statusIconMenuVariantHub.receive({ ...menuSave, error: '' });
+      statusIconMenuVariantHub.setSender(null);
       check(toggle && toggle.getAttribute('aria-pressed') === 'false' &&
-        toggle.querySelector('[data-testid="CssOutlinedIcon"]') && getComputedStyle(toggle).opacity === '0',
+        toggle.querySelector('[data-testid="CssOutlinedIcon"]') && getComputedStyle(toggleItems).opacity === '0',
       'Status should initially show the circle instead of the outlined CSS toggle');
       flushSync(() => toggle.focus());
-      check(getComputedStyle(toggle).opacity === '1' && getComputedStyle(status).opacity === '0',
+      check(getComputedStyle(toggleItems).opacity === '1' && getComputedStyle(status).opacity === '0',
         'Focusing the status did not reveal the CSS toggle');
       flushSync(() => toggle.click());
       const cssField = smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]');
@@ -323,7 +444,7 @@ export async function testStyleEditor(): Promise<void> {
         !smallBox.querySelector('button[aria-label="small minimum width"]'),
       'CSS toggle did not replace the scrubbing value with a text field');
       flushSync(() => toggle.blur());
-      check(getComputedStyle(toggle).opacity === '1' && getComputedStyle(status).opacity === '0' &&
+      check(getComputedStyle(toggleItems).opacity === '1' && getComputedStyle(status).opacity === '0' &&
         Math.abs(toggle.querySelector('svg')!.getBoundingClientRect().right - status.getBoundingClientRect().right) < 1,
       'Active CSS toggle should remain visible and align with the status circle');
       editText(cssField, 'invalid');
@@ -352,7 +473,7 @@ export async function testStyleEditor(): Promise<void> {
         styleHub.current().css.includes('--fray-button-small-min-width: 16px'),
       'Leaving non-numeric CSS did not restore the last scrubbable value');
       flushSync(() => toggle.blur());
-      check(getComputedStyle(toggle).opacity === '0' && getComputedStyle(status).opacity === '1',
+      check(getComputedStyle(toggleItems).opacity === '0' && getComputedStyle(status).opacity === '1',
         'Turning CSS mode off should restore the status circle');
       flushSync(() => toggle.click());
       check(smallBox.querySelector<HTMLInputElement>('input[aria-label="small minimum width"]')?.value === 'calc(20px + 5px)' &&
@@ -669,6 +790,12 @@ export async function testStyleEditor(): Promise<void> {
       buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
       const variantLoad = buttonVariantHub.loadOperation();
       buttonVariantHub.receive({ ...variantLoad, error: '' });
+      check(statusIconVariantHub.current().ready &&
+        statusIconVariantHub.current().variants.some((variant) => variant.id === 'fray-status-icon-default'),
+      'Older registries without Status Icon data must load the packaged default');
+      check(statusIconMenuVariantHub.current().ready &&
+        statusIconMenuVariantHub.current().variants.some((variant) => variant.id === 'fray-status-icon-menu-default'),
+      'Older registries without Status Icon Menu data must load the packaged default');
       flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
         <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu}
           front={kind.front} back={kind.back} flipLabels={kind.flipLabels} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
@@ -1087,7 +1214,339 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => textVariantHub.resetBuiltIn('fray-text-default'));
       const textPicker = textEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
       check(textPicker, 'Text component selector is missing');
-      flushSync(() => { textPicker.value = 'button'; textPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      flushSync(() => { textPicker.value = 'container'; textPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      const containerEditor = panel.querySelector<HTMLElement>('[data-component-editor="container"]');
+      check(containerEditor && !containerEditor.hidden && textEditor.hidden, 'Switching to Container did not show its editor');
+      const containerCss = containerEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Container Default Default CSS"]');
+      const containerPreview = containerEditor.querySelector<HTMLElement>('.fray-native-container-preview');
+      check(containerCss && containerPreview, 'Container controls or preview are missing');
+      editText(containerCss, 'border-radius: 19px');
+      check(getComputedStyle(containerPreview).borderRadius === '19px', 'Container preview did not apply the override');
+      const containerState = containerEditor.querySelector<HTMLSelectElement>('[aria-label="Container variant state"]');
+      check(containerState, 'Container state selector is missing');
+      flushSync(() => { containerState.value = 'hover'; containerState.dispatchEvent(new Event('change', { bubbles: true })); });
+      const hoverCss = containerEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Container Default Hover CSS"]');
+      check(hoverCss, 'Container hover editor is missing');
+      editText(hoverCss, 'border-radius: 24px');
+      check(getComputedStyle(containerPreview).borderRadius === '24px', 'Container preview did not show the selected hover state');
+      flushSync(() => { containerState.value = 'default'; containerState.dispatchEvent(new Event('change', { bubbles: true })); });
+      const containerName = containerEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
+      const containerCreate = Array.from(containerEditor.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Create copy');
+      check(containerName && containerCreate, 'Container variant creation controls are missing');
+      editText(containerName, 'Custom container');
+      flushSync(() => containerCreate.click());
+      const createdContainer = containerVariantHub.current().variants.find((variant) => variant.name === 'Custom container');
+      check(createdContainer && createdContainer.styles.default.includes('19px') &&
+        containerEditor.querySelector('[aria-label="Custom container"]'), 'Container copy did not preserve the edited appearance');
+      const savedComponents = JSON.parse(variantOperations[variantOperations.length - 1].contents);
+      check(savedComponents.variants.some((variant: { id: string }) => variant.id === created.id) &&
+        savedComponents.text.variants.some((variant: { id: string }) => variant.id === createdText.id) &&
+        savedComponents.container.variants.some((variant: { id: string }) => variant.id === createdContainer.id),
+      'Saving Container must retain Button and Text variants');
+      const containerOperation = variantOperations[variantOperations.length - 1];
+      containerVariantHub.receive({ ...containerOperation, error: '' });
+      containerVariantHub.receive({ ...containerOperation, save: false, error: '' });
+      check(containerVariantHub.current().variants.some((variant) => variant.id === createdContainer.id) &&
+        textVariantHub.current().variants.some((variant) => variant.id === createdText.id),
+      'Container and Text variants did not survive reloading the shared registry');
+      const invalidContainer = JSON.parse(containerOperation.contents);
+      invalidContainer.container.variants = [{}];
+      containerVariantHub.receive({ ...containerOperation, save: false, contents: JSON.stringify(invalidContainer), error: '' });
+      check(!containerVariantHub.current().ready && containerVariantHub.current().error.includes('Invalid saved component variants'),
+        'Malformed Container data must be reported instead of discarded');
+      containerVariantHub.receive({ ...containerOperation, save: false, error: '' });
+      flushSync(() => containerVariantHub.resetBuiltIn('fray-container-default'));
+      check(getComputedStyle(containerPreview).borderRadius === '8px' &&
+        containerVariantHub.current().variants.find((variant) => variant.id === createdContainer.id)?.styles.default.includes('19px'),
+      'Resetting Container must restore the default without changing copies');
+      const containerHost = document.createElement('div');
+      document.body.appendChild(containerHost);
+      const containerRoot = createRoot(containerHost);
+      const previousContainerError = console.error;
+      let missingContainerReported = false;
+      try {
+        flushSync(() => containerRoot.render(<NativeContainer as="article" variant={createdContainer.id}>In use</NativeContainer>));
+        console.error = (...args) => {
+          if (args.some((arg) => String(arg).includes(`Unknown container variant: ${createdContainer.id}`))) missingContainerReported = true;
+        };
+        flushSync(() => containerVariantHub.remove(createdContainer.id));
+        check(containerHost.firstElementChild?.tagName === 'ARTICLE' &&
+          containerHost.firstElementChild.getAttribute('data-fray-variant') === 'fray-container-default' && missingContainerReported,
+        'A deleted Container variant must retain semantics, report the missing reference, and fall back');
+      } finally {
+        console.error = previousContainerError;
+        flushSync(() => containerRoot.unmount());
+        containerHost.remove();
+      }
+      const containerPicker = containerEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(containerPicker, 'Container component selector is missing');
+      flushSync(() => { containerPicker.value = 'panel'; containerPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      const panelEditor = panel.querySelector<HTMLElement>('[data-component-editor="panel"]');
+      const panelCss = panelEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Panel Default Default CSS"]');
+      const panelPreview = panelEditor?.querySelector<HTMLElement>('.fray-native-panel-preview');
+      check(panelEditor && !panelEditor.hidden && containerEditor.hidden && panelCss && panelPreview,
+        'Switching to Panel did not show its editor and preview');
+      check(panel.tagName === 'SECTION' && panel.dataset.frayVariant === 'fray-panel-default' &&
+        getComputedStyle(panel).borderRadius === '8px' && getComputedStyle(panel).backgroundColor === 'rgb(0, 0, 0)' &&
+        getComputedStyle(panel).backgroundImage.startsWith('linear-gradient'),
+      'The default Panel variant must retain the existing panel surface and semantics');
+      editText(panelCss, 'border-radius: 14px; border-color: rgb(7, 8, 9)');
+      check(getComputedStyle(panel).borderRadius === '14px' && getComputedStyle(panel).borderTopColor === 'rgb(7, 8, 9)' &&
+        getComputedStyle(panelPreview).borderRadius === '14px',
+      'Panel edits must update both the workspace panel and its preview');
+      const flipBack = panel.querySelector<HTMLButtonElement>('[aria-label="Show MUI stylesheet"]');
+      check(flipBack, 'Panel flip control is missing after editing');
+      flushSync(() => flipBack.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      check(panel.querySelector<HTMLElement>('[data-side="editor"]')?.hidden === false, 'Edited panel did not flip to its back');
+      const flipFront = panel.querySelector<HTMLButtonElement>('[aria-label="Show variant editor"]');
+      check(flipFront, 'Panel return control is missing after editing');
+      flushSync(() => flipFront.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      check(panel.querySelector<HTMLElement>('[data-side="plugin"]')?.hidden === false &&
+        !panelEditor.hidden, 'Edited panel did not return to the Panel editor');
+      const panelState = panelEditor.querySelector<HTMLSelectElement>('[aria-label="Panel variant state"]');
+      check(panelState, 'Panel state selector is missing');
+      flushSync(() => { panelState.value = 'hover'; panelState.dispatchEvent(new Event('change', { bubbles: true })); });
+      const panelHover = panelEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Panel Default Hover CSS"]');
+      check(panelHover, 'Panel hover editor is missing');
+      editText(panelHover, 'border-radius: 21px');
+      check(getComputedStyle(panelPreview).borderRadius === '21px', 'Panel preview must show its selected hover state');
+      flushSync(() => { panelState.value = 'default'; panelState.dispatchEvent(new Event('change', { bubbles: true })); });
+      const panelName = panelEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
+      const panelCreate = Array.from(panelEditor.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Create copy');
+      check(panelName && panelCreate, 'Panel copy controls are missing');
+      let sharedContainer = '';
+      flushSync(() => { sharedContainer = containerVariantHub.copy('fray-container-default', 'Panel test container'); });
+      editText(panelName, 'Custom panel');
+      flushSync(() => panelCreate.click());
+      const createdPanel = panelVariantHub.current().variants.find((variant) => variant.name === 'Custom panel');
+      check(createdPanel && createdPanel.styles.default.includes('14px') &&
+        panelEditor.querySelector('[aria-label="Custom panel"]'), 'Panel copy did not preserve the edited appearance');
+      const panelOperation = variantOperations[variantOperations.length - 1];
+      const savedPanelComponents = JSON.parse(panelOperation.contents);
+      check(savedPanelComponents.variants.some((variant: { id: string }) => variant.id === created.id) &&
+        savedPanelComponents.text.variants.some((variant: { id: string }) => variant.id === createdText.id) &&
+        savedPanelComponents.container.variants.some((variant: { id: string }) => variant.id === sharedContainer) &&
+        savedPanelComponents.panel.variants.some((variant: { id: string }) => variant.id === createdPanel.id),
+      'Saving Panel must retain the other component catalogs');
+      panelVariantHub.receive({ ...panelOperation, error: '' });
+      panelVariantHub.receive({ ...panelOperation, save: false, error: '' });
+      check(panelVariantHub.current().variants.some((variant) => variant.id === createdPanel.id) &&
+        containerVariantHub.current().variants.some((variant) => variant.id === sharedContainer),
+      'Panel and Container variants did not survive reloading the shared registry');
+      const invalidPanel = JSON.parse(panelOperation.contents);
+      invalidPanel.panel.variants = [{}];
+      panelVariantHub.receive({ ...panelOperation, save: false, contents: JSON.stringify(invalidPanel), error: '' });
+      check(!panelVariantHub.current().ready && panelVariantHub.current().error.includes('Invalid saved component variants'),
+        'Malformed Panel data must be reported instead of discarded');
+      panelVariantHub.receive({ ...panelOperation, save: false, error: '' });
+      flushSync(() => panelVariantHub.resetBuiltIn('fray-panel-default'));
+      check(getComputedStyle(panel).borderRadius === '8px' && getComputedStyle(panelPreview).borderRadius === '8px' &&
+        panelVariantHub.current().variants.find((variant) => variant.id === createdPanel.id)?.styles.default.includes('14px'),
+      'Resetting Panel must restore the default without changing copies');
+      const customPanelHost = document.createElement('div');
+      document.body.appendChild(customPanelHost);
+      const customPanelRoot = createRoot(customPanelHost);
+      const previousPanelError = console.error;
+      let missingPanelReported = false;
+      try {
+        flushSync(() => customPanelRoot.render(<ThemeProvider theme={frayTheme}>
+          <Panel title="Custom panel" variant={createdPanel.id} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+            onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
+        </ThemeProvider>));
+        const customPanel = customPanelHost.querySelector<HTMLElement>('section.panel');
+        check(customPanel && getComputedStyle(customPanel).borderRadius === '14px', 'Custom Panel styling did not apply');
+        console.error = (...args) => {
+          if (args.some((arg) => String(arg).includes(`Unknown panel variant: ${createdPanel.id}`))) missingPanelReported = true;
+        };
+        flushSync(() => panelVariantHub.remove(createdPanel.id));
+        check(customPanel.dataset.frayVariant === 'fray-panel-default' && missingPanelReported,
+          'A deleted Panel variant must report the missing reference and fall back');
+      } finally {
+        console.error = previousPanelError;
+        flushSync(() => customPanelRoot.unmount());
+        customPanelHost.remove();
+      }
+      flushSync(() => containerVariantHub.remove(sharedContainer));
+      const panelPicker = panelEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(panelPicker, 'Panel component selector is missing');
+      flushSync(() => { panelPicker.value = 'status-icon'; panelPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      const statusEditor = panel.querySelector<HTMLElement>('[data-component-editor="status-icon"]');
+      const statusCss = statusEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Default Default CSS"]');
+      const statusPreview = statusEditor?.querySelector<HTMLElement>('.fray-native-status-icon-preview');
+      check(statusEditor && !statusEditor.hidden && panelEditor.hidden && statusCss && statusPreview &&
+        getComputedStyle(statusPreview).width === '9.5px' && getComputedStyle(statusPreview).backgroundColor === 'rgb(255, 255, 255)',
+      'Status Icon editor must preview the existing status marker');
+      const iconHost = document.createElement('div');
+      document.body.appendChild(iconHost);
+      const iconRoot = createRoot(iconHost);
+      try {
+        flushSync(() => iconRoot.render(<NativeStatusIcon role="img" aria-label="Received" />));
+        const icon = iconHost.querySelector<HTMLElement>('[role="img"]');
+        check(icon && icon.getAttribute('aria-label') === 'Received' && getComputedStyle(icon).width === '9.5px',
+          'Status Icon must preserve native semantics and default appearance');
+        editText(statusCss, 'width: 14px; background: rgb(7, 8, 9)');
+        check(getComputedStyle(icon).width === '14px' && getComputedStyle(icon).backgroundColor === 'rgb(7, 8, 9)' &&
+          getComputedStyle(statusPreview).width === '14px', 'Status Icon edits must reach markers and previews');
+        const statusState = statusEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon variant state"]');
+        check(statusState, 'Status Icon state selector is missing');
+        flushSync(() => { statusState.value = 'hover'; statusState.dispatchEvent(new Event('change', { bubbles: true })); });
+        const statusHover = statusEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Default Hover CSS"]');
+        check(statusHover, 'Status Icon hover editor is missing');
+        editText(statusHover, 'width: 18px');
+        check(getComputedStyle(statusPreview).width === '18px', 'Status Icon preview must show the selected hover state');
+        let copiedIcon = '';
+        let retainedPanel = '';
+        let retainedContainer = '';
+        flushSync(() => {
+          retainedPanel = panelVariantHub.copy('fray-panel-default', 'Status test panel');
+          retainedContainer = containerVariantHub.copy('fray-container-default', 'Status test container');
+          copiedIcon = statusIconVariantHub.copy('fray-status-icon-default', 'Custom status icon');
+        });
+        const statusOperation = variantOperations[variantOperations.length - 1];
+        const savedStatusComponents = JSON.parse(statusOperation.contents);
+        check(savedStatusComponents.statusIcon.variants.some((variant: { id: string }) => variant.id === copiedIcon) &&
+          savedStatusComponents.variants.some((variant: { id: string }) => variant.id === created.id) &&
+          savedStatusComponents.text.variants.some((variant: { id: string }) => variant.id === createdText.id) &&
+          savedStatusComponents.panel.variants.some((variant: { id: string }) => variant.id === retainedPanel) &&
+          savedStatusComponents.container.variants.some((variant: { id: string }) => variant.id === retainedContainer),
+        'Status Icon saves must retain other component catalogs');
+        statusIconVariantHub.receive({ ...statusOperation, error: '' });
+        statusIconVariantHub.receive({ ...statusOperation, save: false, error: '' });
+        check(statusIconVariantHub.current().variants.some((variant) => variant.id === copiedIcon),
+          'Status Icon copy must survive a registry reload');
+        const invalidStatus = JSON.parse(statusOperation.contents);
+        invalidStatus.statusIcon.variants = [{}];
+        statusIconVariantHub.receive({ ...statusOperation, save: false, contents: JSON.stringify(invalidStatus), error: '' });
+        check(!statusIconVariantHub.current().ready && statusIconVariantHub.current().error.includes('Invalid saved component variants'),
+          'Malformed Status Icon data must be reported');
+        statusIconVariantHub.receive({ ...statusOperation, save: false, error: '' });
+        flushSync(() => statusIconVariantHub.resetBuiltIn('fray-status-icon-default'));
+        check(getComputedStyle(icon).width === '9.5px' &&
+          statusIconVariantHub.current().variants.find((variant) => variant.id === copiedIcon)?.styles.default.includes('14px'),
+        'Reset must restore the default without changing copies');
+        flushSync(() => iconRoot.render(<NativeStatusIcon variant={copiedIcon} role="img" aria-label="Received" />));
+        check(getComputedStyle(icon).width === '14px', 'Custom Status Icon did not apply');
+        const previousError = console.error;
+        let missingReported = false;
+        try {
+          console.error = (...args) => {
+            if (args.some((arg) => String(arg).includes(`Unknown status icon variant: ${copiedIcon}`))) missingReported = true;
+          };
+          flushSync(() => statusIconVariantHub.remove(copiedIcon));
+          check(icon.dataset.frayVariant === 'fray-status-icon-default' && missingReported &&
+            icon.getAttribute('aria-label') === 'Received', 'Deleted Status Icon must report and fall back without losing semantics');
+        } finally {
+          console.error = previousError;
+        }
+        flushSync(() => {
+          panelVariantHub.remove(retainedPanel);
+          containerVariantHub.remove(retainedContainer);
+        });
+      } finally {
+        flushSync(() => iconRoot.unmount());
+        iconHost.remove();
+      }
+      const statusPicker = statusEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(statusPicker, 'Status Icon component selector is missing');
+      flushSync(() => { statusPicker.value = 'status-icon-menu'; statusPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      const menuEditor = panel.querySelector<HTMLElement>('[data-component-editor="status-icon-menu"]');
+      const menuCss = menuEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Menu Default Default CSS"]');
+      const menuPreview = menuEditor?.querySelector<HTMLElement>('.fray-native-status-icon-menu-preview');
+      check(menuEditor && !menuEditor.hidden && statusEditor.hidden && menuCss && menuPreview,
+        'Status Icon Menu editor and preview are missing');
+      const previewActivation = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu preview activation"]');
+      const previewPresentation = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu preview presentation"]');
+      check(previewActivation && previewPresentation, 'Status menu preview options are missing');
+      flushSync(() => { previewActivation.value = 'click'; previewActivation.dispatchEvent(new Event('change', { bubbles: true })); });
+      flushSync(() => menuEditor.querySelector<HTMLButtonElement>('.fray-native-status-icon-menu-preview .fray-status-menu-trigger')!.click());
+      check(menuEditor.querySelector('.fray-native-status-icon-menu-preview .fray-status-menu-trigger')?.getAttribute('aria-expanded') === 'true' &&
+        menuEditor.querySelectorAll('.fray-native-status-icon-menu-preview .fray-status-menu-items button').length === 2,
+      'Menu preview must open interactively with multiple items');
+      flushSync(() => { previewPresentation.value = 'replace'; previewPresentation.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(menuEditor.querySelector('.fray-native-status-icon-menu-preview')?.getAttribute('data-presentation') === 'replace',
+        'Menu preview must switch presentation');
+      flushSync(() => {
+        previewActivation.value = 'hover-focus'; previewActivation.dispatchEvent(new Event('change', { bubbles: true }));
+        previewPresentation.value = 'beside'; previewPresentation.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const activeMenuPreview = menuEditor.querySelector<HTMLElement>('.fray-native-status-icon-menu-preview');
+      check(activeMenuPreview, 'Status menu preview is missing after switching modes');
+      const menuHost = document.createElement('div');
+      document.body.appendChild(menuHost);
+      const menuRoot = createRoot(menuHost);
+      try {
+        flushSync(() => menuRoot.render(<NativeStatusIconMenu presentation="beside" triggerLabel="Test menu">
+          <button>First item</button><button>Second item</button>
+        </NativeStatusIconMenu>));
+        const menu = menuHost.querySelector<HTMLElement>('.fray-native-status-icon-menu');
+        check(menu && menu.querySelectorAll('.fray-status-menu-items button').length === 2,
+          'Status Icon Menu must accept multiple independent items');
+        editText(menuCss, 'border: 2px solid rgb(7, 8, 9)');
+        check(getComputedStyle(menu).borderTopWidth === '2px' && getComputedStyle(activeMenuPreview).borderTopColor === 'rgb(7, 8, 9)',
+          'Status Icon Menu edits must reach real menus and previews');
+        const menuState = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Status Icon Menu variant state"]');
+        check(menuState, 'Status Icon Menu state selector is missing');
+        flushSync(() => { menuState.value = 'hover'; menuState.dispatchEvent(new Event('change', { bubbles: true })); });
+        const menuHover = menuEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Status Icon Menu Default Hover CSS"]');
+        check(menuHover, 'Status Icon Menu hover editor is missing');
+        editText(menuHover, 'border-width: 4px');
+        check(getComputedStyle(activeMenuPreview).borderTopWidth === '4px', 'Menu preview must show its selected state');
+        let copiedMenu = '';
+        let retainedIcon = '';
+        flushSync(() => {
+          retainedIcon = statusIconVariantHub.copy('fray-status-icon-default', 'Menu test icon');
+          copiedMenu = statusIconMenuVariantHub.copy('fray-status-icon-menu-default', 'Custom status menu');
+        });
+        const operation = variantOperations[variantOperations.length - 1];
+        const saved = JSON.parse(operation.contents);
+        check(saved.statusIconMenu.variants.some((item: { id: string }) => item.id === copiedMenu) &&
+          saved.statusIcon.variants.some((item: { id: string }) => item.id === retainedIcon) &&
+          saved.text.variants.some((item: { id: string }) => item.id === createdText.id) &&
+          saved.variants.some((item: { id: string }) => item.id === created.id),
+        'Menu saves must retain other component catalogs');
+        statusIconMenuVariantHub.receive({ ...operation, error: '' });
+        statusIconMenuVariantHub.receive({ ...operation, save: false, error: '' });
+        check(statusIconMenuVariantHub.current().variants.some((item) => item.id === copiedMenu),
+          'Menu copy must survive a registry reload');
+        const invalid = JSON.parse(operation.contents);
+        invalid.statusIconMenu.variants = [{}];
+        statusIconMenuVariantHub.receive({ ...operation, save: false, contents: JSON.stringify(invalid), error: '' });
+        check(!statusIconMenuVariantHub.current().ready && statusIconMenuVariantHub.current().error.includes('Invalid saved component variants'),
+          'Malformed menu data must be reported');
+        statusIconMenuVariantHub.receive({ ...operation, save: false, error: '' });
+        flushSync(() => statusIconMenuVariantHub.resetBuiltIn('fray-status-icon-menu-default'));
+        check(getComputedStyle(menu).borderTopWidth === '0px' &&
+          statusIconMenuVariantHub.current().variants.find((item) => item.id === copiedMenu)?.styles.default.includes('2px'),
+        'Reset must restore the menu without altering copies');
+        flushSync(() => menuRoot.render(<NativeStatusIconMenu variant={copiedMenu} presentation="beside">
+          <button>First item</button><button>Second item</button>
+        </NativeStatusIconMenu>));
+        check(getComputedStyle(menu).borderTopWidth === '2px', 'Custom menu appearance did not apply');
+        const previousError = console.error;
+        let missingReported = false;
+        try {
+          console.error = (...args) => {
+            if (args.some((arg) => String(arg).includes(`Unknown status icon menu variant: ${copiedMenu}`))) missingReported = true;
+          };
+          flushSync(() => statusIconMenuVariantHub.remove(copiedMenu));
+          check(menu.dataset.frayVariant === 'fray-status-icon-menu-default' && missingReported &&
+            menu.querySelectorAll('.fray-status-menu-items button').length === 2,
+          'Missing menu variants must report and fall back without losing items');
+        } finally {
+          console.error = previousError;
+        }
+        flushSync(() => statusIconVariantHub.remove(retainedIcon));
+      } finally {
+        flushSync(() => menuRoot.unmount());
+        menuHost.remove();
+      }
+      const menuPicker = menuEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(menuPicker, 'Status Icon Menu component selector is missing');
+      flushSync(() => { menuPicker.value = 'button'; menuPicker.dispatchEvent(new Event('change', { bubbles: true })); });
       check(customCss.value === 'min-width: invalid-value' && !native.closest<HTMLElement>('[data-component-editor="button"]')?.hidden,
         'Switching components discarded the button draft');
       flushSync(() => textVariantHub.remove(createdText.id));

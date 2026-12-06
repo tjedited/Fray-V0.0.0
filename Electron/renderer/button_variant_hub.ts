@@ -3,8 +3,8 @@
  * @module
  */
 import {
-  buttonVariantCss, buttonVariantStates, builtInButtonVariants, builtInTextVariants,
-  parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
+  buttonVariantCss, buttonVariantStates, builtInButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants,
+  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './button_variants';
 import * as log from './log_manager';
@@ -31,7 +31,8 @@ export interface ButtonVariantOperation {
   edit: number;
 }
 
-type ComponentKind = 'button' | 'text';
+/** Component catalogs stored together in the native variant registry. */
+export type ComponentKind = 'button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu';
 interface Catalog {
   variants: readonly ButtonVariant[];
   overrides: readonly BuiltInButtonOverride[];
@@ -39,31 +40,41 @@ interface Catalog {
 
 const initialContents = JSON.stringify({ version: 1, variants: [] });
 const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
-  button: builtInButtonVariants, text: builtInTextVariants,
+  button: builtInButtonVariants, text: builtInTextVariants, container: builtInContainerVariants, panel: builtInPanelVariants,
+  'status-icon': builtInStatusIconVariants,
+  'status-icon-menu': builtInStatusIconMenuVariants,
 };
 const listeners = new Set<() => void>();
 let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   button: { variants: builtInButtonVariants, builtInOverrides: [], ready: false, error: '' },
   text: { variants: builtInTextVariants, builtInOverrides: [], ready: false, error: '' },
+  container: { variants: builtInContainerVariants, builtInOverrides: [], ready: false, error: '' },
+  panel: { variants: builtInPanelVariants, builtInOverrides: [], ready: false, error: '' },
+  'status-icon': { variants: builtInStatusIconVariants, builtInOverrides: [], ready: false, error: '' },
+  'status-icon-menu': { variants: builtInStatusIconMenuVariants, builtInOverrides: [], ready: false, error: '' },
 };
 let sender: ((operation: ButtonVariantOperation) => void) | null = null;
 let buttonStyle: HTMLStyleElement | null = null;
 let textStyle: HTMLStyleElement | null = null;
+let containerStyle: HTMLStyleElement | null = null;
+let panelStyle: HTMLStyleElement | null = null;
+let statusIconStyle: HTMLStyleElement | null = null;
+let statusIconMenuStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
 
 /**
- * Publishes both component catalogs together so a save cannot lose another component's changes.
+ * Publishes component catalogs together so a save cannot lose another component's changes.
  * Each built-in is assembled from current packaged defaults and only its saved overrides.
- * This updates two shelves from one filing operation; see {@link save}.
+ * This updates the shelves from one filing operation; see {@link save}.
  * @param catalogs Validated custom variants and overrides by component.
  * @param error Storage error, if any.
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
-  if (!buttonStyle || !textStyle) throw new Error('Component variant registry is not initialized.');
+  if (!buttonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle) throw new Error('Component variant registry is not initialized.');
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
-  for (const kind of ['button', 'text'] as const) {
+  for (const kind of ['button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu'] as const) {
     const { variants, overrides } = catalogs[kind];
     const builtins = packaged[kind].map((variant) => {
       const override = overrides.find((item) => item.id === variant.id);
@@ -75,7 +86,11 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
     });
     const styled = [...variants, ...builtins.filter((variant) => overrides.some((item) => item.id === variant.id))];
     if (kind === 'button') buttonStyle.textContent = buttonVariantCss(styled);
-    else textStyle.textContent = textVariantCss(styled);
+    else if (kind === 'text') textStyle.textContent = textVariantCss(styled);
+    else if (kind === 'container') containerStyle.textContent = containerVariantCss(styled);
+    else if (kind === 'panel') panelStyle.textContent = panelVariantCss(styled);
+    else if (kind === 'status-icon') statusIconStyle.textContent = statusIconVariantCss(styled);
+    else statusIconMenuStyle.textContent = statusIconMenuVariantCss(styled);
     next[kind] = {
       variants: Object.freeze([...builtins, ...variants]),
       builtInOverrides: Object.freeze([...overrides]), ready: true, error,
@@ -86,8 +101,8 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
 }
 
 /**
- * Reports an operation error without discarding either component's current catalog.
- * Both editors share a file, so both need to show failures from that file.
+ * Reports an operation error without discarding any component's current catalog.
+ * The editors share a file, so each needs to show failures from that file.
  * This marks the shared filing cabinet rather than altering its contents; see {@link apply}.
  * @param error Visible error message.
  * @param ready Whether the catalogs are usable.
@@ -96,13 +111,17 @@ function publishError(error: string, ready = true): void {
   snapshots = {
     button: { ...snapshots.button, ready, error },
     text: { ...snapshots.text, ready, error },
+    container: { ...snapshots.container, ready, error },
+    panel: { ...snapshots.panel, ready, error },
+    'status-icon': { ...snapshots['status-icon'], ready, error },
+    'status-icon-menu': { ...snapshots['status-icon-menu'], ready, error },
   };
   for (const listener of [...listeners]) listener();
 }
 
 /**
- * Parses both component catalogs, accepting older files that contain only buttons.
- * A malformed Text section must not be silently lost by the next button save.
+ * Parses component catalogs, accepting older files that omit newer components.
+ * Malformed sections must not be silently lost by the next save.
  * This checks each shelf before opening the cabinet; see {@link save}.
  * @param value Persisted registry JSON.
  * @returns Validated catalogs.
@@ -120,11 +139,35 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(textContents, builtInTextVariants),
     overrides: parseBuiltInButtonOverrides(textContents, builtInTextVariants),
   };
-  return { button, text };
+  const containerContents = 'container' in parsed ? JSON.stringify(parsed.container) : initialContents;
+  if (typeof containerContents !== 'string') throw new Error('Invalid Container variant registry.');
+  const container = {
+    variants: parseButtonVariants(containerContents, builtInContainerVariants),
+    overrides: parseBuiltInButtonOverrides(containerContents, builtInContainerVariants),
+  };
+  const panelContents = 'panel' in parsed ? JSON.stringify(parsed.panel) : initialContents;
+  if (typeof panelContents !== 'string') throw new Error('Invalid Panel variant registry.');
+  const panel = {
+    variants: parseButtonVariants(panelContents, builtInPanelVariants),
+    overrides: parseBuiltInButtonOverrides(panelContents, builtInPanelVariants),
+  };
+  const statusIconContents = 'statusIcon' in parsed ? JSON.stringify(parsed.statusIcon) : initialContents;
+  if (typeof statusIconContents !== 'string') throw new Error('Invalid Status Icon variant registry.');
+  const statusIcon = {
+    variants: parseButtonVariants(statusIconContents, builtInStatusIconVariants),
+    overrides: parseBuiltInButtonOverrides(statusIconContents, builtInStatusIconVariants),
+  };
+  const statusIconMenuContents = 'statusIconMenu' in parsed ? JSON.stringify(parsed.statusIconMenu) : initialContents;
+  if (typeof statusIconMenuContents !== 'string') throw new Error('Invalid Status Icon Menu variant registry.');
+  const statusIconMenu = {
+    variants: parseButtonVariants(statusIconMenuContents, builtInStatusIconMenuVariants),
+    overrides: parseBuiltInButtonOverrides(statusIconMenuContents, builtInStatusIconMenuVariants),
+  };
+  return { button, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu };
 }
 
 /**
- * Saves both catalogs in one independently sent operation.
+ * Saves all catalogs in one independently sent operation.
  * Combining them prevents edits to one component from overwriting the other.
  * One revision labels the shared cabinet; see {@link parseCatalogs}.
  * @param kind Component being changed.
@@ -142,9 +185,17 @@ function save(kind: ComponentKind, catalog: Catalog): void {
   };
   const button = current('button');
   const text = current('text');
+  const container = current('container');
+  const panel = current('panel');
+  const statusIcon = current('status-icon');
+  const statusIconMenu = current('status-icon-menu');
   const next = JSON.stringify({
     version: 1, variants: button.variants, builtins: button.overrides,
     text: { version: 1, variants: text.variants, builtins: text.overrides },
+    container: { version: 1, variants: container.variants, builtins: container.overrides },
+    panel: { version: 1, variants: panel.variants, builtins: panel.overrides },
+    statusIcon: { version: 1, variants: statusIcon.variants, builtins: statusIcon.overrides },
+    statusIconMenu: { version: 1, variants: statusIconMenu.variants, builtins: statusIconMenu.overrides },
   });
   const checked = parseCatalogs(next);
   contents = next;
@@ -174,16 +225,25 @@ function save(kind: ComponentKind, catalog: Catalog): void {
  * @returns Registry operations for that component.
  */
 function createVariantHub(kind: ComponentKind) {
-  const label = kind === 'button' ? 'Button' : 'Text';
+  const label = kind === 'button' ? 'Button' : kind === 'text' ? 'Text' : kind === 'container' ? 'Container' :
+    kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' : 'Status Icon Menu';
   return {
     /** Installs variant stylesheets without changing existing MUI styles. */
     initialize(): void {
-      if (buttonStyle && textStyle) return;
+      if (buttonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle) return;
       buttonStyle = document.createElement('style');
       buttonStyle.id = 'fray-native-button-variants';
       textStyle = document.createElement('style');
       textStyle.id = 'fray-native-text-variants';
-      document.head.append(buttonStyle, textStyle);
+      containerStyle = document.createElement('style');
+      containerStyle.id = 'fray-native-container-variants';
+      panelStyle = document.createElement('style');
+      panelStyle.id = 'fray-native-panel-variants';
+      statusIconStyle = document.createElement('style');
+      statusIconStyle.id = 'fray-native-status-icon-variants';
+      statusIconMenuStyle = document.createElement('style');
+      statusIconMenuStyle.id = 'fray-native-status-icon-menu-variants';
+      document.head.append(buttonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
     current(): ButtonVariantSnapshot { return snapshots[kind]; },
@@ -323,7 +383,7 @@ function createVariantHub(kind: ComponentKind) {
     },
     /**
      * Handles an Engine result without replacing newer local edits.
-     * Revision checks protect both catalogs from delayed independent responses.
+     * Revision checks protect all catalogs from delayed independent responses.
      * This compares a returned receipt with the latest filing; see {@link loadOperation}.
      * @param result Independent load or save result.
      */
@@ -360,3 +420,11 @@ function createVariantHub(kind: ComponentKind) {
 export const buttonVariantHub = createVariantHub('button');
 /** Text view of the shared component-variant registry. */
 export const textVariantHub = createVariantHub('text');
+/** Container view of the shared component-variant registry. */
+export const containerVariantHub = createVariantHub('container');
+/** Panel view of the shared component-variant registry. */
+export const panelVariantHub = createVariantHub('panel');
+/** Status Icon view of the shared component-variant registry. */
+export const statusIconVariantHub = createVariantHub('status-icon');
+/** Status Icon Menu view of the shared component-variant registry. */
+export const statusIconMenuVariantHub = createVariantHub('status-icon-menu');
