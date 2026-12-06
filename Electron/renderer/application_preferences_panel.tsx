@@ -3,7 +3,7 @@
  * @module
  */
 import React, { useEffect, useState } from 'react';
-import { FrayCheckbox as Checkbox } from './basic_components';
+import { NativeCheckbox as Checkbox } from './native_checkbox';
 import { NativeButton as Button } from './native_button';
 import { NativeLink } from './native_link';
 import { applicationPreferencesHub, type ApplicationPreferenceChange, type ApplicationPreferences } from './application_preferences_hub';

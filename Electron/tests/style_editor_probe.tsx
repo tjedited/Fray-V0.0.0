@@ -2,23 +2,27 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ThemeProvider } from '@mui/material/styles';
+import { ColorField } from '@orshot/colorshot/react';
 import MuiLink from '@mui/material/Link';
 import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
 import { builtInContainerVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
+import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeContainer } from '../renderer/native_container';
 import { NativeStatusIcon } from '../renderer/native_status_icon';
 import { NativeStatusIconMenu } from '../renderer/native_status_icon_menu';
 import { NativeProcessIndicator } from '../renderer/native_process_indicator';
 import { NativeLink } from '../renderer/native_link';
-import { NativeTextField } from '../renderer/native_text_field';
+import { NativeLabeledTextField, NativeTextField } from '../renderer/native_text_field';
+import { NativeColorField } from '../renderer/native_color_field';
 import { NativeScrollableText } from '../renderer/native_scrollable_text';
 import { NativeSlider } from '../renderer/native_slider';
 import { FraySlider } from '../renderer/basic_components';
 import { NativeComponentEditor } from '../renderer/native_component_editor';
+import { StyleEditorFront } from '../renderer/style_editor';
 import Panel from '../renderer/panel';
 import { panelKindOf } from '../renderer/panel_kinds';
 import { styleEditorPanelType } from '../renderer/panel_types';
@@ -47,6 +51,185 @@ let interactivePreviewProbe: { host: HTMLDivElement; root: ReturnType<typeof cre
 
 let scrollableProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let sliderProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let colorFieldProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+
+/**
+ * Verifies Color Field variants, persistence, reset, and the interactive editor preview.
+ * The editable trigger and actual property controls share one registry.
+ * This compares both surfaces like two uses of one style card; see {@link NativeColorField}.
+ */
+export function testColorFieldVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  colorFieldVariantHub.setSender((operation) => operations.push(operation));
+  const load = colorFieldVariantHub.loadOperation();
+  colorFieldVariantHub.receive({ ...load, error: '' });
+  check(colorFieldVariantHub.current().ready, 'Older registry did not load Color Field defaults');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let copy = '';
+  try {
+    flushSync(() => root.render(<PromptProvider>
+      <div className="style-editor-property-input">
+        <ColorField label="Previous color" value="#33669980" style={{ fontFamily: 'system-ui, sans-serif' }} modes={['solid']} />
+        <NativeColorField label="Live color" value="#33669980" onChange={() => {}} modes={['solid']} />
+      </div>
+      <StyleEditorFront />
+    </PromptProvider>));
+    const component = host.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    check(component, 'Component selector is missing');
+    flushSync(() => { component.value = 'color-field'; component.dispatchEvent(new Event('change', { bubbles: true })); });
+    const live = host.querySelector<HTMLButtonElement>('[aria-label^="Live color:"]');
+    const previous = host.querySelector<HTMLButtonElement>('[aria-label^="Previous color:"]');
+    const preview = host.querySelector<HTMLButtonElement>('[aria-label^="Fray Color Field Default, Default preview:"]');
+    check(live && previous && preview, 'Color Field control or preview is missing');
+    for (const property of ['height', 'padding', 'border', 'border-radius', 'background-color', 'color', 'font-size', 'line-height']) {
+      check(getComputedStyle(live).getPropertyValue(property) === getComputedStyle(previous).getPropertyValue(property),
+        `Color Field changed its existing ${property}`);
+    }
+    check(getComputedStyle(live).height === '32px', 'Color Field default height changed');
+    flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'default', 'height: 43px'));
+    check(getComputedStyle(live).height === '43px' && getComputedStyle(preview).height === '43px',
+      'Color Field edit did not reach the live control and preview');
+    flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'hover', 'opacity: 0.4'));
+    const state = host.querySelector<HTMLSelectElement>('[aria-label="Color Field variant state"]');
+    check(state, 'Color Field state selector is missing');
+    flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+    check(getComputedStyle(preview).opacity === '0.4', 'Selected Color Field preview state was not applied');
+    flushSync(() => { copy = colorFieldVariantHub.copy('fray-color-field-default', 'Copied color field'); });
+    const saved = operations.at(-1);
+    check(saved && JSON.parse(saved.contents).colorField.variants.some((variant: { id: string }) => variant.id === copy),
+      'Color Field copy was not included in the shared registry');
+    colorFieldVariantHub.receive({ ...saved, error: '' });
+    colorFieldVariantHub.receive({ ...saved, save: false, error: '' });
+    flushSync(() => colorFieldVariantHub.resetBuiltIn('fray-color-field-default'));
+    check(getComputedStyle(live).height === '32px' &&
+      colorFieldVariantHub.current().variants.find((variant) => variant.id === copy)?.styles.default.includes('43px'),
+    'Color Field reset did not preserve the independent copy');
+    const reset = operations.at(-1);
+    check(reset, 'Color Field reset was not saved');
+    colorFieldVariantHub.receive({ ...reset, error: '' });
+    colorFieldVariantHub.receive({ ...reset, save: false, contents: '{"version":1,"variants":[],"colorField":{}}', error: '' });
+    check(!colorFieldVariantHub.current().ready && colorFieldVariantHub.current().error.includes('Invalid'),
+      'Malformed Color Field registry did not surface an error');
+    colorFieldVariantHub.receive({ ...reset, save: false, error: '' });
+    check(colorFieldVariantHub.current().ready, 'Valid Color Field registry did not recover');
+  } finally {
+    if (copy && colorFieldVariantHub.current().variants.some((variant) => variant.id === copy))
+      flushSync(() => colorFieldVariantHub.remove(copy));
+    const last = operations.at(-1);
+    if (last) colorFieldVariantHub.receive({ ...last, error: '' });
+    colorFieldVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
+ * Mounts color fields for pointer and picker-mode interaction.
+ * The recorded callbacks distinguish live movement from completed changes.
+ * See {@link NativeColorField} for the controlled value contract.
+ */
+export function mountColorFieldProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'color-field-probe';
+  host.style.cssText = 'position:fixed;inset:0;z-index:999;background:#000;padding:40px';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Holds color values and callback counts for the interaction probe. @returns Test fields. */
+  function Probe(): React.JSX.Element {
+    const [value, setValue] = React.useState('#33669980');
+    const [gradient, setGradient] = React.useState('linear-gradient(90deg, red, blue)');
+    const [live, setLive] = React.useState(0);
+    const [commits, setCommits] = React.useState(0);
+    return <div data-live={live} data-commits={commits} data-value={value} data-gradient={gradient}>
+      <NativeColorField label="Solid probe" value={value} modes={['solid']} storageKey={null}
+        onLiveChange={() => setLive((count) => count + 1)}
+        onChange={(next) => { setValue(next); setCommits((count) => count + 1); }} />
+      <NativeColorField label="Gradient probe" value={gradient} storageKey={null} onChange={setGradient} />
+    </div>;
+  }
+  colorFieldProbe = { host, root };
+  flushSync(() => root.render(<Probe />));
+}
+
+/**
+ * Removes the isolated color field probe and any open picker.
+ * Later probes need a clear page; see {@link mountColorFieldProbe}.
+ */
+export function unmountColorFieldProbe(): void {
+  if (!colorFieldProbe) throw new Error('Color Field probe is not mounted.');
+  flushSync(() => colorFieldProbe!.root.unmount());
+  colorFieldProbe.host.remove();
+  colorFieldProbe = undefined;
+}
+
+/**
+ * Checks Icon Button variants in the editor and their live controls.
+ * The registry must preserve separate built-ins and copies across saves.
+ * This compares a live control with its style card; see {@link StyleEditorFront}.
+ */
+export function testIconButtonVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  iconButtonVariantHub.setSender((operation) => operations.push(operation));
+  const load = iconButtonVariantHub.loadOperation();
+  iconButtonVariantHub.receive({ ...load, error: '' });
+  check(iconButtonVariantHub.current().ready && iconButtonVariantHub.current().variants.length === 5,
+    'An older registry must load Icon Button defaults');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let copy = '';
+  try {
+    flushSync(() => root.render(<PromptProvider>
+      <NativeIconButton variant="fray-icon-button-panel" aria-label="Live icon">+</NativeIconButton>
+      <StyleEditorFront />
+    </PromptProvider>));
+    const component = host.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+    check(component, 'Component selector is missing');
+    flushSync(() => {
+      component.value = 'icon-button';
+      component.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const live = host.querySelector<HTMLButtonElement>('[aria-label="Live icon"]');
+    const preview = host.querySelector<HTMLButtonElement>('[aria-label="Fray Icon Button Panel, Default preview"]');
+    check(live && preview, 'Icon Button live control or preview is missing');
+    check(getComputedStyle(live).width === '28px' && getComputedStyle(live).height === '36px',
+      'Panel icon button did not retain its dimensions');
+    check(getComputedStyle(preview.querySelector('svg')!).fontSize === '19px',
+      'Panel icon preview did not use the variant icon size');
+    flushSync(() => iconButtonVariantHub.updateBuiltInState('fray-icon-button-panel', 'default', 'width: 43px'));
+    check(getComputedStyle(live).width === '43px' && getComputedStyle(preview).width === '43px',
+      'Icon Button edit did not reach the live control and preview');
+    flushSync(() => { copy = iconButtonVariantHub.copy('fray-icon-button-panel', 'Copied icon button'); });
+    const saved = operations.at(-1);
+    check(saved && JSON.parse(saved.contents).iconButton.variants.some((variant: { id: string }) => variant.id === copy),
+      'Icon Button copy was not included in the shared registry');
+    iconButtonVariantHub.receive({ ...saved, error: '' });
+    iconButtonVariantHub.receive({ ...saved, save: false, error: '' });
+    check(iconButtonVariantHub.current().variants.some((variant) => variant.id === copy), 'Icon Button copy did not reload');
+    flushSync(() => iconButtonVariantHub.resetBuiltIn('fray-icon-button-panel'));
+    check(getComputedStyle(live).width === '28px' &&
+      iconButtonVariantHub.current().variants.find((variant) => variant.id === copy)?.styles.default.includes('43px'),
+    'Reset did not restore the built-in independently of its copy');
+    const reset = operations.at(-1);
+    check(reset, 'Icon Button reset was not saved');
+    iconButtonVariantHub.receive({ ...reset, error: '' });
+    iconButtonVariantHub.receive({ ...reset, save: false, contents: '{"version":1,"variants":[],"iconButton":{}}', error: '' });
+    check(!iconButtonVariantHub.current().ready && iconButtonVariantHub.current().error.includes('Invalid'),
+      'Malformed Icon Button data did not surface an error');
+    iconButtonVariantHub.receive({ ...reset, save: false, error: '' });
+    check(iconButtonVariantHub.current().ready, 'Valid Icon Button registry did not recover');
+  } finally {
+    if (copy && iconButtonVariantHub.current().variants.some((variant) => variant.id === copy))
+      flushSync(() => iconButtonVariantHub.remove(copy));
+    const last = operations.at(-1);
+    if (last) iconButtonVariantHub.receive({ ...last, error: '' });
+    iconButtonVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
 
 /**
  * Mounts the existing slider-with-value composition for real range input.
@@ -421,7 +604,7 @@ export async function testStyleEditor(): Promise<void> {
     check(linkVariantHub.current().ready &&
       linkVariantHub.current().variants.some((variant) => variant.id === 'fray-link-default'),
     'Older registries without Link data must load the packaged default');
-    check(textFieldVariantHub.current().ready && textFieldVariantHub.current().variants.length === 3,
+    check(textFieldVariantHub.current().ready && textFieldVariantHub.current().variants.length === 4,
       'Older registries without Text Field data must load all three packaged variants');
     check(scrollableTextVariantHub.current().ready &&
       scrollableTextVariantHub.current().variants.some((variant) => variant.id === 'fray-scrollable-text-default'),
@@ -759,11 +942,77 @@ export async function testStyleEditor(): Promise<void> {
       'Shrinking the panel hid the focused property or discarded its draft');
     panelHost.style.height = '700px';
     flushSync(() => backgroundCategory.click());
+    const initialImageCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background-image"]');
+    if (initialImageCss) flushSync(() => initialImageCss.click());
     const image = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
     check(image, 'Background image control is missing');
-    editText(image, 'linear-gradient(red, blue)');
+    editText(image, '');
+    flushSync(() => image.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    const imageGraphical = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
+    check(imageGraphical && !imageGraphical.disabled,
+      `An empty background image must offer a gradient picker: value=${image.value}, invalid=${image.getAttribute('aria-invalid')}, disabled=${imageGraphical?.disabled}, declarations=${buttonVariantHub.current().variants.find((variant) => variant.id === created.id)?.styles.default}`);
+    flushSync(() => imageGraphical.click());
+    const emptyImagePicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
+    check(emptyImagePicker, 'Empty background image picker is missing');
+    flushSync(() => emptyImagePicker.click());
+    let modes = document.querySelector<HTMLElement>('[data-colorshot] [data-part="mode-tabs"]');
+    check(modes && !modes.querySelector('[data-mode="solid"]'), 'Background images must only offer gradient modes');
+    const radial = modes.querySelector<HTMLButtonElement>('[data-mode="radial"]');
+    check(radial, 'Radial gradient mode is missing');
+    flushSync(() => radial.click());
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+      'background-image').startsWith('radial-gradient('), 'Creating a gradient did not save the background image');
+    check(getComputedStyle(preview).backgroundImage.startsWith('radial-gradient(') &&
+      variantOperations.at(-1)?.contents.includes('radial-gradient('),
+    'Gradient did not reach the preview and registry save');
+    flushSync(() => emptyImagePicker.click());
+    const imageCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background-image"]');
+    check(imageCss, 'Gradient picker did not offer CSS mode');
+    flushSync(() => imageCss.click());
+    const imageInput = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
+    check(imageInput, 'Background image CSS control is missing');
+    editText(imageInput, 'linear-gradient(red, blue), url("example.png")');
+    const unsupportedImage = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
+    check(unsupportedImage?.disabled && imageInput.value.includes('url('),
+      'Complex backgrounds must remain in CSS mode without losing layers');
+    editText(imageInput, 'linear-gradient(red, blue)');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
       'background-image').includes('linear-gradient'), 'Background property was not saved');
+    const showGradient = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
+    check(showGradient && !showGradient.disabled, 'A supported gradient must offer graphical editing');
+    flushSync(() => showGradient.click());
+    const gradientPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
+    check(gradientPicker, 'Existing gradient picker is missing');
+    flushSync(() => gradientPicker.click());
+    modes = document.querySelector<HTMLElement>('[data-colorshot] [data-part="mode-tabs"]');
+    check(modes?.querySelector('[data-mode="linear"][aria-checked="true"]'), 'Existing gradient was not loaded into the picker');
+    flushSync(() => gradientPicker.click());
+    const shorthandCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background"]');
+    if (shorthandCss) flushSync(() => shorthandCss.click());
+    const shorthand = native.querySelector<HTMLInputElement>('[aria-label="Test variant background"]');
+    check(shorthand, 'Background shorthand CSS control is missing');
+    editText(shorthand, 'linear-gradient(red, blue)');
+    const shorthandGraphical = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background"]');
+    check(shorthandGraphical && !shorthandGraphical.disabled, `Background gradient did not offer graphical editing: ${shorthand.value}`);
+    flushSync(() => shorthandGraphical.click());
+    const shorthandPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background:"]');
+    check(shorthandPicker, 'Background shorthand picker is missing');
+    flushSync(() => shorthandPicker.click());
+    const solidMode = document.querySelector<HTMLButtonElement>('[data-colorshot] [data-part="mode-tabs"] [data-mode="solid"]');
+    check(solidMode, 'Background shorthand should allow solid and gradient modes');
+    flushSync(() => solidMode.click());
+    const savedBackground = variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+      'background');
+    check(!!savedBackground && !savedBackground.includes('gradient') && CSS.supports('background', savedBackground),
+      `Switching a background to solid did not save a valid CSS value: ${savedBackground}`);
+    flushSync(() => shorthandPicker.click());
+    const colorPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-color:"]');
+    check(colorPicker, 'Solid background color picker is missing');
+    flushSync(() => colorPicker.click());
+    check(!document.querySelector('[data-colorshot] [data-part="mode-tabs"]') &&
+      document.querySelector('[data-colorshot] [data-part="alpha"]'),
+    'Background color must retain alpha while excluding gradient modes');
+    flushSync(() => colorPicker.click());
     flushSync(() => dimensionsCategory.click());
     width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
     check(width?.value === 'not-a-width', 'Switching categories discarded an invalid property draft');
@@ -1353,14 +1602,28 @@ export async function testStyleEditor(): Promise<void> {
     const fieldPreview = fieldEditor?.querySelector<HTMLInputElement>('.fray-native-text-field-preview[data-fray-variant="fray-text-field-default"]');
     check(fieldEditor && !fieldEditor.hidden && fieldPicker && fieldCss && fieldPreview &&
       fieldEditor.querySelector('[data-fray-variant="fray-text-field-scrollable-text"]') &&
-      fieldEditor.querySelector('[data-fray-variant="fray-text-field-css"]'), 'Text Field variants and previews are missing');
+      fieldEditor.querySelector('[data-fray-variant="fray-text-field-css"]') &&
+      fieldEditor.querySelector('[data-fray-variant="fray-text-field-labeled"]'), 'Text Field variants and previews are missing');
     const fieldHost = document.createElement('div');
     document.body.appendChild(fieldHost);
     const fieldRoot = createRoot(fieldHost);
     try {
-      flushSync(() => fieldRoot.render(<NativeTextField aria-label="Test field" />));
+      flushSync(() => fieldRoot.render(<>
+        <NativeTextField aria-label="Test field" />
+        <NativeLabeledTextField label="Labeled field" defaultValue="Fray" />
+      </>));
       const field = fieldHost.querySelector<HTMLInputElement>('input');
       check(field && getComputedStyle(field).height === '34px', 'Default Text Field should match the search field');
+      const labeled = fieldHost.querySelector<HTMLInputElement>('[data-fray-variant="fray-text-field-labeled"]');
+      const labeledPreview = fieldEditor.querySelector<HTMLInputElement>('.fray-native-text-field-preview[data-fray-variant="fray-text-field-labeled"]');
+      const labeledCss = fieldEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Text Field Labeled Default CSS"]');
+      check(labeled && labeledPreview && labeledCss && labeled.labels?.[0]?.textContent === 'Labeled field',
+        'Labeled field, preview, or label association is missing');
+      editText(labeledCss, 'height: 47px');
+      check(getComputedStyle(labeled).height === '47px' && getComputedStyle(labeledPreview).height === '47px',
+        'Labeled field edits did not reach the live field and preview');
+      flushSync(() => textFieldVariantHub.resetBuiltIn('fray-text-field-labeled'));
+      check(getComputedStyle(labeled).height === '40px', 'Labeled field reset did not restore its default');
       editText(fieldPreview, 'Preview text');
       check(fieldPreview.value === 'Preview text', 'Text Field preview must be editable');
       editText(fieldCss, 'background-color: rgb(7, 8, 9)');

@@ -1,4 +1,4 @@
-.prompt.MuiPaper-root {
+.prompt.fray-native-container {
   position: fixed;
   z-index: 2;
   left: 50%;
@@ -8,12 +8,6 @@
   width: min(400px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   overflow: auto;
-  padding: 14px 16px 16px;
-  border: 1px solid #333;
-  border-radius: 6px;
-  background: #1a1a1a;
-  color: #e6e6e6;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
   touch-action: none;
   user-select: none;
   cursor: move;
@@ -32,13 +26,8 @@
   font: 600 14px/20px system-ui, sans-serif;
 }
 
-.prompt-close.MuiIconButton-root {
+.prompt-close.fray-native-icon-button {
   margin: -4px -4px 0 0;
-  color: #e6e6e6;
-}
-
-.prompt-close .MuiSvgIcon-root {
-  font-size: 16px;
 }
 
 .prompt-description {

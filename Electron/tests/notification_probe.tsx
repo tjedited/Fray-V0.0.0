@@ -62,6 +62,11 @@ export async function testNotifications(): Promise<void> {
     check(firstCopy.querySelector('svg[data-testid="ContentCopyIcon"]'), 'Copy icon was not rendered.');
     const firstDismiss = first.querySelector<HTMLButtonElement>('[aria-label="Dismiss First arrival"]');
     check(firstDismiss?.querySelector('svg[data-testid="CloseIcon"]'), 'Close icon was not rendered.');
+    check(firstDismiss.dataset.frayVariant === 'fray-icon-button-notification' &&
+      firstCopy.dataset.frayVariant === 'fray-icon-button-notification' &&
+      getComputedStyle(firstCopy).width === '28px' &&
+      getComputedStyle(firstCopy.querySelector('svg')!).fontSize === '16px',
+    'Notification actions did not retain their native icon button appearance.');
     const menu = first.querySelector<HTMLElement>('.fray-native-status-icon-menu');
     const marker = firstDismiss?.querySelector<HTMLElement>('.fray-native-status-icon');
     check(menu?.dataset.frayVariant === 'fray-status-icon-menu-notification' &&
@@ -145,7 +150,7 @@ export async function testNotifications(): Promise<void> {
     check(getComputedStyle(progress).backgroundColor === 'rgb(230, 230, 230)', 'Info progress color is incorrect.');
     check(getComputedStyle(progress).animationDuration === '1.2s', 'Custom timeout is not reflected in the progress bar.');
     const closeDisplay = getComputedStyle(hovered.querySelector<HTMLElement>('[aria-label="Dismiss Hovered"]')!).display;
-    check(closeDisplay === 'flex' || closeDisplay === 'inline-flex', `MUI button styles were not applied: ${closeDisplay}.`);
+    check(closeDisplay === 'flex' || closeDisplay === 'inline-flex', `Notification button styles were not applied: ${closeDisplay}.`);
     await delay(700);
     hovered.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
     const track = progress.parentElement!;

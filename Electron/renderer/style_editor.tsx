@@ -14,6 +14,7 @@ import type { ComponentKind } from './component_variant_hub';
  */
 export function StyleEditorFront(): React.JSX.Element {
   const [component, setComponent] = useState<ComponentKind>('button');
+  const [iconButtonOpened, setIconButtonOpened] = useState(false);
   const [textOpened, setTextOpened] = useState(false);
   const [containerOpened, setContainerOpened] = useState(false);
   const [panelOpened, setPanelOpened] = useState(false);
@@ -22,6 +23,7 @@ export function StyleEditorFront(): React.JSX.Element {
   const [processIndicatorOpened, setProcessIndicatorOpened] = useState(false);
   const [linkOpened, setLinkOpened] = useState(false);
   const [textFieldOpened, setTextFieldOpened] = useState(false);
+  const [colorFieldOpened, setColorFieldOpened] = useState(false);
   const [scrollableTextOpened, setScrollableTextOpened] = useState(false);
   const [sliderOpened, setSliderOpened] = useState(false);
 
@@ -32,6 +34,7 @@ export function StyleEditorFront(): React.JSX.Element {
    * @param next Component to edit.
    */
   function selectComponent(next: ComponentKind): void {
+    if (next === 'icon-button') setIconButtonOpened(true);
     if (next === 'text') setTextOpened(true);
     if (next === 'container') setContainerOpened(true);
     if (next === 'panel') setPanelOpened(true);
@@ -40,6 +43,7 @@ export function StyleEditorFront(): React.JSX.Element {
     if (next === 'process-indicator') setProcessIndicatorOpened(true);
     if (next === 'link') setLinkOpened(true);
     if (next === 'text-field') setTextFieldOpened(true);
+    if (next === 'color-field') setColorFieldOpened(true);
     if (next === 'scrollable-text') setScrollableTextOpened(true);
     if (next === 'slider') setSliderOpened(true);
     setComponent(next);
@@ -49,6 +53,9 @@ export function StyleEditorFront(): React.JSX.Element {
       <div className="style-editor-page" data-component-editor="button" hidden={component !== 'button'}>
         <NativeComponentEditor component="button" onComponentChange={selectComponent} />
       </div>
+      {iconButtonOpened && <div className="style-editor-page" data-component-editor="icon-button" hidden={component !== 'icon-button'}>
+        <NativeComponentEditor component="icon-button" onComponentChange={selectComponent} />
+      </div>}
       {textOpened && <div className="style-editor-page" data-component-editor="text" hidden={component !== 'text'}>
         <NativeComponentEditor component="text" onComponentChange={selectComponent} />
       </div>}
@@ -72,6 +79,9 @@ export function StyleEditorFront(): React.JSX.Element {
       </div>}
       {textFieldOpened && <div className="style-editor-page" data-component-editor="text-field" hidden={component !== 'text-field'}>
         <NativeComponentEditor component="text-field" onComponentChange={selectComponent} />
+      </div>}
+      {colorFieldOpened && <div className="style-editor-page" data-component-editor="color-field" hidden={component !== 'color-field'}>
+        <NativeComponentEditor component="color-field" onComponentChange={selectComponent} />
       </div>}
       {scrollableTextOpened && <div className="style-editor-page" data-component-editor="scrollable-text" hidden={component !== 'scrollable-text'}>
         <NativeComponentEditor component="scrollable-text" onComponentChange={selectComponent} />

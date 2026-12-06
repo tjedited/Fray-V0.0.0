@@ -4,8 +4,9 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import postcss from 'postcss';
-import { parseColor } from '@orshot/colorshot';
-import { FrayColorField, FraySlider } from './basic_components';
+import { parseColor, parseGradient } from '@orshot/colorshot';
+import { FraySlider } from './basic_components';
+import { NativeColorField } from './native_color_field';
 import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
@@ -414,7 +415,15 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
               const disabled = !ready || hasDraft(variant.id, state);
               const numeric = property.rules && parseScrubbingText(value, property.rules, true);
-              const color = property.name === 'background-color' && parseColor(value) !== null;
+              const isColorProperty = property.name === 'background-color' || property.name === 'background' ||
+                property.name === 'background-image';
+              const emptyBackground = property.name !== 'background-color' && ['', 'none', 'initial', 'unset'].includes(value);
+              const color = isColorProperty && (
+                emptyBackground ||
+                (CSS.supports(property.name, value) &&
+                  ((property.name !== 'background-image' && parseColor(value) !== null) ||
+                    (property.name !== 'background-color' && parseGradient(value) !== null)))
+              );
               const box = property.name === 'box-sizing' && ['border-box', 'content-box'].includes(value);
               const graphical = !drafts.has(key) && !textMode.has(key) && (numeric || color || box);
               const label = `${variant.name} ${property.name}`;
@@ -433,7 +442,10 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
                       <FraySlider variant="value" aria-label={label} value={value} rules={property.rules} disabled={disabled}
                         onValueChange={(next) => { apply(variant.id, property.name, next); }} />
                     ) : graphical && color ? (
-                      <FrayColorField label={label} value={value} modes={['solid']} disabled={disabled}
+                      <NativeColorField label={label} value={emptyBackground ? '' : value}
+                        modes={property.name === 'background-color' ? ['solid'] :
+                          property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
+                        disabled={disabled}
                         onChange={(next) => { apply(variant.id, property.name, next); }} />
                     ) : graphical && box ? (
                       <select aria-label={label} value={value} disabled={disabled}
@@ -450,7 +462,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
                             setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                         }} />
                     )}
-                    {(property.rules || property.name === 'background-color' || property.name === 'box-sizing') && (
+                    {(property.rules || isColorProperty || property.name === 'box-sizing') && (
                       <button type="button" disabled={disabled || (!graphical && !numeric && !color && !box)}
                         aria-label={`${graphical ? 'Edit CSS for' : 'Use graphical control for'} ${label}`}
                         onClick={() => setTextMode((previous) => {

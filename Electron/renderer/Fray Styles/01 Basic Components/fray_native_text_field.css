@@ -52,6 +52,71 @@
   cursor: text;
 }
 
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-labeled"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 8.5px 14px;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 4px;
+  background: transparent;
+  color: rgb(255 255 255 / 85%);
+  font: 400 16px/1.4375 Roboto, Helvetica, Arial, sans-serif;
+}
+
+.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="fray-text-field-labeled"]:focus {
+  outline: 0;
+  border: 2px solid #1976d2;
+  padding: 7.5px 13px;
+}
+
+.fray-native-labeled-text-field {
+  position: relative;
+  width: 100%;
+}
+
+.fray-native-labeled-text-field > label {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  display: block;
+  color: rgb(255 255 255 / 85%);
+  font: 400 16px/1 Roboto, Helvetica, Arial, sans-serif;
+  transform: translateY(-50%);
+  transform-origin: left center;
+  transition: transform .2s ease, top .2s ease, color .2s ease;
+  cursor: text;
+}
+
+.fray-native-labeled-text-field > input::placeholder {
+  opacity: 0;
+}
+
+.fray-native-labeled-text-field > input:focus::placeholder {
+  opacity: 1;
+}
+
+.fray-native-labeled-text-field > input:focus + label,
+.fray-native-labeled-text-field > input:not(:placeholder-shown) + label,
+.fray-native-labeled-text-field > input[data-preview-focused] + label {
+  top: 0;
+  padding: 0 4px;
+  margin-left: -4px;
+  background: #000;
+  transform: translateY(-50%) scale(.75);
+}
+
+.fray-native-labeled-text-field > input:focus + label,
+.fray-native-labeled-text-field > input[data-preview-focused] + label {
+  color: #1976d2;
+}
+
+.fray-native-labeled-text-field > input:disabled + label {
+  opacity: .4;
+  cursor: default;
+}
+
 .fray-native-text-field:is([data-fray-variant="fray-text-field-scrollable-text"], [data-fray-variant="fray-text-field-css"])[aria-invalid="true"] {
   outline: 1px solid #f20505;
   border-bottom-color: #f20505;

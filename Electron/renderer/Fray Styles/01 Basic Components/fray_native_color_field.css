@@ -1,0 +1,34 @@
+/* The picker is portaled, so it needs the application font independently. */
+[data-colorshot],
+[data-colorshot] :where(button, input, select, textarea) {
+  font-family: system-ui, sans-serif;
+}
+
+.fray-native-color-field {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fray-native-color-field > button {
+  max-width: 100%;
+}
+
+.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] > button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 4px 6px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #222;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--cs-motion-fast), box-shadow var(--cs-motion-fast);
+}

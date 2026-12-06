@@ -4,7 +4,7 @@
  */
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { FrayIconButton as IconButton } from './basic_components';
+import { NativeIconButton as IconButton } from './native_icon_button';
 import { NativeButton as Button } from './native_button';
 import FilterListAltIcon from '@mui/icons-material/FilterListAlt';
 import DateRangeIcon from '@mui/icons-material/DateRange';
@@ -598,13 +598,13 @@ export default function ConsoleTerminal(): React.JSX.Element {
         )}
       </div>, panelHeader.header)}
       {active && controls && createPortal(<>
-        <IconButton className="panel-control panel-extra-control" aria-label="Filter logs"
+        <IconButton variant="fray-icon-button-panel" className="panel-control panel-extra-control" aria-label="Filter logs"
           aria-expanded={filtersOpen} aria-hidden={!panelHeader?.expanded}
-          tabIndex={panelHeader?.expanded ? 0 : -1} onClick={() => setFiltersOpen((open) => !open)} disableRipple>
+          tabIndex={panelHeader?.expanded ? 0 : -1} onClick={() => setFiltersOpen((open) => !open)}>
           <FilterListAltIcon />
         </IconButton>
-        <IconButton className="panel-control panel-extra-control" aria-label="Session calendar (coming later)"
-          aria-hidden={!panelHeader?.expanded} disabled disableRipple>
+        <IconButton variant="fray-icon-button-panel" className="panel-control panel-extra-control" aria-label="Session calendar (coming later)"
+          aria-hidden={!panelHeader?.expanded} disabled>
           <DateRangeIcon />
         </IconButton>
       </>, controls)}

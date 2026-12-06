@@ -1,6 +1,8 @@
 @import "@orshot/colorshot/styles.css";
 @import "./Fray Styles/00 Global/fray_style.css";
 @import "./Fray Styles/01 Basic Components/fray_native_button.css";
+@import "./Fray Styles/01 Basic Components/fray_native_icon_button.css";
+@import "./Fray Styles/01 Basic Components/fray_native_checkbox.css";
 @import "./Fray Styles/01 Basic Components/fray_native_text.css";
 @import "./Fray Styles/01 Basic Components/fray_native_container.css";
 @import "./Fray Styles/01 Basic Components/fray_native_panel.css";
@@ -10,10 +12,9 @@
 @import "./Fray Styles/01 Basic Components/fray_native_link.css";
 @import "./Fray Styles/01 Basic Components/fray_native_text_field.css";
 @import "./Fray Styles/01 Basic Components/fray_native_slider.css";
-@import "./Fray Styles/01 Basic Components/fray_text_field.css";
 @import "./Fray Styles/01 Basic Components/fray_accordion.css";
 @import "./Fray Styles/01 Basic Components/fray_autocomplete.css";
-@import "./Fray Styles/01 Basic Components/fray_color_field.css";
+@import "./Fray Styles/01 Basic Components/fray_native_color_field.css";
 @import "./Fray Styles/01 Basic Components/fray_slider.css";
 @import "./Fray Styles/01 Basic Components/fray_scrubbing_value.css";
 @import "./Fray Styles/02 App Components/fray_workspace.css";

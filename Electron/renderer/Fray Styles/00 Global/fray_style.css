@@ -30,33 +30,23 @@ body,
   -webkit-app-region: no-drag;
 }
 
-.title-bar-mode.MuiIconButton-root {
-  padding: 4px;
-  color: rgb(255 255 255 / 28%);
-}
-
-.title-bar-mode.MuiIconButton-root[aria-pressed="true"],
-.title-bar-mode.MuiIconButton-root:hover {
+.title-bar-mode.fray-native-icon-button[aria-pressed="true"] {
   color: #fff;
 }
 
-.title-bar-mode.MuiIconButton-root {
+.title-bar-mode.fray-native-icon-button {
   overflow: hidden;
   transition: opacity 0.25s ease, max-width 0.25s ease, padding 0.25s ease, color 0.2s;
   max-width: 40px;
 }
 
 /* The mode that can't be used during fullscreen fades out; the bar is right-aligned so the other shifts over if needed. */
-.title-bar-mode.MuiIconButton-root.title-bar-mode-hidden {
+.title-bar-mode.fray-native-icon-button.title-bar-mode-hidden {
   max-width: 0;
   padding-right: 0;
   padding-left: 0;
   opacity: 0;
   pointer-events: none;
-}
-
-.title-bar-mode .MuiSvgIcon-root {
-  font-size: 18px;
 }
 
 .title-bar-project {

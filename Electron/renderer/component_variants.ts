@@ -4,6 +4,7 @@
  */
 import postcss from 'postcss';
 import builtInCss from './Fray Styles/01 Basic Components/fray_native_button.css?raw';
+import iconButtonCss from './Fray Styles/01 Basic Components/fray_native_icon_button.css?raw';
 import textCss from './Fray Styles/01 Basic Components/fray_native_text.css?raw';
 import containerCss from './Fray Styles/01 Basic Components/fray_native_container.css?raw';
 import panelCss from './Fray Styles/01 Basic Components/fray_native_panel.css?raw';
@@ -12,6 +13,7 @@ import statusIconMenuCss from './Fray Styles/01 Basic Components/fray_native_sta
 import processIndicatorCss from './Fray Styles/01 Basic Components/fray_native_process_indicator.css?raw';
 import linkCss from './Fray Styles/01 Basic Components/fray_native_link.css?raw';
 import textFieldCss from './Fray Styles/01 Basic Components/fray_native_text_field.css?raw';
+import colorFieldCss from './Fray Styles/01 Basic Components/fray_native_color_field.css?raw';
 import scrollableTextCss from './Fray Styles/01 Basic Components/fray_scrubbing_value.css?raw';
 import sliderCss from './Fray Styles/01 Basic Components/fray_native_slider.css?raw';
 
@@ -106,6 +108,34 @@ export const builtInButtonVariants: readonly ButtonVariant[] = Object.freeze(app
     });
   })));
 
+const iconButtonSelector = '.fray-native-icon-button:where(:not([data-fray-custom]))';
+const iconButtonColoredHover = ['panel', 'notification', 'title-bar']
+  .map((kind) => `${iconButtonSelector}[data-fray-variant="fray-icon-button-${kind}"]:hover:not(:disabled)`).join(',\n');
+const iconButtonColoredFocus = ['panel', 'notification']
+  .map((kind) => `${iconButtonSelector}[data-fray-variant="fray-icon-button-${kind}"]:focus-visible`).join(',\n');
+
+/** Packaged Icon Button variants sourced from the live stylesheet. */
+export const builtInIconButtonVariants: readonly ButtonVariant[] = Object.freeze([
+  ['default', 'Default'], ['panel', 'Panel'], ['notification', 'Notification'],
+  ['prompt', 'Prompt'], ['title-bar', 'Title Bar'],
+].map(([kind, name]) => {
+  const id = `fray-icon-button-${kind}`;
+  return Object.freeze({
+    id, name: `Fray Icon Button ${name}`,
+    styles: Object.freeze({
+      default: [builtInDeclarations(iconButtonSelector, iconButtonCss),
+        builtInDeclarations(`${iconButtonSelector}[data-fray-variant="${id}"]`, iconButtonCss)].filter(Boolean).join(';\n'),
+      enabled: '',
+      hover: [builtInDeclarations(`${iconButtonSelector}:hover:not(:disabled)`, iconButtonCss),
+        ['panel', 'notification', 'title-bar'].includes(kind) ? builtInDeclarations(iconButtonColoredHover, iconButtonCss) : ''].filter(Boolean).join(';\n'),
+      pressed: '', focused: '',
+      keyboardFocus: [builtInDeclarations(`${iconButtonSelector}:focus-visible`, iconButtonCss),
+        ['panel', 'notification'].includes(kind) ? builtInDeclarations(iconButtonColoredFocus, iconButtonCss) : ''].filter(Boolean).join(';\n'),
+      disabled: builtInDeclarations(`${iconButtonSelector}:disabled`, iconButtonCss),
+    }),
+  });
+}));
+
 /** Packaged Text variants; declarations come from the same stylesheet used before registry loading. */
 export const builtInTextVariants: readonly ButtonVariant[] = Object.freeze([
   ['fray-text-default', 'Fray Text Default'],
@@ -125,6 +155,7 @@ export const builtInTextVariants: readonly ButtonVariant[] = Object.freeze([
 export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze([
   ['fray-container-default', 'Fray Container Default'],
   ['fray-container-notification', 'Fray Container Notification'],
+  ['fray-container-prompt', 'Fray Container Prompt'],
 ].map(([id, name]) => Object.freeze({
   id, name,
   styles: Object.freeze({
@@ -197,15 +228,25 @@ export const builtInTextFieldVariants: readonly ButtonVariant[] = Object.freeze(
   ['fray-text-field-default', 'Fray Text Field Default'],
   ['fray-text-field-scrollable-text', 'Fray Text Field Scrollable Text'],
   ['fray-text-field-css', 'Fray Text Field CSS'],
+  ['fray-text-field-labeled', 'Fray Text Field Labeled'],
 ].map(([id, name]) => Object.freeze({
   id, name,
   styles: Object.freeze({
     default: builtInDeclarations(`.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="${id}"]`, textFieldCss),
-    focused: id === 'fray-text-field-default'
+    focused: id === 'fray-text-field-default' || id === 'fray-text-field-labeled'
       ? builtInDeclarations(`.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:focus`, textFieldCss) : '',
     enabled: '', hover: '', pressed: '', keyboardFocus: '', disabled: '',
   }),
 })));
+
+/** Packaged Colors trigger appearance, matching the existing Colorshot field. */
+export const builtInColorFieldVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-color-field-default', name: 'Fray Color Field Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] > button', colorFieldCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  }),
+})]);
 
 /** Packaged Scrollable Text appearance, matching the existing scrubbing value. */
 export const builtInScrollableTextVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
@@ -271,7 +312,8 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
   const protectedBuiltins = builtins === builtInButtonVariants ? builtins.slice(0, 3) :
     builtins === builtInTextVariants ? builtins.slice(0, 2) :
     builtins === builtInContainerVariants || builtins === builtInLinkVariants ||
-    builtins === builtInStatusIconVariants || builtins === builtInStatusIconMenuVariants ? builtins.slice(0, 1) : builtins;
+    builtins === builtInStatusIconVariants || builtins === builtInStatusIconMenuVariants ? builtins.slice(0, 1) :
+    builtins === builtInTextFieldVariants ? builtins.slice(0, 3) : builtins;
   const names = new Set<string>(protectedBuiltins.map((variant) => variant.name.toLocaleLowerCase()));
   return parsed.variants.map((item: unknown) => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
@@ -364,6 +406,19 @@ export function buttonVariantCss(variants: readonly ButtonVariant[]): string {
  */
 export function buttonVariantPreviewCss(variants: readonly ButtonVariant[]): string {
   return variantCss(variants, 'fray-native-button-preview', previewSelectors);
+}
+
+/**
+ * Generates Icon Button styles for live controls or interactive previews.
+ * Button state selectors keep previews and live controls in the same cascade.
+ * See {@link buttonVariantPreviewCss} for the corresponding Button rules.
+ * @param variants Validated Icon Button variants.
+ * @param preview Whether to target previews.
+ * @returns Scoped stylesheet text.
+ */
+export function iconButtonVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return variantCss(variants, preview ? 'fray-native-icon-button-preview' : 'fray-native-icon-button',
+    preview ? previewSelectors : selectors);
 }
 
 /**
@@ -482,6 +537,26 @@ export function linkVariantCss(variants: readonly ButtonVariant[], preview = fal
 export function textFieldVariantCss(variants: readonly ButtonVariant[], preview = false): string {
   return variantCss(variants, preview ? 'fray-native-text-field-preview' : 'fray-native-text-field',
     preview ? previewSelectors : selectors);
+}
+
+/**
+ * Generates scoped trigger styles for color fields and interactive previews.
+ * The wrapper identifies the variant while button pseudo-classes track actual interaction.
+ * Preview attributes simulate states on the wrapper; see {@link textFieldVariantCss}.
+ * @param variants Color Field variants.
+ * @param preview Whether to include simulated preview states.
+ * @returns Scoped stylesheet text.
+ */
+export function colorFieldVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  const className = preview ? 'fray-native-color-field-preview' : 'fray-native-color-field';
+  return variants.flatMap((variant) => buttonVariantStates.map((state) => {
+    const root = `.${className}[data-fray-variant="${variant.id}"]`;
+    const normal = `${root} > button${selectors[state]}`;
+    const attribute = state === 'hover' ? 'hover' : state === 'pressed' ? 'pressed' :
+      state === 'focused' ? 'focused' : state === 'keyboardFocus' ? 'keyboard-focus' : '';
+    const simulated = preview && attribute ? `, ${root}[data-preview-${attribute}] > button:not(:disabled)` : '';
+    return `${normal}${simulated} {\n${variant.styles[state]}\n}`;
+  })).join('\n');
 }
 
 /**

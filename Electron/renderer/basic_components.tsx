@@ -6,74 +6,16 @@ import React, { createContext, useContext, useLayoutEffect, useRef, useState } f
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, splitScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
-import MuiIconButton, { type IconButtonProps } from '@mui/material/IconButton';
-import MuiCheckbox, { type CheckboxProps } from '@mui/material/Checkbox';
-import MuiTextField, { type TextFieldProps } from '@mui/material/TextField';
-import MuiPaper, { type PaperProps } from '@mui/material/Paper';
+import MuiTextField from '@mui/material/TextField';
 import MuiAccordion, { type AccordionProps } from '@mui/material/Accordion';
 import MuiAccordionSummary from '@mui/material/AccordionSummary';
 import MuiAccordionDetails from '@mui/material/AccordionDetails';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import { ColorField, type ColorFieldProps } from '@orshot/colorshot/react';
 import MuiAutocomplete, { createFilterOptions, type AutocompleteProps } from '@mui/material/Autocomplete';
-import MuiSnackbar, { type SnackbarProps } from '@mui/material/Snackbar';
 
 /** Joins a component's stable style hook with the caller's classes. @param hook Fray class. @param className Caller classes. @returns Combined classes. */
 function classes(hook: string, className?: string): string {
   return className ? `${hook} ${className}` : hook;
-}
-
-/** Renders an MUI icon button with Fray's style hook. @param props MUI icon button props. @returns The icon button. */
-export function FrayIconButton(props: IconButtonProps<'a'> & { href: string; component?: 'a' }): React.JSX.Element;
-export function FrayIconButton<C extends React.ElementType = 'button'>(props: IconButtonProps<C> & { component?: C }): React.JSX.Element;
-export function FrayIconButton({ className, ...props }: IconButtonProps<React.ElementType>): React.JSX.Element {
-  return <MuiIconButton {...props} className={classes('fray-icon-button', className)} />;
-}
-
-/** Renders an MUI checkbox with Fray's style hook. @param props MUI checkbox props. @returns The checkbox. */
-export function FrayCheckbox({ className, ...props }: CheckboxProps): React.JSX.Element {
-  return <MuiCheckbox {...props} className={classes('fray-checkbox', className)} />;
-}
-
-/**
- * Renders an MUI text field with Fray's style hook. A bare field drops the outline, label space and padding so it reads as plain, content-sized text.
- * @param props MUI text field props, plus bare.
- * @returns The text field.
- */
-export function FrayTextField({ className, bare, slotProps, ...props }: TextFieldProps & { bare?: boolean }): React.JSX.Element {
-  if (!bare) return <MuiTextField {...props} slotProps={slotProps} className={classes('fray-text-field', className)} />;
-  const input = typeof slotProps?.input === 'function' ? undefined : slotProps?.input;
-  return <MuiTextField {...props} variant="standard" className={classes('fray-text-field fray-text-field-bare', className)}
-    slotProps={{ ...slotProps, input: { ...input, disableUnderline: true } as object }} />;
-}
-
-/** Renders an MUI paper surface with Fray's style hook. @param props MUI paper props. @returns The paper surface. */
-export function FrayPaper<C extends React.ElementType = 'div'>({ className, ...props }: PaperProps<C> & { component?: C }): React.JSX.Element {
-  return <MuiPaper {...props} className={classes('fray-paper', className)} />;
-}
-
-/** Props for the color picker field: Colorshot's field props, where onChange receives only finished changes. */
-export type FrayColorFieldProps = Omit<ColorFieldProps, 'onChange' | 'onChangeComplete' | 'value' | 'defaultValue'> & {
-  /** Current color or gradient as a CSS string. */
-  value: string;
-  /** Receives the CSS string once each change is done (not while dragging), so callers can save it. */
-  onChange: (value: string) => void;
-};
-
-/**
- * Renders a Colorshot color field (a trigger that opens a picker popover) with Fray's style hook; the picker follows the drag live while onChange fires once per finished change.
- * @param props Colorshot field props plus the value and its change handler.
- * @returns The color field.
- */
-export function FrayColorField({ value, onChange, className, ...props }: FrayColorFieldProps): React.JSX.Element {
-  const [live, setLive] = useState(value);
-  const [dragged, setDragged] = useState(false);
-  if (!dragged && live !== value) setLive(value);
-  return (
-    <ColorField {...props} className={classes('fray-color-field', className)} value={live}
-      onChange={(next) => { setDragged(true); setLive(next); }}
-      onChangeComplete={(next) => { setDragged(false); setLive(next); onChange(next); }} />
-  );
 }
 
 /** Props for an accordion: MUI's accordion props, with the heading and body given directly. */
@@ -144,11 +86,6 @@ export function FraySlider(props: FrayScrubbingSliderProps): React.JSX.Element {
         className="fray-slider-value" aria-label={label ? `${label} value` : undefined} />
     </span>
   );
-}
-
-/** Renders an MUI snackbar with Fray's style hook. @param props MUI snackbar props. @returns the snackbar. */
-export function FraySnackbar({ className, ...props }: SnackbarProps): React.JSX.Element {
-  return <MuiSnackbar {...props} className={classes('fray-snackbar', className)} />;
 }
 
 /** Row height shared by the windowed list and its CSS, in pixels. */
@@ -287,7 +224,7 @@ export function FrayAutocomplete({
             else if (top + rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + rowHeight - list.clientHeight;
           }
         }}
-        renderInput={(params) => <FrayTextField {...params} label={label} placeholder={placeholder} size={props.size}
+        renderInput={(params) => <MuiTextField {...params} label={label} placeholder={placeholder} size={props.size}
           slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, ...inputProps } }} />}
       />
     </RowHeightContext.Provider>

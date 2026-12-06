@@ -3,7 +3,7 @@
  * @module
  */
 import React, { useEffect, useState } from 'react';
-import { FrayIconButton as IconButton } from './basic_components';
+import { NativeIconButton as IconButton } from './native_icon_button';
 import ViewComfyIcon from '@mui/icons-material/ViewComfy';
 import ViewCompactIcon from '@mui/icons-material/ViewCompact';
 import Workspace from './workspace';
@@ -42,13 +42,13 @@ export default function App(): React.JSX.Element {
         {active && <span className="title-bar-project">{active.name}</span>}
         <div className="title-bar-modes" role="group" aria-label="Workspace mode">
           <IconButton className={status.fullscreen && status.mode !== 'fixed' ? 'title-bar-mode title-bar-mode-hidden' : 'title-bar-mode'}
-            aria-label="Fixed workspace" disableRipple
+            variant="fray-icon-button-title-bar" aria-label="Fixed workspace"
             aria-pressed={status.mode === 'fixed'} disabled={!status.enabled}
             onClick={() => workspaceHub.requestMode('fixed')}>
             <ViewComfyIcon />
           </IconButton>
           <IconButton className={status.fullscreen && status.mode !== 'canvas' ? 'title-bar-mode title-bar-mode-hidden' : 'title-bar-mode'}
-            aria-label="Canvas workspace" disableRipple
+            variant="fray-icon-button-title-bar" aria-label="Canvas workspace"
             aria-pressed={status.mode === 'canvas'} disabled={!status.enabled}
             onClick={() => workspaceHub.requestMode('canvas')}>
             <ViewCompactIcon />

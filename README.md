@@ -389,7 +389,7 @@ Rendering and performance, Specialized layout properties, and Custom property co
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
 Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
-The same registry also stores native Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Scrollable Text, and Slider variants. The Style Editor's Component
+The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Scrollable Text, and Slider variants. The Style Editor's Component
 selector switches between these components while preserving drafts. Text starts with
 Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
 weight 500); both support editable defaults, resets, and independent custom copies.
@@ -405,8 +405,12 @@ Console's five bars; the Console selects the sender's bar, and the Style Editor 
 Fray Link Default matches the Application Preferences path actions and supports native navigation anchors
 and action buttons. Notifications use separately editable Container, Text, Link, Status Icon, and
 Status Icon Menu variants while retaining their existing actions and animations.
-Text Field has independently editable Default, Scrollable Text, and CSS variants for
-search, click-to-type numeric values, and compact CSS values respectively.
+Icon Button has Default, Panel, Notification, Prompt, and Title Bar variants for existing icon controls.
+Text Field has independently editable Default, Scrollable Text, CSS, and Labeled variants for
+search, click-to-type numeric values, compact CSS values, and Project Preferences respectively.
+Color Field Default styles the Colorshot picker trigger used for color properties; the picker
+retains solid, gradient, and alpha support as allowed by each caller.
+Prompts use a separate editable Container variant, and preference checkboxes use native inputs.
 Scrollable Text Default styles the existing draggable numeric values, including those
 beside slider bars, while their click-to-type input uses its separate Text Field variant.
 Slider Default styles the native range bar and thumb; the highlighted strip is optional,

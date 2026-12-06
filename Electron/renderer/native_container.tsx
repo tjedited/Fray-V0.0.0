@@ -12,7 +12,7 @@ export type NativeContainerProps = (
   | ({ /** Render a generic block. */ as?: 'div' } & React.ComponentPropsWithRef<'div'>)
 ) & {
   /** Registered built-in or custom variant. */
-  variant?: 'fray-container-default' | 'fray-container-notification' | (string & {});
+  variant?: 'fray-container-default' | 'fray-container-notification' | 'fray-container-prompt' | (string & {});
 };
 
 /**

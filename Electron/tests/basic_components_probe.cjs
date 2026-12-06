@@ -114,6 +114,59 @@ app.whenReady().then(async () => {
         );
         const editorPath = `/@fs${path.join(__dirname, 'style_editor_probe.tsx')}`;
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testIconButtonVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorFieldVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountColorFieldProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
+            const picker = await window.webContents.executeJavaScript(`(() => {
+                const area = document.querySelector('[data-colorshot] [data-part="area"]');
+                if (!area) throw new Error('Solid picker did not open');
+                const rect = area.getBoundingClientRect();
+                return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+                    tabs: document.querySelectorAll('[data-colorshot] [data-part="mode-tabs"] [role="radio"]').length,
+                    alpha: !!document.querySelector('[data-colorshot] [data-part="alpha"][data-slider]') };
+            })()`);
+            if (picker.tabs || !picker.alpha) throw new Error(`Solid-only picker modes/alpha: ${JSON.stringify(picker)}`);
+            const mouse = (type, x, y, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type, x, y, button: 'left', buttons });
+            await mouse('mousePressed', picker.x + picker.width * 0.3, picker.y + picker.height * 0.3, 1);
+            await mouse('mouseMoved', picker.x + picker.width * 0.7, picker.y + picker.height * 0.6, 1);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const during = await window.webContents.executeJavaScript(`(() => {
+                const data = document.querySelector('#color-field-probe > div').dataset;
+                return { live: Number(data.live), commits: Number(data.commits) };
+            })()`);
+            if (!during.live || during.commits) throw new Error(`Color drag must be live without committing: ${JSON.stringify({ picker, during })}`);
+            await mouse('mouseReleased', picker.x + picker.width * 0.7, picker.y + picker.height * 0.6, 0);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const after = await window.webContents.executeJavaScript(`(() => {
+                const data = document.querySelector('#color-field-probe > div').dataset;
+                return { commits: Number(data.commits), value: data.value,
+                    alpha: document.querySelector('[data-part="alpha"] [role="slider"]').getAttribute('aria-valuenow') };
+            })()`);
+            if (after.commits !== 1 || after.value === '#33669980') throw new Error('Color drag did not commit once');
+            if (after.alpha !== '50') throw new Error(`Color drag changed alpha: ${JSON.stringify(after)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
+            const modes = await window.webContents.executeJavaScript(`document.querySelectorAll('[data-colorshot] [data-part="mode-tabs"] [role="radio"]').length`);
+            if (modes < 2) throw new Error('Gradient picker modes are missing');
+            await window.webContents.executeJavaScript(`document.querySelector('[data-part="mode-tabs"] [data-mode="radial"]').click()`);
+            const gradient = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!gradient.startsWith('radial-gradient(')) throw new Error(`Gradient mode did not commit a CSS gradient: ${gradient}`);
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountColorFieldProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,
         );
         await window.webContents.executeJavaScript(

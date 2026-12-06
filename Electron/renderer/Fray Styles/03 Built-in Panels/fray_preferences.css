@@ -32,17 +32,3 @@
   align-items: center;
 }
 
-.preferences-panel .MuiCheckbox-root {
-  color: rgb(255 255 255 / 65%);
-  margin-left: -9px;
-}
-
-.preferences-panel .MuiInputBase-root,
-.preferences-panel .MuiInputLabel-root {
-  color: rgb(255 255 255 / 85%);
-}
-
-.preferences-panel .MuiOutlinedInput-notchedOutline {
-  border-color: rgb(255 255 255 / 35%);
-}
-

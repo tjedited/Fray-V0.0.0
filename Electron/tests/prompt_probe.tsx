@@ -52,6 +52,7 @@ export async function testPrompts(): Promise<void> {
     check(first.textContent?.includes('First description') && !first.textContent.includes('Second prompt'),
       'Prompt queue or description is incorrect.');
     check(!first.hasAttribute('aria-modal'), 'Non-modal prompt was marked as modal.');
+    check(first.dataset.frayVariant === 'fray-container-prompt', 'Prompt did not use the native Container variant.');
     check(getComputedStyle(first).backgroundColor === 'rgb(26, 26, 26)', 'Prompt background is incorrect.');
     const initial = first.getBoundingClientRect();
     check(Math.abs(initial.left + initial.width / 2 - window.innerWidth / 2) < 1 &&
@@ -98,6 +99,10 @@ export async function testPrompts(): Promise<void> {
     await waitFor(() => !!dialog(), 'Closable prompt was not displayed.');
     const close = dialog()?.querySelector<HTMLButtonElement>('[aria-label="Dismiss Closable prompt"]');
     check(close, 'Default close button was not displayed.');
+    check(close.dataset.frayVariant === 'fray-icon-button-prompt' &&
+      getComputedStyle(close).color === 'rgb(230, 230, 230)' &&
+      getComputedStyle(close.querySelector('svg')!).fontSize === '16px',
+    'Prompt close button did not retain its native icon button appearance.');
     close.click();
     await waitFor(() => !dialog(), 'Close button did not dismiss prompt.');
     check(responses[2] === null, 'Close button did not report cancellation.');

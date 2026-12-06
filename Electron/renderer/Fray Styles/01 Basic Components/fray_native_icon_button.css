@@ -1,0 +1,82 @@
+.fray-native-icon-button:where(:not([data-fray-custom])) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  box-sizing: border-box;
+  appearance: none;
+  border: 0;
+  border-radius: 50%;
+  margin: 0;
+  padding: 8px;
+  background: transparent;
+  color: rgba(0, 0, 0, .54);
+  font-size: 24px;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: middle;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom])):hover:not(:disabled) {
+  background: rgba(0, 0, 0, .04);
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom])):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-default"] {
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-panel"] {
+  width: 28px;
+  height: 36px;
+  color: rgb(255 255 255 / 28%);
+  font-size: 19px;
+  transition: none;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-notification"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: rgb(255 255 255 / 40%);
+  font-size: 16px;
+  transition: none;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-prompt"] {
+  padding: 5px;
+  color: #e6e6e6;
+  font-size: 16px;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-title-bar"] {
+  padding: 4px;
+  color: rgb(255 255 255 / 28%);
+  font-size: 18px;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-panel"]:hover:not(:disabled),
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-notification"]:hover:not(:disabled),
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-title-bar"]:hover:not(:disabled) {
+  color: #fff;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-panel"]:focus-visible,
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant="fray-icon-button-notification"]:focus-visible {
+  color: #fff;
+}
+
+.fray-native-icon-button:where(:not([data-fray-custom])):disabled {
+  color: rgba(0, 0, 0, .26);
+  pointer-events: none;
+  cursor: default;
+}
+
+.fray-native-icon-button .MuiSvgIcon-root,
+.fray-native-icon-button-preview .MuiSvgIcon-root {
+  font-size: inherit;
+}

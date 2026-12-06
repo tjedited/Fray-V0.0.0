@@ -1,0 +1,58 @@
+.fray-native-checkbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  margin-left: -9px;
+  color: rgb(255 255 255 / 65%);
+}
+
+.fray-native-checkbox input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fray-native-checkbox-mark {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.fray-native-checkbox input:checked + .fray-native-checkbox-mark {
+  background: currentColor;
+}
+
+.fray-native-checkbox input:checked + .fray-native-checkbox-mark::after {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 4px;
+  margin: 3px 0 0 2px;
+  border: solid #000;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
+.fray-native-checkbox input:focus-visible + .fray-native-checkbox-mark {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.fray-native-checkbox input:disabled {
+  cursor: default;
+}
+
+.fray-native-checkbox:has(input:disabled) {
+  opacity: .4;
+}

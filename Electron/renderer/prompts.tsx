@@ -3,7 +3,8 @@
  * @module
  */
 import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react';
-import { FrayIconButton as IconButton, FrayPaper as Paper } from './basic_components';
+import { NativeContainer } from './native_container';
+import { NativeIconButton as IconButton } from './native_icon_button';
 import { NativeButton as Button } from './native_button';
 import CloseIcon from '@mui/icons-material/Close';
 
@@ -58,9 +59,9 @@ function PromptCard({ prompt, onResponse }: {
   };
 
   return (
-    <Paper
+    <NativeContainer
       className="prompt"
-      elevation={0}
+      variant="fray-container-prompt"
       role="dialog"
       aria-labelledby={titleId}
       aria-describedby={prompt.options.description ? descriptionId : undefined}
@@ -88,9 +89,9 @@ function PromptCard({ prompt, onResponse }: {
         <div className="prompt-title" id={titleId}>{prompt.options.title}</div>
         {prompt.options.dismissible !== false && (
           <IconButton
+            variant="fray-icon-button-prompt"
             className="prompt-close"
             aria-label={`Dismiss ${prompt.options.title}`}
-            size="small"
             onClick={() => onResponse(prompt, null)}
           >
             <CloseIcon />
@@ -107,7 +108,7 @@ function PromptCard({ prompt, onResponse }: {
           </Button>
         ))}
       </div>
-    </Paper>
+    </NativeContainer>
   );
 }
 

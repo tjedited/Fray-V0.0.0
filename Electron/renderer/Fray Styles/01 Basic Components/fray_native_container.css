@@ -30,6 +30,18 @@
   background: #141414;
 }
 
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-prompt"] {
+  padding: 14px 16px 16px;
+  border: 1px solid #333;
+  border-radius: 6px;
+  background: #1a1a1a;
+  color: #e6e6e6;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-prompt"]:hover:not([aria-disabled="true"]) {
+}
+
 @property --command-fill {
   syntax: "<percentage>";
   inherits: false;

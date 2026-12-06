@@ -1,6 +1,10 @@
 ## Opening the Style Editor
 
-Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Scrollable Text, and Slider variants. Each editor retains its drafts when switching.
+Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Scrollable Text, and Slider variants. Each editor retains its drafts when switching.
+
+## Native Icon Button variants
+
+Select **Icon Button** to edit native icon controls. Default provides a general-purpose button; Panel, Notification, Prompt, and Title Bar preserve the existing controls in those locations. The preview shows the selected state, built-in overrides can be reset, and custom copies are independent. Unknown variants are reported and fall back to Default. Placement, selected-state behavior, and icon artwork remain specific to each caller.
 
 ## Native button variants
 
@@ -8,7 +12,7 @@ Open **Manage variants**, check the variants to show, then select a source and c
 
 There are nine built-in presets matching the former packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. Fray Button Small, Medium, and Large are the Outlined-style choices. The other six can be selected in **Manage variants**. Console controls, prompts, Application Preferences, and variant management use these native buttons. Existing custom copies remain independent.
 
-Select a state and a property category to edit each visible variant. Dimensions and spacing offer scrubbing for supported numeric values; background colors offer a color picker, and box sizing offers a choice. Use CSS mode or the text fields for other values. Add custom properties by name in **Custom**.
+Select a state and a property category to edit each visible variant. Dimensions and spacing offer scrubbing for supported numeric values; background colors and gradients offer a picker, and box sizing offers a choice. The `background` picker accepts a single color or gradient, while `background-image` accepts gradients and `background-color` accepts solid colors only. Empty, `none`, `initial`, or `unset` values for `background` and `background-image` can also be opened in the picker to create a value. Complex backgrounds and other unsupported values remain editable as CSS. Add custom properties by name in **Custom**.
 
 Edits to built-in variants are saved as overrides over the packaged defaults, so untouched properties receive future default updates. Reset an individual property to remove its exact override declarations, or select the built-in under **Manage variants** and choose **Reset to defaults** to restore the entire variant and discard its unfinished drafts. Built-in **State CSS** edits only the override declarations; packaged defaults remain separate.
 
@@ -30,7 +34,7 @@ Select **Text** under **Component** to edit and preview its variants using the s
 
 ## Native Container variants
 
-Select **Container** under **Component** to edit and preview its variants using the same state and property controls. Fray Container Default matches the Console entry surface and is used by Console entries and the matching Style Editor containers. Console-specific layout, selection, and severity indicators remain separate. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Container Default. Like Text, a Container is disabled when it has `aria-disabled="true"`.
+Select **Container** under **Component** to edit and preview its variants using the same state and property controls. Fray Container Default matches the Console entry surface and is used by Console entries and the matching Style Editor containers. Fray Container Prompt styles the prompt surface. Console-specific layout, selection, and severity indicators remain separate. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Container Default. Like Text, a Container is disabled when it has `aria-disabled="true"`.
 
 ## Native Panel variants
 
@@ -58,7 +62,11 @@ Notifications use dedicated built-in variants, available under **Manage variants
 
 ## Native Text Field variants
 
-Select **Text Field** under **Component** to edit and preview native single-line inputs. Fray Text Field Default is used by Console search and the disabled Console command input. Fray Text Field Scrollable Text is used when typing a scrubbable numeric value, and Fray Text Field CSS styles compact CSS inputs. The previews accept text and show the selected state; Disabled previews cannot be edited. Built-in overrides can be reset and copies edited independently. Unknown variants are reported and fall back to Fray Text Field Default. Labeled project fields and autocomplete continue to use MUI.
+Select **Text Field** under **Component** to edit and preview native single-line inputs. Fray Text Field Default is used by Console search and the disabled Console command input. Fray Text Field Scrollable Text is used when typing a scrubbable numeric value, Fray Text Field CSS styles compact CSS inputs, and Fray Text Field Labeled styles the labeled Project Preferences input. The previews accept text and show the selected state; Disabled previews cannot be edited. Built-in overrides can be reset and copies edited independently. Unknown variants are reported and fall back to Fray Text Field Default. Autocomplete still uses its MUI input until it is replaced.
+
+## Native Color Field variants
+
+Select **Color Field** to edit the trigger used for Style Editor color properties. The preview opens the Colorshot picker and supports colors, gradients, and alpha; property controls restrict the available modes to values valid for each CSS property. Picker changes update live, but property edits are saved only when an interaction completes. Built-in trigger overrides can be reset, copies remain independent, and unknown variants are reported and fall back to Fray Color Field Default. The variant styles the trigger, not the portaled picker.
 
 ## Native Scrollable Text variants
 

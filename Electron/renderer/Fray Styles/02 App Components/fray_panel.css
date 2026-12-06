@@ -74,28 +74,15 @@
   pointer-events: none;
 }
 
-.panel-control.MuiIconButton-root {
+.panel-control.fray-native-icon-button {
   position: absolute;
   top: 0;
   right: 0;
-  width: 28px;
-  height: 36px;
-  color: rgb(255 255 255 / 28%);
   pointer-events: auto;
-  transition: none;
 }
 
-.panel-control.MuiIconButton-root:hover,
-.panel-control.MuiIconButton-root:focus-visible {
-  color: #fff;
-}
-
-.panel-control.panel-extra-control.MuiIconButton-root.Mui-disabled {
+.panel-control.panel-extra-control.fray-native-icon-button:disabled {
   color: rgb(255 255 255 / 22%);
-}
-
-.panel-control .MuiSvgIcon-root {
-  font-size: 19px;
 }
 
 .panel-circle {
@@ -108,12 +95,12 @@
   opacity: 0;
 }
 
-.panel-handle.MuiIconButton-root {
+.panel-handle.fray-native-icon-button {
   cursor: grab;
   touch-action: none;
 }
 
-.panel-handle.MuiIconButton-root:active {
+.panel-handle.fray-native-icon-button:active {
   cursor: grabbing;
 }
 

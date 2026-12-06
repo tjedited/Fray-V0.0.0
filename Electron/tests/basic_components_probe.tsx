@@ -2,22 +2,20 @@ import React, { createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import MuiIconButton from '@mui/material/IconButton';
-import MuiCheckbox from '@mui/material/Checkbox';
-import MuiTextField from '@mui/material/TextField';
-import MuiPaper from '@mui/material/Paper';
-import MuiSnackbar from '@mui/material/Snackbar';
 import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
 import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
 import { NotificationProvider } from '../renderer/notifications';
 import { NativeButton } from '../renderer/native_button';
+import { NativeIconButton } from '../renderer/native_icon_button';
+import { NativeCheckbox } from '../renderer/native_checkbox';
+import { NativeLabeledTextField } from '../renderer/native_text_field';
 import { NativeText } from '../renderer/native_text';
 import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
 import { builtInButtonVariants, buttonVariantCss, parseButtonVariants } from '../renderer/component_variants';
 import {
-  FrayIconButton, FrayCheckbox, FrayTextField,
-  FrayAccordion, FrayPaper, FraySlider, FraySnackbar, FrayAutocomplete,
+  FrayAccordion, FraySlider, FrayAutocomplete,
 } from '../renderer/basic_components';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
@@ -391,20 +389,16 @@ export async function testBasicComponents(): Promise<void> {
   const root = createRoot(host);
   const nativeRef = createRef<HTMLButtonElement>();
   const iconRef = createRef<HTMLButtonElement>();
-  const checkboxRef = createRef<HTMLButtonElement>();
-  const textRef = createRef<HTMLDivElement>();
-  const paperRef = createRef<HTMLDivElement>();
-  const snackbarRef = createRef<HTMLDivElement>();
+  const checkboxRef = createRef<HTMLInputElement>();
+  const textRef = createRef<HTMLInputElement>();
   let nativeClicks = 0;
   let submissions = 0;
 
   try {
     flushSync(() => root.render(<>
-      <div data-pair="icon"><MuiIconButton aria-label="Icon">+</MuiIconButton><FrayIconButton ref={iconRef} aria-label="Icon">+</FrayIconButton></div>
-      <div data-pair="checkbox"><MuiCheckbox defaultChecked /><FrayCheckbox ref={checkboxRef} defaultChecked /></div>
-      <div data-pair="text"><MuiTextField label="Name" defaultValue="Fray" /><FrayTextField ref={textRef} label="Name" defaultValue="Fray" /></div>
-      <div data-pair="paper"><MuiPaper elevation={0}>Paper</MuiPaper><FrayPaper ref={paperRef} elevation={0}>Paper</FrayPaper></div>
-      <div data-pair="snackbar"><MuiSnackbar open message="Message" transitionDuration={0} /><FraySnackbar ref={snackbarRef} open message="Message" transitionDuration={0} /></div>
+      <div data-pair="icon"><MuiIconButton aria-label="Icon">+</MuiIconButton><NativeIconButton ref={iconRef} aria-label="Icon">+</NativeIconButton></div>
+      <label>Preference checkbox<NativeCheckbox ref={checkboxRef} defaultChecked /></label>
+      <NativeLabeledTextField ref={textRef} label="Name" defaultValue="Fray" />
       <form onSubmit={(event) => { event.preventDefault(); submissions++; }}>
         <NativeButton ref={nativeRef} className="caller-class" aria-label="Native button"
           onClick={() => { nativeClicks++; }}>Native</NativeButton>
@@ -419,9 +413,7 @@ export async function testBasicComponents(): Promise<void> {
     </>));
 
     const pairs = [
-      ['icon', 'fray-icon-button'], ['checkbox', 'fray-checkbox'],
-      ['text', 'fray-text-field'], ['paper', 'fray-paper'],
-      ['snackbar', 'fray-snackbar'],
+      ['icon', 'fray-native-icon-button'],
     ];
     for (const [name, hook] of pairs) {
       const pair = host.querySelector(`[data-pair="${name}"]`);
@@ -457,14 +449,19 @@ export async function testBasicComponents(): Promise<void> {
     nativeButtons[4].click();
     check(Number(submissions) === 1, 'Native submit button did not submit its form');
     for (const [hook, ref] of [
-      ['fray-icon-button', iconRef], ['fray-checkbox', checkboxRef], ['fray-text-field', textRef],
-      ['fray-paper', paperRef],
-      ['fray-snackbar', snackbarRef],
+      ['fray-native-icon-button', iconRef], ['fray-native-text-field', textRef],
     ] as const) {
       check(ref.current?.classList.contains(hook), `${hook} ref was lost`);
     }
-    check(host.querySelector<HTMLInputElement>('.fray-checkbox input')?.checked, 'Checkbox state was not forwarded');
-    check(host.querySelector<HTMLInputElement>('.fray-text-field input')?.value === 'Fray', 'Text field value was not forwarded');
+    check(checkboxRef.current?.checked && checkboxRef.current.type === 'checkbox', 'Checkbox state or ref was not forwarded');
+    check(textRef.current?.value === 'Fray' && textRef.current.labels?.[0]?.textContent === 'Name',
+      'Text field value, ref, or accessible label was not forwarded');
+    const checkboxLabel = checkboxRef.current.labels?.[0];
+    check(checkboxLabel, 'Checkbox label is missing');
+    checkboxLabel.click();
+    check(!checkboxRef.current.checked, 'Clicking the label did not toggle the native checkbox');
+    textRef.current.labels[0].click();
+    check(document.activeElement === textRef.current, 'Clicking the field label did not focus the native input');
     check(host.querySelector('.fray-accordion .fray-accordion-summary')?.textContent === 'Group' && host.querySelector('.fray-accordion .fray-accordion-details')?.textContent === 'Body',
       'Accordion did not render its title and body');
     check(host.querySelector('.fray-slider-with-value .fray-slider') && host.querySelector('.fray-slider-with-value button.fray-slider-value')?.textContent === '40%',

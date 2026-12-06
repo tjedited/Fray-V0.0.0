@@ -66,7 +66,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   if (editing) {
     return (
       <NativeTextField variant="fray-text-field-scrollable-text" autoFocus disabled={disabled}
-        className={`${hook} fray-scrubbing-value-input fray-text-field-bare`} value={draft} {...aria}
+        className={`${hook} fray-scrubbing-value-input`} value={draft} {...aria}
         onFocus={(event) => event.currentTarget.select()}
         onKeyDown={(event) => {
           if (event.key === 'Enter') finish(true);

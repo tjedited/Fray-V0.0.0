@@ -61,24 +61,10 @@
   margin: -4px -4px 0 0;
 }
 
-.notification-control.MuiIconButton-root {
+.notification-control.fray-native-icon-button {
   position: absolute;
   top: 0;
   right: 0;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  color: rgb(255 255 255 / 40%);
-  transition: none;
-}
-
-.notification-control.MuiIconButton-root:hover,
-.notification-control.MuiIconButton-root:focus-visible {
-  color: #fff;
-}
-
-.notification-control .MuiSvgIcon-root {
-  font-size: 16px;
 }
 
 .notification-circle {

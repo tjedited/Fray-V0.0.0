@@ -3,7 +3,7 @@
  * @module
  */
 import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { FrayIconButton as IconButton } from './basic_components';
+import { NativeIconButton as IconButton } from './native_icon_button';
 import { NativeText } from './native_text';
 import { panelVariantHub } from './component_variant_hub';
 import * as log from './log_manager';
@@ -398,19 +398,20 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
       >
         {showMenu && (
           <IconButton
+            variant="fray-icon-button-panel"
             ref={menuRef}
             className="panel-control"
             aria-label="Panel menu (preview)"
             aria-disabled="true"
             aria-hidden={!expanded}
             tabIndex={expanded ? 0 : -1}
-            disableRipple
           >
             <MenuIcon />
           </IconButton>
         )}
         {canFullscreen && (
           <IconButton
+            variant="fray-icon-button-panel"
             ref={fullscreenRef}
             className="panel-control"
             aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -421,13 +422,13 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
               onToggleFullscreen?.();
               recheckHover(event.clientX, event.clientY);
             }}
-            disableRipple
           >
             {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
         )}
         {canFlip && (
           <IconButton
+            variant="fray-icon-button-panel"
             ref={codeRef}
             className="panel-control"
             aria-label={side === 'plugin' ? (flipLabels?.back ?? 'Show editor') : (flipLabels?.front ?? 'Show plug-in')}
@@ -436,12 +437,12 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
             // Keep a mouse click from leaving focus on the button, which would hold the controls open.
             onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => flipPanel({ x: event.clientX, y: event.clientY })}
-            disableRipple
           >
             {side === 'plugin' ? (flipIcons?.back ?? <CodeIcon />) : (flipIcons?.front ?? <WysiwygIcon />)}
           </IconButton>
         )}
         <IconButton
+          variant="fray-icon-button-panel"
           className="panel-control panel-handle"
           aria-label={`Drag ${title}`}
           aria-expanded={expanded}
@@ -451,7 +452,6 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
           onPointerUp={(event) => { onHandlePointerUp(event); syncHover(event); }}
           onPointerCancel={(event) => { onHandlePointerCancel(event); syncHover(event); }}
           onLostPointerCapture={(event) => { onHandleLostPointerCapture(event); syncHover(event); }}
-          disableRipple
         >
           <svg ref={circleRef} className="panel-handle-icon panel-circle" viewBox="0 0 24 24" aria-hidden="true">
             <defs>

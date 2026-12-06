@@ -3,7 +3,7 @@
  * @module
  */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FrayIconButton as IconButton } from './basic_components';
+import { NativeIconButton as IconButton } from './native_icon_button';
 import { NativeContainer } from './native_container';
 import { NativeText } from './native_text';
 import { NativeLink } from './native_link';
@@ -268,11 +268,10 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
       >
         <NativeStatusIconMenu variant="fray-status-icon-menu-notification" presentation="beside" activation="external"
           icon={<IconButton
+            variant="fray-icon-button-notification"
             className="notification-control"
             aria-label={`Dismiss ${notification.title}`}
-            size="small"
             disabled={exiting}
-            disableRipple
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => setExiting(true)}
           >
@@ -280,14 +279,13 @@ function NotificationCard({ notification, hovered, onHover, onDismiss }: {
             <span ref={closeRef} className="notification-close" aria-hidden="true"><CloseIcon /></span>
           </IconButton>}>
         <IconButton
+          variant="fray-icon-button-notification"
           ref={copyRef}
           className="notification-control"
           aria-label={`Copy ${notification.title}`}
           aria-hidden={!expanded}
           tabIndex={expanded ? 0 : -1}
-          size="small"
           disabled={exiting}
-          disableRipple
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => { void copyNotification(); }}
         >

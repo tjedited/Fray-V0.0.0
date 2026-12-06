@@ -3,7 +3,8 @@
  * @module
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { FrayCheckbox as Checkbox, FrayTextField as TextField } from './basic_components';
+import { NativeCheckbox as Checkbox } from './native_checkbox';
+import { NativeLabeledTextField as TextField } from './native_text_field';
 import { projectPreferencesHub, type ProjectPreferenceChange, type ProjectPreferences } from './project_preferences_hub';
 import { useNotifications } from './notifications';
 
@@ -45,7 +46,7 @@ export default function ProjectPreferencesPanel(): React.JSX.Element {
   return (
     <div className="preferences-panel">
       <section>
-        <TextField label="Project name" value={name} size="small" fullWidth
+        <TextField label="Project name" value={name}
           onChange={(event) => { editing.current = true; setName(event.target.value); }}
           onBlur={finishName}
           onKeyDown={(event) => {
