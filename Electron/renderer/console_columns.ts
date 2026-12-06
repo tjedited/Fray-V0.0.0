@@ -9,6 +9,20 @@ export type ConsoleColumnMode = 'both' | 'source';
 const MESSAGE_WIDTH = 280;
 
 /**
+ * Copies rendered typography to a Console text-measurement canvas.
+ * Font spacing affects available column space just as much as the font itself.
+ * This calibrates the ruler to match the text; see {@link consoleColumns}.
+ * @param context Canvas context used to measure text.
+ * @param element Element whose typography is being measured.
+ */
+export function configureConsoleTextMeasurement(context: CanvasRenderingContext2D, element: Element): void {
+  const style = getComputedStyle(element);
+  context.font = style.font;
+  context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+  context.wordSpacing = style.wordSpacing === 'normal' ? '0px' : style.wordSpacing;
+}
+
+/**
  * Chooses a metadata layout for a given message width.
  * @param bodyWidth Available width for the message and metadata.
  * @param sourceWidth Width of the process indicator.

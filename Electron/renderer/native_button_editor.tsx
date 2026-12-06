@@ -1,12 +1,13 @@
 /**
- * Manages application-wide native button variants in the Style Editor.
+ * Manages application-wide native Button and Text variants in the Style Editor.
  * @module
  */
 import React, { useState, useSyncExternalStore } from 'react';
 import { FrayButton } from './basic_components';
 import { NativeButtonProperties } from './native_button_properties';
-import { buttonVariantHub } from './button_variant_hub';
-import { buttonVariantPreviewCss, buttonVariantStates, type ButtonVariant, type ButtonVariantState } from './button_variants';
+import { NativeText } from './native_text';
+import { buttonVariantHub, textVariantHub } from './button_variant_hub';
+import { builtInButtonVariants, builtInTextVariants, buttonVariantPreviewCss, buttonVariantStates, textVariantCss, type ButtonVariant, type ButtonVariantState } from './button_variants';
 import { usePrompts } from './prompts';
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -27,24 +28,35 @@ interface Draft {
 
 /**
  * Renders variant selection, previews, management and state declaration editing.
- * Users need a way to make independent variants without changing the existing MUI button editor.
+ * Users need a way to edit and copy native variants without changing the existing MUI stylesheet.
  * This view edits the Engine-backed registry like a set of named style cards.
  * See {@link buttonVariantHub} for validation and independent persistence.
- * @returns Native button variant editor.
+ * @param props.component Component whose variants are edited.
+ * @param props.onComponentChange Switches the editor without losing drafts.
+ * @returns Native component variant editor.
  */
-export function NativeButtonEditor(): React.JSX.Element {
-  const snapshot = useSyncExternalStore(buttonVariantHub.subscribe, buttonVariantHub.current);
+export function NativeButtonEditor({ component = 'button', onComponentChange }: {
+  component?: 'button' | 'text';
+  onComponentChange?: (component: 'button' | 'text') => void;
+}): React.JSX.Element {
+  const hub = component === 'button' ? buttonVariantHub : textVariantHub;
+  const builtins = component === 'button' ? builtInButtonVariants : builtInTextVariants;
+  const fallback = component === 'button' ? 'fray-button-medium' : 'fray-text-default';
+  const fallbackName = component === 'button' ? 'Fray Button Medium' : 'Fray Text Default';
+  const snapshot = useSyncExternalStore(hub.subscribe, hub.current);
   const showPrompt = usePrompts();
   const [visible, setVisible] = useState<ReadonlySet<string>>(
-    () => new Set(['fray-button-small', 'fray-button-medium', 'fray-button-large']));
-  const [sourceId, setSourceId] = useState('fray-button-medium');
+    () => new Set(component === 'button' ? ['fray-button-small', 'fray-button-medium', 'fray-button-large'] :
+      ['fray-text-default', 'fray-text-panel-title']));
+  const [sourceId, setSourceId] = useState(fallback);
   const [newName, setNewName] = useState('');
   const [rename, setRename] = useState('');
   const [state, setState] = useState<ButtonVariantState>('default');
-  const [previewId, setPreviewId] = useState('fray-button-medium');
+  const [previewId, setPreviewId] = useState(fallback);
   const [showPreview, setShowPreview] = useState(true);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
+  const [resetSignal, setResetSignal] = useState<{ id: string; revision: number } | null>(null);
   const source = snapshot.variants.find((variant) => variant.id === sourceId);
   const selected = snapshot.variants.filter((variant) => visible.has(variant.id));
   const previewVariant = selected.find((variant) => variant.id === previewId) ?? selected[0];
@@ -58,7 +70,7 @@ export function NativeButtonEditor(): React.JSX.Element {
   function createVariant(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     try {
-      const id = buttonVariantHub.copy(sourceId, newName);
+      const id = hub.copy(sourceId, newName);
       setVisible((previous) => new Set([...previous, id]));
       setSourceId(id);
       setNewName('');
@@ -79,9 +91,9 @@ export function NativeButtonEditor(): React.JSX.Element {
   function renameVariant(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     try {
-      const current = buttonVariantHub.current().variants.find((variant) => variant.id === sourceId);
+      const current = hub.current().variants.find((variant) => variant.id === sourceId);
       if (!current) throw new Error('The selected variant is no longer available.');
-      buttonVariantHub.update(current.id, rename, current.styles);
+      hub.update(current.id, rename, current.styles);
       setRename('');
       setError('');
     } catch (problem) {
@@ -91,19 +103,19 @@ export function NativeButtonEditor(): React.JSX.Element {
 
   /**
    * Requests confirmation before removing a custom variant and retaining its existing references.
-   * Buttons that still reference it use the registered fallback and report the missing variant.
+   * Components that still reference it use the registered fallback and report the missing variant.
    * The prompt is a final check before retiring a card; see {@link buttonVariantHub.remove}.
    * @param variant Variant to remove.
    */
   function confirmDelete(variant: ButtonVariant): void {
     showPrompt({
-      title: 'Delete button variant?',
-      description: `Delete "${variant.name}"? Buttons using it will fall back to Fray Button Medium and report the missing variant.`,
+      title: `Delete ${component} variant?`,
+      description: `Delete "${variant.name}"? ${component === 'button' ? 'Buttons' : 'Text'} using it will fall back to ${fallbackName} and report the missing variant.`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Delete', value: 'delete' }],
       onResponse: (response) => {
         if (response !== 'delete') return;
         try {
-          buttonVariantHub.remove(variant.id);
+          hub.remove(variant.id);
           setVisible((previous) => {
             const next = new Set(previous);
             next.delete(variant.id);
@@ -114,8 +126,37 @@ export function NativeButtonEditor(): React.JSX.Element {
             for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
             return next;
           });
-          setSourceId((previous) => previous === variant.id ? 'fray-button-medium' : previous);
+          setSourceId((previous) => previous === variant.id ? fallback : previous);
           setRename('');
+          setError('');
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : String(problem));
+        }
+      },
+    });
+  }
+
+  /**
+   * Confirms restoration of one built-in variant to its packaged defaults.
+   * Resetting also discards its unfinished drafts so they cannot restore removed edits.
+   * This clears the variant's annotations; see {@link buttonVariantHub.resetBuiltIn}.
+   * @param variant Built-in variant to reset.
+   */
+  function confirmReset(variant: ButtonVariant): void {
+    showPrompt({
+      title: `Reset ${component} variant?`,
+      description: `Reset "${variant.name}" to Fray defaults? Its edits and unfinished drafts will be discarded.`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Reset', value: 'reset' }],
+      onResponse: (response) => {
+        if (response !== 'reset') return;
+        try {
+          hub.resetBuiltIn(variant.id);
+          setDrafts((previous) => {
+            const next = new Map(previous);
+            for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
+            return next;
+          });
+          setResetSignal((previous) => ({ id: variant.id, revision: (previous?.revision ?? 0) + 1 }));
           setError('');
         } catch (problem) {
           setError(problem instanceof Error ? problem.message : String(problem));
@@ -135,9 +176,11 @@ export function NativeButtonEditor(): React.JSX.Element {
   function editState(variantId: string, selectedState: ButtonVariantState, value: string): void {
     const key = `${variantId}:${selectedState}`;
     try {
-      const current = buttonVariantHub.current().variants.find((variant) => variant.id === variantId);
+      const current = hub.current().variants.find((variant) => variant.id === variantId);
       if (!current) throw new Error('The selected variant is no longer available.');
-      buttonVariantHub.update(variantId, current.name, { ...current.styles, [selectedState]: value });
+      if (variantId.startsWith('custom-'))
+        hub.update(variantId, current.name, { ...current.styles, [selectedState]: value });
+      else hub.updateBuiltInState(variantId, selectedState, value);
       setDrafts((previous) => {
         const next = new Map(previous);
         next.delete(key);
@@ -154,10 +197,19 @@ export function NativeButtonEditor(): React.JSX.Element {
     <div className="style-editor style-editor-native">
       <div className="style-editor-native-content">
       <div className="style-editor-native-toolbar">
+      {onComponentChange && <label><NativeText>Component</NativeText>
+        <select aria-label="Style component" value={component} onChange={(event) => {
+          if (event.target.value !== 'button' && event.target.value !== 'text') throw new Error('Unknown style component.');
+          onComponentChange(event.target.value);
+        }}>
+          <option value="button">Button</option>
+          <option value="text">Text</option>
+        </select>
+      </label>}
       <details className="style-editor-native-management">
-        <summary>Manage variants</summary>
+        <summary><NativeText>Manage variants</NativeText></summary>
         <fieldset className="style-editor-variant-picker">
-        <legend>Visible variants</legend>
+        <legend><NativeText>Visible variants</NativeText></legend>
         {snapshot.variants.map((variant) => (
           <label key={variant.id}>
             <input type="checkbox" checked={visible.has(variant.id)} onChange={(event) => {
@@ -168,12 +220,12 @@ export function NativeButtonEditor(): React.JSX.Element {
                 return next;
               });
             }} />
-            {variant.name}
+            <NativeText>{variant.name}</NativeText>
           </label>
         ))}
         </fieldset>
         <div className="style-editor-variant-management">
-        <label>Variant
+        <label><NativeText>Variant</NativeText>
           <select aria-label="Variant to manage" value={source ? sourceId : ''} disabled={!snapshot.ready}
             onChange={(event) => { setSourceId(event.target.value); setRename(''); setError(''); }}>
             {!source && <option value="">Select a variant</option>}
@@ -181,7 +233,7 @@ export function NativeButtonEditor(): React.JSX.Element {
           </select>
         </label>
         <form onSubmit={createVariant}>
-          <label>New variant name
+          <label><NativeText>New variant name</NativeText>
             <input aria-label="New variant name" value={newName} disabled={!snapshot.ready || !source}
               onChange={(event) => setNewName(event.target.value)} />
           </label>
@@ -191,7 +243,7 @@ export function NativeButtonEditor(): React.JSX.Element {
         </form>
         {source?.id.startsWith('custom-') && (
           <form onSubmit={renameVariant}>
-            <label>Rename variant
+            <label><NativeText>Rename variant</NativeText>
               <input aria-label="Rename variant" value={rename} placeholder={source.name} disabled={!snapshot.ready}
                 onChange={(event) => setRename(event.target.value)} />
             </label>
@@ -200,11 +252,15 @@ export function NativeButtonEditor(): React.JSX.Element {
               onClick={() => confirmDelete(source)}>Delete</FrayButton>
           </form>
         )}
+        {source && !source.id.startsWith('custom-') && (
+          <FrayButton type="button" variant="outlined" size="small" disabled={!snapshot.ready}
+            onClick={() => confirmReset(source)}>Reset to defaults</FrayButton>
+        )}
         {error && <p className="style-editor-error" role="alert">{error}</p>}
         </div>
       </details>
-      <label className="style-editor-native-state">State
-        <select aria-label="Button variant state" value={state}
+      <label className="style-editor-native-state"><NativeText>State</NativeText>
+        <select aria-label={`${component === 'button' ? 'Button' : 'Text'} variant state`} value={state}
           onChange={(event) => {
             const next = buttonVariantStates.find((value) => value === event.target.value);
             if (!next) throw new Error('Unknown button variant state.');
@@ -214,12 +270,12 @@ export function NativeButtonEditor(): React.JSX.Element {
         </select>
       </label>
       </div>
-      {!snapshot.ready && <p role="status">Loading button variants...</p>}
+      {!snapshot.ready && <p role="status">Loading {component} variants...</p>}
       {snapshot.error && <p className="style-editor-error" role="alert">{snapshot.error}</p>}
       {drafts.size > 0 && <p className="style-editor-error" role="alert">An invalid state CSS draft needs attention. Open State CSS to edit it.</p>}
       {!selected.length && <p role="status">Choose variants in Manage variants to preview and edit.</p>}
       <div className="style-editor-native-preview" aria-label="Variant previews" data-preview-shown={showPreview}>
-        <style>{buttonVariantPreviewCss(selected)}</style>
+        <style>{component === 'button' ? buttonVariantPreviewCss(selected) : textVariantCss(selected, true)}</style>
         <button type="button" className="style-editor-native-preview-toggle"
           aria-expanded={showPreview} onClick={() => setShowPreview((previous) => !previous)}>
           {showPreview ? 'Hide preview' : 'Show preview'}
@@ -227,26 +283,37 @@ export function NativeButtonEditor(): React.JSX.Element {
         <div className="style-editor-native-preview-items">
           {selected.map((variant) => (
             <div className="style-editor-native-preview-item" key={variant.id}
-              data-active={variant.id === previewVariant?.id} role="img"
-              aria-label={`${variant.name}, ${stateLabels[state]} preview`}>
-              <span>{variant.name}</span>
-              <button type="button" className="fray-native-button-preview" data-fray-variant={variant.id}
+              data-active={variant.id === previewVariant?.id}>
+              <NativeText>{variant.name}</NativeText>
+              {component === 'button' ? <button type="button" className="fray-native-button-preview" data-fray-variant={variant.id}
+                aria-label={`${variant.name}, ${stateLabels[state]} preview`}
                 data-preview-hover={state === 'hover' ? '' : undefined}
                 data-preview-pressed={state === 'pressed' ? '' : undefined}
                 data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                 data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}
-                disabled={state === 'disabled'} aria-hidden="true" tabIndex={-1}>Button</button>
+                disabled={state === 'disabled'}>Button</button> :
+                <span className="fray-native-text-preview" data-fray-variant={variant.id}
+                  aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
+                  aria-disabled={state === 'disabled'}
+                  data-preview-enabled={state === 'enabled' ? '' : undefined}
+                  data-preview-disabled={state === 'disabled' ? '' : undefined}
+                  data-preview-hover={state === 'hover' ? '' : undefined}
+                  data-preview-pressed={state === 'pressed' ? '' : undefined}
+                  data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
+                  data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>Text</span>}
             </div>
           ))}
         </div>
       </div>
-      <NativeButtonProperties variants={selected} state={state} ready={snapshot.ready}
+      <NativeButtonProperties variants={selected} hub={hub} builtins={builtins} component={component} state={state} ready={snapshot.ready}
         hasDraft={(variantId, selectedState) => drafts.has(`${variantId}:${selectedState}`)}
+        hasAnyDraft={drafts.size > 0}
+        resetSignal={resetSignal}
         previewId={previewVariant?.id ?? ''} onPreviewVariant={setPreviewId} />
       <details className="style-editor-native-css">
-      <summary>State CSS</summary>
+      <summary><NativeText>State CSS</NativeText></summary>
       <p className="style-editor-native-hint">
-        Previews show the selected state. The panel&apos;s CSS side edits existing MUI styles.
+        Previews show the selected state and respond to interaction. The panel&apos;s CSS side edits existing MUI styles.
       </p>
       <div className="style-editor-native-variants">
         {selected.map((variant) => {
@@ -255,12 +322,13 @@ export function NativeButtonEditor(): React.JSX.Element {
           return (
             <section key={variant.id} className="style-editor-native-variant" aria-label={variant.name}
               onMouseEnter={() => setPreviewId(variant.id)} onFocusCapture={() => setPreviewId(variant.id)}>
-              <h4>{variant.name}</h4>
+              <h4><NativeText>{variant.name}</NativeText></h4>
               <details>
-                <summary>{stateLabels[state]} CSS {builtin && '(built-in, read-only)'}</summary>
-                <label>{stateLabels[state]} declarations
+                <summary><NativeText>{stateLabels[state]} CSS {builtin && '(built-in overrides)'}</NativeText></summary>
+                {builtin && <p>These declarations override the packaged defaults for this state.</p>}
+                <label><NativeText>{stateLabels[state]} declarations</NativeText>
                   <textarea aria-label={`${variant.name} ${stateLabels[state]} CSS`}
-                    value={draft?.value ?? variant.styles[state]} readOnly={builtin} disabled={!snapshot.ready}
+                    value={draft?.value ?? (builtin ? snapshot.builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '' : variant.styles[state])} disabled={!snapshot.ready}
                     aria-invalid={!!draft} onChange={(event) => editState(variant.id, state, event.target.value)} />
                 </label>
               </details>

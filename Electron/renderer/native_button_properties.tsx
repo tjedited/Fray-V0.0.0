@@ -1,14 +1,16 @@
 /**
- * Presents native button state declarations as categorized property controls.
+ * Presents native component state declarations as categorized property controls.
  * @module
  */
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import postcss from 'postcss';
 import { parseColor } from '@orshot/colorshot';
 import { FrayColorField, FraySlider } from './basic_components';
 import { buttonVariantHub } from './button_variant_hub';
+import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './button_variants';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
+import { usePrompts } from './prompts';
 
 /** One property shown in the native editor's catalog. */
 interface Property {
@@ -49,7 +51,93 @@ const background: Property[] = [
   'background-position-y', 'background-size', 'background-repeat', 'background-attachment', 'background-origin',
   'background-clip', 'background-blend-mode',
 ].map((name) => ({ name, label: name }));
-const categories = ['Dimensions', 'Padding and margin', 'Background', 'Custom'] as const;
+const borders: Property[] = [
+  'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
+  'border-inline', 'border-block', 'border-image', 'border-collapse',
+].map((name) => ({ name, label: name }));
+const cornerRadius: Property[] = [
+  'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius',
+  'border-bottom-left-radius', 'border-start-start-radius', 'border-start-end-radius',
+  'border-end-start-radius', 'border-end-end-radius',
+].map((name) => ({ name, label: name, rules: lengths }));
+const outline: Property[] = [
+  'outline', 'outline-width', 'outline-style', 'outline-color', 'outline-offset',
+].map((name) => ({ name, label: name, rules: name === 'outline-width' ? lengths : undefined }));
+const typography: Property[] = [
+  'font', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch', 'font-size-adjust',
+  'font-feature-settings', 'font-kerning', 'font-variant', 'line-height',
+].map((name) => ({
+  name,
+  label: name,
+  rules: name === 'font-size' || name === 'line-height' || name === 'font-weight'
+    ? name === 'font-weight'
+      ? { units: [''], min: 1, max: 1000, step: 1, decimals: 0 }
+      : name === 'line-height'
+        ? { units: ['', 'px', '%'], min: 0, step: 0.05, decimals: 2 }
+        : lengths
+    : undefined,
+}));
+const textFormatting: Property[] = [
+  'color', 'letter-spacing', 'word-spacing', 'text-align', 'text-decoration', 'text-decoration-color',
+  'text-decoration-line', 'text-decoration-style', 'text-decoration-thickness', 'text-indent',
+  'text-overflow', 'text-transform', 'text-wrap', 'white-space', 'word-break', 'word-wrap',
+].map((name) => ({ name, label: name }));
+const effects: Property[] = [
+  'box-shadow', 'text-shadow', 'filter', 'backdrop-filter', 'opacity', 'mix-blend-mode', 'isolation',
+].map((name) => ({
+  name,
+  label: name,
+  rules: name === 'opacity' ? { units: ['%', ''], min: 0, max: 100, step: 1, decimals: 2, plainScale: 100 } : undefined,
+}));
+const positioning: Property[] = [
+  'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'float', 'clear',
+].map((name) => ({ name, label: name }));
+const alignment: Property[] = [
+  'display', 'align-content', 'align-items', 'align-self', 'justify-content', 'justify-items', 'justify-self',
+  'place-content', 'place-items', 'place-self', 'gap', 'row-gap', 'column-gap',
+].map((name) => ({ name, label: name }));
+const transforms: Property[] = [
+  'transform', 'transform-origin', 'transform-style', 'perspective', 'perspective-origin', 'backface-visibility',
+].map((name) => ({ name, label: name }));
+const masking: Property[] = [
+  'clip', 'clip-path', 'mask', 'mask-image', 'mask-mode', 'mask-position', 'mask-repeat',
+  'mask-size', 'mask-origin', 'mask-clip', 'mask-composite', 'object-fit', 'object-position',
+].map((name) => ({ name, label: name }));
+const transitions: Property[] = [
+  'transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay',
+  'transition-behavior',
+].map((name) => ({ name, label: name }));
+const animation: Property[] = [
+  'animation', 'animation-name', 'animation-duration', 'animation-timing-function', 'animation-delay',
+  'animation-iteration-count', 'animation-direction', 'animation-fill-mode', 'animation-play-state',
+].map((name) => ({ name, label: name }));
+const interaction: Property[] = [
+  'cursor', 'pointer-events', 'user-select', 'touch-action', 'caret-color', 'accent-color',
+].map((name) => ({ name, label: name }));
+const overflow: Property[] = [
+  'overflow', 'overflow-x', 'overflow-y', 'overscroll-behavior', 'resize', 'scroll-behavior',
+  'scrollbar-color', 'scrollbar-width',
+].map((name) => ({ name, label: name }));
+const generated: Property[] = [
+  'content', 'quotes', 'counter-reset', 'counter-increment', 'counter-set',
+].map((name) => ({ name, label: name }));
+const rendering: Property[] = [
+  'appearance', 'contain', 'contain-intrinsic-size', 'content-visibility', 'will-change', 'visibility',
+  'writing-mode', 'direction', 'unicode-bidi', 'forced-color-adjust',
+].map((name) => ({ name, label: name }));
+const specialized: Property[] = [
+  'grid', 'grid-template', 'grid-template-rows', 'grid-template-columns', 'grid-template-areas',
+  'grid-auto-flow', 'grid-auto-rows', 'grid-auto-columns', 'grid-area', 'grid-row', 'grid-column',
+  'flex', 'flex-flow', 'flex-direction', 'flex-wrap', 'flex-basis', 'flex-grow', 'flex-shrink',
+  'order', 'columns', 'column-count', 'column-width', 'column-rule', 'break-before', 'break-after', 'break-inside',
+].map((name) => ({ name, label: name }));
+const categories = [
+  'Dimensions', 'Padding and margin', 'Background', 'Borders', 'Corner radius', 'Outline',
+  'Typography', 'Text formatting', 'Shadows and effects', 'Positioning', 'Layout and alignment',
+  'Transforms', 'Clipping and masking', 'Transitions', 'Animation', 'Cursor and interaction',
+  'Overflow and scrolling', 'Generated content', 'Rendering and performance',
+  'Specialized layout properties', 'Custom',
+] as const;
 type Category = typeof categories[number];
 
 /**
@@ -70,17 +158,16 @@ function hasExactDeclaration(declarations: string, property: string): boolean {
 }
 
 /**
- * Collects custom property names from the visible variants and their default and selected states.
+ * Collects custom property names from all registered variants and states.
  * Existing variables should remain discoverable without a separate registry.
  * This reads the names on the current style cards; see {@link NativeButtonProperties}.
- * @param variants Visible variants.
- * @param state Selected interaction state.
+ * @param variants Registered variants.
  * @returns Unique custom property names.
  */
-function customProperties(variants: readonly ButtonVariant[], state: ButtonVariantState): string[] {
+function customProperties(variants: readonly ButtonVariant[]): string[] {
   const names = new Set<string>();
   for (const variant of variants) {
-    for (const text of [variant.styles.default, variant.styles[state]]) {
+    for (const text of Object.values(variant.styles)) {
       postcss.parse(`x {${text}}`).walkDecls((declaration) => {
         if (declaration.prop.startsWith('--')) names.add(declaration.prop);
       });
@@ -94,21 +181,32 @@ function customProperties(variants: readonly ButtonVariant[], state: ButtonVaria
  * CSS shorthand, priority, and duplicate declarations must remain intact when a property is edited.
  * The controls add targeted overrides like notes on a style card; see {@link updateVariantDeclaration}.
  * @param props.variants Visible variant columns.
+ * @param props.hub Component-specific registry view.
+ * @param props.builtins Packaged variants for this component.
+ * @param props.component Component name used in labels.
  * @param props.state Selected interaction state.
  * @param props.ready Whether the registry is loaded.
  * @param props.hasDraft Whether a variant has unfinished raw CSS in this state.
+ * @param props.hasAnyDraft Whether any raw CSS draft is unfinished.
+ * @param props.resetSignal Identifies a built-in variant whose drafts should be discarded.
  * @param props.previewId Currently previewed variant.
  * @param props.onPreviewVariant Changes the preview without changing edited variants.
  * @returns Native property editor.
  */
-export function NativeButtonProperties({ variants, state, ready, hasDraft, previewId, onPreviewVariant }: {
+export function NativeButtonProperties({ variants, hub, builtins, component, state, ready, hasDraft, hasAnyDraft, resetSignal, previewId, onPreviewVariant }: {
   variants: readonly ButtonVariant[];
+  hub: typeof buttonVariantHub;
+  builtins: readonly ButtonVariant[];
+  component: 'button' | 'text';
   state: ButtonVariantState;
   ready: boolean;
   hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
+  hasAnyDraft: boolean;
+  resetSignal: { id: string; revision: number } | null;
   previewId: string;
   onPreviewVariant: (variantId: string) => void;
 }): React.JSX.Element {
+  const showPrompt = usePrompts();
   const [category, setCategory] = useState<Category>('Dimensions');
   const [activeProperties, setActiveProperties] = useState<Partial<Record<Category, string>>>({});
   const [customNames, setCustomNames] = useState<readonly string[]>([]);
@@ -117,9 +215,38 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const [textMode, setTextMode] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState('');
-  const properties: readonly Property[] = category === 'Dimensions' ? dimensions : category === 'Padding and margin' ? spacing
-    : category === 'Background' ? background
-      : [...new Set([...customProperties(variants, state), ...customNames])].sort().map((name) => ({ name, label: name }));
+  const unfinishedDrafts = useRef(false);
+  unfinishedDrafts.current = hasAnyDraft || drafts.size > 0;
+  useEffect(() => {
+    if (!resetSignal) return;
+    setDrafts((previous) => new Map([...previous].filter(([key]) => !key.startsWith(`${resetSignal.id}:`))));
+    setTextMode((previous) => new Set([...previous].filter((key) => !key.startsWith(`${resetSignal.id}:`))));
+  }, [resetSignal]);
+  const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
+    Dimensions: dimensions,
+    'Padding and margin': spacing,
+    Background: background,
+    Borders: borders,
+    'Corner radius': cornerRadius,
+    Outline: outline,
+    Typography: typography,
+    'Text formatting': textFormatting,
+    'Shadows and effects': effects,
+    Positioning: positioning,
+    'Layout and alignment': alignment,
+    Transforms: transforms,
+    'Clipping and masking': masking,
+    Transitions: transitions,
+    Animation: animation,
+    'Cursor and interaction': interaction,
+    'Overflow and scrolling': overflow,
+    'Generated content': generated,
+    'Rendering and performance': rendering,
+    'Specialized layout properties': specialized,
+  };
+  const properties: readonly Property[] = category === 'Custom'
+    ? [...new Set([...customProperties(hub.current().variants), ...customNames])].sort().map((name) => ({ name, label: name }))
+    : propertyGroups[category] ?? [];
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
 
   /**
@@ -134,10 +261,18 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
   function apply(variantId: string, property: string, value: string): boolean {
     try {
       if (hasDraft(variantId, state)) throw new Error('Finish or discard the raw CSS draft before editing properties.');
-      const current = buttonVariantHub.current().variants.find((variant) => variant.id === variantId);
+      const current = hub.current().variants.find((variant) => variant.id === variantId);
       if (!current) throw new Error('The selected variant is no longer available.');
-      const next = updateVariantDeclaration(current.styles[state], property, value);
-      if (next !== current.styles[state]) buttonVariantHub.update(current.id, current.name, { ...current.styles, [state]: next });
+      if (current.id.startsWith('custom-')) {
+        const next = updateVariantDeclaration(current.styles[state], property, value);
+        if (next !== current.styles[state]) hub.update(current.id, current.name, { ...current.styles, [state]: next });
+      } else {
+        const previous = hub.current().builtInOverrides.find((item) => item.id === variantId)?.styles[state] ?? '';
+        const base = builtins.find((item) => item.id === variantId);
+        if (!base) throw new Error(`The packaged ${component} variant is no longer available.`);
+        const next = updateVariantDeclaration(previous, property, value, base.styles[state]);
+        if (next !== previous) hub.updateBuiltInState(variantId, state, next);
+      }
       setError('');
       return true;
     } catch (problem) {
@@ -166,6 +301,38 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
   }
 
   /**
+   * Confirms removal of a custom property throughout the selected component registry.
+   * Unfinished drafts must be resolved first so they cannot restore removed declarations later.
+   * This removes the label from the whole notebook; see {@link buttonVariantHub.removeProperty}.
+   * @param property Custom property name.
+   */
+  function confirmRemoveCustom(property: string): void {
+    if (hasAnyDraft || drafts.size) {
+      setError('Finish or discard property and state CSS drafts before removing a custom property.');
+      return;
+    }
+    showPrompt({
+      title: 'Remove custom property?',
+      description: `Remove ${property} from every ${component} variant and state? CSS references to it will remain.`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Remove', value: 'remove' }],
+      onResponse: (response) => {
+        if (response !== 'remove') return;
+        if (unfinishedDrafts.current) {
+          setError('Finish or discard property and state CSS drafts before removing a custom property.');
+          return;
+        }
+        try {
+          hub.removeProperty(property);
+          setCustomNames((previous) => previous.filter((name) => name !== property));
+          setError('');
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : String(problem));
+        }
+      },
+    });
+  }
+
+  /**
    * Saves valid typed values and keeps incomplete input local to its property and state.
    * Invalid text must not replace the last valid registry or a separate raw CSS draft.
    * The local draft is a pencil note until it is valid; see {@link apply}.
@@ -184,14 +351,14 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
   }
 
   return (
-    <section className="style-editor-native-properties" aria-label="Button properties">
+    <section className="style-editor-native-properties" aria-label={`${component === 'button' ? 'Button' : 'Text'} properties`}>
       <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
-          <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>
+          <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}><NativeText>{name}</NativeText></button>
         ))}
       </nav>
       <div className="style-editor-property-compact">
-        <label>Category
+        <label><NativeText>Category</NativeText>
           <select aria-label="Compact property category" value={category} onChange={(event) => {
             const next = categories.find((name) => name === event.target.value);
             if (!next) throw new Error('Unknown property category.');
@@ -200,14 +367,14 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
             {categories.map((name) => <option key={name}>{name}</option>)}
           </select>
         </label>
-        <label>Property
+        <label><NativeText>Property</NativeText>
           <select aria-label="Compact property" value={activeProperty?.name ?? ''} disabled={!activeProperty}
             onChange={(event) => setActiveProperties((previous) => ({ ...previous, [category]: event.target.value }))}>
             {!activeProperty && <option value="">No properties</option>}
             {properties.map((property) => <option key={property.name} value={property.name}>{property.label}</option>)}
           </select>
         </label>
-        <label className="style-editor-compact-variant">Variant
+        <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
           <select aria-label="Compact variant" value={previewId} disabled={!variants.length}
             onChange={(event) => onPreviewVariant(event.target.value)}>
             {!variants.length && <option value="">No variants</option>}
@@ -217,7 +384,7 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
       </div>
       {category === 'Custom' && (
         <form className="style-editor-custom-property" onSubmit={addCustom}>
-          <label>Custom property name
+          <label><NativeText>Custom property name</NativeText>
             <input aria-label="Custom property name" value={customName} onChange={(event) => setCustomName(event.target.value)} />
           </label>
           <button type="submit">Add property</button>
@@ -233,7 +400,10 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
         <div className="style-editor-property-row" key={property.name} data-current={property.name === activeProperty?.name}
           onFocusCapture={() => setActiveProperties((previous) =>
             previous[category] === property.name ? previous : { ...previous, [category]: property.name })}>
-          <div className="style-editor-property-title">{property.label} {property.label !== property.name && <small>{property.name}</small>}</div>
+          <div className="style-editor-property-title"><NativeText>{property.label}</NativeText> {property.label !== property.name && <small><NativeText>{property.name}</NativeText></small>}
+            {category === 'Custom' && <button type="button" disabled={!ready}
+              aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
+          </div>
           <div className="style-editor-property-values">
             {variants.map((variant) => {
               const key = `${variant.id}:${state}:${property.name}`;
@@ -242,7 +412,7 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
               const inherited = !explicitValue && !!defaultValue && !drafts.has(key);
               const value = drafts.get(key) ?? (explicitValue || defaultValue);
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
-              const disabled = !ready || !variant.id.startsWith('custom-') || hasDraft(variant.id, state);
+              const disabled = !ready || hasDraft(variant.id, state);
               const numeric = property.rules && parseScrubbingText(value, property.rules, true);
               const color = property.name === 'background-color' && parseColor(value) !== null;
               const box = property.name === 'box-sizing' && ['border-box', 'content-box'].includes(value);
@@ -252,11 +422,11 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
                 <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={variant.id}
                   data-active={variant.id === previewId} onMouseEnter={() => onPreviewVariant(variant.id)}
                   onFocusCapture={() => onPreviewVariant(variant.id)}>
-                  <span className="style-editor-property-variant-label">{variant.name}{inherited && ' (Default)'}</span>
+                  <NativeText className="style-editor-property-variant-label">{variant.name}{inherited && ' (Default)'}</NativeText>
                   <button type="button" className="style-editor-property-preview"
                     aria-label={`Preview ${variant.name} for ${property.label}`}
                     onFocus={() => onPreviewVariant(variant.id)} onClick={() => onPreviewVariant(variant.id)}>
-                    {variant.name}{inherited && ' (Default)'}
+                    <NativeText>{variant.name}{inherited && ' (Default)'}</NativeText>
                   </button>
                   <div className="style-editor-property-input">
                     {graphical && property.rules ? (
@@ -289,7 +459,8 @@ export function NativeButtonProperties({ variants, state, ready, hasDraft, previ
                           return next;
                         })}>{graphical ? 'CSS' : 'Graphical'}</button>
                     )}
-                    {hasExactDeclaration(variant.styles[state], property.name) && (
+                    {hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
+                      hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
                       <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
                         onClick={() => {
                           if (apply(variant.id, property.name, ''))

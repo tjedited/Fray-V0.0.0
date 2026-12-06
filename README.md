@@ -385,12 +385,24 @@ more specific styling. The Panel menu opens the Style Editor even without a proj
 The separate native button in `Electron/renderer/native_button.tsx` is an
 incremental replacement, not yet used by existing button callers. The Style Editor
 lets you select visible native variants, preview their states, and create, rename,
-or delete custom copies. Built-in variants
-are read-only. Custom variants can be edited per state using Dimensions, Padding
-and margin, Background, and Custom property controls or raw CSS declarations.
-The native editor adapts to wide and narrow, tall and short panels. Further
-categories and linked editing remain future work. The Engine stores those
+or delete custom copies. Nine editable built-ins initially match the packaged MUI Text,
+Outlined, and Contained defaults in three sizes; the original Fray Button Small,
+Medium, and Large IDs remain the Outlined-style presets. Previews combine the
+selected state with live interaction. Built-in edits are stored as overrides, so untouched properties
+inherit future packaged defaults; individual overrides or a whole built-in variant can be reset.
+Variants can be edited per state using Dimensions, Padding
+and margin, Background, Borders, Corner radius, Outline, Typography, Text formatting,
+Shadows and effects, Positioning, Layout and alignment, Transforms, Clipping and masking,
+Transitions, Animation, Cursor and interaction, Overflow and scrolling, Generated content,
+Rendering and performance, Specialized layout properties, and Custom property controls or raw
+CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
+Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
+The same registry also stores native Text variants. The Style Editor's Component
+selector switches between Button and Text while preserving drafts. Text starts with
+Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
+weight 500); both support editable defaults, resets, and independent custom copies.
+Console entry text and panel titles use these native variants.
 State rules use normal CSS cascade and specificity. An unknown variant is logged
 and falls back to Fray Button Medium. A plug-in API remains future work.
 The application workspace and new projects open the Style Editor by default;

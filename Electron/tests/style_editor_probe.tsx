@@ -5,9 +5,10 @@ import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
+import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
 import { updateVariantDeclaration, variantDeclarationValue } from '../renderer/button_variants';
 import { NativeButton } from '../renderer/native_button';
+import { NativeButtonEditor } from '../renderer/native_button_editor';
 import { LegacyStyleEditorFront, StyleEditorBack, StyleEditorControls, StyleEditorHeader } from '../renderer/style_editor';
 import { styleHub, type ButtonStyleOperation } from '../renderer/style_hub';
 import { logHub } from '../renderer/log_hub';
@@ -34,6 +35,66 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
     setter.call(element, value);
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+let interactivePreviewProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; id: string } | undefined;
+
+/**
+ * Mounts an interactive preview with distinct state styles for real Chromium input.
+ * The selected state and physical interactions must combine without changing saved variant behavior.
+ * This supplies a small test workbench; see {@link NativeButtonEditor}.
+ * @returns Nothing.
+ */
+export function mountInteractivePreviewProbe(): void {
+  buttonVariantHub.setSender(() => {});
+  const id = buttonVariantHub.copy('fray-button-medium', `Preview probe ${crypto.randomUUID()}`);
+  const variant = buttonVariantHub.current().variants.find((item) => item.id === id);
+  check(variant, 'Interactive preview variant is missing');
+  buttonVariantHub.update(id, variant.name, {
+    ...variant.styles,
+    default: `${variant.styles.default}; transition: none; background: rgb(10, 10, 10)`,
+    hover: 'background: rgb(30, 40, 50)',
+    pressed: 'opacity: .3',
+    focused: 'border-left-color: rgb(1, 200, 3)',
+    keyboardFocus: 'outline: 3px solid rgb(2, 4, 6)',
+  });
+  const host = document.createElement('div');
+  host.id = 'interactive-preview-probe';
+  host.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;width:800px;height:600px';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  interactivePreviewProbe = { host, root, id };
+  flushSync(() => root.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+    <NativeButtonEditor />
+  </PromptProvider></NotificationProvider></ThemeProvider>));
+  const inputs = host.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input');
+  flushSync(() => {
+    for (const input of inputs) {
+      const selected = input.parentElement?.textContent === variant.name;
+      if (input.checked !== selected) input.click();
+    }
+  });
+  const state = host.querySelector<HTMLSelectElement>('[aria-label="Button variant state"]');
+  check(state, 'Interactive preview state selector is missing');
+  const preview = host.querySelector<HTMLButtonElement>('.fray-native-button-preview');
+  check(preview, 'Interactive preview is missing');
+  host.dataset.activations = '0';
+  preview.addEventListener('click', () => { host.dataset.activations = String(Number(host.dataset.activations) + 1); });
+}
+
+/**
+ * Removes the isolated interactive preview and its temporary registry entry.
+ * Probe changes must not affect later component tests.
+ * This clears the test workbench; see {@link mountInteractivePreviewProbe}.
+ */
+export function unmountInteractivePreviewProbe(): void {
+  const probe = interactivePreviewProbe;
+  if (!probe) throw new Error('Interactive preview probe is not mounted.');
+  flushSync(() => probe.root.unmount());
+  probe.host.remove();
+  buttonVariantHub.remove(probe.id);
+  buttonVariantHub.setSender(null);
+  interactivePreviewProbe = undefined;
 }
 
 /**
@@ -716,12 +777,44 @@ export async function testStyleEditor(): Promise<void> {
       management.open = false;
       panelHost.style.width = '480px';
       const visibleInputs = native.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input');
-      check(visibleInputs.length === 3 && Array.from(visibleInputs).every((input) => input.checked),
-        'Built-in variants should initially be selected');
+      check(visibleInputs.length === 9 && Array.from(visibleInputs).every((input, index) => input.checked === (index < 3)),
+        'The existing three built-ins should remain visible while six new presets are available');
       flushSync(() => visibleInputs[2].click());
       check(native.querySelectorAll('.style-editor-native-variant').length === 2, 'Visible variant selection did not update');
       const builtInCss = native.querySelector<HTMLTextAreaElement>('[aria-label="Fray Button Medium Default CSS"]');
-      check(builtInCss?.readOnly, 'Built-in variant declarations should be read-only');
+      check(builtInCss && !builtInCss.readOnly && builtInCss.value === '', 'Built-in overrides should be editable');
+      const builtInWidth = native.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium width"]');
+      check(builtInWidth && !builtInWidth.disabled, 'Built-in property control should be editable');
+      editText(builtInWidth, '101px');
+      check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('101px'),
+        'Built-in property edit was not saved as an override');
+      const resetWidth = native.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Button Medium width declarations"]');
+      check(resetWidth, 'Built-in property reset is missing');
+      flushSync(() => resetWidth.click());
+      check(!buttonVariantHub.current().builtInOverrides.some((item) => item.id === 'fray-button-medium'),
+        'Resetting a built-in property did not remove its override');
+      editText(builtInWidth, '102px');
+      editText(builtInCss, 'color: rgb(17, 18, 19); width: 102px');
+      check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('17, 18, 19'),
+        'Built-in state CSS overrides were not saved');
+      editText(builtInCss, 'width: invalid-value');
+      check(builtInCss.getAttribute('aria-invalid') === 'true' &&
+        buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('102px'),
+        'Invalid built-in CSS must remain a draft without replacing valid overrides');
+      const resetVariant = Array.from(native.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Reset to defaults');
+      check(resetVariant, 'Built-in variant reset is missing');
+      flushSync(() => resetVariant.click());
+      const resetDialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
+      const confirmResetVariant = Array.from(resetDialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Reset');
+      check(confirmResetVariant, 'Built-in variant reset confirmation is missing');
+      flushSync(() => confirmResetVariant.click());
+      check(!buttonVariantHub.current().builtInOverrides.some((item) => item.id === 'fray-button-medium'),
+        'Resetting a built-in variant did not restore its defaults');
+      check(builtInCss.value === '' && builtInCss.getAttribute('aria-invalid') === 'false',
+        'Resetting a built-in variant must discard its invalid CSS draft');
+      variantOperations.length = 0;
       const name = native.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
       check(name, 'Variant copy name field is missing');
       editText(name, 'Test variant');
@@ -785,7 +878,7 @@ export async function testStyleEditor(): Promise<void> {
         actual.disabled = false;
         check(!preview.disabled && getComputedStyle(preview).color === getComputedStyle(actual).color,
           'Enabled preview did not match the enabled native button');
-        check(preview.closest('[role="img"]')?.getAttribute('aria-label') === 'Test variant, Enabled preview',
+        check(preview.getAttribute('aria-label') === 'Test variant, Enabled preview' && preview.tabIndex === 0,
           'The selected preview state is not available to assistive technology');
       } finally {
         actual.remove();
@@ -807,6 +900,17 @@ export async function testStyleEditor(): Promise<void> {
       editText(customCss, `${defaultCss}; ${declarations}`);
       const categories = native.querySelector<HTMLElement>('[aria-label="Property categories"]');
       check(categories, 'Native property categories are missing');
+      const categoryNames = Array.from(categories.querySelectorAll('button'), (button) => button.textContent);
+      check(categoryNames.join(',') === [
+        'Dimensions','Padding and margin','Background','Borders','Corner radius','Outline','Typography',
+        'Text formatting','Shadows and effects','Positioning','Layout and alignment','Transforms',
+        'Clipping and masking','Transitions','Animation','Cursor and interaction','Overflow and scrolling',
+        'Generated content','Rendering and performance','Specialized layout properties','Custom',
+      ].join(','), 'Native property catalog categories are incomplete');
+      for (const name of ['Borders', 'Typography', 'Transforms', 'Specialized layout properties']) {
+        const categoryButton = categoryNames.indexOf(name);
+        check(categoryButton >= 0, `Missing ${name} property category`);
+      }
       const paddingCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Padding and margin');
       check(paddingCategory, 'Padding and margin category is missing');
       flushSync(() => paddingCategory.click());
@@ -840,6 +944,45 @@ export async function testStyleEditor(): Promise<void> {
       editText(customProperty, 'tomato');
       check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
         '--accent') === 'tomato', 'Custom property was not saved');
+      const currentForRemoval = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
+      flushSync(() => buttonVariantHub.update(created.id, created.name, {
+        ...currentForRemoval.styles, hover: '--accent: blue; color: var(--accent)',
+      }));
+      flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'disabled', '--accent: green; opacity: .8'));
+      let hiddenId = '';
+      flushSync(() => { hiddenId = buttonVariantHub.copy(created.id, 'Hidden property variant'); });
+      const removeProperty = native.querySelector<HTMLButtonElement>('[aria-label="Remove custom property --accent"]');
+      check(removeProperty, 'Custom property removal is missing');
+      flushSync(() => removeProperty.click());
+      let propertyDialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
+      const cancelProperty = Array.from(propertyDialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Cancel');
+      check(cancelProperty, 'Custom property removal needs a cancel action');
+      flushSync(() => cancelProperty.click());
+      check(buttonVariantHub.current().variants.find((variant) => variant.id === hiddenId)?.styles.hover.includes('--accent: blue'),
+        'Cancelled custom property removal changed a hidden variant');
+      flushSync(() => removeProperty.click());
+      propertyDialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
+      const confirmProperty = Array.from(propertyDialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+        .find((button) => button.textContent === 'Remove');
+      check(confirmProperty, 'Custom property removal confirmation is missing');
+      flushSync(() => confirmProperty.click());
+      for (const id of [created.id, hiddenId]) {
+        const variant = buttonVariantHub.current().variants.find((item) => item.id === id)!;
+        check(!variant.styles.default.includes('--accent:') && !variant.styles.hover.includes('--accent:') &&
+          variant.styles.hover.includes('var(--accent)'), 'Removal must cover hidden variants and all states without changing references');
+      }
+      const builtInAfterRemoval = buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium');
+      check(builtInAfterRemoval?.styles.disabled.includes('opacity: .8') && !builtInAfterRemoval.styles.disabled.includes('--accent:'),
+        'Removing a custom property must include built-in overrides without deleting other declarations');
+      flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
+      check(!native.querySelector('[aria-label="Remove custom property --accent"]'), 'Removed property row remained visible');
+      flushSync(() => buttonVariantHub.remove(hiddenId));
+      editText(customName, '--accent');
+      flushSync(() => addProperty.click());
+      const restoredCustomProperty = native.querySelector<HTMLInputElement>('[aria-label="Test variant --accent"]');
+      check(restoredCustomProperty, 'Removed custom property could not be added again');
+      editText(restoredCustomProperty, 'tomato');
       const dimensionsCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Dimensions');
       const backgroundCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Background');
       check(dimensionsCategory && backgroundCategory, 'Dimensions or Background category is missing');
@@ -899,6 +1042,55 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
       check(native.querySelector<HTMLTextAreaElement>('[aria-label="Test variant Default CSS"]')?.value === 'min-width: invalid-value',
         'Switching states discarded the invalid draft');
+      const componentPicker = native.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(componentPicker, 'Component selector is missing');
+      flushSync(() => { componentPicker.value = 'text'; componentPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      const textEditor = panel.querySelector<HTMLElement>('[data-component-editor="text"]');
+      check(textEditor && !textEditor.hidden && native.closest<HTMLElement>('[data-component-editor="button"]')?.hidden,
+        'Switching to Text did not show its editor');
+      const textCss = textEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Text Default Default CSS"]');
+      check(textCss && !textCss.disabled, 'Default Text CSS override is not editable');
+      editText(textCss, 'font-size: 15px; color: rgb(7, 8, 9)');
+      const textPreview = textEditor.querySelector<HTMLElement>('.fray-native-text-preview[data-fray-variant="fray-text-default"]');
+      check(textPreview && getComputedStyle(textPreview).fontSize === '15px',
+        'Text preview did not apply the built-in override');
+      const editorLabels = [
+        textEditor.querySelector<HTMLElement>('label .fray-native-text'),
+        textEditor.querySelector<HTMLElement>('.style-editor-native-management summary .fray-native-text'),
+        textEditor.querySelector<HTMLElement>('.style-editor-property-categories button .fray-native-text'),
+        textEditor.querySelector<HTMLElement>('.style-editor-property-title .fray-native-text'),
+        textEditor.querySelector<HTMLElement>('.style-editor-property-variant-label'),
+        textEditor.querySelector<HTMLElement>('.style-editor-native-variant h4 .fray-native-text'),
+        panel.querySelector<HTMLElement>('label[for="style-editor-css"] .fray-native-text'),
+      ];
+      check(editorLabels.every((label) => label && getComputedStyle(label).fontSize === '15px' &&
+        getComputedStyle(label).color === 'rgb(7, 8, 9)'),
+      'Style Editor labels and headings must follow changes to the default Text variant');
+      check(panel.querySelector<HTMLElement>('.panel-title')?.dataset.frayVariant === 'fray-text-panel-title',
+        'The panel title must retain its separate Panel Titles variant');
+      const textTypography = Array.from(textEditor.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+        .find((button) => button.textContent === 'Typography');
+      check(textTypography, 'Text typography category is missing');
+      flushSync(() => textTypography.click());
+      const resetTextSize = textEditor.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Text Default font-size declarations"]');
+      check(resetTextSize, 'Text property reset is missing');
+      flushSync(() => resetTextSize.click());
+      check(getComputedStyle(textPreview).fontSize === '12px', 'Text property reset did not restore the packaged font size');
+      const textName = textEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
+      const textCreate = Array.from(textEditor.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'Create copy');
+      check(textName && textCreate, 'Text variant creation controls are missing');
+      editText(textName, 'Custom text');
+      flushSync(() => textCreate.click());
+      const createdText = textVariantHub.current().variants.find((variant) => variant.name === 'Custom text');
+      check(createdText && textEditor.querySelector('[aria-label="Custom text"]'), 'Text copy was not created and shown');
+      flushSync(() => textVariantHub.resetBuiltIn('fray-text-default'));
+      const textPicker = textEditor.querySelector<HTMLSelectElement>('[aria-label="Style component"]');
+      check(textPicker, 'Text component selector is missing');
+      flushSync(() => { textPicker.value = 'button'; textPicker.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(customCss.value === 'min-width: invalid-value' && !native.closest<HTMLElement>('[data-component-editor="button"]')?.hidden,
+        'Switching components discarded the button draft');
+      flushSync(() => textVariantHub.remove(createdText.id));
       const rename = native.querySelector<HTMLInputElement>('[aria-label="Rename variant"]');
       check(rename, 'Rename field is missing');
       editText(rename, 'Renamed variant');

@@ -25,6 +25,7 @@ app.whenReady().then(async () => {
         contents.sendInputEvent({ type: 'mouseMove', ...point });
     };
     const entry = '[data-entry-uid="00000000000000000000000000000003"]';
+    const shortEntry = '[data-entry-uid="00000000000000000000000000000001"]';
     const last = '[data-entry-uid="00000000000000000000000000000005"]';
     const long = `[data-entry-uid="${'f1'.repeat(16)}"]`;
     try {
@@ -47,6 +48,9 @@ app.whenReady().then(async () => {
         await page(async () => {
             const { consoleHub } = await import('/console_hub.ts');
             const { logHub } = await import('/log_hub.ts');
+            const { textVariantHub } = await import('/button_variant_hub.ts');
+            textVariantHub.setSender(() => {});
+            textVariantHub.receive({ ...textVariantHub.loadOperation(), error: '' });
             for (let i = 1; i <= 5; i++) consoleHub.apply({
                 uid: i.toString(16).padStart(32, '0'), timestampUs: Date.now() * 1000 + i,
                 sender: 1, destination: 3, project: '',
@@ -59,9 +63,82 @@ app.whenReady().then(async () => {
                 uid: 'f1'.repeat(16), arrivedUs: BigInt(Date.now()) * 1000n, process: 1, level: 'INF',
                 thread: 1, project: '', text: 'info: Set state "project.info.id" = "abcdef0123456789abcdef0123456789"',
             });
+            logHub.add({
+                uid: 'f2'.repeat(16), arrivedUs: BigInt(Date.now()) * 1000n, process: 1, level: 'INF',
+                thread: 1, project: 'text-probe', text: 'Probe', kind: 'session',
+            });
             document.querySelector('.console-entries').style.width = '850px';
         });
         await wait(1600);
+
+        await moveTo(`${shortEntry} .console-command-status`);
+        await wait(650);
+        const initialStatusWidth = await page((selector) =>
+            parseFloat(getComputedStyle(document.querySelector(`${selector} .console-command-status-label`)).width), shortEntry);
+        await page(async () => {
+            const { textVariantHub } = await import('/button_variant_hub.ts');
+            textVariantHub.updateBuiltInState('fray-text-default', 'default', 'font-size: 18px; letter-spacing: 3px; color: rgb(7, 8, 9)');
+            document.querySelector('[aria-label="Filter logs"]').click();
+        });
+        await wait(500);
+        const styledText = await page((selector, statusSelector) => {
+            const filter = document.querySelector('.console-filter');
+            const label = filter.querySelector('label');
+            const checkbox = label.querySelector('input');
+            const before = checkbox.checked;
+            label.querySelector('.fray-native-text').click();
+            const targets = [
+                document.querySelector(`${selector} time`),
+                document.querySelector(`${selector} .console-command-status-label`),
+                document.querySelector('.console-session-divider[role="separator"] > .fray-native-text'),
+                filter.querySelector('strong .fray-native-text'),
+                label.querySelector('.fray-native-text'),
+                filter.querySelector('small .fray-native-text'),
+            ];
+            return {
+                targets: targets.map((element) => element && ({
+                    variant: element.dataset.frayVariant, size: getComputedStyle(element).fontSize,
+                    color: getComputedStyle(element).color,
+                })),
+                toggled: checkbox.checked !== before,
+                timeWidth: parseFloat(getComputedStyle(document.querySelector('.console-entries')).getPropertyValue('--console-time-width')),
+                actualTimeWidth: document.querySelector(`${selector} time`).getBoundingClientRect().width,
+                statusWidth: parseFloat(getComputedStyle(document.querySelector(`${statusSelector} .console-command-status-label`)).width),
+                naturalStatusWidth: document.querySelector(`${statusSelector} .console-command-status-label`).scrollWidth,
+            };
+        }, entry, shortEntry);
+        assert.ok(styledText.targets.every((item) => item?.variant === 'fray-text-default' &&
+            item.size === '18px' && item.color === 'rgb(7, 8, 9)'), 'Console text must follow the default Text variant');
+        assert.ok(styledText.toggled, 'Filter labels must continue to activate their checkboxes');
+        assert.ok(styledText.timeWidth >= styledText.actualTimeWidth - 1, 'Timestamp columns must remeasure after a Text edit');
+        assert.ok(styledText.statusWidth > initialStatusWidth && styledText.statusWidth >= styledText.naturalStatusWidth - 1,
+            `An open status label must remeasure after a Text edit: ${JSON.stringify({ initialStatusWidth, ...styledText })}`);
+        await page(async () => {
+            const { logHub } = await import('/log_hub.ts');
+            logHub.removeProject('text-probe');
+            const input = document.querySelector('[aria-label="Search console"]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'no-such-console-entry');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await wait(200);
+        const empty = await page(() => {
+            const text = document.querySelector('.console-empty > .fray-native-text');
+            return text && { variant: text.dataset.frayVariant, size: getComputedStyle(text).fontSize,
+                color: getComputedStyle(text).color, content: text.textContent };
+        });
+        assert.deepEqual(empty, { variant: 'fray-text-default', size: '18px', color: 'rgb(7, 8, 9)', content: 'No matching entries.' });
+        await page(async () => {
+            const input = document.querySelector('[aria-label="Search console"]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('.console-filter label .fray-native-text').click();
+            document.querySelector('[aria-label="Filter logs"]').click();
+            const { textVariantHub } = await import('/button_variant_hub.ts');
+            textVariantHub.resetBuiltIn('fray-text-default');
+        });
+        await wait(500);
+        contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+        await wait(350);
 
         // Enter the dot directly while the description makes its entry move.
         await moveTo(`${entry} .console-command-status`);

@@ -16,8 +16,9 @@ import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
 import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
 import { NotificationProvider } from '../renderer/notifications';
 import { NativeButton } from '../renderer/native_button';
-import { buttonVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
-import { parseButtonVariants } from '../renderer/button_variants';
+import { NativeText } from '../renderer/native_text';
+import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
+import { builtInButtonVariants, buttonVariantCss, parseButtonVariants } from '../renderer/button_variants';
 import {
   FrayButton, FrayIconButton, FrayCheckbox, FrayTextField, FrayLink,
   FrayAccordion, FrayPaper, FraySlider, FrayTypography, FraySnackbar, FrayAutocomplete,
@@ -29,6 +30,50 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 let keyboardProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let presetStateProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; style: HTMLStyleElement } | undefined;
+
+/**
+ * Mounts paired MUI, native, and copied presets for Chromium state comparisons.
+ * The samples must be live buttons so real browser pseudo-classes resolve their styles.
+ * This creates a state comparison rack; see {@link testNativeButtonPresetDefaults}.
+ */
+export function mountNativePresetStateProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'native-preset-state-probe';
+  document.body.appendChild(host);
+  const style = document.createElement('style');
+  style.textContent = `${buttonVariantCss(builtInButtonVariants.map((variant) => ({
+    ...variant, id: `custom-copy-${variant.id}`,
+  })))}\n#native-preset-state-probe button { transition: none !important; }`;
+  document.head.append(style);
+  const root = createRoot(host);
+  presetStateProbe = { host, root, style };
+  flushSync(() => root.render(<ThemeProvider theme={frayTheme}>
+    {(['outlined', 'text', 'contained'] as const).flatMap((appearance) =>
+      (['small', 'medium', 'large'] as const).map((size) => {
+        const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
+        return <div key={id} data-preset={id}>
+          <FrayButton variant={appearance} size={size} disableRipple>Button</FrayButton>
+          <NativeButton variant={id}>Button</NativeButton>
+          <button type="button" className="fray-native-button" data-fray-custom=""
+            data-fray-variant={`custom-copy-${id}`}>Button</button>
+        </div>;
+      }))}
+  </ThemeProvider>));
+}
+
+/**
+ * Removes the state comparison rack and its temporary copied-preset stylesheet.
+ * Test-only rules must not leak into later probes.
+ * This clears the rack; see {@link mountNativePresetStateProbe}.
+ */
+export function unmountNativePresetStateProbe(): void {
+  if (!presetStateProbe) throw new Error('Native preset state probe is not mounted.');
+  flushSync(() => presetStateProbe!.root.unmount());
+  presetStateProbe.host.remove();
+  presetStateProbe.style.remove();
+  presetStateProbe = undefined;
+}
 
 /**
  * Mounts a native button for Electron's real keyboard input test.
@@ -120,16 +165,45 @@ export function testNativeButtonVariants(): void {
     }
     let rejectedBuiltIn = false;
     try { buttonVariantHub.update('fray-button-medium', 'Changed', copy.styles); } catch { rejectedBuiltIn = true; }
-    check(rejectedBuiltIn, 'Built-in variant was editable');
+    check(rejectedBuiltIn, 'Custom variant updates must not rename built-ins');
     let rejectedRemoval = false;
     try { buttonVariantHub.remove('fray-button-medium'); } catch { rejectedRemoval = true; }
     check(rejectedRemoval && buttonVariantHub.current().variants.some((variant) => variant.id === 'fray-button-medium'),
       'Built-in variant was removable');
+    let rejectedNewPresetName = false;
+    try { buttonVariantHub.copy(id, 'Fray Button Text Small'); } catch { rejectedNewPresetName = true; }
+    check(rejectedNewPresetName, 'New custom variants must not duplicate new built-in names');
     let rejectedInvalid = false;
     try { buttonVariantHub.update(id, 'My button', { ...copy.styles, default: 'color: definitely-not-a-color' }); }
     catch { rejectedInvalid = true; }
     check(rejectedInvalid && buttonVariantHub.current().variants.find((variant) => variant.id === id)?.styles.default.includes('rgb(4, 5, 6)'),
       'Invalid variant edit replaced the last valid styles');
+    const originalBuiltInColor = getComputedStyle(builtIn).color;
+    builtIn.disabled = true;
+    const disabledCursor = getComputedStyle(builtIn).cursor;
+    builtIn.disabled = false;
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'color: rgb(20, 30, 40); cursor: crosshair'));
+    check(getComputedStyle(builtIn).color === 'rgb(20, 30, 40)' && getComputedStyle(custom).color !== 'rgb(20, 30, 40)',
+      'Built-in override did not apply independently to the real button');
+    builtIn.disabled = true;
+    check(getComputedStyle(builtIn).cursor === disabledCursor, 'A default override must not override packaged disabled styling');
+    builtIn.disabled = false;
+    const overrideSave = operations[operations.length - 1];
+    const savedOverride = JSON.parse(overrideSave.contents).builtins.find((item: { id: string }) => item.id === 'fray-button-medium');
+    check(savedOverride?.styles.default === 'color: rgb(20, 30, 40); cursor: crosshair' && savedOverride.styles.hover === '',
+      'Built-in overrides must not freeze untouched packaged defaults');
+    let rejectedOverride = false;
+    try { buttonVariantHub.updateBuiltInState('fray-button-medium', 'hover', '} body { color: red'); }
+    catch { rejectedOverride = true; }
+    check(rejectedOverride && getComputedStyle(builtIn).color === 'rgb(20, 30, 40)',
+      'Invalid built-in overrides must not replace the last valid styles');
+    buttonVariantHub.receive({ ...overrideSave, error: '' });
+    buttonVariantHub.receive({ ...overrideSave, save: false, error: '' });
+    check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('20, 30, 40'),
+      'Built-in override did not survive a registry reload');
+    flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
+    check(getComputedStyle(builtIn).color === originalBuiltInColor, 'Built-in reset did not restore packaged styling');
+    buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
     let missingReported = false;
     const originalError = console.error;
     try {
@@ -140,10 +214,179 @@ export function testNativeButtonVariants(): void {
     } finally {
       console.error = originalError;
     }
+    const legacy = { ...copy, id: 'custom-legacy-collision', name: 'Fray Button Text Small' };
+    const reload = buttonVariantHub.loadOperation();
+    buttonVariantHub.receive({ ...reload, contents: JSON.stringify({ version: 1, variants: [legacy] }), error: '' });
+    const loadedLegacy = buttonVariantHub.current().variants.find((variant) => variant.id === legacy.id);
+    check(loadedLegacy && buttonVariantHub.current().ready, 'Existing variant with a new preset name did not load');
+    flushSync(() => buttonVariantHub.update(legacy.id, legacy.name, { ...legacy.styles, hover: 'color: red' }));
+    check(buttonVariantHub.current().variants.find((variant) => variant.id === legacy.id)?.styles.hover === 'color: red',
+      'Existing variant with a new preset name could not be edited');
+    buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
   } finally {
     buttonVariantHub.setSender(null);
     flushSync(() => root.unmount());
     host.remove();
+  }
+}
+
+/**
+ * Verifies native Text defaults, custom copies, reset, and shared registry persistence.
+ * The samples must keep their own styles when either component catalog changes.
+ * This compares two live cards and reloads their shared cabinet; see {@link NativeText}.
+ */
+export function testNativeTextVariants(): void {
+  const operations: ButtonVariantOperation[] = [];
+  textVariantHub.setSender((operation) => operations.push(operation));
+  const load = textVariantHub.loadOperation();
+  textVariantHub.receive({ ...load, contents: '{"version":1,"variants":[]}', error: '' });
+  check(textVariantHub.current().ready, 'Text variants did not load from an existing button registry');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<>
+      <NativeText>Default text</NativeText>
+      <NativeText as="div" variant="fray-text-panel-title">Panel title</NativeText>
+    </>));
+    const [normal, title] = Array.from(host.children);
+    const normalStyle = getComputedStyle(normal);
+    const titleStyle = getComputedStyle(title);
+    check(normal.tagName === 'SPAN' && normalStyle.fontSize === '12px' && normalStyle.lineHeight === '16px' &&
+      normalStyle.fontWeight === '400' && normalStyle.color === 'rgb(238, 238, 238)',
+    'Default Text typography does not match the requested Console style');
+    check(title.tagName === 'DIV' && titleStyle.fontSize === '12px' && titleStyle.lineHeight === '18px' &&
+      titleStyle.fontWeight === '500' && titleStyle.color === 'rgba(255, 255, 255, 0.5)',
+    'Panel Titles typography does not match the requested style');
+    const applicationTitle = document.querySelector<HTMLElement>('.panel-title');
+    check(applicationTitle?.dataset.frayVariant === 'fray-text-panel-title' && getComputedStyle(applicationTitle).fontSize === '12px',
+      'Application panel titles do not use the Panel Titles variant');
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-panel-title', 'default', 'font-size: 14px'));
+    check(getComputedStyle(applicationTitle).fontSize === '14px', 'Panel Titles edits did not reach application panels');
+    flushSync(() => textVariantHub.resetBuiltIn('fray-text-panel-title'));
+    check(getComputedStyle(applicationTitle).fontSize === '12px', 'Panel Titles reset did not reach application panels');
+    let buttonId = '';
+    let textId = '';
+    flushSync(() => { buttonId = buttonVariantHub.copy('fray-button-medium', 'Shared button'); });
+    flushSync(() => { textId = textVariantHub.copy('fray-text-default', 'Shared text'); });
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'default', 'font-size: 15px'));
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'enabled', 'color: rgb(10, 20, 30)'));
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'disabled', 'color: rgb(40, 50, 60)'));
+    check(getComputedStyle(normal).fontSize === '15px' &&
+      textVariantHub.current().variants.find((variant) => variant.id === textId)?.styles.default.includes('12px'),
+    'Editing built-in Text must apply live without changing independent copies');
+    check(getComputedStyle(normal).color === 'rgb(10, 20, 30)', 'Enabled Text state did not apply');
+    normal.setAttribute('aria-disabled', 'true');
+    check(getComputedStyle(normal).color === 'rgb(40, 50, 60)', 'Disabled Text state did not apply');
+    normal.removeAttribute('aria-disabled');
+    const saved = operations[operations.length - 1];
+    check(saved.contents.includes(buttonId) && saved.contents.includes(textId), 'Shared save lost another component catalog');
+    textVariantHub.receive({ ...saved, error: '' });
+    textVariantHub.receive({ ...saved, save: false, error: '' });
+    check(buttonVariantHub.current().variants.some((variant) => variant.id === buttonId) &&
+      textVariantHub.current().variants.some((variant) => variant.id === textId) && getComputedStyle(normal).fontSize === '15px',
+    'Shared component variants did not survive reload');
+    flushSync(() => textVariantHub.resetBuiltIn('fray-text-default'));
+    check(getComputedStyle(normal).fontSize === '12px', 'Resetting Text did not restore its packaged default');
+    flushSync(() => root.render(<NativeText variant={textId}>In use</NativeText>));
+    let missingReported = false;
+    const previousError = console.error;
+    try {
+      console.error = (...args) => { if (args.some((arg) => String(arg).includes(`Unknown text variant: ${textId}`))) missingReported = true; };
+      flushSync(() => textVariantHub.remove(textId));
+      check(host.firstElementChild?.getAttribute('data-fray-variant') === 'fray-text-default' && missingReported,
+        'A removed Text variant must report the missing reference and use the default');
+    } finally {
+      console.error = previousError;
+    }
+    flushSync(() => buttonVariantHub.remove(buttonId));
+    const finalSave = operations[operations.length - 1];
+    textVariantHub.receive({ ...finalSave, error: '' });
+    const invalid = JSON.parse(finalSave.contents);
+    invalid.text.variants = [{}];
+    const reload = textVariantHub.loadOperation();
+    textVariantHub.receive({ ...reload, contents: JSON.stringify(invalid), error: '' });
+    check(!textVariantHub.current().ready && textVariantHub.current().error.includes('Invalid saved component variants'),
+      'Invalid saved Text data must be reported rather than silently discarded');
+    textVariantHub.receive({ ...reload, contents: finalSave.contents, error: '' });
+    check(textVariantHub.current().ready, 'Valid shared registry did not recover after an invalid load');
+  } finally {
+    textVariantHub.setSender(null);
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
+ * Compares packaged native presets with the existing themed MUI buttons.
+ * The replacement must match the old defaults across sizes and appearances, including independent copies.
+ * The paired samples act as a visual measuring stick; see {@link builtInButtonVariants}.
+ */
+export function testNativeButtonPresetDefaults(): void {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const style = document.createElement('style');
+  const copies = builtInButtonVariants.map((variant) => ({ ...variant, id: `custom-copy-${variant.id}` }));
+  style.textContent = buttonVariantCss(copies);
+  document.head.append(style);
+  try {
+    check(builtInButtonVariants.length === 9, 'Nine built-in presets are required');
+    flushSync(() => root.render(<ThemeProvider theme={frayTheme}>
+      {(['outlined', 'text', 'contained'] as const).flatMap((appearance) =>
+        (['small', 'medium', 'large'] as const).flatMap((size) =>
+          [false, true].map((disabled) => {
+            const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
+            return <div key={`${id}-${disabled}`} data-preset={`${id}-${disabled}`}>
+              <FrayButton variant={appearance} size={size} disabled={disabled} disableRipple>Button</FrayButton>
+              <NativeButton variant={id} disabled={disabled}>Button</NativeButton>
+              <button type="button" className="fray-native-button" data-fray-custom=""
+                data-fray-variant={`custom-copy-${id}`} disabled={disabled}>Button</button>
+            </div>;
+          })))}
+    </ThemeProvider>));
+    const properties = [
+      'display', 'box-sizing', 'position', 'min-width', 'padding', 'border', 'border-radius',
+      'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'line-height',
+      'letter-spacing', 'text-transform', 'text-decoration-line', 'outline-width', 'box-shadow',
+      'opacity', 'cursor', 'pointer-events', 'user-select', 'vertical-align', 'appearance',
+      'width', 'height', 'max-width', 'max-height', 'aspect-ratio', 'inline-size', 'block-size',
+      'margin', 'margin-inline', 'margin-block', 'padding-inline', 'padding-block',
+      'background-image', 'background-position', 'background-size', 'background-repeat',
+      'background-attachment', 'background-origin', 'background-clip', 'background-blend-mode',
+      'outline-color', 'outline-style', 'outline-offset', 'font-style', 'font-stretch',
+      'font-size-adjust', 'font-feature-settings', 'font-kerning', 'font-variant',
+      'word-spacing', 'text-align', 'text-decoration-style', 'text-indent', 'text-overflow',
+      'white-space', 'word-break', 'overflow-wrap', 'text-shadow', 'filter', 'backdrop-filter',
+      'mix-blend-mode', 'isolation', 'top', 'left', 'z-index', 'float', 'clear',
+      'align-content', 'align-items', 'align-self', 'justify-content', 'justify-items', 'justify-self',
+      'row-gap', 'column-gap', 'transform', 'transform-origin', 'transform-style', 'perspective',
+      'backface-visibility', 'clip-path', 'mask-image', 'object-fit', 'object-position',
+      'touch-action', 'caret-color', 'accent-color', 'overflow-x', 'overflow-y', 'resize',
+      'scroll-behavior', 'visibility', 'writing-mode', 'direction', 'unicode-bidi', 'contain',
+      'content-visibility', 'will-change', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'order',
+    ];
+    for (const pair of host.querySelectorAll<HTMLElement>('[data-preset]')) {
+      const [legacy, native, copy] = Array.from(pair.children);
+      for (const property of properties) {
+        const expected = getComputedStyle(legacy).getPropertyValue(property);
+        for (const [label, element] of [['built-in', native], ['copy', copy]] as const) {
+          const value = getComputedStyle(element).getPropertyValue(property);
+          check(value === expected, `${pair.dataset.preset} ${label} ${property}: expected ${expected}, got ${value}`);
+        }
+      }
+    }
+    const oldName = { ...copies[0], id: 'custom-old-name', name: 'Fray Button Text Small' };
+    const savedLegacy = JSON.stringify({ version: 1, variants: [oldName] });
+    check(parseButtonVariants(savedLegacy).length === 1,
+      'A saved custom variant colliding with a newly introduced built-in name must remain readable');
+    const matchingBuiltIn = builtInButtonVariants.find((variant) => variant.name === oldName.name);
+    check(matchingBuiltIn && matchingBuiltIn.id !== oldName.id,
+      'A saved custom variant must retain its ID even if its name matches a new preset');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    style.remove();
   }
 }
 

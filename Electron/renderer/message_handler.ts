@@ -910,15 +910,15 @@ export function createMessageHandler(
         try {
           if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
               header.messageType !== MessageType.MESSAGE_TYPE_BUTTON_VARIANTS)
-            throw new Error('Unexpected button variant registry format.');
+            throw new Error('Unexpected component variant registry format.');
           const result = ButtonVariants.decode(payload);
           const edit = Number(result.edit.toString());
           if (!Number.isSafeInteger(edit) || edit < 0) throw new Error('Invalid button variant edit number.');
           buttonVariantHub.receive({ contents: result.contents, save: result.save, error: result.error, edit });
           const error = buttonVariantHub.current().error;
-          if (error) setStatus(`Button variants: ${error}`);
+          if (error) setStatus(`Component variants: ${error}`);
         } catch (error) {
-          const status = `Button variants: ${(error as Error).message}`;
+          const status = `Component variants: ${(error as Error).message}`;
           log.electronError(status);
           setStatus(status);
         }

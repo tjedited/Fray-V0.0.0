@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { test } = require('node:test');
 
-test('button variant registry operations use independent Engine messages', async () => {
+test('component variant registry operations use independent Engine messages', async () => {
     const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
     const server = await createServer({
         configFile: path.join(__dirname, '../Electron/vite.config.ts'),
@@ -20,17 +20,19 @@ test('button variant registry operations use independent Engine messages', async
         assert.ok(load);
         assert.equal(load.header.messageType, MessageType.MESSAGE_TYPE_BUTTON_VARIANTS);
         assert.deepEqual(JSON.parse(ButtonVariants.decode(load.payload).contents), { version: 1, variants: [] });
-        handler.sendButtonVariants({ contents: '{"version":1,"variants":[]}', save: true, edit: 4 });
+        const contents = JSON.stringify({ version: 1, variants: [], text: { version: 1, variants: [], builtins: [] } });
+        handler.sendButtonVariants({ contents, save: true, edit: 4 });
         const save = frames.at(-1);
         assert.equal(save.prefix.operationId, Command.COMMAND_BUTTON_VARIANTS_REQUEST);
         assert.equal(ButtonVariants.decode(save.payload).save, true);
+        assert.equal(ButtonVariants.decode(save.payload).contents, contents);
         assert.equal(Number(ButtonVariants.decode(save.payload).edit), 4);
         handler.onMessage({
             prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_BUTTON_VARIANTS },
             header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS },
             payload: ButtonVariants.encode(ButtonVariants.fromObject({ error: 'disk error' })).finish(),
         });
-        assert.deepEqual(errors, ['Button variants: disk error']);
+        assert.deepEqual(errors, ['Component variants: disk error']);
     } finally {
         await server.close();
     }

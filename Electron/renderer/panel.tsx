@@ -4,6 +4,7 @@
  */
 import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { FrayIconButton as IconButton } from './basic_components';
+import { NativeText } from './native_text';
 import MenuIcon from '@mui/icons-material/Menu';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
@@ -357,7 +358,7 @@ export default function Panel({ title, showTitle = true, showIcons = true, showM
       onLostPointerCapture={releasePress}
     >
       <div ref={setHeaderSlot} className="panel-header-slot" />
-      {showTitle && <div className="panel-title">{title}</div>}
+      {showTitle && <NativeText as="div" variant="fray-text-panel-title" className="panel-title">{title}</NativeText>}
       {/* Both sides stay mounted so a hidden app keeps its state. */}
       <PanelHeaderContext.Provider value={{ header: headerSlot, controls: controlsSlot, active: side === 'plugin',
         expanded, setControlCount: setHeaderControlCount, setHeaderOpen }}>

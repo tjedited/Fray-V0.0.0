@@ -17,9 +17,11 @@ import { consoleHub } from './console_hub';
 import { ConsoleCommandEntry } from './console_command_entry';
 import { ConsoleSessionDivider } from './console_session_divider';
 import { clickSelection, rangeBetween } from './console_selection';
-import { consoleColumns, type ConsoleColumnMode } from './console_columns';
+import { configureConsoleTextMeasurement, consoleColumns, type ConsoleColumnMode } from './console_columns';
 import { matchesConsoleCommand, matchesConsoleLine, processName } from './console_filter';
 import { PanelHeaderContext } from './panel';
+import { NativeText } from './native_text';
+import { textVariantHub } from './button_variant_hub';
 
 /**
  * Maps a log level to the severity a notification-style entry shows.
@@ -178,8 +180,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       const canvas = measureCanvas ?? (measureCanvas = document.createElement('canvas'));
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Cannot measure Console titles.');
-      const titleFont = getComputedStyle(body.querySelector('.console-command-title') ?? body).font;
-      context.font = titleFont;
+      configureConsoleTextMeasurement(context, body.querySelector('.console-command-title') ?? body);
       const view = list.getBoundingClientRect();
       // Only titles in view reserve room, so one long title far up the list cannot collapse the columns.
       const titleWidth = Array.from(visibleTitles)
@@ -230,6 +231,20 @@ export default function ConsoleTerminal(): React.JSX.Element {
       widthsDirty = true;
       updateColumns();
     }
+    let styleFrame = 0;
+    /**
+     * Keeps shared column widths in sync with Text edits.
+     * React must first apply the variant attributes, so one animation frame queues a fresh measurement.
+     * Like recalibrating a ruler, this keeps timestamp widths accurate; see {@link onFontsLoaded}.
+     */
+    function onTextStylesChanged(): void {
+      if (styleFrame) return;
+      styleFrame = requestAnimationFrame(() => {
+        styleFrame = 0;
+        onFontsLoaded();
+      });
+    }
+    const unsubscribe = textVariantHub.subscribe(onTextStylesChanged);
     const mutations = new MutationObserver(updateTitles);
     mutations.observe(list, { childList: true, characterData: true, subtree: true });
     document.fonts.addEventListener('loadingdone', onFontsLoaded);
@@ -239,6 +254,8 @@ export default function ConsoleTerminal(): React.JSX.Element {
       visibility.disconnect();
       list.removeEventListener('scroll', updateColumns);
       mutations.disconnect();
+      unsubscribe();
+      cancelAnimationFrame(styleFrame);
       document.fonts.removeEventListener('loadingdone', onFontsLoaded);
     };
   }, []);
@@ -546,21 +563,21 @@ export default function ConsoleTerminal(): React.JSX.Element {
           onChange={(event) => setSearch(event.target.value)} />
         {filtersOpen && (
           <div className="console-filter" aria-label="Console filters">
-            <strong>Sending process</strong>
+            <strong><NativeText>Sending process</NativeText></strong>
             <div className="console-filter-options">
               {availableProcesses.map((process) => (
                 <label key={process}><input type="checkbox" checked={processes.has(process)}
-                  onChange={() => toggle(process, setProcesses)} />{processName(process)}</label>
+                  onChange={() => toggle(process, setProcesses)} /><NativeText>{processName(process)}</NativeText></label>
               ))}
             </div>
-            <strong>Log level</strong>
+            <strong><NativeText>Log level</NativeText></strong>
             <div className="console-filter-options">
               {availableLevels.map((level) => (
                 <label key={level}><input type="checkbox" checked={levels.has(level)}
-                  onChange={() => toggle(level, setLevels)} />{level}</label>
+                  onChange={() => toggle(level, setLevels)} /><NativeText>{level}</NativeText></label>
               ))}
             </div>
-            <small>Destination and entry-type filters will be available with structured entries.</small>
+            <small><NativeText>Destination and entry-type filters will be available with structured entries.</NativeText></small>
           </div>
         )}
       </div>, panelHeader.header)}
@@ -598,7 +615,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
             sender={line.process} status="complete" notification={levelSeverity(line.level)} selected={selected.has(line.uid)}
             columnMode={columns.mode} metadataWidth={columns.reserve} sourceWidth={columns.sourceWidth} timeWidth={columns.timeWidth} />
         ))}
-        {visible.length === 0 && <p className="console-empty">{lines.length || commands.length ? 'No matching entries.' : 'No log entries yet.'}</p>}
+        {visible.length === 0 && <p className="console-empty"><NativeText>{lines.length || commands.length ? 'No matching entries.' : 'No log entries yet.'}</NativeText></p>}
       </div>
       <Button className="console-older console-scroll-down" type="button" variant="outlined" disableRipple data-visible={awayFromBottom}
         tabIndex={awayFromBottom ? 0 : -1} aria-hidden={!awayFromBottom} onClick={() => { returning.current = true; setAwayFromBottom(false); consoleScroll.toBottom(); }}>Scroll down</Button>

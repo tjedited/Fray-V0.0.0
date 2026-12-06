@@ -1,0 +1,9 @@
+.fray-native-text:where(:not([data-fray-custom]))[data-fray-variant="fray-text-default"] {
+  color: #eee;
+  font: 400 12px/16px system-ui, sans-serif;
+}
+
+.fray-native-text:where(:not([data-fray-custom]))[data-fray-variant="fray-text-panel-title"] {
+  color: rgb(255 255 255 / 50%);
+  font: 500 12px/18px system-ui, sans-serif;
+}

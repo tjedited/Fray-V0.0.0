@@ -46,7 +46,7 @@ int main(
     std::string registry;
     assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
            fray::errors::NONE && registry == initialRegistry);
-    const std::string savedRegistry = R"({"version":1,"variants":[{"id":"custom-test"}]})";
+    const std::string savedRegistry = R"({"version":1,"variants":[{"id":"custom-test"}],"text":{"version":1,"variants":[{"id":"custom-text"}],"builtins":[]}})";
     assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, savedRegistry) == fray::errors::NONE);
     assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, initialRegistry, registry) ==
            fray::errors::NONE && registry == savedRegistry);

@@ -10,7 +10,9 @@ import WarningIcon from '@mui/icons-material/Warning';
 import CheckBoxIcon from '@mui/icons-material/CheckBox';
 import InfoIcon from '@mui/icons-material/Info';
 import { processName } from './console_filter';
-import { consoleColumns, consoleEntryColumns, type ConsoleColumnMode } from './console_columns';
+import { configureConsoleTextMeasurement, consoleColumns, consoleEntryColumns, type ConsoleColumnMode } from './console_columns';
+import { NativeText } from './native_text';
+import { textVariantHub } from './button_variant_hub';
 
 /** Presentation data for a command whose lifecycle will be supplied by the messaging system. */
 export interface ConsoleCommandEntryProps {
@@ -196,7 +198,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       const canvas = titleCanvas ?? (titleCanvas = document.createElement('canvas'));
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Cannot measure Console entry title.');
-      context.font = getComputedStyle(title).font;
+      configureConsoleTextMeasurement(context, title);
       titleWidth = context.measureText(name).width;
     }
 
@@ -288,10 +290,26 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       measureTitleRef.current();
       updateMetadataRef.current();
     }
+    let styleFrame = 0;
+    /**
+     * Keeps visible metadata measurements in sync with Text edits.
+     * React must first apply the variant attributes, so one animation frame queues a fresh measurement.
+     * Like recalibrating a ruler, this keeps status and title widths accurate; see {@link onFontsLoaded}.
+     */
+    function onTextStylesChanged(): void {
+      if (!nearViewport.current || styleFrame) return;
+      styleFrame = requestAnimationFrame(() => {
+        styleFrame = 0;
+        onFontsLoaded();
+      });
+    }
+    const unsubscribe = textVariantHub.subscribe(onTextStylesChanged);
     document.fonts.addEventListener('loadingdone', onFontsLoaded);
     return () => {
       visibility.disconnect();
       resize.disconnect();
+      unsubscribe();
+      cancelAnimationFrame(styleFrame);
       document.fonts.removeEventListener('loadingdone', onFontsLoaded);
       nearViewport.current = false;
     };
@@ -306,7 +324,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
     const canvas = titleCanvas ?? (titleCanvas = document.createElement('canvas'));
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Cannot measure Console status label.');
-    context.font = getComputedStyle(label).font;
+    configureConsoleTextMeasurement(context, label);
     const gap = Number.parseFloat(getComputedStyle(label, '::after').width);
     if (!Number.isFinite(gap)) throw new Error('Cannot measure Console status label gap.');
     return Math.ceil(context.measureText(label.textContent ?? '').width + gap);
@@ -421,8 +439,8 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       <div className="console-command-type" role="img" aria-label={notification ? NOTIFICATION_LABELS[notification] : 'Command'}
         title={notification ? NOTIFICATION_LABELS[notification] : 'Command'}><Icon className="console-command-icon" /></div>
       <div className="console-command-body" ref={bodyRef}>
-        <div className="console-command-title">{name}</div>
-        {description && <div className="console-command-detail" ref={detailRef}><div ref={detailContentRef}>{description}</div></div>}
+        <NativeText as="div" className="console-command-title">{name}</NativeText>
+        {description && <div className="console-command-detail" ref={detailRef}><NativeText as="div" ref={detailContentRef}>{description}</NativeText></div>}
       </div>
       <div className="console-command-meta" ref={metaRef} data-display={columnMode}>
         <div className="console-command-clock" ref={clockRef}>
@@ -430,11 +448,11 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
             {PROCESS_INDICATORS.map((process) => <span key={process} className="console-command-source-bar"
               data-active={process === sender} />)}
           </div>
-          <div className="console-command-time-mask" ref={maskRef}><time ref={timeRef}>{time}</time></div>
+          <div className="console-command-time-mask" ref={maskRef}><NativeText as="time" ref={timeRef}>{time}</NativeText></div>
         </div>
       </div>
       <div className="console-command-state">
-        <span className="console-command-status-label" ref={statusLabel} aria-hidden="true">{statusText}</span>
+        <NativeText className="console-command-status-label" ref={statusLabel} aria-hidden="true">{statusText}</NativeText>
         <span className="console-command-status" ref={statusDot} data-status={shown} role="img" aria-label={statusText}
           onPointerEnter={beginStatusHover} onPointerLeave={leaveStatusHover} />
       </div>

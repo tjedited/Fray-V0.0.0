@@ -21,6 +21,7 @@ import { styleHub } from './style_hub';
 import { useNotifications } from './notifications';
 import { PanelHeaderContext } from './panel';
 import { NativeButtonEditor } from './native_button_editor';
+import { NativeText } from './native_text';
 
 /**
  * Renders one editable :root setting, retaining incomplete field input locally. A CSS toggle beside it swaps a graphical control (select or scrubbing value) for free-form CSS.
@@ -797,15 +798,32 @@ export function LegacyStyleEditorFront({ active }: { active: boolean }): React.J
 }
 
 /**
- * Opens native button variant management as the Style Editor's front.
+ * Opens native component variant management as the Style Editor's front.
  * The application needs a single editor while legacy MUI styles continue to serve existing components.
  * This places the native workbench in the panel; see {@link NativeButtonEditor} for its controls.
  * @returns The Style Editor front.
  */
 export function StyleEditorFront(): React.JSX.Element {
+  const [component, setComponent] = useState<'button' | 'text'>('button');
+  const [textOpened, setTextOpened] = useState(false);
+  /**
+   * Selects a component while keeping each opened editor's drafts mounted.
+   * Users can return to incomplete CSS without losing their work.
+   * This changes workbenches without clearing their notebooks; see {@link NativeButtonEditor}.
+   * @param next Component to edit.
+   */
+  function selectComponent(next: 'button' | 'text'): void {
+    if (next === 'text') setTextOpened(true);
+    setComponent(next);
+  }
   return (
     <div className="style-editor-host">
-      <div className="style-editor-page"><NativeButtonEditor /></div>
+      <div className="style-editor-page" data-component-editor="button" hidden={component !== 'button'}>
+        <NativeButtonEditor component="button" onComponentChange={selectComponent} />
+      </div>
+      {textOpened && <div className="style-editor-page" data-component-editor="text" hidden={component !== 'text'}>
+        <NativeButtonEditor component="text" onComponentChange={selectComponent} />
+      </div>}
     </div>
   );
 }
@@ -821,7 +839,7 @@ export function StyleEditorBack(): React.JSX.Element {
   const notify = useNotifications();
   return (
     <div className="style-editor style-editor-raw">
-      <label htmlFor="style-editor-css">Application / Basic Components / fray_button.css</label>
+      <label htmlFor="style-editor-css"><NativeText>Application / Basic Components / fray_button.css</NativeText></label>
       <textarea id="style-editor-css" value={snapshot.css} disabled={!snapshot.ready} spellCheck={false}
         onChange={(event) => {
           try {

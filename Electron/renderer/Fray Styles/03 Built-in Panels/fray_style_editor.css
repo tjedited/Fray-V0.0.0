@@ -259,7 +259,7 @@
 }
 
 .style-editor-property-title small {
-  color: rgb(255 255 255 / 55%);
+  opacity: .59;
 }
 
 .style-editor-property-values {

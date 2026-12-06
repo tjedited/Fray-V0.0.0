@@ -3,6 +3,7 @@
  * @module
  */
 import React from 'react';
+import { NativeText } from './native_text';
 
 /** What a session divider names and when the session began. */
 export interface ConsoleSessionDividerProps {
@@ -36,7 +37,7 @@ function sessionTime(ms: number): string {
 export function ConsoleSessionDivider({ uid, name, project, startedMs }: ConsoleSessionDividerProps): React.JSX.Element {
   return (
     <div className="console-session-divider" role="separator" data-entry-uid={uid}>
-      <span>{project ? `"${name}"` : name} Session {sessionTime(startedMs)}</span>
+      <NativeText>{project ? `"${name}"` : name} Session {sessionTime(startedMs)}</NativeText>
     </div>
   );
 }

@@ -83,6 +83,10 @@
   color: #aaa;
 }
 
+.console-filter small .fray-native-text {
+  opacity: .71;
+}
+
 .console-closing {
   flex: none;
   padding: 8px 12px;
@@ -404,6 +408,11 @@
   content: "";
   flex: 1;
   border-top: 1px solid #444;
+}
+
+.console-session-divider > .fray-native-text,
+.console-empty > .fray-native-text {
+  opacity: .64;
 }
 
 .console-empty {

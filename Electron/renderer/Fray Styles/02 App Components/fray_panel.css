@@ -11,8 +11,6 @@
 
 .panel-title {
   padding: 14px 16px;
-  color: rgb(255 255 255 / 50%);
-  font: 500 13px/18px system-ui, sans-serif;
   pointer-events: none;
   user-select: none;
 }

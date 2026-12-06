@@ -1,9 +1,10 @@
 /**
- * Describes native button variants and translates their state declarations into CSS.
+ * Describes native Button and Text variants and translates their state declarations into CSS.
  * @module
  */
 import postcss from 'postcss';
 import builtInCss from './Fray Styles/01 Basic Components/fray_native_button.css?raw';
+import textCss from './Fray Styles/01 Basic Components/fray_native_text.css?raw';
 
 /** CSS states in stylesheet order; ordinary CSS specificity and cascade decide overlapping states. */
 export const buttonVariantStates = ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const;
@@ -11,13 +12,21 @@ export const buttonVariantStates = ['default', 'enabled', 'hover', 'pressed', 'f
 export type ButtonVariantState = typeof buttonVariantStates[number];
 /** Complete declarations for every button state. */
 export type ButtonVariantStyles = Readonly<Record<ButtonVariantState, string>>;
-/** An application-wide, independently editable button variant. */
+/** An application-wide, independently editable component variant. */
 export interface ButtonVariant {
-  /** Stable identifier used by buttons. */
+  /** Stable identifier used by component instances. */
   readonly id: string;
   /** Name shown in the Style Editor. */
   readonly name: string;
   /** CSS declarations for each state. */
+  readonly styles: ButtonVariantStyles;
+}
+
+/** User-authored declarations layered over a packaged variant. */
+export interface BuiltInButtonOverride {
+  /** Stable packaged variant identifier. */
+  readonly id: string;
+  /** Additional declarations for each state. */
   readonly styles: ButtonVariantStyles;
 }
 
@@ -26,8 +35,9 @@ const selectors: Record<ButtonVariantState, string> = {
   keyboardFocus: ':focus-visible', disabled: ':disabled',
 };
 const previewSelectors: Record<ButtonVariantState, string> = {
-  default: '', enabled: ':enabled', hover: '[data-preview-hover]:not(:disabled)', pressed: '[data-preview-pressed]',
-  focused: '[data-preview-focused]', keyboardFocus: '[data-preview-keyboard-focus]', disabled: ':disabled',
+  default: '', enabled: ':enabled', hover: ':is(:hover, [data-preview-hover]):not(:disabled)',
+  pressed: ':is(:active, [data-preview-pressed])', focused: ':is(:focus, [data-preview-focused])',
+  keyboardFocus: ':is(:focus-visible, [data-preview-keyboard-focus])', disabled: ':disabled',
 };
 
 /**
@@ -35,29 +45,67 @@ const previewSelectors: Record<ButtonVariantState, string> = {
  * Keeping packaged CSS as the source prevents a copy from drifting from its built-in source.
  * The parser reads the matching rule like a recipe card; see {@link builtInButtonVariants}.
  * @param selector Exact packaged selector.
+ * @param stylesheet Packaged stylesheet containing the rule.
  * @returns Its declaration text.
  */
-function builtInDeclarations(selector: string): string {
-  const rule = postcss.parse(builtInCss).nodes.find((node) => node.type === 'rule' && node.selector === selector);
+function builtInDeclarations(selector: string, stylesheet = builtInCss): string {
+  const rule = postcss.parse(stylesheet).nodes.find((node) => node.type === 'rule' && node.selector === selector);
   if (!rule || rule.type !== 'rule') throw new Error(`Missing built-in button rule: ${selector}`);
   return rule.nodes.map((node) => node.toString()).join(';\n');
 }
 
 const builtInSelector = '.fray-native-button:where(:not([data-fray-custom]))';
 const base = builtInDeclarations(builtInSelector);
-const builtInStates = {
-  enabled: '', hover: builtInDeclarations(`${builtInSelector}:hover:not(:disabled)`), pressed: '', focused: '',
-  keyboardFocus: builtInDeclarations(`${builtInSelector}:focus-visible`),
-  disabled: builtInDeclarations(`${builtInSelector}:disabled`),
-};
+const sizes = ['small', 'medium', 'large'] as const;
+const appearances = ['outlined', 'text', 'contained'] as const;
+const sharedHover = builtInDeclarations(`${builtInSelector}:hover:not(:disabled)`);
+const sharedKeyboardFocus = builtInDeclarations(`${builtInSelector}:focus-visible`);
+const sharedDisabled = builtInDeclarations(`${builtInSelector}:disabled`);
+
+/**
+ * Builds the exact selector for a group of packaged presets.
+ * The stylesheet and registry must use the same declarations for buttons and copies.
+ * This addresses a shelf of style cards by their IDs; see {@link builtInButtonVariants}.
+ * @param ids Built-in variant identifiers in stylesheet order.
+ * @returns Exact grouped selector.
+ */
+function builtInGroup(ids: readonly string[]): string {
+  return `${builtInSelector}:is(${ids.map((id) => `[data-fray-variant="${id}"]`).join(', ')})`;
+}
 
 /** Immutable packaged variants; user-created variants are stored separately. */
-export const builtInButtonVariants: readonly ButtonVariant[] = Object.freeze((['small', 'medium', 'large'] as const).map((size) => Object.freeze({
-  id: `fray-button-${size}`,
-  name: `Fray Button ${size[0].toUpperCase()}${size.slice(1)}`,
+export const builtInButtonVariants: readonly ButtonVariant[] = Object.freeze(appearances.flatMap((appearance) =>
+  sizes.map((size) => {
+    const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
+    const appearanceSelector = appearance === 'outlined' ? '' : builtInGroup(sizes.map((item) => `fray-button-${appearance}-${item}`));
+    const sizeSelector = appearance === 'outlined' ? `${builtInSelector}[data-fray-variant="${id}"]`
+      : builtInGroup([`fray-button-text-${size}`, `fray-button-contained-${size}`]);
+    const nameSize = `${size[0].toUpperCase()}${size.slice(1)}`;
+    return Object.freeze({
+      id,
+      name: appearance === 'outlined' ? `Fray Button ${nameSize}`
+        : `Fray Button ${appearance === 'text' ? 'Text' : 'Contained'} ${nameSize}`,
+      styles: Object.freeze({
+        default: [base, appearanceSelector && builtInDeclarations(appearanceSelector), builtInDeclarations(sizeSelector)].filter(Boolean).join(';\n'),
+        enabled: '',
+        hover: [sharedHover, appearanceSelector && builtInDeclarations(`${appearanceSelector}:hover:not(:disabled)`)].filter(Boolean).join(';\n'),
+        pressed: appearance === 'contained' ? builtInDeclarations(`${appearanceSelector}:active`) : '',
+        focused: '',
+        keyboardFocus: [sharedKeyboardFocus, appearance === 'contained' && builtInDeclarations(`${appearanceSelector}:focus-visible`)].filter(Boolean).join(';\n'),
+        disabled: sharedDisabled,
+      }),
+    });
+  })));
+
+/** Packaged Text variants; declarations come from the same stylesheet used before registry loading. */
+export const builtInTextVariants: readonly ButtonVariant[] = Object.freeze([
+  ['fray-text-default', 'Fray Text Default'],
+  ['fray-text-panel-title', 'Fray Text Panel Titles'],
+].map(([id, name]) => Object.freeze({
+  id, name,
   styles: Object.freeze({
-    default: `${base};\n${builtInDeclarations(`${builtInSelector}[data-fray-variant="fray-button-${size}"]`)}`,
-    ...builtInStates,
+    default: builtInDeclarations(`.fray-native-text:where(:not([data-fray-custom]))[data-fray-variant="${id}"]`, textCss),
+    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
   }),
 })));
 
@@ -86,9 +134,10 @@ function validateDeclarations(text: string): void {
  * It checks the complete catalog before accepting it, like inspecting a shipment as a unit.
  * See {@link buttonVariantCss} for stylesheet generation.
  * @param contents JSON registry.
+ * @param builtins Packaged variants for this component.
  * @returns Validated custom variants.
  */
-export function parseButtonVariants(contents: string): ButtonVariant[] {
+export function parseButtonVariants(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants): ButtonVariant[] {
   if (new TextEncoder().encode(contents).length > 1024 * 1024 || contents.includes('\0'))
     throw new Error('Button variant registry must be at most 1 MiB and cannot contain NUL characters.');
   const parsed: unknown = JSON.parse(contents);
@@ -96,7 +145,9 @@ export function parseButtonVariants(contents: string): ButtonVariant[] {
       !('variants' in parsed) || !Array.isArray(parsed.variants))
     throw new Error('Invalid button variant registry.');
   const ids = new Set<string>();
-  const names = new Set<string>(builtInButtonVariants.map((variant) => variant.name.toLocaleLowerCase()));
+  // Newly introduced preset names may already belong to independently saved custom variants.
+  const protectedBuiltins = builtins === builtInButtonVariants ? builtins.slice(0, 3) : builtins;
+  const names = new Set<string>(protectedBuiltins.map((variant) => variant.name.toLocaleLowerCase()));
   return parsed.variants.map((item: unknown) => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
         !/^custom-[a-z0-9-]+$/.test(item.id) || ids.has(item.id) ||
@@ -121,11 +172,43 @@ export function parseButtonVariants(contents: string): ButtonVariant[] {
 }
 
 /**
+ * Validates optional built-in overrides without changing the existing custom-variant format.
+ * Separate overrides let untouched properties inherit future packaged defaults.
+ * The parser checks each annotation before layering it over the original card; see {@link builtInButtonVariants}.
+ * @param contents JSON registry.
+ * @param builtins Packaged variants for this component.
+ * @returns Validated built-in overrides.
+ */
+export function parseBuiltInButtonOverrides(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants): BuiltInButtonOverride[] {
+  const parsed: unknown = JSON.parse(contents);
+  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid button variant registry.');
+  if (!('builtins' in parsed)) return [];
+  if (!Array.isArray(parsed.builtins)) throw new Error('Invalid built-in button overrides.');
+  const ids = new Set<string>();
+  return parsed.builtins.map((item: unknown) => {
+    if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
+        !builtins.some((variant) => variant.id === item.id) || ids.has(item.id) ||
+        !('styles' in item) || !item.styles || typeof item.styles !== 'object' ||
+        Object.keys(item.styles).length !== buttonVariantStates.length)
+      throw new Error('Invalid or duplicate built-in button override.');
+    const styles = {} as Record<ButtonVariantState, string>;
+    for (const state of buttonVariantStates) {
+      const value: unknown = Reflect.get(item.styles, state);
+      if (typeof value !== 'string') throw new Error(`Missing ${state} built-in button override.`);
+      validateDeclarations(value);
+      styles[state] = value;
+    }
+    ids.add(item.id);
+    return Object.freeze({ id: item.id, styles: Object.freeze(styles) });
+  });
+}
+
+/**
  * Writes variant rules in a shared state order for real buttons and their previews.
  * Both surfaces need identical declaration order and equivalent selector specificity.
  * This lays out each style card in the same sequence; see {@link buttonVariantCss}.
  * @param variants Validated variants.
- * @param className Target button class.
+ * @param className Target component class.
  * @param stateSelectors Selectors for each state.
  * @returns Stylesheet text.
  */
@@ -149,13 +232,33 @@ export function buttonVariantCss(variants: readonly ButtonVariant[]): string {
 /**
  * Generates preview-only state rules with the same ordering and specificity as custom buttons.
  * The editor must show a chosen state without changing the application's real button selectors.
- * Data attributes stand in for interaction pseudo-classes, like placing a sample in a controlled display case.
+ * Data attributes combine the selected state with real pseudo-classes, like setting a sample's starting pose.
  * See {@link buttonVariantCss} for the actual button rules.
  * @param variants Validated variants to preview.
  * @returns Scoped preview stylesheet text.
  */
 export function buttonVariantPreviewCss(variants: readonly ButtonVariant[]): string {
   return variantCss(variants, 'fray-native-button-preview', previewSelectors);
+}
+
+/**
+ * Generates scoped Text variant rules for real elements or editor previews.
+ * The shared declaration model keeps Text edits consistent with button edits.
+ * This addresses a different set of style cards; see {@link buttonVariantCss}.
+ * @param variants Text variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function textVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  const textSelectors: Record<ButtonVariantState, string> = {
+    ...selectors, enabled: ':not([aria-disabled="true"])', disabled: '[aria-disabled="true"]',
+    hover: ':hover:not([aria-disabled="true"])', pressed: ':active:not([aria-disabled="true"])',
+  };
+  return variantCss(variants, preview ? 'fray-native-text-preview' : 'fray-native-text',
+    preview ? { ...previewSelectors, enabled: ':is(:not([aria-disabled="true"]), [data-preview-enabled])',
+      hover: ':is(:hover, [data-preview-hover]):not([aria-disabled="true"])',
+      pressed: ':is(:active, [data-preview-pressed]):not([aria-disabled="true"])',
+      disabled: ':is([aria-disabled="true"], [data-preview-disabled])' } : textSelectors);
 }
 
 /**
@@ -180,9 +283,10 @@ export function variantDeclarationValue(declarations: string, property: string):
  * @param declarations CSS declarations in one state.
  * @param property Property being changed.
  * @param value Valid CSS value, or an empty string to remove exact declarations.
+ * @param baseDeclarations Packaged declarations beneath an override, if any.
  * @returns Updated declaration text.
  */
-export function updateVariantDeclaration(declarations: string, property: string, value: string): string {
+export function updateVariantDeclaration(declarations: string, property: string, value: string, baseDeclarations = ''): string {
   if (!CSS.supports(property, 'initial')) throw new Error(`Unknown CSS property: ${property}`);
   if (value && !CSS.supports(property, value)) throw new Error(`Enter a valid ${property} value.`);
   const root = postcss.parse(`x {${declarations}}`);
@@ -192,7 +296,9 @@ export function updateVariantDeclaration(declarations: string, property: string,
   if (!value) {
     rule.walkDecls((declaration) => { if (sameProperty(declaration.prop)) declaration.remove(); });
   } else {
-    const important = rule.nodes.some((node) => {
+    const baseRule = postcss.parse(`x {${baseDeclarations}}`).nodes[0];
+    if (!baseRule || baseRule.type !== 'rule') throw new Error('Invalid base declarations.');
+    const important = [...baseRule.nodes, ...rule.nodes].some((node) => {
       if (node.type !== 'decl' || !node.important) return false;
       if (node.prop.toLowerCase() === 'all') return !property.startsWith('--');
       const style = document.createElement('span').style;
