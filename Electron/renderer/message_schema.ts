@@ -16,6 +16,8 @@ export const StartupProgress = fray.StartupProgress;
 export const ApplicationPreferences = fray.ApplicationPreferences;
 /** Generated protobuf binding for a single application preference change. */
 export const ApplicationPreferenceChange = fray.ApplicationPreferenceChange;
+/** Generated protobuf binding for projectless workspace synchronization. */
+export const ApplicationWorkspace = fray.ApplicationWorkspace;
 /** Generated protobuf binding for the Engine-owned application button stylesheet. */
 /** Generated protobuf binding for the Engine-owned native button variant registry. */
 export const ButtonVariants = fray.ButtonVariants;

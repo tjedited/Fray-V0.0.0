@@ -80,13 +80,15 @@ namespace fray::style
      * @param filename Simple file name within the application styles directory.
      * @param defaults Packaged contents used only when no file exists.
      * @param css Receives the complete saved contents.
+     * @param createIfMissing Whether to create defaults when the file is absent.
      * @return NONE on success, otherwise a read or save error.
      */
     inline F_err loadStyleFile(
         const std::filesystem::path& engineDirectory,
         const char* filename,
         const std::string& defaults,
-        std::string& css)
+        std::string& css,
+        bool createIfMissing = true)
     {
         if (engineDirectory.empty() || !filename || !*filename || std::string(filename) == "." ||
             std::string(filename) == ".." || std::filesystem::path(filename).filename() != filename ||
@@ -101,6 +103,11 @@ namespace fray::style
         if (error == std::errc::no_such_file_or_directory ||
             (!error && status.type() == std::filesystem::file_type::not_found))
         {
+            if (!createIfMissing)
+            {
+                log::engineError("Cannot load application style file: file is missing.");
+                return errors::FAILED_OPEN_STORE;
+            }
             const auto directory = file.parent_path();
             error.clear();
             std::filesystem::create_directories(directory, error);

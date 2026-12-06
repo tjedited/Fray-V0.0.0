@@ -23,11 +23,13 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "console_list.hpp"
 #include "application_state_location.hpp"
 #include "application_style.hpp"
+#include "application_style_history.hpp"
 #include "history_manager.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
@@ -41,6 +43,10 @@ namespace fray
 
     /** @brief History domain for application preference snapshots. */
     inline constexpr const char* applicationPreferencesDomain = "application:preferences";
+    /** @brief History domain for the workspace shown when no project is active. */
+    inline constexpr const char* applicationWorkspaceDomain = "application:workspace";
+    /** @brief History domain for the shared native component variant registry. */
+    inline constexpr const char* applicationStyleDomain = "application:styles";
 
     /**
      * @brief Owns and coordinates projects, their queues, application work, prompts, and logs.
@@ -264,6 +270,8 @@ namespace fray
             std::uint64_t _activeAnnouncementRevision = 0;
             /** @brief Changes whenever the selected application database changes; guarded by _mutex. */
             std::uint64_t _applicationHistoryEpoch = 0;
+            /** @brief Counts project-history dispatches, including work queued after a combined selection. */
+            std::atomic<std::uint64_t> _projectHistoryDispatchRevision{0};
             /** @brief Identifies application work accepted before shutdown on its worker thread. */
             inline static thread_local FrayManager* _acceptedApplicationTask = nullptr;
             /**
@@ -797,6 +805,23 @@ namespace fray
                     if ((*active)->isOpen() && !_closingProjects.count(*active))
                         return *active == project;
                 return false;
+            }
+
+            /**
+             * @brief Checks whether the active project still matches a captured identity.
+             * Cross-scope history must not apply after the active workspace changes.
+             * The scan compares the current eligible project, like checking a work order's destination.
+             * See fray::FrayManager::isActiveProjectLocked for active-project selection.
+             * Caller holds _mutex.
+             * @param id Expected project identity, or empty when no project is active.
+             * @return True when the current active project matches.
+             */
+            bool matchesActiveProjectLocked(
+                const std::string& id) const
+            {
+                const auto active = std::find_if(_projects.begin(), _projects.end(),
+                    [this](const auto& entry) { return isActiveProjectLocked(entry.second.project.get()); });
+                return active == _projects.end() ? id.empty() : active->second.id == id;
             }
 
             /**
@@ -1771,6 +1796,92 @@ namespace fray
                 _active = false;
             }
 
+        private:
+            /**
+             * @brief Completes a committed style-file replacement if its expected contents are still present.
+             * A crash may interrupt a style history update after SQLite commits but before the file is replaced.
+             * The work order is replayed only against its expected or already-replaced file, like checking a label before filing.
+             * See fray::style::stageReplacement. Caller must hold _mutex.
+             * @param state Open application state.
+             * @return NONE on success, otherwise a recovery, conflict, or file error.
+             */
+            F_err recoverNativeStylesLocked(
+                state::StateManager& state)
+            {
+                style::Recovery recovery;
+                F_err result = style::readRecovery(state, recovery);
+                if (result != errors::NONE) return result;
+                if (recovery.rebase)
+                {
+                    log::engineError("Cannot recover application styles: database switch is incomplete.");
+                    return errors::FAILED_HISTORY;
+                }
+                if (!recovery.before) return errors::NONE;
+                std::string current;
+                result = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, "", current, false);
+                if (result != errors::NONE) return result;
+                if (current != *recovery.before && current != *recovery.after)
+                {
+                    log::engineError("Cannot recover application styles: the shared file changed externally.");
+                    return errors::FAILED_HISTORY;
+                }
+                if (current != *recovery.after)
+                {
+                    result = style::saveStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, *recovery.after);
+                    if (result != errors::NONE) return result;
+                }
+                return style::updateRecovery(state, false, true);
+            }
+
+            /**
+             * @brief Resets a selected database's style history without changing the shared file.
+             * A different database's old style branch must not replace the current shared styles.
+             * The reset and marker removal share a savepoint, like clearing one bookmark and its switch notice together.
+             * See fray::FrayManager::switchApplicationStateLocked. Caller must hold _mutex.
+             * @param state Selected application state.
+             * @return NONE on success, otherwise a database error.
+             */
+            F_err rebaseNativeStylesLocked(
+                state::StateManager& state)
+            {
+                return state.withDatabase([&](sqlite3* db) -> F_err
+                {
+                    if (sqlite3_exec(db, "SAVEPOINT fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot begin style baseline reset: %s", sqlite3_errmsg(db));
+                        return errors::FAILED_HISTORY;
+                    }
+                    F_err result = history::HistoryManager(state).resetDomain(applicationStyleDomain);
+                    if (result == errors::NONE) result = style::updateRecovery(state, false, true);
+                    if (result == errors::NONE &&
+                        sqlite3_exec(db, "RELEASE fray_style_rebase", nullptr, nullptr, nullptr) == SQLITE_OK)
+                        return errors::NONE;
+                    log::engineError("Cannot reset style baseline: %s", sqlite3_errmsg(db));
+                    if (sqlite3_exec(db, "ROLLBACK TO fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK ||
+                        sqlite3_exec(db, "RELEASE fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK)
+                        log::engineError("Cannot roll back style baseline reset: %s", sqlite3_errmsg(db));
+                    return errors::FAILED_HISTORY;
+                });
+            }
+
+            /**
+             * @brief Finishes a database-switch reset if its durable marker remains.
+             * A crash between saving the selected path and committing its baseline must not revive stale style history.
+             * This checks the marker before opening the journal, like completing an interrupted cabinet move.
+             * See fray::FrayManager::rebaseNativeStylesLocked. Caller must hold _mutex.
+             * @param state Selected application state.
+             * @return NONE on success, otherwise a database error.
+             */
+            F_err finishStyleRebaseLocked(
+                state::StateManager& state)
+            {
+                style::Recovery recovery;
+                const F_err result = style::readRecovery(state, recovery);
+                if (result != errors::NONE) return result;
+                return recovery.rebase ? rebaseNativeStylesLocked(state) : errors::NONE;
+            }
+
+        public:
             /**
              * @brief Opens the application directory and its default state namespace.
              * Application preferences and session state need an authoritative database.
@@ -1823,6 +1934,8 @@ namespace fray
                     result = validateApplicationPreferences(*manager);
                 if (result == errors::NONE)
                     result = applyApplicationDefaults(*manager);
+                if (result == errors::NONE)
+                    result = finishStyleRebaseLocked(*manager);
                 if (result != errors::NONE)
                 {
                     if (manager->isOpen() && manager->close() != errors::NONE)
@@ -1839,40 +1952,109 @@ namespace fray
             /**
              * @brief Loads the application-wide native button variant registry.
              * Native variants need a persistent application-level file.
-             * The manager uses the same checked file reader, like retrieving a separate style catalog.
-             * See fray::style::loadStyleFile for file handling.
+             * The manager completes any pending replacement before using the checked file reader, like finishing
+             * an interrupted filing job before retrieving the catalog. See fray::FrayManager::recoverNativeStylesLocked.
              * @param defaults Registry contents for first use.
              * @param contents Receives the saved registry.
-             * @return NONE on success, otherwise a file error.
+             * @param epoch Optional output for the selected database generation.
+             * @return NONE on success, otherwise a recovery, database, or file error.
              */
             F_err loadNativeButtonVariants(
                 const std::string& defaults,
-                std::string& contents)
+                std::string& contents,
+                std::uint64_t* epoch = nullptr)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
+                if (epoch) *epoch = _applicationHistoryEpoch;
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot load application styles: state is not open.");
+                    return errors::FAILED_LOAD_STATE;
+                }
+                const F_err result = recoverNativeStylesLocked(*found->second);
+                if (result != errors::NONE) return result;
                 return style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, defaults, contents);
             }
 
             /**
-             * @brief Saves the application-wide native button variant registry.
-             * Variant edits must survive restarts independently of the Renderer.
-             * The manager uses the atomic style-file writer, like filing a separate catalog.
-             * See fray::style::saveStyleFile for file handling.
-             * @param contents Complete registry contents.
-             * @return NONE on success, otherwise a file error.
+             * @brief Records and saves an application-wide native component variant edit.
+             * The shared file and its history must survive failures without overwriting newer edits.
+             * A guarded transaction stages the replacement before completing the file work order.
+             * See fray::FrayManager::recoverNativeStylesLocked for recovery.
+             * @param before Registry contents on which the edit was based.
+             * @param contents Complete edited registry contents.
+             * @param epoch Database generation observed by the renderer.
+             * @return NONE on success, otherwise a stale state, recovery, database, or file error.
              */
             F_err saveNativeButtonVariants(
-                const std::string& contents)
+                const std::string& before,
+                const std::string& contents,
+                std::uint64_t epoch)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
-                return style::saveStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, contents);
+                if (before.size() > style::maximumStyleSize || contents.size() > style::maximumStyleSize ||
+                    before.find('\0') != std::string::npos || contents.find('\0') != std::string::npos)
+                {
+                    log::engineError("Cannot save application styles: invalid contents.");
+                    return errors::INVALID_MESSAGE;
+                }
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot save application styles: state is not open.");
+                    return errors::FAILED_SAVE_STATE;
+                }
+                if (epoch != _applicationHistoryEpoch)
+                {
+                    log::engineError("Cannot save application styles: database changed.");
+                    return errors::FAILED_HISTORY;
+                }
+                auto& state = *found->second;
+                F_err result = recoverNativeStylesLocked(state);
+                if (result != errors::NONE) return result;
+                std::string current;
+                result = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, "", current, false);
+                if (result != errors::NONE) return result;
+                if (current != before)
+                {
+                    log::engineError("Cannot save application styles: shared file changed.");
+                    return errors::FAILED_HISTORY;
+                }
+                if (before == contents) return errors::NONE;
+                result = applicationHistoryTransactionLocked([&](state::StateManager& store, history::HistoryManager& history) -> F_err
+                {
+                    std::optional<history::Node> head;
+                    std::optional<history::Node> latest;
+                    if (history.head(applicationStyleDomain, head) != errors::NONE ||
+                        history.latest(applicationStyleDomain, latest) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    const auto max = static_cast<std::uint64_t>(INT64_MAX);
+                    if ((head && head->payload != before) ||
+                        (latest && latest->revision > max - (head ? 1 : 2)))
+                    {
+                        log::engineError("Cannot save application styles: history is stale or exhausted.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    std::uint64_t revision = latest ? latest->revision + 1 : 0;
+                    bool created = false;
+                    if (!head && (history.record(applicationStyleDomain, revision++, before, created) != errors::NONE || !created))
+                        return errors::FAILED_HISTORY;
+                    if (history.record(applicationStyleDomain, revision, contents, created) != errors::NONE || !created)
+                        return errors::FAILED_HISTORY;
+                    return style::stageReplacement(store, before, contents);
+                });
+                if (result != errors::NONE) return result;
+                return recoverNativeStylesLocked(state);
             }
 
         private:
             /**
              * @brief Switches to an existing application database while retaining the current one on failure.
              * A replacement must be validated before the active state is swapped.
-             * It opens and validates replacement namespaces before exchanging ownership, like preparing a new filing cabinet before removing the old one.
+             * It validates replacement namespaces and resets their style baseline before exchanging ownership,
+             * like preparing a new filing cabinet without replacing the shared catalog.
+             * A durable reset marker protects startup if the location file changes before the database transaction commits.
              * See fray::FrayManager::switchApplicationState for the public entry point.
              * Caller must hold _mutex.
              * @param path Existing application database file.
@@ -1935,10 +2117,50 @@ namespace fray
                 const auto selected = files->workingDirectory() / files->databaseFileName();
                 if (persist)
                 {
-                    result = state::writeApplicationLocation(_applicationDirectory, selected);
+                    const auto current = _states.find("Fray");
+                    if (!_files->isOpen() || current == _states.end() || !current->second->isOpen())
+                    {
+                        log::engineError("Cannot switch application state: current database is unavailable.");
+                        return errors::FAILED_OPEN_STORE;
+                    }
+                    result = recoverNativeStylesLocked(*current->second);
+                    if (result != errors::NONE) return result;
+                    auto& target = *states.at("Fray");
+                    result = style::updateRecovery(target, true, false);
                     if (result != errors::NONE)
                         return result;
+                    const auto previous = _files->workingDirectory() / _files->databaseFileName();
+                    result = target.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
+                        {
+                            log::engineError("Cannot begin application switch: %s", sqlite3_errmsg(db));
+                            return errors::FAILED_HISTORY;
+                        }
+                        F_err status = rebaseNativeStylesLocked(target);
+                        bool locationWritten = false;
+                        if (status == errors::NONE)
+                        {
+                            status = state::writeApplicationLocation(_applicationDirectory, selected);
+                            locationWritten = status == errors::NONE;
+                        }
+                        if (status == errors::NONE && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
+                            return errors::NONE;
+                        if (status == errors::NONE)
+                        {
+                            log::engineError("Cannot commit application switch: %s", sqlite3_errmsg(db));
+                            status = errors::FAILED_HISTORY;
+                        }
+                        if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
+                            log::engineError("Cannot roll back application switch: %s", sqlite3_errmsg(db));
+                        if (locationWritten && state::writeApplicationLocation(_applicationDirectory, previous) != errors::NONE)
+                            log::engineError("Cannot restore application database location after failed switch.");
+                        return status;
+                    });
+                    if (result != errors::NONE) return result;
                 }
+                else if ((result = finishStyleRebaseLocked(*states.at("Fray"))) != errors::NONE)
+                    return result;
                 auto previousFiles = std::move(_files);
                 auto previousStates = std::move(_states);
                 _files = std::move(files);
@@ -2037,7 +2259,7 @@ namespace fray
              * @brief Writes all preference values from a history snapshot.
              * Reset and restoration must update the values together without changing the selected database.
              * The helper writes the three fields, like replacing a settings card inside its existing cabinet.
-             * See fray::FrayManager::preferenceTransaction for the enclosing transaction.
+             * See fray::FrayManager::applicationHistoryTransaction for the enclosing transaction.
              * @param state Open application state.
              * @param values Preference values to write.
              * @return NONE on success, otherwise the first state error.
@@ -2055,23 +2277,23 @@ namespace fray
             }
 
             /**
-             * @brief Runs a preference and history operation in one application database transaction.
-             * A failed preference write or journal operation must not leave the two out of sync.
-             * The helper holds the manager and state locks and commits or rolls back both, like filing a card and its
+             * @brief Runs an application state and history operation in one database transaction.
+             * A failed state write or journal operation must not leave the two out of sync.
+             * The helper holds the state lock and commits or rolls back both, like filing a card and its
              * journal entry together. See fray::FrayManager::changeApplicationPreferences for a caller.
+             * Caller must hold _mutex.
              * @tparam Function Callable receiving the open state and its history manager.
              * @param function Transaction body.
              * @return NONE on commit, otherwise the operation or transaction error.
              */
             template<typename Function>
-            F_err preferenceTransaction(
+            F_err applicationHistoryTransactionLocked(
                 Function&& function)
             {
-                std::lock_guard<std::mutex> lock(_mutex);
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot update application preferences: store is not open.");
+                    log::engineError("Cannot update application history: store is not open.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 auto& state = *found->second;
@@ -2080,7 +2302,7 @@ namespace fray
                 {
                     if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot start preferences transaction: %s", sqlite3_errmsg(db));
+                        log::engineError("Cannot start application history transaction: %s", sqlite3_errmsg(db));
                         return errors::FAILED_SAVE_STATE;
                     }
                     F_err result = function(state, history);
@@ -2088,16 +2310,212 @@ namespace fray
                     {
                         if (sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
                             return errors::NONE;
-                        log::engineError("Cannot commit preferences transaction: %s", sqlite3_errmsg(db));
+                        log::engineError("Cannot commit application history transaction: %s", sqlite3_errmsg(db));
                         result = errors::FAILED_SAVE_STATE;
                     }
                     if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
-                        log::engineError("Cannot roll back preferences transaction: %s", sqlite3_errmsg(db));
+                        log::engineError("Cannot roll back application history transaction: %s", sqlite3_errmsg(db));
                     return result;
                 });
             }
 
+            /**
+             * @brief Runs an application history transaction under the manager lock.
+             * Ordinary callers must serialize their database work with application-state switches.
+             * This locks the manager before filing the transaction; see fray::FrayManager::applicationHistoryTransactionLocked.
+             * @tparam Function Callable receiving the open state and its history manager.
+             * @param function Transaction body.
+             * @return NONE on commit, otherwise the operation or transaction error.
+             */
+            template<typename Function>
+            F_err applicationHistoryTransaction(
+                Function&& function)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return applicationHistoryTransactionLocked(std::forward<Function>(function));
+            }
+
         public:
+            /**
+             * @brief Reads the selected database's projectless workspace history head.
+             * Workspace synchronization needs the document and database generation from the same selection.
+             * The manager copies the current bookmark under its lock, like reading a card and cabinet label together.
+             * See fray::FrayManager::recordApplicationWorkspace for guarded edits.
+             * @param head Receives the current document node, or empty for a new database.
+             * @param epoch Receives the selected database generation.
+             * @return NONE on success, otherwise a state or history error.
+             */
+            F_err readApplicationWorkspace(
+                std::optional<history::Node>& head,
+                std::uint64_t& epoch)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                head.reset();
+                epoch = _applicationHistoryEpoch;
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot read application workspace: store is not open.");
+                    return errors::FAILED_LOAD_STATE;
+                }
+                return history::HistoryManager(*found->second).head(applicationWorkspaceDomain, head);
+            }
+
+            /**
+             * @brief Records one projectless workspace edit in the selected application database.
+             * A delayed edit must not overwrite a newer document or enter a different database.
+             * The transaction verifies the prior document and generation, then records a baseline and edit as needed,
+             * like filing a revised workspace card alongside its previous version.
+             * See fray::FrayManager::readApplicationWorkspace for the database generation.
+             * Invoke on the application queue.
+             * @param before Serialized document on which the edit was based.
+             * @param after Serialized document after the edit.
+             * @param epoch Database generation observed by the editor.
+             * @return NONE on success, otherwise an invalid input, stale state, or history error.
+             */
+            F_err recordApplicationWorkspace(
+                const std::string& before,
+                const std::string& after,
+                std::uint64_t epoch)
+            {
+                if (before.empty() || after.empty() || before.size() > maxLayoutBytes || after.size() > maxLayoutBytes)
+                {
+                    log::engineError("Cannot record application workspace: invalid document size.");
+                    return errors::INVALID_MESSAGE;
+                }
+                return applicationHistoryTransaction([&](state::StateManager&, history::HistoryManager& history) -> F_err
+                {
+                    if (epoch != _applicationHistoryEpoch)
+                    {
+                        log::engineError("Cannot record application workspace: database changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    std::optional<history::Node> head;
+                    std::optional<history::Node> latest;
+                    if (history.head(applicationWorkspaceDomain, head) != errors::NONE ||
+                        history.latest(applicationWorkspaceDomain, latest) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    if ((head && head->payload != before) || (!head && latest) ||
+                        (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
+                    {
+                        log::engineError("Cannot record application workspace: history is stale or invalid.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    if (before == after)
+                        return errors::NONE;
+                    bool created = false;
+                    if (!head && (history.record(applicationWorkspaceDomain, 0, before, created) != errors::NONE || !created))
+                        return errors::FAILED_HISTORY;
+                    const std::uint64_t revision = latest ? latest->revision + 1 : 1;
+                    if (history.record(applicationWorkspaceDomain, revision, after, created) != errors::NONE || !created)
+                        return errors::FAILED_HISTORY;
+                    return errors::NONE;
+                });
+            }
+
+            /**
+             * @brief Applies a previously selected projectless workspace history action.
+             * A queued decision must not change a workspace after its database or active project changes.
+             * The transaction checks the captured generation, project and journal stamp before moving the bookmark,
+             * like validating a work order before changing its filing position.
+             * See fray::history::HistoryManager::snapshot for selecting the action.
+             * Invoke on the application queue.
+             * @param redo True for redo, false for undo.
+             * @param selected Captured workspace action and database change counter.
+             * @param epoch Database generation captured with the selection.
+             * @param projectId Expected active project identity, or empty for none.
+             * @param restored Receives the authoritative destination node on success.
+             * @return NONE on success, otherwise a stale selection or history error.
+             */
+            F_err stepApplicationWorkspace(
+                bool redo,
+                const history::Selection& selected,
+                std::uint64_t epoch,
+                const std::string& projectId,
+                std::optional<history::Node>& restored)
+            {
+                restored.reset();
+                std::optional<history::Node> result;
+                const F_err status = applicationHistoryTransaction([&](state::StateManager&, history::HistoryManager& history) -> F_err
+                {
+                    if (!selected.step || selected.step->action.domain != applicationWorkspaceDomain ||
+                        epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
+                    {
+                        log::engineError("Cannot restore application workspace: selection is stale or invalid.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
+                        history.head(applicationWorkspaceDomain, result) != errors::NONE || !result)
+                        return errors::FAILED_HISTORY;
+                    return errors::NONE;
+                });
+                if (status == errors::NONE)
+                    restored = std::move(result);
+                return status;
+            }
+
+            /**
+             * @brief Applies a selected style-history step and replaces the shared registry.
+             * A delayed selection or externally changed file must not overwrite newer styles.
+             * The transaction advances history and records a recoverable file work order before replacement.
+             * See fray::FrayManager::recoverNativeStylesLocked. Invoke on the application queue.
+             * @param redo True for redo, false for undo.
+             * @param selected Captured style action and database change counter.
+             * @param epoch Database generation captured with the selection.
+             * @param projectId Expected active project identity, or empty for none.
+             * @param before Registry displayed when the history request was sent.
+             * @param restored Receives the destination node after successful replacement.
+             * @return NONE on success, otherwise a stale selection, recovery, or file error.
+             */
+            F_err stepApplicationStyles(
+                bool redo,
+                const history::Selection& selected,
+                std::uint64_t epoch,
+                const std::string& projectId,
+                const std::string& before,
+                std::optional<history::Node>& restored)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                restored.reset();
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen() || !selected.step ||
+                    selected.step->action.domain != applicationStyleDomain || epoch != _applicationHistoryEpoch ||
+                    !matchesActiveProjectLocked(projectId))
+                {
+                    log::engineError("Cannot restore application styles: selection is stale or invalid.");
+                    return errors::FAILED_HISTORY;
+                }
+                auto& state = *found->second;
+                F_err status = recoverNativeStylesLocked(state);
+                if (status != errors::NONE) return status;
+                std::string current;
+                status = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, "", current, false);
+                if (status != errors::NONE) return status;
+                if (current != before)
+                {
+                    log::engineError("Cannot restore application styles: displayed registry changed.");
+                    return errors::FAILED_HISTORY;
+                }
+                std::optional<history::Node> result;
+                status = applicationHistoryTransactionLocked([&](state::StateManager& store, history::HistoryManager& history) -> F_err
+                {
+                    std::optional<history::Node> head;
+                    if (history.head(applicationStyleDomain, head) != errors::NONE || !head || head->payload != current)
+                    {
+                        log::engineError("Cannot restore application styles: shared file or history changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
+                        history.head(applicationStyleDomain, result) != errors::NONE || !result)
+                        return errors::FAILED_HISTORY;
+                    return style::stageReplacement(store, current, result->payload);
+                });
+                if (status != errors::NONE) return status;
+                status = recoverNativeStylesLocked(state);
+                if (status == errors::NONE) restored = std::move(result);
+                return status;
+            }
+
             /**
              * @brief Reads an authoritative application preferences snapshot.
              * Consumers need a consistent set of saved preferences and the current database path.
@@ -2147,7 +2565,7 @@ namespace fray
                         return errors::INVALID_MESSAGE;
                     }
                 }
-                return preferenceTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                return applicationHistoryTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
                 {
                     ApplicationPreferences before;
                     F_err result = readPreferenceValues(state, before);
@@ -2219,18 +2637,30 @@ namespace fray
              * @param changed Set true only when a snapshot was restored.
              * @param selected Optional previously selected action to apply without selecting again.
              * @param selectionEpoch Database generation captured when the action was selected.
+             * @param expectedChanges Optional connection counter captured with the selection.
+             * @param expectedProjectId Active project identity to verify, or empty string for no active project; omitted for scoped history.
              * @return NONE on success, otherwise a state or history error.
              */
             F_err stepApplicationPreferences(
                 bool redo,
                 bool& changed,
                 const history::Step* selected = nullptr,
-                std::uint64_t selectionEpoch = 0)
+                std::uint64_t selectionEpoch = 0,
+                const std::optional<std::int64_t>& expectedChanges = std::nullopt,
+                const std::optional<std::string>& expectedProjectId = std::nullopt)
             {
                 changed = false;
                 bool restored = false;
-                const F_err result = preferenceTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                const F_err result = applicationHistoryTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
                 {
+                    if (expectedProjectId)
+                    {
+                        if (!matchesActiveProjectLocked(*expectedProjectId))
+                        {
+                            log::engineError("Cannot restore application preferences: active project changed.");
+                            return errors::FAILED_HISTORY;
+                        }
+                    }
                     if (selected && (selectionEpoch != _applicationHistoryEpoch ||
                                      selected->action.domain != applicationPreferencesDomain))
                     {
@@ -2252,7 +2682,7 @@ namespace fray
                     std::optional<history::Node> target;
                     if (selected)
                     {
-                        if (history.apply(*selected, redo) != errors::NONE)
+                        if (history.apply(*selected, redo, expectedChanges) != errors::NONE)
                             return errors::FAILED_HISTORY;
                         if (history.head(applicationPreferencesDomain, target) != errors::NONE || !target)
                         {
@@ -3637,6 +4067,20 @@ namespace fray
                 const message::InData& incoming,
                 ipc::IPCManager& ipc,
                 const std::string& actionUid);
+
+            /**
+             * @brief Coordinates an unscoped application and active-project history request.
+             * Independent journals need a common ordering without waiting for another worker.
+             * The coordinator exchanges guarded selections between queues, like comparing bookmarks
+             * before moving one. See fray::history::HistoryManager::snapshot for selection.
+             * @param request Validated combined history request.
+             * @param ipc IPC manager for independent results.
+             * @param renderer Destination renderer.
+             */
+            void stepCombinedHistory(
+                const HistoryStep& request,
+                ipc::IPCManager& ipc,
+                F_ulong renderer);
 
             /**
              * @brief Announces the most recently opened eligible project and its saved layout.

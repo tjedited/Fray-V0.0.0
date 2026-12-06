@@ -68,6 +68,8 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     ipc = new IPCManager(bridge, messages.onMessage, messages.onReady, messages.onPeerReady);
     requester.current = messages;
     layoutHub.setSender(messages.sendLayout);
+    layoutHub.setApplicationSender(messages.sendApplicationWorkspace);
+    layoutHub.setApplicationRequester(messages.requestApplicationWorkspace);
     applicationPreferencesHub.setSender(messages.sendApplicationPreference);
     buttonVariantHub.setSender(messages.sendButtonVariants);
     projectPreferencesHub.setSender(messages.sendProjectPreference);
@@ -83,6 +85,8 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       removeShutdown();
       requester.current = null;
       layoutHub.setSender(null);
+      layoutHub.setApplicationSender(null);
+      layoutHub.setApplicationRequester(null);
       applicationPreferencesHub.setSender(null);
       buttonVariantHub.setSender(null);
       removePreferenceActive();

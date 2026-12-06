@@ -1014,6 +1014,71 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_OPEN_REQUESTED'), 'Console open request'), ...failures]);
         electron.stdin.write(`await-console ${Buffer.from(startupArgument).toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_LOG_FOUND'), 'startup log in Console'), ...failures]);
+        let workspaceToken = 0;
+        const encodeWorkspace = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
+        /** Steps projectless workspace history through the native menu. @param {'undo' | 'redo'} direction History direction. @param {boolean} consoleOpen Expected Console visibility. */
+        async function workspaceHistory(direction, consoleOpen) {
+            const token = ++workspaceToken;
+            electron.stdin.write(`workspace-history ${encodeWorkspace({ direction, consoleOpen, token })}\n`);
+            await Promise.race([waitFor(() => electronOutput.includes(`WORKSPACE_HISTORY:${token}\n`),
+                `workspace ${direction}`), ...failures]);
+        }
+        /** Selects a database and observes its saved projectless workspace. @param {string} database Database path. @param {boolean} consoleOpen Expected Console visibility. */
+        async function workspaceSwitch(database, consoleOpen) {
+            const token = ++workspaceToken;
+            electron.stdin.write(`workspace-switch ${encodeWorkspace({ database, consoleOpen, token })}\n`);
+            await Promise.race([waitFor(() => electronOutput.includes(`WORKSPACE_SWITCH:${token}\n`),
+                'workspace database switch'), ...failures]);
+        }
+        await workspaceHistory('undo', false);
+        await workspaceHistory('redo', true);
+        electron.stdin.write('workspace-late-history\n');
+        await Promise.race([waitFor(() => electronOutput.includes('WORKSPACE_LATE_HISTORY:PASS'),
+            'late workspace history result'), ...failures]);
+        if (process.env.FRAY_STYLE_HISTORY_PROBE_ONLY === '1') {
+            for (const [command, result] of [['style-history-create', 'STYLE_HISTORY_CREATED'],
+                ['style-history-undo', 'STYLE_HISTORY_UNDO'], ['style-history-redo', 'STYLE_HISTORY_REDO']]) {
+                electron.stdin.write(`${command}\n`);
+                await Promise.race([waitFor(() => electronOutput.includes(result), command), ...failures]);
+            }
+            const registry = JSON.parse(await fs.readFile(path.join(projectDirectory, 'Fray Styles',
+                '01 Basic Components', 'fray_native_button_variants.json'), 'utf8'));
+            assert.ok(registry.variants.some((variant) => variant.name === 'History probe'));
+            electron.stdin.write('workspace-database\n');
+            await Promise.race([waitFor(() => electronOutput.includes(':WORKSPACE_DATABASE_END'),
+                'style database path'), ...failures]);
+            const original = JSON.parse(electronOutput.match(/WORKSPACE_DATABASE:(.+):WORKSPACE_DATABASE_END/)[1]);
+            const snapshot = path.join(projectDirectory, 'StyleSnapshot.sqlite');
+            execFileSync('sqlite3', [original, `.backup '${snapshot.replaceAll("'", "''")}'`]);
+            await workspaceSwitch(await fs.realpath(snapshot), true);
+            electron.stdin.write('style-history-check\n');
+            await Promise.race([waitFor(() => electronOutput.includes('STYLE_HISTORY_SWITCHED'),
+                'style synchronization after switch'), ...failures]);
+            electron.stdin.write('quit\n');
+            const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
+            assert.equal(electronCode, 0, electronOutput);
+            assert.equal(engineCode, 0, engineOutput);
+            return;
+        }
+        if (process.env.FRAY_HISTORY_PROBE_ONLY === '1') {
+            electron.stdin.write('quit\n');
+            const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
+            assert.equal(electronCode, 0, electronOutput);
+            assert.equal(engineCode, 0, engineOutput);
+            return;
+        }
+        electron.stdin.write('workspace-database\n');
+        await Promise.race([waitFor(() => electronOutput.includes(':WORKSPACE_DATABASE_END'),
+            'application database path'), ...failures]);
+        const originalWorkspaceDatabase = JSON.parse(electronOutput.match(/WORKSPACE_DATABASE:(.+):WORKSPACE_DATABASE_END/)[1]);
+        const workspaceSnapshot = path.join(projectDirectory, 'WorkspaceSnapshot.sqlite');
+        execFileSync('sqlite3', [originalWorkspaceDatabase, `.backup '${workspaceSnapshot.replaceAll("'", "''")}'`]);
+        await workspaceHistory('undo', false);
+        electron.stdin.write(`workspace-transition-switch ${Buffer.from(await fs.realpath(workspaceSnapshot)).toString('base64')}\n`);
+        await Promise.race([waitFor(() => electronOutput.includes('WORKSPACE_TRANSITION_SWITCHED'),
+            'database switch during workspace transition'), ...failures]);
+        await workspaceSwitch(originalWorkspaceDatabase, false);
+        await workspaceHistory('redo', true);
         electron.stdin.write(`await-console ${Buffer.from('Constructed server on port').toString('base64')}\n`);
         await Promise.race([waitFor(() => (electronOutput.match(/CONSOLE_LOG_FOUND/g) || []).length === 2,
             'Engine log in Console'), ...failures]);
@@ -1037,6 +1102,9 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
             entry.id === 'fray-button-medium' && entry.styles.default.includes('min-width: 86px')));
         electron.stdin.write('style-editor-reload\n');
         await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_RELOADED'), 'renderer reload'), ...failures]);
+        electron.stdin.write('workspace-console-check\n');
+        await Promise.race([waitFor(() => electronOutput.includes('WORKSPACE_CONSOLE_RELOADED'),
+            'projectless workspace after reload'), ...failures]);
         electron.stdin.write(`style-editor-check ${encoded({ value: '86px', change: false })}\n`);
         await Promise.race([waitFor(() => (electronOutput.match(/STYLE_EDITOR_CHECKED/g) || []).length === 2,
             'reloaded button style'), ...failures]);
@@ -1072,9 +1140,24 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
             await Promise.race([waitFor(() => electronOutput.includes(`PREFERENCE_CONFIRMED:${token}\n`),
                 `${label} preference`), ...failures]);
         }
+        /** Runs an Edit-menu step and observes its authoritative application preference.
+         * @param {'undo' | 'redo'} direction Requested history direction.
+         * @param {boolean} value Expected preference value.
+         */
+        async function historyPreference(direction, value) {
+            const token = ++uiToken;
+            electron.stdin.write(`history-preference ${encoded({ direction, value, token })}\n`);
+            await Promise.race([waitFor(() => electronOutput.includes(`HISTORY_PREFERENCE:${token}\n`),
+                `${direction} application preference`), ...failures]);
+        }
         await openPreferences('Application Preferences');
         await checkPreference('application', 'Reopen projects on launch', true);
         await checkPreference('application', 'Reopen projects on launch', false);
+        await historyPreference('undo', true);
+        await historyPreference('redo', false);
+        electron.stdin.write('history-text\n');
+        await Promise.race([waitFor(() => electronOutput.includes('HISTORY_TEXT:ok\n'),
+            'native text undo'), ...failures]);
         electron.stdin.write('preference-path-links\n');
         await Promise.race([waitFor(() => electronOutput.includes('PREFERENCE_PATH_LINKS:'),
             'preference path links'), ...failures]);
@@ -1086,6 +1169,16 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         const database = path.join(selected, 'Selected.sqlite');
         assert.deepEqual((await fs.readFile(database)).subarray(0, 16), Buffer.from('SQLite format 3\0'));
 
+        await workspaceSwitch(await fs.realpath(workspaceSnapshot), false);
+        await workspaceSwitch(originalWorkspaceDatabase, false);
+        await waitForUi(selected);
+
+        await openPreferences('Application Preferences');
+        await checkPreference('application', 'Reopen projects on launch', true);
+        await historyPreference('undo', false);
+        await historyPreference('redo', true);
+        await checkPreference('application', 'Reopen projects on launch', false);
+        await openPreferences('Application Preferences');
         await openPreferences('Project Preferences');
         await checkPreference('project', 'Package this project on close', true);
         await checkPreference('project', 'Package this project on close', false);
@@ -1258,6 +1351,11 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.doesNotMatch(engineOutput, /Sending health report|Health report from|Health queue /);
         await openPreferences('Application Preferences');
         await checkPreference('application', 'Reopen projects on launch', true);
+        electron.stdin.write('workspace-snapshot before-restart\n');
+        await Promise.race([waitFor(() => /WORKSPACE_SNAPSHOT:before-restart:([A-Za-z0-9+/=]+)\n/.test(electronOutput),
+            'workspace snapshot before restart'), ...failures]);
+        const workspaceBeforeRestart = electronOutput.match(/WORKSPACE_SNAPSHOT:before-restart:([A-Za-z0-9+/=]+)\n/)[1];
+        assert.match(Buffer.from(workspaceBeforeRestart, 'base64').toString('utf8'), /"panelType":"console"/);
         electron.stdin.write('quit\n');
         const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
         assert.equal(electronCode, 0, electronOutput);
@@ -1304,6 +1402,10 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         restartBootstrap.end();
         await Promise.race([waitFor(() => electronOutput.includes('Engine is connected to Electron Renderer 1 (Main window).'),
             'restarted renderer readiness'), ...restartFailures]);
+        electron.stdin.write('workspace-snapshot after-restart\n');
+        await Promise.race([waitFor(() => /WORKSPACE_SNAPSHOT:after-restart:([A-Za-z0-9+/=]+)\n/.test(electronOutput),
+            'workspace snapshot after restart'), ...restartFailures]);
+        assert.equal(electronOutput.match(/WORKSPACE_SNAPSHOT:after-restart:([A-Za-z0-9+/=]+)\n/)[1], workspaceBeforeRestart);
         electron.stdin.write(`preferences-menu ${Buffer.from('Project Preferences').toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('PREFERENCES_OPENED:Project Preferences\n'),
             'restored active project menu'), ...restartFailures]);

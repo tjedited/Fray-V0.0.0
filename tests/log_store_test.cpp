@@ -294,8 +294,9 @@ int main()
         assert(sqlite3_exec(db, "PRAGMA journal_mode=WAL;"
             "CREATE TABLE log(arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
             "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
-            "destination INTEGER NOT NULL DEFAULT 0, operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '');"
-            "INSERT INTO log VALUES(1,'u',0,'INF',0,'','left in the wal',0,0,0,'');", nullptr, nullptr, nullptr) == SQLITE_OK);
+            "destination INTEGER NOT NULL DEFAULT 0, operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '',"
+            "console_visible INTEGER NOT NULL DEFAULT 1);"
+            "INSERT INTO log VALUES(1,'u',0,'INF',0,'','left in the wal',0,0,0,'',1);", nullptr, nullptr, nullptr) == SQLITE_OK);
         // Copy while the connection is open, as a killed process would leave it.
         std::filesystem::copy_file(live, folder / "session-1.sqlite");
         std::filesystem::copy_file(live.string() + "-wal", (folder / "session-1.sqlite").string() + "-wal");
@@ -307,6 +308,25 @@ int main()
         Query visible;
         visible.consoleOnly = true;
         assert(store.page(visible).entries.size() == 1);
+    }
+
+    // A session without the current visibility column is not interpreted as visible.
+    {
+        const auto folder = root / "incompatible" / "logs";
+        std::filesystem::create_directories(folder);
+        const auto old = folder / "session-1.sqlite";
+        sqlite3* db = nullptr;
+        assert(sqlite3_open(old.string().c_str(), &db) == SQLITE_OK);
+        assert(sqlite3_exec(db, "CREATE TABLE log(arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL,"
+            "process INTEGER NOT NULL, level TEXT NOT NULL, thread INTEGER NOT NULL, project TEXT NOT NULL,"
+            "text TEXT NOT NULL, kind INTEGER NOT NULL, destination INTEGER NOT NULL, operation INTEGER NOT NULL,"
+            "ref_uid TEXT NOT NULL); INSERT INTO log VALUES(1,'u',0,'INF',0,'','old',0,0,0,'');",
+            nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+        LogStore store;
+        store.setApplicationFolder(folder);
+        assert(store.page(Query()).entries.empty());
+        assert(std::filesystem::exists(old));
     }
 
     // The log sink sees every printed line with the thread's project tag.

@@ -71,8 +71,22 @@ int main(
     assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
     variants.set_save(true);
     variants.set_edit(1);
+    variants.set_before(registry);
+    variants.set_epoch(app.applicationHistoryEpoch());
     variants.set_contents(R"({"version":1,"variants":[{"id":"custom-test"}]})");
     routeVariants(variants, fray::message::MAIN_WINDOW_ID);
+    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    fray::history::Selection styleSelection;
+    assert(app.applicationHistory().snapshot(fray::applicationStyleDomain, false, styleSelection) ==
+           fray::errors::NONE && styleSelection.step);
+    fray::HistoryStep styleStep;
+    styleStep.set_direction(fray::HISTORY_DIRECTION_UNDO);
+    fray::applyCombinedApplicationHistory(app, *ipc, fray::message::MAIN_WINDOW_ID, styleStep, styleSelection,
+                                          app.applicationHistoryEpoch());
+    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    styleStep.set_style_epoch(app.applicationHistoryEpoch() + 1);
+    fray::applyCombinedApplicationHistory(app, *ipc, fray::message::MAIN_WINDOW_ID, styleStep, styleSelection,
+                                          app.applicationHistoryEpoch());
     assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
     variants.set_contents("unauthorized");
     routeVariants(variants, 0);
@@ -176,6 +190,247 @@ int main(
     assert(openProjectForTest(app, "Target") == fray::errors::NONE);
     auto& target = app.project("Target");
     assert(openProjectForTest(app, "Latest") == fray::errors::NONE);
+
+    /**
+     * @brief Waits for independently queued test operations to become observable.
+     * The production workers do not wait for each other; the test observes their eventual state.
+     * This polls a predicate until a fixed deadline, like checking a work order for completion.
+     * See fray::FrayManager::stepCombinedHistory for the queued operation.
+     * @param predicate State assertion to observe.
+     */
+    const auto observe = [](const auto& predicate)
+    {
+        const auto limit = std::chrono::steady_clock::now() + 10s;
+        while (!predicate() && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(5ms);
+        assert(predicate());
+    };
+    auto& combinedProject = app.project("Latest");
+    const auto combinedId = combinedProject.id();
+    /**
+     * @brief Sends one layout through the normal application and project queues.
+     * Combined ordering depends on the application's reservation rather than direct project writes.
+     * The helper sends a renderer command and observes its saved revision, like submitting a numbered layout.
+     * See fray::FrayManager::handleProjectMessage for dispatch.
+     * @param revision Layout revision.
+     */
+    const auto combinedLayout = [&](std::uint64_t revision)
+    {
+        fray::LayoutChanged layout;
+        layout.set_revision(revision);
+        layout.set_layout("layout-" + std::to_string(revision));
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = fray::message::MAIN_WINDOW_ID;
+        prefix.operationId = fray::COMMAND_LAYOUT_CHANGED;
+        fray::Header header;
+        header.set_target_project("Latest");
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_LAYOUT_CHANGED);
+        const std::string payload = layout.SerializeAsString();
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                         payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+        observe([&]
+        {
+            std::optional<fray::history::Node> head;
+            return combinedProject.history().head(fray::layoutDomain, head) == fray::errors::NONE &&
+                head && head->revision == revision;
+        });
+    };
+    /**
+     * @brief Sends a combined history request as the main renderer.
+     * Navigation must enter through the same asynchronous dispatcher as the menu.
+     * This submits a request without waiting, like placing a history order in the Engine inbox.
+     * See fray::FrayManager::stepCombinedHistory for selection.
+     * @param direction Undo or redo.
+     * @param projectId Active project identity, or empty.
+     * @param revision Displayed project layout revision.
+     * @param requestId Renderer request identity.
+     */
+    const auto combinedStep = [&](fray::HistoryDirection direction, const std::string& projectId,
+                                  std::uint64_t revision, std::uint64_t requestId)
+    {
+        fray::HistoryStep step;
+        step.set_direction(direction);
+        step.set_combined(true);
+        step.set_project_id(projectId);
+        step.set_from_revision(revision);
+        step.set_request_id(requestId);
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = fray::message::MAIN_WINDOW_ID;
+        prefix.operationId = fray::COMMAND_HISTORY_STEP;
+        fray::Header header;
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_HISTORY_STEP);
+        const std::string payload = step.SerializeAsString();
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                         payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+    };
+    const auto layoutIs = [&](std::uint64_t revision)
+    {
+        std::optional<fray::history::Node> head;
+        return combinedProject.history().head(fray::layoutDomain, head) == fray::errors::NONE &&
+            head && head->revision == revision;
+    };
+    const auto preferenceIs = [&](bool package)
+    {
+        fray::ApplicationPreferences preferences;
+        return app.readApplicationPreferences(preferences) == fray::errors::NONE &&
+            preferences.package_on_close() == package;
+    };
+    combinedLayout(1);
+    combinedLayout(2);
+    preference.set_package_on_close(true);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    combinedLayout(3);
+
+    fray::history::Selection selectedPreference;
+    assert(app.applicationHistory().snapshot("", false, selectedPreference) == fray::errors::NONE &&
+           selectedPreference.step);
+    bool changed = false;
+    assert(app.stepApplicationPreferences(false, changed, &*selectedPreference.step, app.applicationHistoryEpoch(),
+                                          selectedPreference.changes, std::string()) == fray::errors::FAILED_HISTORY);
+    assert(!changed && preferenceIs(true) && layoutIs(3));
+
+    preference.set_package_on_close(false);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 3, 1);
+    observe([&] { return preferenceIs(true); });
+    assert(layoutIs(3));
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 3, 2);
+    observe([&] { return layoutIs(2); });
+    assert(preferenceIs(true));
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 2, 3);
+    observe([&] { return preferenceIs(false); });
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 2, 4);
+    observe([&] { return layoutIs(1); });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 1, 5);
+    observe([&] { return layoutIs(2); });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 2, 6);
+    observe([&] { return preferenceIs(true); });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 2, 7);
+    observe([&] { return layoutIs(3); });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 3, 8);
+    observe([&] { return preferenceIs(false); });
+
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 2, 99);
+    combinedLayout(4);
+    std::optional<fray::history::Node> fourth, fourthParent;
+    assert(combinedProject.history().find(fray::layoutDomain, 4, fourth) == fray::errors::NONE && fourth);
+    assert(combinedProject.history().parent(*fourth, fourthParent) == fray::errors::NONE &&
+           fourthParent && fourthParent->revision == 3);
+
+    bool unlinkedCreated = false;
+    assert(combinedProject.history().record(fray::layoutDomain, 5, "unlinked", unlinkedCreated) == fray::errors::NONE &&
+           unlinkedCreated);
+    const auto originalDatabase = app.applicationStatePath();
+    {
+        fray::files::FileManager files;
+        fray::state::StateManager state;
+        assert(files.openDirectory(fs::current_path(), "CombinedAlternate") == fray::errors::NONE);
+        assert(state.open(files) == fray::errors::NONE);
+        assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+        assert(state.close() == fray::errors::NONE);
+        assert(files.close() == fray::errors::NONE);
+    }
+    assert(app.switchApplicationState(fs::current_path() / "CombinedAlternate.sqlite") == fray::errors::NONE);
+    assert(layoutIs(5) && preferenceIs(false));
+    preference.set_package_on_close(true);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 5, 9);
+    observe([&] { return preferenceIs(false); });
+    assert(layoutIs(5));
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 5, 10);
+    observe([&] { return layoutIs(4); });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 4, 11);
+    observe([&] { return layoutIs(5); });
+    assert(preferenceIs(false));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 12);
+    observe([&] { return preferenceIs(true); });
+    assert(app.switchApplicationState(originalDatabase) == fray::errors::NONE);
+    assert(layoutIs(5) && preferenceIs(false));
+
+    std::optional<fray::history::Node> workspaceHead;
+    std::uint64_t workspaceEpoch = 0;
+    assert(app.readApplicationWorkspace(workspaceHead, workspaceEpoch) == fray::errors::NONE && !workspaceHead);
+    assert(app.recordApplicationWorkspace("workspace baseline", "workspace edited", workspaceEpoch) == fray::errors::NONE);
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 5, 13);
+    observe([&]
+    {
+        std::uint64_t epoch = 0;
+        return app.readApplicationWorkspace(workspaceHead, epoch) == fray::errors::NONE &&
+            workspaceHead && workspaceHead->payload == "workspace baseline";
+    });
+    assert(layoutIs(5) && preferenceIs(false));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 14);
+    observe([&]
+    {
+        std::uint64_t epoch = 0;
+        return app.readApplicationWorkspace(workspaceHead, epoch) == fray::errors::NONE &&
+            workspaceHead && workspaceHead->payload == "workspace edited";
+    });
+
+    // Scoped undos in different stores are redone in undo order, not original action order.
+    combinedLayout(6);
+    preference.set_package_on_close(true);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    fray::HistoryStep scopedUndo;
+    scopedUndo.set_direction(fray::HISTORY_DIRECTION_UNDO);
+    scopedUndo.set_domain(fray::layoutDomain);
+    scopedUndo.set_from_revision(6);
+    fray::message::Prefix scopedPrefix;
+    scopedPrefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+    scopedPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+    scopedPrefix.senderId = fray::message::MAIN_WINDOW_ID;
+    scopedPrefix.operationId = fray::COMMAND_HISTORY_STEP;
+    fray::Header scopedHeader;
+    scopedHeader.set_target_project("Latest");
+    scopedHeader.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+    scopedHeader.set_message_type(fray::MESSAGE_TYPE_HISTORY_STEP);
+    const std::string scopedPayload = scopedUndo.SerializeAsString();
+    auto scopedBytes = std::make_shared<std::vector<F_uchar>>();
+    assert(fray::message::buildFrame(scopedPrefix, scopedHeader,
+                                    reinterpret_cast<const F_uchar*>(scopedPayload.data()),
+                                    scopedPayload.size(), *scopedBytes) == fray::errors::NONE);
+    fray::message::InData scopedIncoming;
+    assert(fray::message::parseFrame(scopedBytes, scopedIncoming) == fray::errors::NONE);
+    app.handleApplicationMessage(scopedIncoming, *ipc);
+    observe([&] { return layoutIs(5); });
+    assert(app.stepApplicationPreferences(false, changed) == fray::errors::NONE && changed && preferenceIs(false));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 15);
+    observe([&] { return preferenceIs(true); });
+    assert(layoutIs(5));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 16);
+    observe([&] { return layoutIs(6); });
+
+    // A project undo made under another application database keeps the existing unlinked fallback.
+    app.handleApplicationMessage(scopedIncoming, *ipc);
+    observe([&] { return layoutIs(5); });
+    assert(app.switchApplicationState(fs::current_path() / "CombinedAlternate.sqlite") == fray::errors::NONE);
+    assert(preferenceIs(true));
+    preference.set_package_on_close(false);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+    assert(app.stepApplicationPreferences(false, changed) == fray::errors::NONE && changed && preferenceIs(true));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 17);
+    observe([&] { return layoutIs(6); });
+    assert(preferenceIs(true));
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 6, 18);
+    observe([&] { return preferenceIs(false); });
+    assert(app.switchApplicationState(originalDatabase) == fray::errors::NONE && layoutIs(6));
+    preference.set_package_on_close(false);
+    changePreference(preference, fray::message::MAIN_WINDOW_ID);
+
     /** @brief Sends one project preference change through the Engine's ordinary message path. */
     const auto changeProjectPreference = [&](const fray::ProjectPreferenceChange& change)
     {
@@ -282,7 +537,7 @@ int main(
     app.handleApplicationMessage(layoutIncoming, *ipc);
     std::optional<fray::history::Node> layoutNode;
     const auto layoutDeadline = std::chrono::steady_clock::now() + 10s;
-    while (!layoutNode && std::chrono::steady_clock::now() < layoutDeadline)
+    while ((!layoutNode || layoutNode->revision != 7) && std::chrono::steady_clock::now() < layoutDeadline)
     {
         assert(app.project("Latest").history().head(fray::layoutDomain, layoutNode) == fray::errors::NONE);
         std::this_thread::sleep_for(10ms);

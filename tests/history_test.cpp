@@ -9,6 +9,310 @@
 namespace fs = std::filesystem;
 
 /**
+ * @brief Verifies a domain can start a new baseline without deleting its earlier branches.
+ * Shared resources need their own fresh history when their backing database changes.
+ * This resets one bookmark and its redo tickets, like shelving one journal while leaving another available.
+ * See fray::history::HistoryManager::resetDomain.
+ * @param root Existing test directory.
+ */
+static void testHistoryDomainReset(
+    const fs::path& root)
+{
+    const auto directory = root / "history-domain-reset";
+    assert(fs::create_directory(directory));
+    {
+        fray::FrayManager app("HistoryDomainReset");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        auto history = app.applicationHistory();
+        bool created = false;
+        std::optional<fray::history::Node> node;
+        assert(history.record("style", 0, "old", created) == fray::errors::NONE && created);
+        assert(history.record("style", 1, "edit", created) == fray::errors::NONE && created);
+        assert(history.record("other", 0, "other-old", created) == fray::errors::NONE && created);
+        assert(history.record("other", 1, "other-edit", created) == fray::errors::NONE && created);
+        assert(history.step("other", false, node) == fray::errors::NONE && node);
+        assert(history.step("style", false, node) == fray::errors::NONE && node);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_style_reset BEFORE DELETE ON fray_history_heads "
+                "WHEN OLD.domain = 'style' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(history.resetDomain("style") == fray::errors::FAILED_HISTORY);
+        std::optional<fray::history::Step> candidate;
+        assert(history.peek("style", true, candidate) == fray::errors::NONE && candidate &&
+               candidate->action.payload == "edit");
+        assert(history.head("style", node) == fray::errors::NONE && node && node->payload == "old");
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_style_reset", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(history.resetDomain("style") == fray::errors::NONE);
+        assert(history.head("style", node) == fray::errors::NONE && !node);
+        assert(history.peek("style", true, candidate) == fray::errors::NONE && !candidate);
+        assert(history.find("style", 1, node) == fray::errors::NONE && node && node->payload == "edit");
+        assert(history.step("", true, node) == fray::errors::NONE && node && node->payload == "other-edit");
+        assert(history.record("style", 2, "baseline", created) == fray::errors::NONE && created);
+        assert(history.head("style", node) == fray::errors::NONE && node && node->parentId == 0);
+    }
+    {
+        fray::FrayManager app("HistoryDomainReset");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::optional<fray::history::Node> node;
+        assert(app.applicationHistory().head("style", node) == fray::errors::NONE && node &&
+               node->payload == "baseline");
+        assert(app.applicationHistory().step("style", false, node) == fray::errors::NONE && !node);
+        assert(app.applicationHistory().find("style", 1, node) == fray::errors::NONE && node &&
+               node->payload == "edit");
+    }
+}
+
+/**
+ * @brief Exercises guarded style history, recovery, conflicts, and database switches.
+ * The shared registry and database must remain consistent without overwriting an externally changed file.
+ * This interrupts and resumes work orders around history changes, like recovering an unfinished filing job.
+ * See fray::FrayManager::saveNativeButtonVariants and fray::FrayManager::stepApplicationStyles.
+ * @param root Existing test directory.
+ */
+static void testStyleHistory(
+    const fs::path& root)
+{
+    const auto directory = root / "style-history";
+    assert(fs::create_directory(directory));
+    {
+        fray::files::FileManager files;
+        fray::state::StateManager state;
+        assert(files.openDirectory(directory, "AlternateStyle") == fray::errors::NONE);
+        assert(state.open(files) == fray::errors::NONE);
+        assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+        assert(state.close() == fray::errors::NONE);
+        assert(files.close() == fray::errors::NONE);
+    }
+    const auto alternate = directory / "AlternateStyle.sqlite";
+    const std::string base = R"({"version":1,"variants":[]})";
+    const std::string first = R"({"version":1,"variants":[1]})";
+    const std::string second = R"({"version":1,"variants":[2]})";
+    fs::path initial;
+    {
+        fray::FrayManager app("StyleHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        initial = app.applicationStatePath();
+        std::uint64_t epoch = 0;
+        std::string contents;
+        assert(app.loadNativeButtonVariants(base, contents, &epoch) == fray::errors::NONE && contents == base && epoch);
+        assert(app.saveNativeButtonVariants(base, first, epoch) == fray::errors::NONE);
+        assert(app.saveNativeButtonVariants(base, second, epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.saveNativeButtonVariants(first, second, epoch + 1) == fray::errors::FAILED_HISTORY);
+        fray::ApplicationPreferenceChange preference;
+        preference.set_package_on_close(true);
+        assert(app.changeApplicationPreferences(preference) == fray::errors::NONE);
+        assert(app.saveNativeButtonVariants(first, second, epoch) == fray::errors::NONE);
+        auto history = app.applicationHistory();
+        fray::history::Selection selected;
+        std::optional<fray::history::Node> restored;
+        assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step &&
+               selected.step->action.domain == fray::applicationStyleDomain);
+        assert(app.stepApplicationStyles(false, selected, epoch, "", first, restored) == fray::errors::FAILED_HISTORY);
+        assert(app.stepApplicationStyles(false, selected, epoch, "", second, restored) == fray::errors::NONE &&
+               restored && restored->payload == first);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == first);
+        assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step &&
+               selected.step->action.domain == fray::applicationPreferencesDomain);
+        assert(history.snapshot("", true, selected) == fray::errors::NONE && selected.step);
+        assert(app.stepApplicationStyles(true, selected, epoch, "", first, restored) == fray::errors::NONE &&
+               restored && restored->payload == second);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == second);
+
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_style_intent BEFORE UPDATE ON fray_style_recovery "
+                "WHEN NEW.before IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.saveNativeButtonVariants(second, first, epoch) == fray::errors::FAILED_HISTORY);
+        assert(history.head(fray::applicationStyleDomain, restored) == fray::errors::NONE &&
+               restored && restored->payload == second);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == second);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_style_intent", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_style_completion BEFORE UPDATE ON fray_style_recovery "
+                "WHEN OLD.before IS NOT NULL AND NEW.before IS NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.saveNativeButtonVariants(second, first, epoch) == fray::errors::FAILED_HISTORY);
+        assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, base, contents) ==
+               fray::errors::NONE && contents == first);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_style_completion", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == first);
+        assert(app.saveNativeButtonVariants(first, second, epoch) == fray::errors::NONE);
+
+        assert(history.snapshot(fray::applicationStyleDomain, false, selected) == fray::errors::NONE && selected.step);
+        auto& store = app.state("Fray");
+        assert(store.withDatabase([&](sqlite3* db)
+        {
+            if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
+                return fray::errors::FAILED_HISTORY;
+            const auto result = history.apply(*selected.step, false, selected.changes);
+            if (result != fray::errors::NONE ||
+                fray::style::stageReplacement(store, second, first) != fray::errors::NONE ||
+                sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK)
+            {
+                sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+                return fray::errors::FAILED_HISTORY;
+            }
+            return fray::errors::NONE;
+        }) == fray::errors::NONE);
+    }
+    {
+        fray::FrayManager app("StyleHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::string contents;
+        const auto file = directory / fray::style::buttonDirectory / fray::style::nativeButtonVariantsFile;
+        assert(fs::remove(file));
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::FAILED_OPEN_STORE);
+        assert(!fs::exists(file));
+        assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, "external") == fray::errors::NONE);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::FAILED_HISTORY);
+        assert(fray::style::loadStyleFile(directory, fray::style::nativeButtonVariantsFile, base, contents) ==
+               fray::errors::NONE && contents == "external");
+        assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, second) == fray::errors::NONE);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == first);
+        const auto oldEpoch = app.applicationHistoryEpoch();
+        assert(app.switchApplicationState(alternate) == fray::errors::NONE);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == first);
+        assert(app.saveNativeButtonVariants(first, second, oldEpoch) == fray::errors::FAILED_HISTORY);
+        assert(app.saveNativeButtonVariants(first, second, app.applicationHistoryEpoch()) == fray::errors::NONE);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_style_switch BEFORE DELETE ON fray_history_heads "
+                "WHEN OLD.domain = 'application:styles' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.switchApplicationState(initial) == fray::errors::NONE);
+        assert(app.switchApplicationState(alternate) == fray::errors::FAILED_HISTORY);
+        assert(app.applicationStatePath() == initial);
+        {
+            fray::files::FileManager files;
+            fray::state::StateManager state;
+            assert(files.openDatabase(alternate) == fray::errors::NONE);
+            assert(state.open(files, "Fray", "StyleHistory", true) == fray::errors::NONE);
+            fray::style::Recovery recovery;
+            std::optional<fray::history::Node> node;
+            assert(fray::style::readRecovery(state, recovery) == fray::errors::NONE && recovery.rebase);
+            assert(fray::history::HistoryManager(state).head(fray::applicationStyleDomain, node) ==
+                   fray::errors::NONE && node && node->payload == second);
+            assert(state.withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "DROP TRIGGER reject_style_switch", nullptr, nullptr, nullptr) == SQLITE_OK
+                    ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(state.close() == fray::errors::NONE);
+            assert(files.close() == fray::errors::NONE);
+        }
+        assert(app.switchApplicationState(alternate) == fray::errors::NONE);
+        assert(app.switchApplicationState(initial) == fray::errors::NONE);
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == second);
+        std::optional<fray::history::Node> node;
+        assert(app.applicationHistory().head(fray::applicationStyleDomain, node) == fray::errors::NONE && !node);
+        assert(app.saveNativeButtonVariants(second, first, app.applicationHistoryEpoch()) == fray::errors::NONE);
+        assert(app.applicationHistory().head(fray::applicationStyleDomain, node) == fray::errors::NONE && node &&
+               node->payload == first);
+    }
+    {
+        fray::FrayManager app("StyleHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::optional<fray::history::Node> node;
+        assert(app.applicationHistory().head(fray::applicationStyleDomain, node) == fray::errors::NONE && node &&
+               node->payload == first);
+        fray::history::Selection selected;
+        assert(app.applicationHistory().snapshot(fray::applicationStyleDomain, false, selected) == fray::errors::NONE &&
+               selected.step);
+        assert(app.stepApplicationStyles(false, selected, app.applicationHistoryEpoch(), "", first, node) == fray::errors::NONE &&
+               node && node->payload == second);
+        assert(fray::style::updateRecovery(app.state("Fray"), true, false) == fray::errors::NONE);
+    }
+    {
+        fray::FrayManager app("StyleHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::string contents;
+        std::optional<fray::history::Node> node;
+        assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == second);
+        assert(app.applicationHistory().head(fray::applicationStyleDomain, node) == fray::errors::NONE && !node);
+    }
+}
+
+/**
+ * @brief Verifies redo follows undo order across domains and survives reopening.
+ * Scoped undo can run in a different order from action creation, so creation timestamps are insufficient.
+ * The test reverses that order and checks branching, like returning the latest undo ticket first.
+ * See fray::history::HistoryManager::redoCandidate.
+ * @param root Existing test directory.
+ */
+static void testRedoOrdering(
+    const fs::path& root)
+{
+    const auto directory = root / "redo-order";
+    assert(fs::create_directory(directory));
+    {
+        fray::FrayManager app("RedoOrder");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        auto history = app.applicationHistory();
+        bool created = false;
+        std::optional<fray::history::Node> node;
+        assert(history.record("a", 0, "a0", created) == fray::errors::NONE && created);
+        assert(history.record("a", 1, "a1", created) == fray::errors::NONE && created);
+        assert(history.record("b", 0, "b0", created) == fray::errors::NONE && created);
+        assert(history.record("b", 1, "b1", created) == fray::errors::NONE && created);
+        assert(history.step("a", false, node) == fray::errors::NONE && node && node->payload == "a0");
+        assert(history.step("b", false, node) == fray::errors::NONE && node && node->payload == "b0");
+    }
+    {
+        fray::FrayManager app("RedoOrder");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        auto history = app.applicationHistory();
+        bool created = false;
+        std::optional<fray::history::Node> node;
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_redo_head BEFORE UPDATE ON fray_history_heads "
+                "BEGIN SELECT RAISE(ABORT, 'rejected'); END", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(history.step("", true, node) == fray::errors::FAILED_HISTORY && !node);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_redo_head", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(history.step("", true, node) == fray::errors::NONE && node && node->payload == "b1");
+        assert(history.step("", true, node) == fray::errors::NONE && node && node->payload == "a1");
+        assert(history.step("a", false, node) == fray::errors::NONE && node && node->payload == "a0");
+        assert(history.step("b", false, node) == fray::errors::NONE && node && node->payload == "b0");
+        assert(history.record("a", 1, "duplicate", created) == fray::errors::NONE && !created);
+        std::optional<fray::history::Step> candidate;
+        assert(history.peek("a", true, candidate) == fray::errors::NONE && candidate &&
+               candidate->action.payload == "a1");
+        assert(history.record("a", 2, "a2", created) == fray::errors::NONE && created);
+        assert(history.step("", true, node) == fray::errors::NONE && node && node->payload == "b1");
+        assert(history.step("", true, node) == fray::errors::NONE && !node);
+        assert(history.find("a", 1, node) == fray::errors::NONE && node && node->payload == "a1");
+        assert(history.step("a", false, node) == fray::errors::NONE && node && node->payload == "a0");
+        assert(history.step("a", true, node) == fray::errors::NONE && node && node->payload == "a2");
+    }
+}
+
+/**
  * @brief Verifies application history follows the selected database and survives reopening.
  * Independent application databases need separate journals without affecting project history.
  * This records a node in each database and switches between them like changing filing cabinets.
@@ -72,6 +376,21 @@ static void testApplicationHistory(
         assert(app.applicationHistory().step("", true, node) == fray::errors::NONE &&
                node && node->payload == "edited");
         assert(app.applicationHistory().step("", true, node) == fray::errors::NONE &&
+               node && node->payload == "changed");
+        fray::history::Selection selection;
+        assert(app.applicationHistory().snapshot("workspace", false, selection) == fray::errors::NONE && selection.step);
+        bool current = false;
+        assert(app.applicationHistory().isCurrent(selection, current) == fray::errors::NONE && current);
+        assert(app.applicationHistory().step("workspace", false, node) == fray::errors::NONE && node);
+        assert(app.applicationHistory().step("workspace", true, node) == fray::errors::NONE && node);
+        assert(app.applicationHistory().isCurrent(selection, current) == fray::errors::NONE && !current);
+        assert(app.applicationHistory().apply(*selection.step, false, selection.changes) == fray::errors::FAILED_HISTORY);
+        assert(app.applicationHistory().head("workspace", node) == fray::errors::NONE &&
+               node && node->payload == "changed");
+        assert(app.applicationHistory().snapshot("workspace", false, selection) == fray::errors::NONE && selection.step);
+        assert(app.applicationHistory().record("guard-test", 1, "other domain", created) == fray::errors::NONE && created);
+        assert(app.applicationHistory().apply(*selection.step, false, selection.changes) == fray::errors::FAILED_HISTORY);
+        assert(app.applicationHistory().head("workspace", node) == fray::errors::NONE &&
                node && node->payload == "changed");
         assert(app.applicationHistory().peek("missing", false, candidate) == fray::errors::NONE && !candidate);
         assert(app.applicationHistory().peek("workspace", false, candidate) == fray::errors::NONE && candidate);
@@ -207,6 +526,99 @@ static void testPreferenceHistory(
 }
 
 /**
+ * @brief Verifies projectless workspace history is guarded and follows the selected database.
+ * Workspace edits must retain their baseline and reject stale edits across database switches.
+ * This edits and revisits separate journals, like switching between two workspace notebooks.
+ * See fray::FrayManager::recordApplicationWorkspace for guarded recording.
+ * @param root Existing test directory.
+ */
+static void testApplicationWorkspaceHistory(
+    const fs::path& root)
+{
+    const auto directory = root / "application-workspace-history";
+    assert(fs::create_directory(directory));
+    {
+        fray::files::FileManager files;
+        fray::state::StateManager state;
+        assert(files.openDirectory(directory, "OtherWorkspace") == fray::errors::NONE);
+        assert(state.open(files) == fray::errors::NONE);
+        assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+        assert(state.close() == fray::errors::NONE);
+        assert(files.close() == fray::errors::NONE);
+    }
+    fs::path initial;
+    {
+        fray::FrayManager app("WorkspaceHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        initial = app.applicationStatePath();
+        std::optional<fray::history::Node> head;
+        std::uint64_t epoch = 0;
+        assert(app.readApplicationWorkspace(head, epoch) == fray::errors::NONE && !head);
+
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_workspace BEFORE INSERT ON fray_history_nodes "
+                "WHEN NEW.domain = 'application:workspace' AND NEW.payload = 'bad' "
+                "BEGIN SELECT RAISE(ABORT, 'rejected'); END", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.recordApplicationWorkspace("initial", "bad", epoch) != fray::errors::NONE);
+        std::uint64_t currentEpoch = 0;
+        assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE && !head);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_workspace", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+
+        assert(app.recordApplicationWorkspace("initial", "edited", epoch) == fray::errors::NONE);
+        assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE &&
+               head && head->revision == 1 && head->payload == "edited");
+        assert(app.recordApplicationWorkspace("initial", "stale", epoch) == fray::errors::FAILED_HISTORY);
+        fray::history::Selection selected;
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, false, selected) == fray::errors::NONE &&
+               selected.step);
+        std::optional<fray::history::Node> restored;
+        assert(app.stepApplicationWorkspace(false, selected, epoch, "wrong-project", restored) == fray::errors::FAILED_HISTORY &&
+               !restored);
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, false, selected) == fray::errors::NONE &&
+               selected.step);
+        assert(app.stepApplicationWorkspace(false, selected, epoch, "", restored) == fray::errors::NONE &&
+               restored && restored->payload == "initial");
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, true, selected) == fray::errors::NONE &&
+               selected.step);
+        assert(app.stepApplicationWorkspace(true, selected, epoch, "", restored) == fray::errors::NONE &&
+               restored && restored->payload == "edited");
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, false, selected) == fray::errors::NONE &&
+               selected.step);
+        assert(app.stepApplicationWorkspace(false, selected, epoch, "", restored) == fray::errors::NONE &&
+               restored && restored->payload == "initial");
+        assert(app.recordApplicationWorkspace("initial", "branch", epoch) == fray::errors::NONE);
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, true, selected) == fray::errors::NONE &&
+               !selected.step);
+        assert(app.applicationHistory().snapshot(fray::applicationWorkspaceDomain, false, selected) == fray::errors::NONE &&
+               selected.step);
+
+        assert(app.switchApplicationState(directory / "OtherWorkspace.sqlite") == fray::errors::NONE);
+        assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE && !head && currentEpoch != epoch);
+        assert(app.recordApplicationWorkspace("branch", "wrong database", epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.recordApplicationWorkspace("other", "other edit", currentEpoch) == fray::errors::NONE);
+        assert(app.switchApplicationState(initial) == fray::errors::NONE);
+        assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE && head && head->payload == "branch");
+        assert(app.recordApplicationWorkspace("branch", "stale epoch", epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.stepApplicationWorkspace(false, selected, epoch, "", restored) == fray::errors::FAILED_HISTORY && !restored);
+        assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE && head && head->payload == "branch");
+    }
+    {
+        fray::FrayManager app("WorkspaceHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::optional<fray::history::Node> head;
+        std::uint64_t epoch = 0;
+        assert(app.readApplicationWorkspace(head, epoch) == fray::errors::NONE && head && head->payload == "branch");
+    }
+}
+
+/**
  * @brief Verifies application snapshot selection does not roll back an open project.
  * Application recovery must restore its own state without modifying a project's newer changes.
  * The test copies an application database, edits both scopes, and selects the copy like retrieving an older cabinet.
@@ -333,20 +745,20 @@ static void testSnapshotHistoryIdentity(
 }
 
 /**
- * @brief Verifies legacy history nodes receive durable identities without changing their history.
- * Existing databases predate action identities and must remain usable after the schema is extended.
- * The test creates a legacy journal and reopens its migrated node, like labeling an old page in place.
- * See fray::history::HistoryManager::head for the migrating read.
+ * @brief Rejects incomplete journals and verifies failed identity writes leave a current journal unchanged.
+ * Missing identity or ordering tables cannot safely be reconstructed from journal entries.
+ * The test rejects an incomplete journal, then checks a failed write against a current one.
+ * See fray::history::HistoryManager::head for journal reads.
  * @param root Existing test directory.
  */
-static void testLegacyHistoryIdentity(
+static void testHistoryIdentityValidation(
     const fs::path& root)
 {
-    const auto directory = root / "legacy-history-identities";
+    const auto directory = root / "history-identity-validation";
     assert(fs::create_directory(directory));
     fray::files::FileManager files;
     fray::state::StateManager state;
-    assert(files.openDirectory(directory, "Legacy") == fray::errors::NONE);
+    assert(files.openDirectory(directory, "Identity") == fray::errors::NONE);
     assert(state.open(files) == fray::errors::NONE);
     assert(state.withDatabase([](sqlite3* db) -> F_err
     {
@@ -362,20 +774,27 @@ static void testLegacyHistoryIdentity(
     }) == fray::errors::NONE);
     auto history = fray::history::HistoryManager(state);
     std::optional<fray::history::Node> node;
-    assert(state.withDatabase([&](sqlite3* db) -> F_err
+    assert(history.head("layout", node) == fray::errors::FAILED_HISTORY && !node);
+    assert(state.withDatabase([](sqlite3* db) -> F_err
     {
-        const auto rejectMigration = [](void*, int operation, const char* name, const char*, const char*, const char*) -> int
-        {
-            return operation == SQLITE_CREATE_TABLE && name && std::string(name) == "fray_history_node_uids"
-                ? SQLITE_DENY : SQLITE_OK;
-        };
-        assert(sqlite3_set_authorizer(db, rejectMigration, nullptr) == SQLITE_OK);
-        assert(history.head("layout", node) == fray::errors::FAILED_HISTORY && !node);
-        assert(sqlite3_set_authorizer(db, nullptr, nullptr) == SQLITE_OK);
-        return fray::errors::NONE;
+        const char* sql = "CREATE TABLE fray_history_node_uids "
+                          "(node_id INTEGER PRIMARY KEY NOT NULL, uid TEXT NOT NULL UNIQUE);"
+                          "INSERT INTO fray_history_node_uids VALUES (1, '00000000000000000000000000000001');";
+        return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK
+            ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
     }) == fray::errors::NONE);
+    assert(history.head("layout", node) == fray::errors::FAILED_HISTORY && !node);
+    assert(state.withDatabase([](sqlite3* db) -> F_err
+    {
+        const char* sql = "DELETE FROM fray_history_node_uids; DELETE FROM fray_history_heads; "
+                          "DELETE FROM fray_history_nodes;";
+        return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK
+            ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+    }) == fray::errors::NONE);
+    bool created = false;
+    assert(history.record("layout", 1, "current", created) == fray::errors::NONE && created);
     assert(history.head("layout", node) == fray::errors::NONE && node &&
-           node->payload == "legacy" && fray::identity::valid(node->uid));
+           node->payload == "current" && fray::identity::valid(node->uid));
     const auto uid = node->uid;
     assert(state.withDatabase([](sqlite3* db) -> F_err
     {
@@ -383,7 +802,7 @@ static void testLegacyHistoryIdentity(
                                 "BEGIN SELECT RAISE(ABORT, 'rejected'); END", nullptr, nullptr, nullptr) == SQLITE_OK
             ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
     }) == fray::errors::NONE);
-    bool created = true;
+    created = true;
     assert(history.record("layout", 2, "rejected", created) == fray::errors::FAILED_HISTORY && !created);
     assert(history.find("layout", 2, node) == fray::errors::NONE && !node);
     assert(history.head("layout", node) == fray::errors::NONE && node && node->uid == uid);
@@ -476,9 +895,13 @@ int main(
         assert(app.project("Renamed").id().size() == 32);
     }
     testApplicationHistory(root);
+    testRedoOrdering(root);
+    testHistoryDomainReset(root);
+    testStyleHistory(root);
     testPreferenceHistory(root);
+    testApplicationWorkspaceHistory(root);
     testApplicationSnapshotKeepsProject(root);
     testSnapshotHistoryIdentity(root);
-    testLegacyHistoryIdentity(root);
+    testHistoryIdentityValidation(root);
     return 0;
 }

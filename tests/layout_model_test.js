@@ -7,6 +7,9 @@ const {
 const {
     newProjectState, recordRevision, applyRestored, revisionsToSend,
 } = require('../Electron/renderer/project_state.ts');
+const {
+    newApplicationWorkspaceState, recordApplicationWorkspace, reconcileApplicationWorkspace, restoreApplicationWorkspace,
+} = require('../Electron/renderer/application_workspace_state.ts');
 
 const panel = (id, constraints = {}) => ({
     kind: 'panel', id, panelType: 'example',
@@ -15,6 +18,79 @@ const panel = (id, constraints = {}) => ({
 });
 const empty = () => ({ version: 1, root: null });
 const placement = (targetId, side, splitId) => ({ targetId, side, splitId });
+
+test('projectless workspace reconciles startup edits and database switches without replaying stale edits', () => {
+    const state = newApplicationWorkspaceState('default');
+    assert.equal(recordApplicationWorkspace(state, 'first'), null);
+    assert.equal(recordApplicationWorkspace(state, 'second'), null);
+    const startup = reconcileApplicationWorkspace(state, { epoch: 1, edit: 0, layout: '', error: '' });
+    assert.deepEqual(startup.send.map(({ before, layout, epoch }) => [before, layout, epoch]),
+        [['default', 'first', 1], ['first', 'second', 1]]);
+    reconcileApplicationWorkspace(state, { epoch: 1, edit: 1, layout: 'first', error: '' });
+    assert.equal(state.layout, 'second');
+    reconcileApplicationWorkspace(state, { epoch: 1, edit: 2, layout: 'second', error: '' });
+    const edit = recordApplicationWorkspace(state, 'pending');
+    assert.equal(edit.epoch, 1);
+    const switched = reconcileApplicationWorkspace(state, { epoch: 2, edit: 0, layout: 'other database', error: '' });
+    assert.equal(switched.layout, 'other database');
+    assert.match(switched.error, /database changed/i);
+    reconcileApplicationWorkspace(state, { epoch: 1, edit: edit.edit, layout: 'pending', error: '' });
+    assert.equal(state.layout, 'other database');
+    const restored = reconcileApplicationWorkspace(state, { epoch: 3, edit: 0, layout: 'second', error: '' });
+    assert.equal(restored.layout, 'second');
+});
+
+test('projectless workspace rejects stale history and restores authoritative state after a failed edit', () => {
+    const state = newApplicationWorkspaceState('default');
+    recordApplicationWorkspace(state, 'local');
+    const conflict = reconcileApplicationWorkspace(state, { epoch: 4, edit: 0, layout: 'saved', error: '' });
+    assert.equal(conflict.layout, 'saved');
+    assert.match(conflict.error, /not saved/);
+    const version = state.version;
+    const edit = recordApplicationWorkspace(state, 'new');
+    assert.equal(restoreApplicationWorkspace(state, 4, version, 'old history'), false);
+    const rejected = reconcileApplicationWorkspace(state, { epoch: 4, edit: edit.edit, layout: 'saved', error: 'Rejected.' });
+    assert.equal(rejected.layout, 'saved');
+    assert.equal(rejected.error, 'Rejected.');
+    assert.equal(restoreApplicationWorkspace(state, 3, state.version, 'old database'), false);
+    assert.equal(restoreApplicationWorkspace(state, 4, state.version, 'undo'), true);
+    assert.equal(state.layout, 'undo');
+});
+
+test('workspace failures reconcile the newest result even when replies arrive out of order', () => {
+    const state = newApplicationWorkspaceState('default');
+    reconcileApplicationWorkspace(state, { epoch: 1, edit: 0, layout: '', error: '' });
+    const first = recordApplicationWorkspace(state, 'one');
+    const second = recordApplicationWorkspace(state, 'two');
+    reconcileApplicationWorkspace(state, { epoch: 1, edit: second.edit, layout: 'default', error: 'Second failed.' });
+    const final = reconcileApplicationWorkspace(state, { epoch: 1, edit: first.edit, layout: 'default', error: 'First failed.' });
+    assert.equal(final.layout, 'default');
+    assert.equal(state.layout, 'default');
+});
+
+test('workspace reconnect discards unconfirmed edits and ignores their late replies', () => {
+    const state = newApplicationWorkspaceState('default');
+    reconcileApplicationWorkspace(state, { epoch: 5, edit: 0, layout: 'saved', error: '' });
+    const edit = recordApplicationWorkspace(state, 'unconfirmed');
+    const version = state.version;
+    const reset = reconcileApplicationWorkspace(state, { epoch: 0, edit: 0, layout: '', error: '' });
+    assert.match(reset.error, /interrupted/);
+    assert.equal(restoreApplicationWorkspace(state, 5, version, 'old history'), false);
+    reconcileApplicationWorkspace(state, { epoch: 5, edit: edit.edit, layout: 'unconfirmed', error: '' });
+    assert.equal(state.epoch, 0);
+    const restored = reconcileApplicationWorkspace(state, { epoch: 1, edit: 0, layout: 'saved', error: '' });
+    assert.equal(restored.layout, 'saved');
+    assert.equal(state.layout, 'saved');
+});
+
+test('workspace late edit replies cannot initialize a new subscriber from a cached acknowledgement', () => {
+    const state = newApplicationWorkspaceState('default');
+    const ignored = reconcileApplicationWorkspace(state, { epoch: 3, edit: 7, layout: 'old', error: '' });
+    assert.equal(ignored.layout, null);
+    assert.equal(state.epoch, 0);
+    const snapshot = reconcileApplicationWorkspace(state, { epoch: 3, edit: 0, layout: 'current', error: '' });
+    assert.equal(snapshot.layout, 'current');
+});
 
 function nestedLayout() {
     let layout = insertPanel(empty(), panel('a', { minWidth: 120, minHeight: 60 }), null);

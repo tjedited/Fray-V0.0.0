@@ -21,12 +21,14 @@ test('component variant registry operations use independent Engine messages', as
         assert.equal(load.header.messageType, MessageType.MESSAGE_TYPE_BUTTON_VARIANTS);
         assert.deepEqual(JSON.parse(ButtonVariants.decode(load.payload).contents), { version: 1, variants: [] });
         const contents = JSON.stringify({ version: 1, variants: [], text: { version: 1, variants: [], builtins: [] } });
-        handler.sendButtonVariants({ contents, save: true, edit: 4 });
+        handler.sendButtonVariants({ contents, save: true, edit: 4, before: '{}', epoch: 3 });
         const save = frames.at(-1);
         assert.equal(save.prefix.operationId, Command.COMMAND_BUTTON_VARIANTS_REQUEST);
         assert.equal(ButtonVariants.decode(save.payload).save, true);
         assert.equal(ButtonVariants.decode(save.payload).contents, contents);
         assert.equal(Number(ButtonVariants.decode(save.payload).edit), 4);
+        assert.equal(ButtonVariants.decode(save.payload).before, '{}');
+        assert.equal(Number(ButtonVariants.decode(save.payload).epoch), 3);
         handler.onMessage({
             prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_BUTTON_VARIANTS },
             header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS },
@@ -69,6 +71,99 @@ test('application preferences are synchronized and changes are sent independentl
         handler.onMessage({ prefix, header, payload: ApplicationPreferences.encode(ApplicationPreferences.fromObject({ error: 'failed' })).finish() });
         assert.equal(applicationPreferencesHub.current().databasePath, '/settings.sqlite');
         assert.deepEqual(errors, ['Application preferences: failed']);
+    } finally {
+        await server.close();
+    }
+});
+
+test('projectless workspace messages preserve edit identities and database generations', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { ApplicationWorkspace } = await server.ssrLoadModule('/message_schema.ts');
+        const { layoutHub } = await server.ssrLoadModule('/layout_hub.ts');
+        const frames = [];
+        const snapshots = [];
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
+        layoutHub.setApplicationRequester(handler.requestApplicationWorkspace);
+        const unsubscribe = layoutHub.subscribeApplication((snapshot) => snapshots.push(snapshot));
+        handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        assert.ok(frames.some((frame) => frame.prefix.operationId === Command.COMMAND_APPLICATION_WORKSPACE_REQUEST));
+        handler.sendApplicationWorkspace('before', 'after', 3, 7);
+        const frame = frames.at(-1);
+        const edit = ApplicationWorkspace.decode(frame.payload);
+        assert.equal(edit.before, 'before');
+        assert.equal(edit.layout, 'after');
+        assert.equal(Number(edit.epoch), 3);
+        assert.equal(Number(edit.edit), 7);
+        handler.onMessage({
+            prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0,
+                operationId: Command.COMMAND_APPLICATION_WORKSPACE },
+            header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_APPLICATION_WORKSPACE },
+            payload: ApplicationWorkspace.encode(ApplicationWorkspace.fromObject({
+                save: true, layout: 'saved', epoch: 3, edit: 7, error: 'Rejected.',
+            })).finish(),
+        });
+        assert.deepEqual(snapshots.at(-1), { layout: 'saved', epoch: 3, edit: 7, error: 'Rejected.' });
+        unsubscribe();
+        const beforeResubscribe = frames.length;
+        const replayed = [];
+        const removeReplay = layoutHub.subscribeApplication((snapshot) => replayed.push(snapshot));
+        assert.deepEqual(replayed, []);
+        assert.equal(frames.length, beforeResubscribe + 1);
+        assert.equal(frames.at(-1).prefix.operationId, Command.COMMAND_APPLICATION_WORKSPACE_REQUEST);
+        removeReplay();
+        layoutHub.setApplicationRequester(null);
+    } finally {
+        await server.close();
+    }
+});
+
+test('combined history requests and results preserve their request identity', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { HistoryStep, HistoryRestored, HistoryDirection } = await server.ssrLoadModule('/message_schema.ts');
+        const { layoutHub } = await server.ssrLoadModule('/layout_hub.ts');
+        const frames = [];
+        const restored = [];
+        const unsubscribeRestored = layoutHub.subscribeRestored((value) => restored.push(value));
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
+        handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        handler.sendHistoryStep('project-id', 'undo', 12, 41, 3, '{"version":1}');
+        const frame = frames.at(-1);
+        const step = HistoryStep.decode(frame.payload);
+        assert.equal(Number(step.styleEpoch), 3);
+        assert.equal(step.styleBefore, '{"version":1}');
+        assert.equal(frame.prefix.operationId, Command.COMMAND_HISTORY_STEP);
+        assert.ok(!frame.header.targetProject);
+        assert.equal(step.direction, HistoryDirection.HISTORY_DIRECTION_UNDO);
+        assert.equal(step.combined, true);
+        assert.equal(step.projectId, 'project-id');
+        assert.equal(Number(step.fromRevision), 12);
+        assert.equal(Number(step.requestId), 41);
+        const deliver = (operationId, messageType, type, value) => handler.onMessage({
+            prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId },
+            header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType },
+            payload: type.encode(type.fromObject(value)).finish(),
+        });
+        deliver(Command.COMMAND_HISTORY_RESTORED, MessageType.MESSAGE_TYPE_HISTORY_RESTORED, HistoryRestored,
+            { id: 'project-id', fromRevision: 12, error: 'History changed.', requestId: 41 });
+        assert.equal(restored[0].error, 'History changed.');
+        assert.equal(restored[0].requestId, 41);
+        handler.sendHistoryStep('', 'redo', 0, 42, 0, '');
+        assert.equal(HistoryStep.decode(frames.at(-1).payload).projectId, '');
+        unsubscribeRestored();
     } finally {
         await server.close();
     }

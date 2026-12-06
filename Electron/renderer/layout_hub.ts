@@ -22,7 +22,21 @@ type RenameListener = (id: string, path: string) => void;
 /** Sends the current serialized layout to the Engine asynchronously. */
 type LayoutSender = (project: string, revision: number, layout: string) => void;
 /** Sends an undo/redo request to the Engine without waiting for history restoration. */
-type StepSender = (project: string, direction: 'undo' | 'redo', fromRevision: number) => void;
+type StepSender = (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string) => void;
+
+/** An authoritative projectless workspace snapshot or the result of an edit. */
+export interface ApplicationWorkspaceSnapshot {
+  /** Current saved workspace, or empty before the first edit. */
+  layout: string;
+  /** Current Engine database generation. */
+  epoch: number;
+  /** Echoed edit identity, or zero for a fresh snapshot. */
+  edit: number;
+  /** Error explaining a failed operation, if any. */
+  error: string;
+}
+/** Sends a projectless workspace edit without waiting for the Engine. */
+type ApplicationWorkspaceSender = (before: string, layout: string, epoch: number, edit: number) => void;
 
 /** Engine response describing an applied or no-op undo/redo restoration. */
 export interface HistoryRestored {
@@ -38,6 +52,12 @@ export interface HistoryRestored {
   revision: number;
   /** Serialized document payload for the selected revision. */
   payload: string;
+  /** Error explaining why the step could not be completed. */
+  error: string;
+  /** Identity of the combined request, or zero for a scoped result. */
+  requestId: number;
+  /** Application database generation for an application-domain result. */
+  applicationEpoch: number;
 }
 /** Engine request for renderer-held layout revisions needed to reconstruct history. */
 export interface HistoryRequested {
@@ -61,6 +81,12 @@ let active: ActiveProject | null | undefined;
 let sender: LayoutSender | null = null;
 /** Optional callback for Engine-directed undo/redo requests. */
 let stepSender: StepSender | null = null;
+/** Optional sender for projectless workspace edits. */
+let applicationSender: ApplicationWorkspaceSender | null = null;
+/** Optional sender for a fresh projectless workspace snapshot request. */
+let applicationRequester: (() => void) | null = null;
+/** Latest snapshot, retained until the workspace subscribes. */
+let applicationSnapshot: ApplicationWorkspaceSnapshot | undefined;
 /** Subscribers to active-project state. */
 const listeners = new Set<ActiveListener>();
 /** Subscribers to project rename events. */
@@ -69,6 +95,8 @@ const renameListeners = new Set<RenameListener>();
 const restoredListeners = new Set<RestoredListener>();
 /** Subscribers to Engine history-revision requests. */
 const requestedListeners = new Set<RequestedListener>();
+/** Subscribers to projectless workspace synchronization. */
+const applicationListeners = new Set<(snapshot: ApplicationWorkspaceSnapshot) => void>();
 
 /** Synchronous renderer-process event hub between message handling and workspace state. */
 export const layoutHub = {
@@ -112,13 +140,49 @@ export const layoutHub = {
     requestedListeners.add(listener);
     return () => requestedListeners.delete(listener);
   },
+  /** Clears a previous Engine connection's cached workspace snapshot. */
+  resetApplication(): void {
+    applicationSnapshot = undefined;
+    for (const listener of [...applicationListeners]) listener({ layout: '', epoch: 0, edit: 0, error: '' });
+  },
+  /** Publishes an Engine workspace result. @param snapshot Current document, generation and operation result. */
+  announceApplication(snapshot: ApplicationWorkspaceSnapshot): void {
+    applicationSnapshot = snapshot;
+    for (const listener of [...applicationListeners]) listener(snapshot);
+  },
+  /** Subscribes to workspace results, requesting a fresh snapshot if the cache holds an edit reply. @param listener Result consumer. @returns Unsubscribe function. */
+  subscribeApplication(listener: (snapshot: ApplicationWorkspaceSnapshot) => void): () => void {
+    applicationListeners.add(listener);
+    if (applicationSnapshot?.edit) applicationRequester?.();
+    else if (applicationSnapshot) listener(applicationSnapshot);
+    return () => applicationListeners.delete(listener);
+  },
+  /** Installs or clears the projectless workspace edit sender. @param next Sender, or null when unavailable. */
+  setApplicationSender(next: ApplicationWorkspaceSender | null): void {
+    applicationSender = next;
+  },
+  /** Installs or clears the snapshot requester. @param next Requester, or null when unavailable. */
+  setApplicationRequester(next: (() => void) | null): void {
+    applicationRequester = next;
+    if (next && applicationSnapshot?.edit && applicationListeners.size) next();
+  },
+  /** Requests an authoritative projectless workspace snapshot. */
+  requestApplication(): void {
+    if (!applicationRequester) throw new Error('Application workspace messaging is unavailable.');
+    applicationRequester();
+  },
+  /** Sends a projectless workspace edit. @param before Prior document. @param layout Edited document. @param epoch Database generation. @param edit Edit identity. */
+  sendApplication(before: string, layout: string, epoch: number, edit: number): void {
+    if (!applicationSender) throw new Error('Application workspace messaging is unavailable.');
+    applicationSender(before, layout, epoch, edit);
+  },
   /** Installs or clears the callback used to send undo/redo requests. @param next Sender, or null when messaging is unavailable. */
   setStepSender(next: StepSender | null): void {
     stepSender = next;
   },
-  /** Forwards an undo/redo request if a sender is installed. @param project Stable project id. @param direction Requested history direction. @param fromRevision Current revision the request is based on. @sideEffects Enqueues/sends through the installed callback; this hub does not wait for the Engine. */
-  sendStep(project: string, direction: 'undo' | 'redo', fromRevision: number): void {
-    stepSender?.(project, direction, fromRevision);
+  /** Forwards an undo/redo request if a sender is installed. @param projectId Stable project id, or empty without a project. @param direction Requested history direction. @param fromRevision Current revision the request is based on. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @sideEffects Enqueues/sends through the installed callback; this hub does not wait for the Engine. */
+  sendStep(projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string): void {
+    stepSender?.(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore);
   },
   /** Installs or clears the callback used to send layout snapshots. @param next Sender, or null when messaging is unavailable. */
   setSender(next: LayoutSender | null): void {

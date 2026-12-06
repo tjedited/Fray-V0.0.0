@@ -55,14 +55,30 @@ declare module 'virtual:fray-schema' {
     encode(message: object): { finish(): Uint8Array };
   }
 
+  interface ApplicationWorkspaceMessage {
+    save: boolean;
+    before: string;
+    layout: string;
+    epoch: number | { toString(): string };
+    edit: number | { toString(): string };
+    error: string;
+  }
+  interface ApplicationWorkspaceStatic {
+    fromObject(object: { save?: boolean; before?: string; layout?: string; epoch?: number; edit?: number }): object;
+    encode(message: object): { finish(): Uint8Array };
+    decode(bytes: Uint8Array): ApplicationWorkspaceMessage;
+  }
+
   interface ButtonVariantsMessage {
     contents: string;
     save: boolean;
     error: string;
     edit: number | { toString(): string };
+    before: string;
+    epoch: number | { toString(): string };
   }
   interface ButtonVariantsStatic {
-    fromObject(object: { contents: string; save: boolean; edit: number }): object;
+    fromObject(object: { contents: string; save: boolean; edit: number; before: string; epoch: number }): object;
     encode(message: object): { finish(): Uint8Array };
     decode(bytes: Uint8Array): ButtonVariantsMessage;
   }
@@ -180,7 +196,8 @@ declare module 'virtual:fray-schema' {
   }
 
   interface HistoryStepStatic {
-    fromObject(object: { direction: number; domain?: string; fromRevision: number }): object;
+    fromObject(object: { direction: number; domain?: string; fromRevision: number; combined?: boolean;
+      projectId?: string; requestId?: number; styleEpoch?: number; styleBefore?: string }): object;
     encode(message: object): { finish(): Uint8Array };
   }
   interface HistoryRestoredMessage {
@@ -190,6 +207,9 @@ declare module 'virtual:fray-schema' {
     changed: boolean;
     revision: number | { toString(): string };
     payload: string;
+    error: string;
+    requestId: number | { toString(): string };
+    applicationEpoch: number | { toString(): string };
   }
   interface HistoryRestoredStatic {
     decode(bytes: Uint8Array): HistoryRestoredMessage;
@@ -293,6 +313,7 @@ declare module 'virtual:fray-schema' {
     const StartupProgress: StartupProgressStatic;
     const ApplicationPreferences: ApplicationPreferencesStatic;
     const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
+    const ApplicationWorkspace: ApplicationWorkspaceStatic;
     const ButtonVariants: ButtonVariantsStatic;
     const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;

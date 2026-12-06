@@ -33,6 +33,11 @@
 
 namespace fray
 {
+    /** @brief History domain used for the default renderer layout. */
+    inline constexpr const char* layoutDomain = "layout:default";
+    /** @brief Maximum accepted size in bytes of a serialized workspace layout. */
+    inline constexpr std::size_t maxLayoutBytes = 1024 * 1024;
+
     /**
      * @brief Result and optional response of handling a project message; defined by the project message handler.
      */
@@ -1470,6 +1475,8 @@ namespace fray
                 std::uint64_t fromRevision = 0;
                 /** @brief Renderer instance that requested the step. */
                 std::uint32_t rendererId = 0;
+                /** @brief Application-ordered undo identity, or empty when no reservation is available. */
+                std::string undoUid;
             };
             /**
              * @brief Pending asynchronous history step, accessed only on the project queue.
@@ -1622,7 +1629,7 @@ namespace fray
              * It validates and handles the command, returning a status and optional reply like a completed work order.
              * See fray::stepHistory for history navigation.
              * @param incoming Incoming framed request and payload.
-             * @param actionUid Optional Engine-assigned identity for a layout action.
+             * @param actionUid Optional Engine-assigned identity for a layout action or history undo.
              * @return Status and optional response frame; invalid or unsupported requests report errors::INVALID_MESSAGE, and history failures report errors::FAILED_HISTORY.
              */
             ProjectMessageResult handleProjectMessage(

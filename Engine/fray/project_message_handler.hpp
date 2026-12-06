@@ -16,15 +16,6 @@
 namespace fray
 {
     /**
-     * @brief History domain used for the default renderer layout.
-     */
-    inline constexpr const char* layoutDomain = "layout:default";
-    /**
-     * @brief Maximum accepted size in bytes of a serialized layout.
-     */
-    inline constexpr std::size_t maxLayoutBytes = 1024 * 1024;
-
-    /**
      * @brief Builds a project preferences snapshot or operation error.
      * The renderer needs a consistent representation for both preference updates and failures.
      * This serializes the values into a no-Console frame, like filling out a status card.
@@ -183,7 +174,7 @@ namespace fray
             return {errors::FAILED_HISTORY, std::nullopt};
 
         std::optional<history::Node> target;
-        if (history.step(step.domain, step.redo, target) != errors::NONE)
+        if (history.step(step.domain, step.redo, target, step.redo ? "" : step.undoUid) != errors::NONE)
             return {errors::FAILED_HISTORY, std::nullopt};
         HistoryRestored restored;
         restored.set_id(project.id());
@@ -283,6 +274,7 @@ namespace fray
             step.domain = request.domain();
             step.fromRevision = request.from_revision();
             step.rendererId = incoming.prefix.senderId;
+            step.undoUid = actionUid;
             try
             {
                 return stepHistory(*this, step);
@@ -441,35 +433,47 @@ namespace fray
         }
         if (!postApplication([this, incoming, &ipc, operation]
         {
+            ++_projectHistoryDispatchRevision;
             std::string actionUid;
+            bool needsOrder = false;
             if (operation == COMMAND_LAYOUT_CHANGED)
             {
                 LayoutChanged request;
-                if (incoming.prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER &&
+                needsOrder = incoming.prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER &&
                     incoming.header.payload_type() == PAYLOAD_TYPE_PROTOBUF &&
                     incoming.header.message_type() == MESSAGE_TYPE_LAYOUT_CHANGED &&
                     request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) &&
-                    !request.layout().empty() && request.layout().size() <= maxLayoutBytes)
+                    !request.layout().empty() && request.layout().size() <= maxLayoutBytes;
+            }
+            else if (operation == COMMAND_HISTORY_STEP)
+            {
+                HistoryStep request;
+                needsOrder = incoming.prefix.senderKind == PROCESS_KIND_ELECTRON_RENDERER &&
+                    incoming.header.payload_type() == PAYLOAD_TYPE_PROTOBUF &&
+                    incoming.header.message_type() == MESSAGE_TYPE_HISTORY_STEP &&
+                    request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) &&
+                    request.direction() == HISTORY_DIRECTION_UNDO;
+            }
+            if (needsOrder)
+            {
+                actionUid = identity::hex(identity::generate());
+                std::int64_t sequence = 0;
+                F_err result = errors::FAILED_HISTORY;
+                try
                 {
-                    actionUid = identity::hex(identity::generate());
-                    std::int64_t sequence = 0;
-                    F_err result = errors::FAILED_HISTORY;
-                    try
-                    {
-                        result = applicationHistory().reserveOrder(actionUid, sequence);
-                    }
-                    catch (const std::out_of_range&)
-                    {
-                        log::engineError("Cannot order project history: application state is unavailable.");
-                    }
-                    if (result != errors::NONE)
-                    {
-                        actionUid.clear();
-                        addNotification(PROCESS_KIND_ENGINE, NOTIFICATION_SEVERITY_ERROR,
-                            "Could not order project history",
-                            "The project edit will be saved, but its order in application history is unavailable.",
-                            "", 0, ipc);
-                    }
+                    result = applicationHistory().reserveOrder(actionUid, sequence);
+                }
+                catch (const std::out_of_range&)
+                {
+                    log::engineError("Cannot order project history: application state is unavailable.");
+                }
+                if (result != errors::NONE)
+                {
+                    actionUid.clear();
+                    addNotification(PROCESS_KIND_ENGINE, NOTIFICATION_SEVERITY_ERROR,
+                        "Could not order project history",
+                        "The project operation will continue, but its order in application history is unavailable.",
+                        "", 0, ipc);
                 }
             }
             dispatchProjectMessage(incoming, ipc, actionUid);

@@ -7,7 +7,7 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { systemFontsHub } from './system_fonts_hub';
 import { buttonVariantHub, type ButtonVariantOperation } from './component_variant_hub';
@@ -340,7 +340,9 @@ export function createMessageHandler(
   requestPrompt: (options: Omit<PromptOptions, 'onResponse'>) => string;
   takePromptResult: (requestId: string) => PromptResult | undefined;
   sendLayout: (project: string, revision: number, layout: string) => void;
-  sendHistoryStep: (project: string, direction: 'undo' | 'redo', fromRevision: number) => void;
+  sendApplicationWorkspace: (before: string, layout: string, epoch: number, edit: number) => void;
+  requestApplicationWorkspace: () => void;
+  sendHistoryStep: (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string) => void;
   sendLog: (level: string, text: string) => void;
   sendLogPage: (request: PageRequest) => void;
   sendNotification: (report: NotificationReport) => void;
@@ -390,6 +392,14 @@ export function createMessageHandler(
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS,
       flags: MESSAGE_FLAG_NO_CONSOLE,
     }));
+  }
+
+  /** Requests the selected database's projectless workspace without waiting. */
+  function requestApplicationWorkspace(): void {
+    const payload = ApplicationWorkspace.encode(ApplicationWorkspace.fromObject({})).finish();
+    send(frames.build({ operation: Command.COMMAND_APPLICATION_WORKSPACE_REQUEST, destination: ProcessKind.PROCESS_KIND_ENGINE,
+      payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+      messageType: MessageType.MESSAGE_TYPE_APPLICATION_WORKSPACE, flags: MESSAGE_FLAG_NO_CONSOLE }));
   }
 
   /** Sends an Engine close/package request and tracks its packaging mode by message id. @param packageProject Whether to package before closing. @param targetProject Optional target project identity. @sideEffects Encodes and sends a frame; rolls back tracking if synchronous send fails, but does not await Engine completion. */
@@ -582,16 +592,28 @@ export function createMessageHandler(
         setStatus(status);
       }
     },
-    /** Requests an Engine-authoritative undo or redo operation. @param project Stable project id. @param direction Undo or redo. @param fromRevision Current UI revision used to reject stale restores. @sideEffects Sends asynchronously; does not wait for restoration. */
-    sendHistoryStep(project, direction, fromRevision) {
+    /** Sends one projectless workspace edit without waiting. @param before Previous document. @param layout Edited document. @param epoch Database generation. @param edit Renderer edit identity. */
+    sendApplicationWorkspace(before, layout, epoch, edit) {
+      const payload = ApplicationWorkspace.encode(ApplicationWorkspace.fromObject({
+        save: true, before, layout, epoch, edit,
+      })).finish();
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_APPLICATION_WORKSPACE_REQUEST,
+        payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: MessageType.MESSAGE_TYPE_APPLICATION_WORKSPACE, flags: MESSAGE_FLAG_NO_CONSOLE,
+      }));
+    },
+    requestApplicationWorkspace,
+    /** Requests an Engine-authoritative combined undo or redo operation. @param projectId Active project id, or empty without a project. @param direction Undo or redo. @param fromRevision Current UI revision used to reject stale restores. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @sideEffects Sends asynchronously; does not wait for restoration. */
+    sendHistoryStep(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore) {
       try {
         const payload = HistoryStep.encode(HistoryStep.fromObject({
           direction: direction === 'undo' ? HistoryDirection.HISTORY_DIRECTION_UNDO : HistoryDirection.HISTORY_DIRECTION_REDO,
-          fromRevision,
+          fromRevision, combined: true, projectId, requestId, styleEpoch, styleBefore,
         })).finish();
         send(frames.build({
           destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_HISTORY_STEP,
-          targetProject: project, payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+          payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
           messageType: MessageType.MESSAGE_TYPE_HISTORY_STEP,
         }));
       } catch (error) {
@@ -884,8 +906,11 @@ export function createMessageHandler(
             throw new Error('Unexpected component variant registry format.');
           const result = ButtonVariants.decode(payload);
           const edit = Number(result.edit.toString());
-          if (!Number.isSafeInteger(edit) || edit < 0) throw new Error('Invalid button variant edit number.');
-          buttonVariantHub.receive({ contents: result.contents, save: result.save, error: result.error, edit });
+          const epoch = Number(result.epoch.toString());
+          if (!Number.isSafeInteger(edit) || edit < 0 || !Number.isSafeInteger(epoch) || epoch < 0 ||
+              (!epoch && !result.error)) throw new Error('Invalid component variant generation or edit number.');
+          buttonVariantHub.receive({ contents: result.contents, save: result.save, error: result.error, edit,
+            before: result.before, epoch });
           const error = buttonVariantHub.current().error;
           if (error) setStatus(`Component variants: ${error}`);
         } catch (error) {
@@ -927,6 +952,25 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
+      if (prefix.operationId === Command.COMMAND_APPLICATION_WORKSPACE && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_APPLICATION_WORKSPACE)
+            throw new Error('Unexpected application workspace format.');
+          const workspace = ApplicationWorkspace.decode(payload);
+          const epoch = Number(workspace.epoch.toString());
+          const edit = Number(workspace.edit.toString());
+          if (!Number.isSafeInteger(epoch) || !Number.isSafeInteger(edit) || (!epoch && !workspace.error) ||
+              workspace.save !== (edit !== 0))
+            throw new Error('Invalid application workspace generation or edit identity.');
+          if (epoch) buttonVariantHub.selectDatabase(epoch);
+          layoutHub.announceApplication({ layout: workspace.layout, epoch, edit, error: workspace.error });
+        } catch (error) {
+          const status = `Invalid application workspace: ${(error as Error).message}`;
+          log.electronError(status);
+          setStatus(status);
+        }
+      }
       if (prefix.operationId === Command.COMMAND_ACTIVE_PROJECT_CHANGED && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
@@ -960,6 +1004,8 @@ export function createMessageHandler(
             layoutHub.announceRestored({
               id: restored.id, domain: restored.domain, changed: restored.changed, payload: restored.payload,
               fromRevision: Number(restored.fromRevision.toString()), revision: Number(restored.revision.toString()),
+              error: restored.error, requestId: Number(restored.requestId.toString()),
+              applicationEpoch: Number(restored.applicationEpoch.toString()),
             });
           } else {
             const requested = HistoryRequested.decode(payload);
@@ -1006,6 +1052,9 @@ export function createMessageHandler(
       log.electronInfo(`${processInstanceName(kind, id)} is connected to ${processInstanceName(SELF, windowId)}.`);
       send(frames.build({ operation: MessageNotice.MSG_READY, category: MessageCategory.MESSAGE_CATEGORY_MESSAGE, destination: kind, destinationId: id }));
       if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
+        buttonVariantHub.selectDatabase(0);
+        layoutHub.resetApplication();
+        requestApplicationWorkspace();
         sendButtonVariants(buttonVariantHub.loadOperation());
         send(frames.build({ operation: Command.COMMAND_APPLICATION_PREFERENCES_REQUEST, destination: kind,
           flags: MESSAGE_FLAG_NO_CONSOLE }));

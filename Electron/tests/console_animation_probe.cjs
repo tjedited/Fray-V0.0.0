@@ -50,7 +50,7 @@ app.whenReady().then(async () => {
             const { logHub } = await import('/log_hub.ts');
             const { textVariantHub } = await import('/component_variant_hub.ts');
             textVariantHub.setSender(() => {});
-            textVariantHub.receive({ ...textVariantHub.loadOperation(), error: '' });
+            textVariantHub.receive({ ...textVariantHub.loadOperation(), epoch: 1, error: '' });
             for (let i = 1; i <= 5; i++) consoleHub.apply({
                 uid: i.toString(16).padStart(32, '0'), timestampUs: Date.now() * 1000 + i,
                 sender: 1, destination: 3, project: '',

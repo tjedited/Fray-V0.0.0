@@ -22,6 +22,7 @@ if (process.env.FRAY_TEST_RENDERER_URL) {
 
 let contents;
 let loadingShownAt;
+let styleHistoryId;
 app.on('browser-window-created', (_event, win) => {
     if (win.getSize()[0] === 576) {
         win.once('show', () => { loadingShownAt = Date.now(); console.log('LOADING_SHOWN'); });
@@ -506,6 +507,298 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command === 'style-history-create') {
+        try {
+            styleHistoryId = await contents.executeJavaScript(`(async () => {
+                const { buttonVariantHub } = await import('/component_variant_hub.ts');
+                const deadline = Date.now() + 5000;
+                while ((!buttonVariantHub.current().ready || !buttonVariantHub.historyState().epoch ||
+                        buttonVariantHub.historyState().dirty) && Date.now() < deadline)
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!buttonVariantHub.current().ready || !buttonVariantHub.historyState().epoch ||
+                    buttonVariantHub.historyState().dirty) throw new Error('Styles did not synchronize.');
+                const id = buttonVariantHub.copy('fray-button-medium', 'History probe');
+                while (buttonVariantHub.historyState().dirty && Date.now() < deadline)
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (buttonVariantHub.historyState().dirty) throw new Error('Style edit was not saved.');
+                return id;
+            })()`);
+            console.log('STYLE_HISTORY_CREATED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'style-history-check') {
+        try {
+            if (!styleHistoryId) throw new Error('Style history probe was not initialized.');
+            await contents.executeJavaScript(`(async () => {
+                const { buttonVariantHub } = await import('/component_variant_hub.ts');
+                const { layoutHub } = await import('/layout_hub.ts');
+                let selected;
+                const unsubscribe = layoutHub.subscribeApplication((snapshot) => { if (snapshot.epoch) selected = snapshot.epoch; });
+                try {
+                    const deadline = Date.now() + 5000;
+                    while (Date.now() < deadline) {
+                        const styles = buttonVariantHub.historyState();
+                        if (selected && styles.epoch === selected && !styles.dirty &&
+                            buttonVariantHub.current().variants.some((variant) => variant.id === ${JSON.stringify(styleHistoryId)}))
+                            return;
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    }
+                    throw new Error('Styles did not synchronize after the database switch.');
+                } finally {
+                    unsubscribe();
+                }
+            })()`);
+            console.log('STYLE_HISTORY_SWITCHED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'style-history-undo' || command === 'style-history-redo') {
+        try {
+            if (!styleHistoryId) throw new Error('Style history probe was not initialized.');
+            const undo = command.endsWith('undo');
+            await contents.executeJavaScript('document.activeElement instanceof HTMLElement && document.activeElement.blur()');
+            const item = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')
+                ?.submenu.items.find((entry) => entry.label === (undo ? 'Undo' : 'Redo'));
+            if (!item || !item.enabled) throw new Error('Style history menu is unavailable.');
+            item.click();
+            await contents.executeJavaScript(`(async () => {
+                const { buttonVariantHub } = await import('/component_variant_hub.ts');
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    if (buttonVariantHub.current().variants.some((variant) => variant.id === ${JSON.stringify(styleHistoryId)}) === ${JSON.stringify(!undo)})
+                        return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Style history did not restore the expected variant.');
+            })()`);
+            console.log(`STYLE_HISTORY_${undo ? 'UNDO' : 'REDO'}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('workspace-history ')) {
+        try {
+            const { direction, consoleOpen, token } = JSON.parse(Buffer.from(command.slice('workspace-history '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+            const before = await contents.executeJavaScript(`!!document.querySelector('[data-console-side="terminal"]')`);
+            if (before === consoleOpen) throw new Error('Workspace history probe started in the expected final state.');
+            const item = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')
+                ?.submenu.items.find((entry) => entry.label === (direction === 'undo' ? 'Undo' : 'Redo'));
+            if (!item || !item.enabled) throw new Error(`History menu is unavailable: ${direction}`);
+            item.click();
+            await contents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    if (!!document.querySelector('[data-console-side="terminal"]') === ${JSON.stringify(consoleOpen)}) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Workspace history did not restore the expected Console visibility.');
+            })()`);
+            console.log(`WORKSPACE_HISTORY:${token}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-late-history') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const { layoutHub } = await import('/layout_hub.ts');
+                let snapshot;
+                const remove = layoutHub.subscribeApplication((value) => { if (!value.edit && value.epoch) snapshot = value; });
+                try {
+                    layoutHub.requestApplication();
+                    const deadline = Date.now() + 5000;
+                    while (!snapshot && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!snapshot?.layout) throw new Error('Workspace snapshot was not received.');
+                    window.__lateHistory = { snapshot, requests: [], send: layoutHub.sendStep };
+                    layoutHub.sendStep = (...args) => window.__lateHistory.requests.push(args);
+                    document.activeElement instanceof HTMLElement && document.activeElement.blur();
+                } finally {
+                    remove();
+                }
+            })()`);
+            const undo = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')
+                ?.submenu.items.find((entry) => entry.label === 'Undo');
+            if (!undo?.enabled) throw new Error('Undo menu is unavailable.');
+            undo.click();
+            await new Promise((resolve) => setTimeout(resolve, 2300));
+            undo.click();
+            await contents.executeJavaScript(`(async () => {
+                const { layoutHub } = await import('/layout_hub.ts');
+                const { removePanel } = await import('/layout_model.ts');
+                const probe = window.__lateHistory;
+                try {
+                    if (probe.requests.length !== 2) throw new Error('Both history requests were not sent.');
+                    const [first, second] = probe.requests;
+                    const base = { id: '', fromRevision: 0, applicationEpoch: probe.snapshot.epoch,
+                        domain: 'application:workspace', error: '', revision: 0 };
+                    layoutHub.announceRestored({ ...base, requestId: second[3], changed: false, payload: '' });
+                    const documentState = JSON.parse(probe.snapshot.layout);
+                    documentState.fixed = removePanel(documentState.fixed, 'Panel 1');
+                    layoutHub.announceRestored({ ...base, requestId: first[3], changed: true,
+                        payload: JSON.stringify(documentState) });
+                    const deadline = Date.now() + 5000;
+                    while (document.querySelector('[data-console-side="terminal"]') && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (document.querySelector('[data-console-side="terminal"]'))
+                        throw new Error('The older completed history result was ignored.');
+                    layoutHub.requestApplication();
+                    while (!document.querySelector('[data-console-side="terminal"]') && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!document.querySelector('[data-console-side="terminal"]'))
+                        throw new Error('The authoritative workspace was not restored after the probe.');
+                } finally {
+                    layoutHub.sendStep = probe.send;
+                    delete window.__lateHistory;
+                }
+            })()`);
+            console.log('WORKSPACE_LATE_HISTORY:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-database') {
+        try {
+            const database = await contents.executeJavaScript(`(async () => {
+                const { applicationPreferencesHub } = await import('/application_preferences_hub.ts');
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    const path = applicationPreferencesHub.current()?.databasePath;
+                    if (path) return path;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Application database path was not available.');
+            })()`);
+            console.log(`WORKSPACE_DATABASE:${JSON.stringify(database)}:WORKSPACE_DATABASE_END`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('workspace-transition-switch ')) {
+        try {
+            const database = Buffer.from(command.slice('workspace-transition-switch '.length), 'base64').toString('utf8');
+            await contents.executeJavaScript(`(async () => {
+                const { applicationPreferencesHub } = await import('/application_preferences_hub.ts');
+                const { layoutHub } = await import('/layout_hub.ts');
+                let snapshot;
+                const remove = layoutHub.subscribeApplication((value) => { snapshot = value; });
+                try {
+                    const initialDeadline = Date.now() + 5000;
+                    while (!snapshot?.epoch && Date.now() < initialDeadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!snapshot?.epoch) throw new Error('Initial workspace snapshot was not received.');
+                    const previousEpoch = snapshot?.epoch ?? 0;
+                    const button = document.querySelector('[aria-label="Canvas workspace"]');
+                    if (!button) throw new Error('Canvas mode button was not found.');
+                    button.click();
+                    await new Promise((resolve) => setTimeout(resolve, 200));
+                    applicationPreferencesHub.change({ databasePath: ${JSON.stringify(database)} });
+                    const deadline = Date.now() + 5000;
+                    while (!(snapshot?.epoch > previousEpoch) && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!(snapshot?.epoch > previousEpoch)) throw new Error('Database switch did not arrive.');
+                    await new Promise((resolve) => setTimeout(resolve, 2500));
+                    const fixed = document.querySelector('[aria-label="Fixed workspace"]');
+                    const panel = document.querySelector('[data-console-side="terminal"]');
+                    const bounds = panel?.getBoundingClientRect();
+                    if (fixed?.getAttribute('aria-pressed') !== 'true' || !bounds ||
+                        bounds.right <= 0 || bounds.left >= innerWidth || bounds.bottom <= 0 ||
+                        bounds.top >= innerHeight || getComputedStyle(panel).visibility !== 'visible')
+                        throw new Error('The saved workspace did not remain visible after cancelling the transition.');
+                } finally {
+                    remove();
+                }
+            })()`);
+            console.log('WORKSPACE_TRANSITION_SWITCHED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('workspace-switch ')) {
+        try {
+            const { database, consoleOpen, token } = JSON.parse(Buffer.from(command.slice('workspace-switch '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`(async () => {
+                const { applicationPreferencesHub } = await import('/application_preferences_hub.ts');
+                const { layoutHub } = await import('/layout_hub.ts');
+                let snapshot, project;
+                const removeSnapshot = layoutHub.subscribeApplication((value) => { snapshot = value; });
+                const removeProject = layoutHub.subscribe((value) => { project = value; });
+                try {
+                    const previousEpoch = snapshot?.epoch ?? 0;
+                    const projectId = project?.id ?? null;
+                    applicationPreferencesHub.change({ databasePath: ${JSON.stringify(database)} });
+                    const deadline = Date.now() + 5000;
+                    while (Date.now() < deadline) {
+                        if (applicationPreferencesHub.current()?.databasePath === ${JSON.stringify(database)} &&
+                            snapshot?.epoch > previousEpoch &&
+                            !!document.querySelector('[data-console-side="terminal"]') === ${JSON.stringify(consoleOpen)}) {
+                            if ((project?.id ?? null) !== projectId) throw new Error('Active project changed during database switch.');
+                            return;
+                        }
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    }
+                    throw new Error('Database switch did not restore the expected workspace: ' + JSON.stringify({
+                        path: applicationPreferencesHub.current()?.databasePath,
+                        consoleOpen: !!document.querySelector('[data-console-side="terminal"]'),
+                        previousEpoch, epoch: snapshot?.epoch,
+                    }));
+                } finally {
+                    removeSnapshot();
+                    removeProject();
+                }
+            })()`);
+            console.log(`WORKSPACE_SWITCH:${token}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('workspace-snapshot ')) {
+        try {
+            const token = command.slice('workspace-snapshot '.length);
+            const layout = await contents.executeJavaScript(`(async () => {
+                const { layoutHub } = await import('/layout_hub.ts');
+                let requested = false;
+                let snapshot;
+                const remove = layoutHub.subscribeApplication((value) => {
+                    if (requested && value.epoch && !value.edit) snapshot = value;
+                });
+                try {
+                    requested = true;
+                    layoutHub.requestApplication();
+                    const deadline = Date.now() + 5000;
+                    while (!snapshot && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!snapshot) throw new Error('Workspace snapshot was not received.');
+                    if (snapshot.error) throw new Error(snapshot.error);
+                    return snapshot.layout;
+                } finally {
+                    remove();
+                }
+            })()`);
+            console.log(`WORKSPACE_SNAPSHOT:${token}:${Buffer.from(layout).toString('base64')}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workspace-console-check') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    if (document.querySelector('[data-console-side="terminal"]')) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Saved Console did not reopen.');
+            })()`);
+            console.log('WORKSPACE_CONSOLE_RELOADED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command.startsWith('style-editor-check ')) {
         try {
             const { value, change } = JSON.parse(Buffer.from(command.slice('style-editor-check '.length), 'base64').toString('utf8'));
@@ -589,6 +882,60 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             if (!item || !item.enabled) throw new Error(`Preferences menu is unavailable: ${label}`);
             item.click();
             console.log(`PREFERENCES_OPENED:${label}`);
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'history-text') {
+        try {
+            await contents.executeJavaScript(`(() => {
+                const input = document.createElement('input');
+                input.id = 'history-native-text-probe';
+                document.body.appendChild(input);
+                input.focus();
+            })()`);
+            await contents.insertText('native undo');
+            if (await contents.executeJavaScript(`document.getElementById('history-native-text-probe').value`) !== 'native undo')
+                throw new Error('Native text probe did not receive input.');
+            const undo = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')
+                ?.submenu.items.find((entry) => entry.label === 'Undo');
+            if (!undo || !undo.enabled) throw new Error('Undo menu is unavailable.');
+            undo.click();
+            await contents.executeJavaScript(`(async () => {
+                const input = document.getElementById('history-native-text-probe');
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline && input.value !== '')
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                if (input.value !== '') throw new Error('Native text undo did not restore the input.');
+                input.remove();
+            })()`);
+            console.log('HISTORY_TEXT:ok');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command.startsWith('history-preference ')) {
+        try {
+            const { direction, value, token } = JSON.parse(Buffer.from(command.slice('history-preference '.length), 'base64').toString('utf8'));
+            await contents.executeJavaScript(`document.querySelector('.preferences-panel input[type="checkbox"]')?.focus()`);
+            const item = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')
+                ?.submenu.items.find((entry) => entry.label === (direction === 'undo' ? 'Undo' : 'Redo'));
+            if (!item || !item.enabled) throw new Error(`History menu is unavailable: ${direction}`);
+            item.click();
+            await contents.executeJavaScript(`(async () => {
+                const { applicationPreferencesHub } = await import('/application_preferences_hub.ts');
+                const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    const checkbox = [...document.querySelectorAll('.preferences-panel label')]
+                        .find((element) => element.textContent.includes('Reopen projects on launch'))
+                        ?.querySelector('input[type="checkbox"]');
+                    if (checkbox?.checked === ${JSON.stringify(value)} &&
+                        applicationPreferencesHub.current()?.reopenProjectsOnLaunch === ${JSON.stringify(value)}) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('History did not restore the expected preference.');
+            })()`);
+            console.log(`HISTORY_PREFERENCE:${token}`);
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

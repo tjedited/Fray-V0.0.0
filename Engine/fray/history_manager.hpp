@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -86,6 +87,24 @@ namespace fray
             Node action;
             /** @brief The node to restore if this step is applied. */
             Node target;
+            /** @brief Identity of the undo that made a redo available, empty for an undo. */
+            std::string undoUid;
+            /** @brief Store-local ordering of that undo, zero for an undo. */
+            std::int64_t undoSequence = 0;
+        };
+
+        /**
+         * @brief Captures a candidate and the owning connection's change counter.
+         * Cross-queue decisions must detect intervening changes even when a head returns to its former node.
+         * The counter acts like a stamp on the whole journal, including changes in other domains.
+         * See fray::history::HistoryManager::snapshot for capture.
+         */
+        struct Selection
+        {
+            /** @brief Candidate to apply, or empty when no action is eligible. */
+            std::optional<Step> step;
+            /** @brief SQLite connection change counter at the time of selection. */
+            std::int64_t changes = 0;
         };
 
         /**
@@ -172,7 +191,8 @@ namespace fray
                 /**
                  * @brief Ensures history tables and stable node identities exist.
                  * Separate tables preserve the action tree, bookmarks, and identities across database snapshots.
-                 * The helper creates the tables and assigns identities to older nodes, like labeling existing journal pages.
+                 * The helper creates tables for a new journal and rejects incomplete existing journals rather than
+                 * inventing identities or ordering for their entries.
                  * See fray::history::HistoryManager::record for inserting a node.
                  * @param db Open database connection, protected by its state mutex.
                  * @return True if the tables exist or were created; false on SQL failure.
@@ -193,96 +213,35 @@ namespace fray
                         !run(db,
                         "CREATE TABLE IF NOT EXISTS fray_history_heads ("
                         "domain TEXT PRIMARY KEY NOT NULL, "
-                        "node_id INTEGER NOT NULL)"))
+                        "node_id INTEGER NOT NULL)") ||
+                        !run(db,
+                        "CREATE TABLE IF NOT EXISTS fray_history_redo ("
+                        "undo_sequence INTEGER PRIMARY KEY NOT NULL, "
+                        "undo_uid TEXT NOT NULL UNIQUE, "
+                        "domain TEXT NOT NULL, action_id INTEGER NOT NULL)"))
                         return false;
-                    auto exists = prepare(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-                                              "AND name = 'fray_history_node_uids'");
-                    if (!exists)
+                    auto schema = prepare(db,
+                        "SELECT EXISTS(SELECT 1 FROM fray_history_nodes), "
+                        "EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fray_history_node_uids'), "
+                        "EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fray_history_order')");
+                    if (!schema)
                         return false;
-                    const int found = sqlite3_step(exists.get());
-                    if (found != SQLITE_ROW && found != SQLITE_DONE)
+                    if (sqlite3_step(schema.get()) != SQLITE_ROW)
                     {
-                        log::engineError("Cannot inspect history identities: %s", sqlite3_errmsg(db));
+                        log::engineError("Cannot inspect history schema: %s", sqlite3_errmsg(db));
                         return false;
                     }
-                    exists.reset();
-                    if (found == SQLITE_DONE)
+                    if (sqlite3_column_int(schema.get(), 0) &&
+                        (!sqlite3_column_int(schema.get(), 1) || !sqlite3_column_int(schema.get(), 2)))
                     {
-                        if (!run(db, "SAVEPOINT fray_history_identity_migration"))
-                            return false;
-                        const auto fail = [db]
-                        {
-                            if (run(db, "ROLLBACK TO fray_history_identity_migration"))
-                                run(db, "RELEASE fray_history_identity_migration");
-                            return false;
-                        };
-                        if (!run(db, "CREATE TABLE fray_history_node_uids ("
-                                     "node_id INTEGER PRIMARY KEY NOT NULL, uid TEXT NOT NULL UNIQUE)"))
-                            return fail();
-                        auto nodes = prepare(db, "SELECT node_id FROM fray_history_nodes");
-                        auto insert = prepare(db, "INSERT INTO fray_history_node_uids (node_id, uid) VALUES (?1, ?2)");
-                        if (!nodes || !insert)
-                        {
-                            nodes.reset();
-                            insert.reset();
-                            return fail();
-                        }
-                        int next;
-                        while ((next = sqlite3_step(nodes.get())) == SQLITE_ROW)
-                        {
-                            const std::string uid = identity::hex(identity::generate());
-                            if (!identity::valid(uid) ||
-                                sqlite3_bind_int64(insert.get(), 1, sqlite3_column_int64(nodes.get(), 0)) != SQLITE_OK ||
-                                !bindText(insert.get(), 2, uid) || sqlite3_step(insert.get()) != SQLITE_DONE ||
-                                sqlite3_reset(insert.get()) != SQLITE_OK || sqlite3_clear_bindings(insert.get()) != SQLITE_OK)
-                            {
-                                log::engineError("Cannot assign history identities: %s", sqlite3_errmsg(db));
-                                nodes.reset();
-                                insert.reset();
-                                return fail();
-                            }
-                        }
-                        if (next != SQLITE_DONE)
-                        {
-                            log::engineError("Cannot read history identities: %s", sqlite3_errmsg(db));
-                            nodes.reset();
-                            insert.reset();
-                            return fail();
-                        }
-                        nodes.reset();
-                        insert.reset();
-                        if (!run(db, "RELEASE fray_history_identity_migration"))
-                            return fail();
-                    }
-                    auto orderExists = prepare(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-                                                   "AND name = 'fray_history_order'");
-                    if (!orderExists)
-                        return false;
-                    const int orderFound = sqlite3_step(orderExists.get());
-                    if (orderFound == SQLITE_ROW)
-                        return true;
-                    if (orderFound != SQLITE_DONE)
-                    {
-                        log::engineError("Cannot inspect history ordering: %s", sqlite3_errmsg(db));
+                        log::engineError("Cannot open history: existing journal lacks identities or ordering.");
                         return false;
                     }
-                    orderExists.reset();
-                    if (!run(db, "SAVEPOINT fray_history_order_migration"))
-                        return false;
-                    const auto failOrder = [db]
-                    {
-                        if (run(db, "ROLLBACK TO fray_history_order_migration"))
-                            run(db, "RELEASE fray_history_order_migration");
-                        return false;
-                    };
-                    if (!run(db, "CREATE TABLE fray_history_order ("
-                                 "sequence INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE)") ||
-                        !run(db, "INSERT INTO fray_history_order (sequence, uid) "
-                                 "SELECT nodes.sequence, uids.uid FROM fray_history_nodes AS nodes "
-                                 "JOIN fray_history_node_uids AS uids ON uids.node_id = nodes.node_id "
-                                 "ORDER BY nodes.sequence"))
-                        return failOrder();
-                    return run(db, "RELEASE fray_history_order_migration") ? true : failOrder();
+                    schema.reset();
+                    return run(db, "CREATE TABLE IF NOT EXISTS fray_history_node_uids ("
+                                   "node_id INTEGER PRIMARY KEY NOT NULL, uid TEXT NOT NULL UNIQUE)") &&
+                           run(db, "CREATE TABLE IF NOT EXISTS fray_history_order ("
+                                   "sequence INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE)");
                 }
 
                 /**
@@ -522,6 +481,13 @@ namespace fray
                             return fail();
                         if (existing)
                             return run(db, "RELEASE fray_history_record") ? errors::NONE : fail();
+                        auto clearRedo = prepare(db, "DELETE FROM fray_history_redo WHERE domain = ?1");
+                        if (!clearRedo || !bindText(clearRedo.get(), 1, domain) ||
+                            sqlite3_step(clearRedo.get()) != SQLITE_DONE)
+                        {
+                            log::engineError("Cannot clear domain redo: %s", sqlite3_errmsg(db));
+                            return fail();
+                        }
                         std::optional<Node> head;
                         if (selectNode(db, (std::string("SELECT ") + nodeColumns +
                                             " FROM fray_history_nodes WHERE node_id = "
@@ -682,6 +648,62 @@ namespace fray
                 }
 
                 /**
+                 * @brief Finds the most recent eligible undo in one domain.
+                 * Redo must follow actual undo order rather than the action's original creation order.
+                 * The query selects an undone child of the current head, like finding the top usable ticket.
+                 * See fray::history::HistoryManager::apply for creating and consuming tickets.
+                 * @param head Current domain head.
+                 * @param selected Receives the eligible redo, or an empty optional.
+                 * @return NONE on success, otherwise a history or state error.
+                 */
+                F_err redoCandidate(
+                    const Node& head,
+                    std::optional<Step>& selected)
+                {
+                    selected.reset();
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        if (!ensureTables(db))
+                            return errors::FAILED_HISTORY;
+                        auto query = prepare(db,
+                            "SELECT redo.action_id, redo.undo_uid, redo.undo_sequence "
+                            "FROM fray_history_redo AS redo JOIN fray_history_nodes AS action "
+                            "ON action.node_id = redo.action_id AND action.domain = redo.domain "
+                            "WHERE redo.domain = ?1 AND action.parent_id = ?2 "
+                            "ORDER BY redo.undo_sequence DESC LIMIT 1");
+                        if (!query || !bindText(query.get(), 1, head.domain) ||
+                            sqlite3_bind_int64(query.get(), 2, head.id) != SQLITE_OK)
+                        {
+                            log::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
+                            return errors::FAILED_HISTORY;
+                        }
+                        const int result = sqlite3_step(query.get());
+                        if (result == SQLITE_DONE)
+                            return errors::NONE;
+                        if (result != SQLITE_ROW)
+                        {
+                            log::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
+                            return errors::FAILED_HISTORY;
+                        }
+                        const auto id = sqlite3_column_int64(query.get(), 0);
+                        const auto* rawUid = sqlite3_column_text(query.get(), 1);
+                        const std::string uid = rawUid ? reinterpret_cast<const char*>(rawUid) : "";
+                        const auto sequence = sqlite3_column_int64(query.get(), 2);
+                        std::optional<Node> action;
+                        if (!identity::valid(uid) || sequence <= 0 ||
+                            selectNode(db, (std::string("SELECT ") + nodeColumns +
+                                " FROM fray_history_nodes WHERE node_id = ?2").c_str(),
+                                "", id, action) != errors::NONE || !action)
+                        {
+                            log::engineError("Cannot select redo: invalid undo ticket.");
+                            return errors::FAILED_HISTORY;
+                        }
+                        selected = Step{head, *action, *action, uid, sequence};
+                        return errors::NONE;
+                    });
+                }
+
+                /**
                  * @brief Reads the currently selected nodes across domains.
                  * A combined snapshot lets a caller inspect each domain's current history position.
                  * The query gathers nodes referenced by head rows under the state mutex, like reading all
@@ -721,7 +743,7 @@ namespace fray
                 /**
                  * @brief Selects an undo or redo candidate without changing the history head.
                  * Cross-scope navigation must compare actions before deciding which store to modify.
-                 * It chooses the newest applied or earliest undone action and its destination, like comparing
+                 * It chooses the newest applied action or most recent eligible undo and its destination, like comparing
                  * bookmarks before moving one. See fray::history::HistoryManager::step for single-store navigation.
                  * The owning queue must coordinate history changes across selection and application.
                  * @param domain Domain to step, or empty to consider every domain in this store.
@@ -742,33 +764,78 @@ namespace fray
                     {
                         if (!domain.empty() && head.domain != domain)
                             continue;
-                        std::optional<Node> candidate;
                         if (redo)
                         {
-                            if (child(head, candidate) != errors::NONE)
+                            std::optional<Step> candidate;
+                            if (redoCandidate(head, candidate) != errors::NONE)
                             {
                                 selected.reset();
                                 return errors::FAILED_HISTORY;
                             }
+                            if (candidate && (!selected || candidate->undoSequence > selected->undoSequence))
+                                selected = std::move(candidate);
                         }
                         else if (head.parentId != 0)
                         {
+                            std::optional<Node> candidate;
                             if (parent(head, candidate) != errors::NONE)
                             {
                                 selected.reset();
                                 return errors::FAILED_HISTORY;
                             }
-                        }
-                        if (!candidate)
-                            continue;
-                        const Node& action = redo ? *candidate : head;
-                        if (!selected || (redo ? action.sequence < selected->action.sequence
-                                               : action.sequence > selected->action.sequence))
-                        {
-                            selected = Step{head, action, *candidate};
+                            if (candidate && (!selected || head.sequence > selected->action.sequence))
+                                selected = Step{head, head, *candidate};
                         }
                     }
                     return errors::NONE;
+                }
+
+                /**
+                 * @brief Selects a candidate and captures the database connection's change counter atomically.
+                 * An asynchronous comparison must detect any intervening database writes, including a head
+                 * that moved away and back. The state mutex keeps the selection and counter together, like
+                 * stamping a bookmark before handing it to another desk. See fray::history::HistoryManager::apply.
+                 * The selection is valid only for the same open database connection.
+                 * @param domain Domain to step, or empty to consider every domain.
+                 * @param redo True for redo, false for undo.
+                 * @param selected Receives the candidate and change counter.
+                 * @return NONE on success, otherwise a history or state error.
+                 */
+                F_err snapshot(
+                    const std::string& domain,
+                    bool redo,
+                    Selection& selected)
+                {
+                    selected = {};
+                    std::lock_guard<std::recursive_mutex> lock(_state.mutex());
+                    if (peek(domain, redo, selected.step) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        selected.changes = sqlite3_total_changes64(db);
+                        return errors::NONE;
+                    });
+                }
+
+                /**
+                 * @brief Checks whether the open database connection has changed since a selection.
+                 * A candidate from another queue cannot safely win a comparison after unrelated writes.
+                 * The counter rejects all intervening writes conservatively, like checking a journal's stamp.
+                 * See fray::history::HistoryManager::snapshot for capture.
+                 * @param selected Selection to check on the same connection.
+                 * @param current Set true only when its counter still matches.
+                 * @return NONE on success, otherwise a state error.
+                 */
+                F_err isCurrent(
+                    const Selection& selected,
+                    bool& current)
+                {
+                    current = false;
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        current = sqlite3_total_changes64(db) == selected.changes;
+                        return errors::NONE;
+                    });
                 }
 
                 /**
@@ -780,11 +847,15 @@ namespace fray
                  * that return to the same node. Apply only to the same database used for selection.
                  * @param selected Action and destination returned by peek.
                  * @param redo True for redo, false for undo.
+                 * @param expectedChanges Optional connection counter captured by snapshot.
+                 * @param undoUid Optional preassigned undo identity, used to order a project undo in application history.
                  * @return errors::NONE on success; errors::FAILED_HISTORY for a stale or invalid selection or database error.
                  */
                 F_err apply(
                     const Step& selected,
-                    bool redo)
+                    bool redo,
+                    const std::optional<std::int64_t>& expectedChanges = std::nullopt,
+                    const std::string& undoUid = "")
                 {
                     const auto& action = selected.action;
                     const auto& target = selected.target;
@@ -792,6 +863,8 @@ namespace fray
                     if (action.domain.empty() || action.domain != target.domain || action.domain != current.domain ||
                         !identity::valid(action.uid) || !identity::valid(target.uid) || !identity::valid(current.uid) ||
                         action.parentId == 0 ||
+                        (redo && (!identity::valid(selected.undoUid) || selected.undoSequence <= 0 || !undoUid.empty())) ||
+                        (!redo && !undoUid.empty() && !identity::valid(undoUid)) ||
                         (redo ? target.id != action.id || target.uid != action.uid || current.id != action.parentId
                               : target.id != action.parentId || current.id != action.id || current.uid != action.uid))
                     {
@@ -802,6 +875,50 @@ namespace fray
                     {
                         if (!ensureTables(db))
                             return errors::FAILED_HISTORY;
+                        if (expectedChanges && sqlite3_total_changes64(db) != *expectedChanges)
+                        {
+                            log::engineError("Cannot apply history step: database changed after selection.");
+                            return errors::FAILED_HISTORY;
+                        }
+                        if (!run(db, "SAVEPOINT fray_history_apply"))
+                            return errors::FAILED_HISTORY;
+                        const auto fail = [db]
+                        {
+                            if (run(db, "ROLLBACK TO fray_history_apply"))
+                                run(db, "RELEASE fray_history_apply");
+                            return errors::FAILED_HISTORY;
+                        };
+                        if (redo)
+                        {
+                            auto remove = prepare(db, "DELETE FROM fray_history_redo WHERE domain = ?1 "
+                                "AND action_id = ?2 AND undo_uid = ?3 AND undo_sequence = ?4");
+                            if (!remove || !bindText(remove.get(), 1, action.domain) ||
+                                sqlite3_bind_int64(remove.get(), 2, action.id) != SQLITE_OK ||
+                                !bindText(remove.get(), 3, selected.undoUid) ||
+                                sqlite3_bind_int64(remove.get(), 4, selected.undoSequence) != SQLITE_OK ||
+                                sqlite3_step(remove.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
+                            {
+                                log::engineError("Cannot apply redo: undo ticket is stale or unavailable.");
+                                return fail();
+                            }
+                        }
+                        else
+                        {
+                            const std::string uid = undoUid.empty() ? identity::hex(identity::generate()) : undoUid;
+                            std::int64_t sequence = 0;
+                            if (!insertOrder(db, uid, sequence))
+                                return fail();
+                            auto insert = prepare(db, "INSERT INTO fray_history_redo "
+                                "(undo_sequence, undo_uid, domain, action_id) VALUES (?1, ?2, ?3, ?4)");
+                            if (!insert || sqlite3_bind_int64(insert.get(), 1, sequence) != SQLITE_OK ||
+                                !bindText(insert.get(), 2, uid) || !bindText(insert.get(), 3, action.domain) ||
+                                sqlite3_bind_int64(insert.get(), 4, action.id) != SQLITE_OK ||
+                                sqlite3_step(insert.get()) != SQLITE_DONE)
+                            {
+                                log::engineError("Cannot record undo ticket: %s", sqlite3_errmsg(db));
+                                return fail();
+                            }
+                        }
                         auto update = prepare(db,
                             "UPDATE fray_history_heads SET node_id = ?3 WHERE domain = ?1 AND node_id = ?2 "
                             "AND EXISTS (SELECT 1 FROM fray_history_nodes AS action "
@@ -821,32 +938,34 @@ namespace fray
                             sqlite3_step(update.get()) != SQLITE_DONE)
                         {
                             log::engineError("Cannot apply history step: %s", sqlite3_errmsg(db));
-                            return errors::FAILED_HISTORY;
+                            return fail();
                         }
                         if (sqlite3_changes(db) != 1)
                         {
                             log::engineError("Cannot apply history step: selection is stale or invalid.");
-                            return errors::FAILED_HISTORY;
+                            return fail();
                         }
-                        return errors::NONE;
+                        return run(db, "RELEASE fray_history_apply") ? errors::NONE : fail();
                     });
                 }
 
                 /**
                  * @brief Selects and applies one undo or redo across the requested domains.
                  * Application and project journals need identical branch and ordering rules.
-                 * The newest applied action is undone, or the earliest undone action is redone, like moving
+                 * The newest applied action is undone, or the most recent eligible undo is redone, like moving
                  * the next eligible bookmark in a journal. See fray::history::HistoryManager::peek.
                  * The owning queue must serialize concurrent history operations around this call.
                  * @param domain Domain to step, or empty to consider every domain in this store.
                  * @param redo True to redo, false to undo.
                  * @param target Receives the restored node, or an empty optional if no step is available.
+                 * @param undoUid Optional preassigned identity for an undo.
                  * @return errors::NONE on success, otherwise a history error.
                  */
                 F_err step(
                     const std::string& domain,
                     bool redo,
-                    std::optional<Node>& target)
+                    std::optional<Node>& target,
+                    const std::string& undoUid = "")
                 {
                     target.reset();
                     std::optional<Step> selected;
@@ -854,11 +973,53 @@ namespace fray
                         return errors::FAILED_HISTORY;
                     if (selected)
                     {
-                        if (apply(*selected, redo) != errors::NONE)
+                        if (apply(*selected, redo, std::nullopt, undoUid) != errors::NONE)
                             return errors::FAILED_HISTORY;
                         target = std::move(selected->target);
                     }
                     return errors::NONE;
+                }
+
+                /**
+                 * @brief Detaches a domain's current head and redo tickets without deleting its nodes.
+                 * A shared external resource may need a fresh baseline when its application database changes.
+                 * This clears its bookmarks atomically, like shelving a journal without tearing out its pages.
+                 * See fray::history::HistoryManager::record for starting the new baseline.
+                 * The next baseline must use a revision greater than the domain's latest retained node.
+                 * Use an enclosing transaction when the reset and new baseline must commit together.
+                 * @param domain Nonempty domain to detach.
+                 * @return NONE on success, otherwise a history or state error.
+                 */
+                F_err resetDomain(
+                    const std::string& domain)
+                {
+                    if (domain.empty())
+                    {
+                        log::engineError("Cannot reset history: invalid domain.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        if (!ensureTables(db) || !run(db, "SAVEPOINT fray_history_reset"))
+                            return errors::FAILED_HISTORY;
+                        const auto fail = [db]
+                        {
+                            if (run(db, "ROLLBACK TO fray_history_reset"))
+                                run(db, "RELEASE fray_history_reset");
+                            return errors::FAILED_HISTORY;
+                        };
+                        for (const char* sql : {"DELETE FROM fray_history_redo WHERE domain = ?1",
+                                                "DELETE FROM fray_history_heads WHERE domain = ?1"})
+                        {
+                            auto remove = prepare(db, sql);
+                            if (!remove || !bindText(remove.get(), 1, domain) || sqlite3_step(remove.get()) != SQLITE_DONE)
+                            {
+                                log::engineError("Cannot reset history domain: %s", sqlite3_errmsg(db));
+                                return fail();
+                            }
+                        }
+                        return run(db, "RELEASE fray_history_reset") ? errors::NONE : fail();
+                    });
                 }
 
                 /**

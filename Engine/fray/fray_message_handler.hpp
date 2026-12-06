@@ -56,6 +56,46 @@ namespace fray
     }
 
     /**
+     * @brief Publishes the selected database's projectless workspace and any operation error.
+     * The renderer needs a current document and generation to record edits safely.
+     * This sends an independent snapshot, like mailing the current card and cabinet generation.
+     * See fray::FrayManager::readApplicationWorkspace for the atomic read.
+     * @param application Application state owner.
+     * @param ipc IPC manager for independent delivery.
+     * @param renderer Destination renderer.
+     * @param edit Renderer edit identity, or zero for a snapshot.
+     * @param error Operation error to report, or empty on success.
+     */
+    inline void sendApplicationWorkspace(
+        FrayManager& application,
+        ipc::IPCManager& ipc,
+        F_ulong renderer,
+        std::uint64_t edit = 0,
+        const std::string& error = "")
+    {
+        std::optional<history::Node> head;
+        std::uint64_t epoch = 0;
+        ApplicationWorkspace workspace;
+        workspace.set_save(edit != 0);
+        workspace.set_edit(edit);
+        if (application.readApplicationWorkspace(head, epoch) != errors::NONE)
+            workspace.set_error("Could not read the application workspace. See the Engine log.");
+        else
+        {
+            workspace.set_epoch(epoch);
+            if (head)
+                workspace.set_layout(head->payload);
+            workspace.set_error(error);
+        }
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_APPLICATION_WORKSPACE, renderer};
+        options.payload = workspace.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_APPLICATION_WORKSPACE;
+        options.flags = MESSAGE_FLAG_NO_CONSOLE;
+        ipc.sendBuilt(options);
+    }
+
+    /**
      * @brief Builds the result of an application preference history step.
      * The shared history response needs a UTF-8 payload that identifies the restored application values.
      * This encodes the snapshot as protobuf JSON, like including a readable settings card with the result.
@@ -96,6 +136,380 @@ namespace fray
         options.messageType = MESSAGE_TYPE_HISTORY_RESTORED;
         options.flags = MESSAGE_FLAG_NO_CONSOLE;
         return errors::NONE;
+    }
+
+    /**
+     * @brief Sends the outcome of a combined history request.
+     * The renderer needs to distinguish an unchanged result from a failed step.
+     * The frame echoes the request identity and project, like returning an addressed work order.
+     * See fray::FrayManager::stepCombinedHistory for selection.
+     * @param ipc IPC manager for independent delivery.
+     * @param renderer Destination renderer.
+     * @param request Original combined request.
+     * @param target Restored node, or empty when no action was selected.
+     * @param error Error text, or empty on success.
+     * @param epoch Database generation for an application-domain restoration, otherwise zero.
+     */
+    inline void sendCombinedHistoryResult(
+        ipc::IPCManager& ipc,
+        F_ulong renderer,
+        const HistoryStep& request,
+        const std::optional<history::Node>& target,
+        const std::string& error = "",
+        std::uint64_t epoch = 0)
+    {
+        HistoryRestored result;
+        result.set_id(request.project_id());
+        result.set_from_revision(request.from_revision());
+        result.set_request_id(request.request_id());
+        result.set_error(error);
+        result.set_application_epoch(epoch);
+        if (target)
+        {
+            result.set_changed(true);
+            result.set_domain(target->domain);
+            result.set_revision(target->revision);
+            result.set_payload(target->payload);
+        }
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_HISTORY_RESTORED, renderer};
+        options.payload = result.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_HISTORY_RESTORED;
+        options.flags = MESSAGE_FLAG_NO_CONSOLE;
+        ipc.sendBuilt(options);
+    }
+
+    /**
+     * @brief Applies a selected application history action and publishes its authoritative result.
+     * Different application domains restore their own state without interpreting each other's payloads.
+     * The guarded step dispatches to the owning domain, like returning a revised card to its own drawer.
+     * See fray::FrayManager::stepApplicationPreferences, fray::FrayManager::stepApplicationWorkspace,
+     * and fray::FrayManager::stepApplicationStyles.
+     * @param application Application state owner.
+     * @param ipc IPC manager for independent delivery.
+     * @param renderer Destination renderer.
+     * @param request Original combined history request.
+     * @param selected Captured application candidate.
+     * @param epoch Application database generation captured with the candidate.
+     */
+    inline void applyCombinedApplicationHistory(
+        FrayManager& application,
+        ipc::IPCManager& ipc,
+        F_ulong renderer,
+        const HistoryStep& request,
+        const history::Selection& selected,
+        std::uint64_t epoch)
+    {
+        if (selected.step && selected.step->action.domain == applicationStyleDomain)
+        {
+            if (!request.style_epoch() || request.style_epoch() != epoch)
+            {
+                log::engineError("Cannot apply combined style history: renderer styles are unsynchronized.");
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                          "Component styles have unsaved changes or are still synchronizing.");
+                return;
+            }
+            std::optional<history::Node> head;
+            if (application.stepApplicationStyles(request.direction() == HISTORY_DIRECTION_REDO,
+                                                  selected, epoch, request.project_id(), request.style_before(), head) != errors::NONE || !head)
+            {
+                log::engineError("Cannot apply combined application style history.");
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                          "Could not restore application style history. See the Engine log.");
+                return;
+            }
+            sendCombinedHistoryResult(ipc, renderer, request, head, "", epoch);
+            return;
+        }
+        if (selected.step && selected.step->action.domain == applicationWorkspaceDomain)
+        {
+            std::optional<history::Node> head;
+            if (application.stepApplicationWorkspace(request.direction() == HISTORY_DIRECTION_REDO,
+                                                     selected, epoch, request.project_id(), head) != errors::NONE || !head)
+            {
+                log::engineError("Cannot apply combined application workspace history.");
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                          "Could not restore application workspace history. Please try again.");
+                return;
+            }
+            sendCombinedHistoryResult(ipc, renderer, request, head, "", epoch);
+            return;
+        }
+        if (!selected.step || selected.step->action.domain != applicationPreferencesDomain)
+        {
+            log::engineError("Cannot apply combined application history: unsupported domain.");
+            sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                      "The selected application history domain cannot be restored.");
+            return;
+        }
+        bool changed = false;
+        if (application.stepApplicationPreferences(
+                request.direction() == HISTORY_DIRECTION_REDO, changed, &*selected.step, epoch, selected.changes,
+                request.project_id()) != errors::NONE ||
+            !changed)
+        {
+            log::engineError("Cannot apply combined application history: selection is stale or unavailable.");
+            sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                      "Could not restore application history. Please try again.");
+            return;
+        }
+        ApplicationPreferences preferences;
+        std::optional<history::Node> head;
+        F_err status = application.readApplicationPreferences(preferences);
+        try
+        {
+            if (status == errors::NONE)
+                status = application.applicationHistory().head(applicationPreferencesDomain, head);
+        }
+        catch (const std::out_of_range&)
+        {
+            log::engineError("Cannot read restored application history: store is not open.");
+            status = errors::FAILED_HISTORY;
+        }
+        std::string payload;
+        if (status == errors::NONE && head)
+        {
+            const auto json = google::protobuf::util::MessageToJsonString(preferences, &payload);
+            if (!json.ok())
+            {
+                log::engineError("Cannot encode restored application preferences: %s", json.ToString().c_str());
+                status = errors::FAILED_HISTORY;
+            }
+        }
+        sendApplicationPreferences(application, ipc, renderer, "");
+        if (status != errors::NONE || !head)
+        {
+            sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                      "Preferences were restored, but the history result could not be read.");
+            return;
+        }
+        head->payload = std::move(payload);
+        sendCombinedHistoryResult(ipc, renderer, request, head, "", epoch);
+    }
+
+    /**
+     * @details Each queue captures its own journal before the application queue compares action order.
+     * A changed database, project selection, or intervening project dispatch rejects the request rather
+     * than applying a stale decision. Missing renderer revisions cannot be safely ordered and are rejected.
+     */
+    inline void FrayManager::stepCombinedHistory(
+        const HistoryStep& request,
+        ipc::IPCManager& ipc,
+        F_ulong renderer)
+    {
+        const auto fail = [&ipc, renderer, request](const std::string& reason)
+        {
+            log::engineError("Cannot step combined history: %s", reason.c_str());
+            sendCombinedHistoryResult(ipc, renderer, request, std::nullopt, reason);
+        };
+        if (!postApplication([this, &ipc, renderer, request, fail]
+        {
+            const auto dispatchRevision = ++_projectHistoryDispatchRevision;
+            std::uint64_t epoch;
+            const bool redo = request.direction() == HISTORY_DIRECTION_REDO;
+            std::string undoUid;
+            history::Selection applicationSelection;
+            bool selected;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                epoch = _applicationHistoryEpoch;
+                const auto state = _states.find("Fray");
+                selected = state != _states.end() && state->second->isOpen();
+                if (selected)
+                {
+                    history::HistoryManager history(*state->second);
+                    if (!redo && !request.project_id().empty())
+                        undoUid = identity::hex(identity::generate());
+                    selected = recoverNativeStylesLocked(*state->second) == errors::NONE &&
+                               history.snapshot("", redo, applicationSelection) == errors::NONE;
+                }
+            }
+            if (!selected)
+            {
+                fail("Could not read application history.");
+                return;
+            }
+            if (request.project_id().empty())
+            {
+                bool active = false;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    active = std::any_of(_openOrder.begin(), _openOrder.end(),
+                        [this](const auto* project) { return isActiveProjectLocked(project); });
+                }
+                if (active)
+                    fail("The active project changed. Please try again.");
+                else if (applicationSelection.step)
+                    applyCombinedApplicationHistory(*this, ipc, renderer, request, applicationSelection, epoch);
+                else
+                    sendCombinedHistoryResult(ipc, renderer, request, std::nullopt);
+                return;
+            }
+
+            F_err queued = errors::PROJECT_NOT_FOUND;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = std::find_if(_projects.begin(), _projects.end(),
+                    [this, &request](const auto& entry)
+                    {
+                        return entry.second.id == request.project_id() &&
+                            isActiveProjectLocked(entry.second.project.get());
+                    });
+                if (found != _projects.end())
+                {
+                    const auto retained = found->second.project;
+                    queued = enqueueProjectTaskLocked("", false, false,
+                        [this, &ipc, renderer, request, fail, applicationSelection, epoch, dispatchRevision, retained, redo, undoUid]
+                        (ProjectManager& project, const std::shared_ptr<threads::TaskQueue>&)
+                        {
+                            bool active;
+                            {
+                                std::lock_guard<std::mutex> lock(_mutex);
+                                active = isActiveProjectLocked(&project);
+                            }
+                            if (!active)
+                            {
+                                fail("The active project changed. Please try again.");
+                                return;
+                            }
+                            history::Selection projectSelection;
+                            try
+                            {
+                                auto history = project.history();
+                                std::optional<history::Node> current;
+                                if (history.find(layoutDomain, request.from_revision(), current) != errors::NONE)
+                                {
+                                    fail("Could not read project history.");
+                                    return;
+                                }
+                                if (!current)
+                                {
+                                    fail("The displayed layout revision is missing from project history.");
+                                    return;
+                                }
+                                std::optional<history::Node> head;
+                                if (history.head(layoutDomain, head) != errors::NONE)
+                                {
+                                    fail("Could not select project history.");
+                                    return;
+                                }
+                                if (!head || head->id != current->id)
+                                {
+                                    fail("The displayed layout no longer matches project history.");
+                                    return;
+                                }
+                                if (history.snapshot("", redo, projectSelection) != errors::NONE)
+                                {
+                                    fail("Could not select project history.");
+                                    return;
+                                }
+                            }
+                            catch (const std::out_of_range&)
+                            {
+                                fail("Project history is unavailable.");
+                                return;
+                            }
+                            if (!postApplication([this, &ipc, renderer, request, fail, applicationSelection,
+                                                  projectSelection, epoch, dispatchRevision, retained, redo, undoUid]
+                            {
+                                std::optional<std::int64_t> projectOrder;
+                                bool current = false;
+                                bool valid;
+                                {
+                                    std::lock_guard<std::mutex> lock(_mutex);
+                                    const auto state = _states.find("Fray");
+                                    valid = _applicationHistoryEpoch == epoch &&
+                                        _projectHistoryDispatchRevision.load() == dispatchRevision &&
+                                        isActiveProjectLocked(retained.get()) &&
+                                        state != _states.end() && state->second->isOpen();
+                                    if (valid)
+                                    {
+                                        history::HistoryManager history(*state->second);
+                                        valid = history.isCurrent(applicationSelection, current) == errors::NONE && current &&
+                                            (!projectSelection.step ||
+                                             history.orderFor(redo ? projectSelection.step->undoUid
+                                                                   : projectSelection.step->action.uid, projectOrder) == errors::NONE);
+                                    }
+                                }
+                                if (!valid)
+                                {
+                                    fail("History changed while selecting an action. Please try again.");
+                                    return;
+                                }
+                                if (!applicationSelection.step && !projectSelection.step)
+                                {
+                                    sendCombinedHistoryResult(ipc, renderer, request, std::nullopt);
+                                    return;
+                                }
+                                const bool chooseProject = projectSelection.step &&
+                                    (!applicationSelection.step || (projectOrder
+                                        ? (redo ? *projectOrder > applicationSelection.step->undoSequence
+                                                : *projectOrder > applicationSelection.step->action.sequence)
+                                        : redo));
+                                if (!chooseProject)
+                                {
+                                    applyCombinedApplicationHistory(*this, ipc, renderer, request, applicationSelection, epoch);
+                                    return;
+                                }
+                                const F_err result = enqueueProjectTask("", false, false,
+                                    [this, &ipc, renderer, request, fail, applicationSelection, projectSelection, epoch, dispatchRevision, redo, undoUid]
+                                    (ProjectManager& project, const std::shared_ptr<threads::TaskQueue>&)
+                                    {
+                                        std::string error;
+                                        std::optional<history::Node> head;
+                                        bool applied = false;
+                                        try
+                                        {
+                                            std::lock_guard<std::mutex> lock(_mutex);
+                                            const auto state = _states.find("Fray");
+                                            bool current = false;
+                                            if (!isActiveProjectLocked(&project) || _applicationHistoryEpoch != epoch ||
+                                                _projectHistoryDispatchRevision.load() != dispatchRevision ||
+                                                state == _states.end() || !state->second->isOpen() ||
+                                                history::HistoryManager(*state->second).isCurrent(applicationSelection, current) != errors::NONE ||
+                                                !current)
+                                                error = "History changed while selecting an action. Please try again.";
+                                            else
+                                            {
+                                                auto history = project.history();
+                                                std::int64_t undoOrder = 0;
+                                                if (!redo && history::HistoryManager(*state->second).reserveOrder(undoUid, undoOrder) != errors::NONE)
+                                                    error = "Could not order the project undo. Please try again.";
+                                                else if (history.apply(*projectSelection.step, redo, projectSelection.changes,
+                                                                       redo ? "" : undoUid) != errors::NONE)
+                                                    error = "Project history changed. Please try again.";
+                                                else
+                                                {
+                                                    applied = true;
+                                                    if (history.head(projectSelection.step->action.domain, head) != errors::NONE || !head)
+                                                        error = "Project history changed, but its result could not be read.";
+                                                }
+                                            }
+                                        }
+                                        catch (const std::out_of_range&)
+                                        {
+                                            error = "Project history is unavailable.";
+                                        }
+                                        if (!error.empty())
+                                        {
+                                            fail(error);
+                                            if (applied)
+                                                announceActiveProject(ipc);
+                                            return;
+                                        }
+                                        sendCombinedHistoryResult(ipc, renderer, request, head);
+                                    }, retained.get());
+                                if (result != errors::NONE)
+                                    fail("The active project is unavailable.");
+                            }))
+                                fail("Application history is unavailable during shutdown.");
+                        }, retained.get());
+                }
+            }
+            if (queued != errors::NONE)
+                fail("The active project is unavailable.");
+        }))
+            fail("Application history is unavailable during shutdown.");
     }
 
     /**
@@ -385,7 +799,11 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_BUTTON_VARIANTS ||
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 !request.error().empty() || request.contents().size() > style::maximumStyleSize ||
-                request.contents().find('\0') != std::string::npos)
+                request.before().size() > style::maximumStyleSize ||
+                request.contents().find('\0') != std::string::npos ||
+                request.before().find('\0') != std::string::npos ||
+                (request.save() ? (request.edit() == 0 || request.epoch() == 0)
+                                : (!request.before().empty() || request.epoch() != 0)))
             {
                 log::engineError("Cannot handle button variants: invalid request.");
                 return;
@@ -408,8 +826,11 @@ namespace fray
                 result.set_save(request.save());
                 result.set_edit(request.edit());
                 std::string contents = request.contents();
-                const F_err status = request.save() ? saveNativeButtonVariants(contents)
-                                                    : loadNativeButtonVariants(contents, contents);
+                std::uint64_t epoch = 0;
+                const F_err status = request.save() ? saveNativeButtonVariants(request.before(), contents, request.epoch())
+                                                    : loadNativeButtonVariants(contents, contents, &epoch);
+                if (request.save()) epoch = applicationHistoryEpoch();
+                result.set_epoch(epoch);
                 if (status == errors::NONE) result.set_contents(contents);
                 else result.set_error(request.save() ? "Could not save button variants. See the Engine log."
                                                      : "Could not load button variants. See the Engine log.");
@@ -422,6 +843,39 @@ namespace fray
                 result.set_edit(request.edit());
                 result.set_error("Button variants are unavailable during shutdown.");
                 deliver(result);
+            }
+            return;
+        }
+        if (prefix.operationId == COMMAND_APPLICATION_WORKSPACE_REQUEST)
+        {
+            ApplicationWorkspace request;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_APPLICATION_WORKSPACE ||
+                !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+                !request.error().empty() ||
+                (request.save() ? (request.edit() == 0 || request.epoch() == 0)
+                                : (request.edit() != 0 || request.epoch() != 0 ||
+                                   !request.before().empty() || !request.layout().empty())))
+            {
+                log::engineError("Cannot handle application workspace: invalid request.");
+                return;
+            }
+            const auto renderer = prefix.senderId;
+            if (!postApplication([this, &ipc, renderer, request]
+            {
+                const F_err result = request.save()
+                    ? recordApplicationWorkspace(request.before(), request.layout(), request.epoch()) : errors::NONE;
+                if (result != errors::NONE)
+                    log::engineError("Cannot update application workspace: %s", errors::description(result));
+                sendApplicationWorkspace(*this, ipc, renderer, request.edit(), result == errors::NONE ? "" :
+                    "Could not save the application workspace. The saved workspace has been reloaded.");
+            }))
+            {
+                log::engineError("Cannot handle application workspace: application worker is stopping.");
+                sendApplicationWorkspace(*this, ipc, renderer, request.edit(),
+                                         "Application workspace is unavailable during shutdown.");
             }
             return;
         }
@@ -447,6 +901,7 @@ namespace fray
             if (!postApplication([this, &ipc, renderer, changing, change]
             {
                 F_err result = errors::NONE;
+                const auto previousEpoch = applicationHistoryEpoch();
                 if (changing)
                 {
                     result = change.change_case() == ApplicationPreferenceChange::kDatabasePath
@@ -457,6 +912,9 @@ namespace fray
                     log::engineError("Cannot update application preferences: %s", errors::description(result));
                 sendApplicationPreferences(*this, ipc, renderer, result == errors::NONE ? "" :
                     "Could not update application preferences. See the Engine log.");
+                if (result == errors::NONE && changing && change.change_case() == ApplicationPreferenceChange::kDatabasePath &&
+                    applicationHistoryEpoch() != previousEpoch)
+                    sendApplicationWorkspace(*this, ipc, renderer);
             }))
             {
                 log::engineError("Cannot handle application preferences: application worker is stopping.");
@@ -472,13 +930,33 @@ namespace fray
                 incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
                 incoming.header.message_type() != MESSAGE_TYPE_HISTORY_STEP ||
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
-                request.domain() != applicationPreferencesDomain || request.from_revision() != 0 ||
                 (request.direction() != HISTORY_DIRECTION_UNDO && request.direction() != HISTORY_DIRECTION_REDO))
             {
                 log::engineError("Cannot step application history: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
+            if (request.combined())
+            {
+                if (!request.domain().empty() || request.request_id() == 0 ||
+                    request.project_id().find('\0') != std::string::npos ||
+                    request.style_before().size() > style::maximumStyleSize ||
+                    request.style_before().find('\0') != std::string::npos ||
+                    (!request.style_epoch() && !request.style_before().empty()) ||
+                    (request.project_id().empty() && request.from_revision() != 0))
+                {
+                    log::engineError("Cannot step combined history: invalid request.");
+                    return;
+                }
+                stepCombinedHistory(request, ipc, renderer);
+                return;
+            }
+            if (request.domain() != applicationPreferencesDomain || request.from_revision() != 0 ||
+                !request.project_id().empty() || request.request_id() != 0)
+            {
+                log::engineError("Cannot step application history: invalid request.");
+                return;
+            }
             const bool redo = request.direction() == HISTORY_DIRECTION_REDO;
             if (!postApplication([this, &ipc, renderer, redo]
             {

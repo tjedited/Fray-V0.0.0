@@ -100,7 +100,7 @@ export function testNativeButtonVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   buttonVariantHub.setSender((operation) => operations.push(operation));
   const load = buttonVariantHub.loadOperation();
-  buttonVariantHub.receive({ ...load, error: '' });
+  buttonVariantHub.receive({ ...load, epoch: 1, error: '' });
   check(buttonVariantHub.current().ready, 'Native button variants did not load');
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -206,15 +206,38 @@ export function testNativeButtonVariants(): void {
     } finally {
       console.error = originalError;
     }
-    const legacy = { ...copy, id: 'custom-legacy-collision', name: 'Fray Button Text Small' };
+    const restoredVariant = { ...copy, id: 'custom-history-variant', name: 'History Variant' };
     const reload = buttonVariantHub.loadOperation();
-    buttonVariantHub.receive({ ...reload, contents: JSON.stringify({ version: 1, variants: [legacy] }), error: '' });
-    const loadedLegacy = buttonVariantHub.current().variants.find((variant) => variant.id === legacy.id);
-    check(loadedLegacy && buttonVariantHub.current().ready, 'Existing variant with a new preset name did not load');
-    flushSync(() => buttonVariantHub.update(legacy.id, legacy.name, { ...legacy.styles, hover: 'color: red' }));
-    check(buttonVariantHub.current().variants.find((variant) => variant.id === legacy.id)?.styles.hover === 'color: red',
-      'Existing variant with a new preset name could not be edited');
+    buttonVariantHub.receive({ ...reload, epoch: 1, contents: JSON.stringify({ version: 1, variants: [restoredVariant] }), error: '' });
+    const loadedVariant = buttonVariantHub.current().variants.find((variant) => variant.id === restoredVariant.id);
+    check(loadedVariant && buttonVariantHub.current().ready, 'Saved variant did not load');
+    flushSync(() => buttonVariantHub.update(restoredVariant.id, restoredVariant.name, { ...restoredVariant.styles, hover: 'color: red' }));
+    check(buttonVariantHub.current().variants.find((variant) => variant.id === restoredVariant.id)?.styles.hover === 'color: red',
+      'Saved variant could not be edited');
     buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
+    const savedRegistry = operations[operations.length - 1].contents;
+    const captured = buttonVariantHub.historyState();
+    check(buttonVariantHub.restoreHistory(load.contents, captured.epoch, captured.edit),
+      'Current style history result was not applied');
+    check(!buttonVariantHub.current().variants.some((variant) => variant.id === restoredVariant.id),
+      'Style history did not restore the earlier registry');
+    check(!buttonVariantHub.restoreHistory(savedRegistry, captured.epoch, captured.edit),
+      'A stale style history result replaced a newer restoration');
+    const current = buttonVariantHub.historyState();
+    check(buttonVariantHub.restoreHistory(savedRegistry, current.epoch, current.edit),
+      'Could not restore the saved registry after the history probe');
+    const beforeDraft = buttonVariantHub.historyState();
+    flushSync(() => buttonVariantHub.update(restoredVariant.id, restoredVariant.name, { ...restoredVariant.styles, hover: 'color: blue' }));
+    check(!buttonVariantHub.restoreHistory(load.contents, beforeDraft.epoch, beforeDraft.edit),
+      'A late style history result replaced a newer draft');
+    buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
+    const beforeSwitch = buttonVariantHub.historyState();
+    buttonVariantHub.selectDatabase(2);
+    check(!buttonVariantHub.restoreHistory(load.contents, beforeSwitch.epoch, beforeSwitch.edit),
+      'A style result from the previous database was applied');
+    buttonVariantHub.selectDatabase(0);
+    const latest = buttonVariantHub.loadOperation();
+    buttonVariantHub.receive({ ...latest, epoch: 1, contents: operations[operations.length - 2].contents, error: '' });
   } finally {
     buttonVariantHub.setSender(null);
     flushSync(() => root.unmount());
@@ -231,7 +254,7 @@ export function testNativeTextVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   textVariantHub.setSender((operation) => operations.push(operation));
   const load = textVariantHub.loadOperation();
-  textVariantHub.receive({ ...load, contents: '{"version":1,"variants":[]}', error: '' });
+  textVariantHub.receive({ ...load, epoch: 1, contents: '{"version":1,"variants":[]}', error: '' });
   check(textVariantHub.current().ready, 'Text variants did not load from an existing button registry');
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -297,10 +320,10 @@ export function testNativeTextVariants(): void {
     const invalid = JSON.parse(finalSave.contents);
     invalid.text.variants = [{}];
     const reload = textVariantHub.loadOperation();
-    textVariantHub.receive({ ...reload, contents: JSON.stringify(invalid), error: '' });
+    textVariantHub.receive({ ...reload, epoch: 1, contents: JSON.stringify(invalid), error: '' });
     check(!textVariantHub.current().ready && textVariantHub.current().error.includes('Invalid saved component variants'),
       'Invalid saved Text data must be reported rather than silently discarded');
-    textVariantHub.receive({ ...reload, contents: finalSave.contents, error: '' });
+    textVariantHub.receive({ ...reload, epoch: 1, contents: finalSave.contents, error: '' });
     check(textVariantHub.current().ready, 'Valid shared registry did not recover after an invalid load');
   } finally {
     textVariantHub.setSender(null);
@@ -367,13 +390,11 @@ export function testNativeButtonPresetDefaults(): void {
         }
       }
     }
-    const oldName = { ...copies[0], id: 'custom-old-name', name: 'Fray Button Text Small' };
-    const savedLegacy = JSON.stringify({ version: 1, variants: [oldName] });
-    check(parseButtonVariants(savedLegacy).length === 1,
-      'A saved custom variant colliding with a newly introduced built-in name must remain readable');
-    const matchingBuiltIn = builtInButtonVariants.find((variant) => variant.name === oldName.name);
-    check(matchingBuiltIn && matchingBuiltIn.id !== oldName.id,
-      'A saved custom variant must retain its ID even if its name matches a new preset');
+    const collision = { ...copies[0], id: 'custom-collision', name: 'Fray Button Text Small' };
+    let collisionRejected = false;
+    try { parseButtonVariants(JSON.stringify({ version: 1, variants: [collision] })); }
+    catch { collisionRejected = true; }
+    check(collisionRejected, 'Custom variant names must not collide with any built-in variant');
   } finally {
     flushSync(() => root.unmount());
     host.remove();

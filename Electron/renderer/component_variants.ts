@@ -341,20 +341,16 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
       !('variants' in parsed) || !Array.isArray(parsed.variants))
     throw new Error('Invalid component variant registry.');
   const ids = new Set<string>();
-  // Newly introduced preset names may already belong to independently saved custom variants.
-  const protectedBuiltins = builtins === builtInButtonVariants ? builtins.slice(0, 3) :
-    builtins === builtInTextVariants ? builtins.slice(0, 2) :
-    builtins === builtInContainerVariants || builtins === builtInLinkVariants ||
-    builtins === builtInStatusIconVariants || builtins === builtInStatusIconMenuVariants ? builtins.slice(0, 1) :
-    builtins === builtInTextFieldVariants ? builtins.slice(0, 3) : builtins;
-  const names = new Set<string>(protectedBuiltins.map((variant) => variant.name.toLocaleLowerCase()));
+  const names = new Set<string>(builtins.map((variant) => variant.name.toLocaleLowerCase()));
   return parsed.variants.map((item: unknown) => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
         !/^custom-[a-z0-9-]+$/.test(item.id) || ids.has(item.id) ||
         !('name' in item) || typeof item.name !== 'string' || !item.name.trim() ||
-        item.name !== item.name.trim() || names.has(item.name.toLocaleLowerCase()) ||
+        item.name !== item.name.trim() ||
         !('styles' in item) || !item.styles || typeof item.styles !== 'object')
       throw new Error('Invalid or duplicate component variant.');
+    if (names.has(item.name.toLocaleLowerCase()))
+      throw new Error(`Duplicate component variant name: ${item.name}.`);
     const styles = {} as Record<ButtonVariantState, string>;
     if (Object.keys(item.styles).length !== buttonVariantStates.length)
       throw new Error(`Invalid states for component variant ${item.name}.`);

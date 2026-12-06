@@ -14,12 +14,15 @@ import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPane
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
 import { layoutHub } from './layout_hub';
+import { buttonVariantHub } from './component_variant_hub';
 import { workspaceHub } from './workspace_hub';
 import { addCanvasPanel, canvasPaintOrder, defaultPanel as panel, defaultWorkspace, enterCanvas, leaveCanvas, moveCanvasPanel, parseWorkspace,
   raiseCanvasPanel, removeCanvasPanel, resizeCanvasPanel, sameCanvas,
   type CanvasLayout, type ResizeHandle, type WorkspaceDocument, type WorkspaceMode } from './workspace_model';
-import { applyRestored, newProjectState, recordRevision, revisionsToSend } from './project_state';
+import { applyRestored, layoutDomain, newProjectState, recordRevision, revisionsToSend } from './project_state';
 import type { ProjectState } from './project_state';
+import { newApplicationWorkspaceState, recordApplicationWorkspace, reconcileApplicationWorkspace,
+  restoreApplicationWorkspace, type ApplicationWorkspaceEdit } from './application_workspace_state';
 
 const gap = 8;
 const dividerHitSize = 14;
@@ -39,12 +42,15 @@ const initialLayout: Layout = {
 };
 
 const previewProject = 'preview';
+const applicationWorkspaceDomain = 'application:workspace';
 const minZoom = 0.1;
 const maxZoom = 3;
 const canvasGridSize = 32;
 const resizeHandles: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 // A step the Engine never answers must not block the next one forever.
 const historyTimeoutMs = 2000;
+const maxOutstandingHistoryRequests = 128;
+const applicationWorkspaceTimeoutMs = 5000;
 // A panel entering the layout starts at this fraction of its slot and grows to fill it.
 const entryStartFraction = 0.9;
 // Going fullscreen grows the panel part of the way, cuts to at least this fraction of the viewport, and grows to fill it.
@@ -146,6 +152,28 @@ interface Resize {
   capture: HTMLDivElement;
 }
 
+/** Combined history request, retained after timeout to recognize a late result. */
+interface PendingHistory {
+  /** Renderer-local request identity. */
+  id: number;
+  /** Project identity, or empty when no project is open. */
+  projectId: string;
+  /** Project layout revision at request time. */
+  fromRevision: number;
+  /** Application database generation when the request was sent. */
+  applicationEpoch: number;
+  /** Local projectless workspace version when the request was sent. */
+  applicationVersion: number;
+  /** Component style edit generation at request time. */
+  styleEdit: number;
+  /** Component style database generation at request time. */
+  styleEpoch: number;
+  /** Requested direction. */
+  direction: 'undo' | 'redo';
+  /** Whether another request is currently guarded. */
+  waiting: boolean;
+}
+
 /**
  * Collects all splits in a layout subtree.
  * @param node Subtree root, or null for an empty layout.
@@ -201,6 +229,9 @@ export default function Workspace(): React.JSX.Element {
   const project = useRef<ProjectState | null>(previewMode ? newProjectState(previewProject, previewProject) : null);
   const projects = useRef(new Map<string, ProjectState>(project.current ? [[previewProject, project.current]] : []));
   const applicationWorkspace = useRef<WorkspaceDocument>(defaultWorkspace());
+  const applicationState = useRef(newApplicationWorkspaceState(JSON.stringify(defaultWorkspace())));
+  const pendingHistory = useRef(new Map<number, PendingHistory>());
+  const nextHistoryRequest = useRef(0);
   const toggleRef = useRef<(panel: number) => void>(() => undefined);
   const slideSeconds = 2;
   const fitSeconds = 0.8;
@@ -226,6 +257,8 @@ export default function Workspace(): React.JSX.Element {
   const fading = useRef<string | null>(null);
   const fullscreenRef = useRef<string | null>(null);
   const settling = useRef(false);
+  const modeTransition = useRef(0);
+  const cameraBeforeModeTransition = useRef<{ x: number; y: number; zoom: number } | null>(null);
   // True from the start of a mode change until its arrival has finished, which disables the return button.
   const [transitioning, setTransitioning] = useState(false);
   // The canvas camera from before a panel went fullscreen, which it returns to afterwards.
@@ -760,6 +793,8 @@ export default function Workspace(): React.JSX.Element {
    * @param fresh Whether the canvas is being created for the first time.
    */
   const slideToMode = (next: WorkspaceDocument, fresh: boolean): void => {
+    const transition = ++modeTransition.current;
+    cameraBeforeModeTransition.current = { ...camera.current };
     const world = canvasRef.current;
     const view = viewportRef.current;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -768,8 +803,13 @@ export default function Workspace(): React.JSX.Element {
      * Applies and animates the incoming mode after the outgoing workspace has cleared.
      */
     const arrive = (): void => {
+      if (modeTransition.current !== transition) return;
       settling.current = false;
-      gsap.delayedCall(reduced ? 0 : half, () => setTransitioning(false));
+      gsap.delayedCall(reduced ? 0 : half, () => {
+        if (modeTransition.current !== transition) return;
+        cameraBeforeModeTransition.current = null;
+        setTransitioning(false);
+      });
       cameraTween.current?.kill();
       const goal = fresh ? { x: viewport.width / 2 - viewport.width / (2 * freshZoom),
         y: viewport.height / 2 - viewport.height / (2 * freshZoom), zoom: freshZoom } : { ...camera.current };
@@ -792,6 +832,7 @@ export default function Workspace(): React.JSX.Element {
       }
       if (next.mode === 'canvas') {
         requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (modeTransition.current !== transition) return;
           applyCameraRef.current();
           gsap.set(world, { autoAlpha: 1 });
           tweenCamera(goal, half, 'power2.out');
@@ -810,6 +851,7 @@ export default function Workspace(): React.JSX.Element {
       } else {
         gsap.set(world, { x: viewport.width, autoAlpha: 0 });
         requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (modeTransition.current !== transition) return;
           gsap.fromTo(world, { x: viewport.width + gap * 2, autoAlpha: 1 }, { x: 0, duration: half, ease: 'power2.out', overwrite: true });
         }));
       }
@@ -825,6 +867,7 @@ export default function Workspace(): React.JSX.Element {
      * Animates the current workspace offscreen before arriving at the new mode.
      */
     const slideOut = (): void => {
+      if (modeTransition.current !== transition) return;
       // Every panel has to clear the left edge before the cut, so the shift covers the rightmost panel, which on a
       // canvas can sit well beyond the viewport.
       const worldX = Number(gsap.getProperty(world, 'x'));
@@ -876,11 +919,45 @@ export default function Workspace(): React.JSX.Element {
    */
   const publish = (original?: Layout): void => {
     const active = project.current;
-    if (!active || (original && JSON.stringify(original) === JSON.stringify(layoutRef.current))) return;
+    if (original && JSON.stringify(original) === JSON.stringify(layoutRef.current)) return;
     const document = documentOf();
     const json = JSON.stringify(document);
+    if (!active) {
+      applicationWorkspace.current = document;
+      const edit = recordApplicationWorkspace(applicationState.current, json);
+      if (edit) sendApplicationEdit(edit);
+      return;
+    }
     const revision = recordRevision(active, document, json);
     if (active.id !== previewProject) layoutHub.sendLayout(active.path, revision, json);
+  };
+
+  /** Sends a queued projectless workspace edit and reports synchronous transport failures. @param edit Edit selected for transmission. */
+  const sendApplicationEdit = (edit: ApplicationWorkspaceEdit): void => {
+    try {
+      layoutHub.sendApplication(edit.before, edit.layout, edit.epoch, edit.edit);
+      window.setTimeout(() => {
+        const state = applicationState.current;
+        if (!state.pending.some((pending) => pending.edit === edit.edit && pending.epoch === edit.epoch)) return;
+        reconcileApplicationWorkspace(state, { layout: '', epoch: 0, edit: 0, error: '' });
+        notify({ type: 'error', title: 'Application workspace result delayed',
+          description: 'The Engine has not reported the edit; the saved workspace will be reloaded.' });
+        try {
+          layoutHub.requestApplication();
+        } catch (error) {
+          reportError(error);
+        }
+      }, applicationWorkspaceTimeoutMs);
+    } catch (error) {
+      reportError(error);
+      const reset = reconcileApplicationWorkspace(applicationState.current, { layout: '', epoch: 0, edit: 0, error: '' });
+      if (reset.error) notify({ type: 'error', title: 'Application workspace', description: reset.error });
+      try {
+        layoutHub.requestApplication();
+      } catch (requestError) {
+        reportError(requestError);
+      }
+    }
   };
 
   /**
@@ -998,8 +1075,132 @@ export default function Workspace(): React.JSX.Element {
     if (state) state.path = path;
   }), []);
 
+  /** Cancels an in-progress gesture or mode transition before showing an authoritative workspace. */
+  const cancelForApplicationRestore = (): void => {
+    const interrupted = !!(drag.current || resize.current || canvasGesture.current || cameraBeforeModeTransition.current);
+    if (drag.current) {
+      const active = drag.current;
+      drag.current = null;
+      releaseCapture(active.capture, active.pointerId);
+      setDraggedId(null);
+    }
+    if (resize.current) {
+      const active = resize.current;
+      resize.current = null;
+      releaseCapture(active.capture, active.pointerId);
+    }
+    if (canvasGesture.current) {
+      const active = canvasGesture.current;
+      canvasGesture.current = null;
+      releaseCapture(active.capture, active.pointerId);
+    }
+    modeTransition.current++;
+    settling.current = false;
+    setTransitioning(false);
+    cameraTween.current?.kill();
+    if (cameraBeforeModeTransition.current) {
+      camera.current = cameraBeforeModeTransition.current;
+      cameraBeforeModeTransition.current = null;
+    }
+    if (canvasRef.current) {
+      gsap.killTweensOf(canvasRef.current);
+      gsap.set(canvasRef.current, { autoAlpha: 1 });
+    }
+    if (viewportRef.current) {
+      gsap.killTweensOf(viewportRef.current);
+      viewportRef.current.style.setProperty('--grid-alpha', '1');
+    }
+    if (fullscreenRef.current) leaveFullscreen();
+    if (interrupted)
+      notify({ type: 'error', title: 'Workspace changed',
+        description: 'The current gesture was cancelled because the application workspace was restored.' });
+  };
+
+  useEffect(() => layoutHub.subscribeApplication((snapshot) => {
+    if (previewMode) return;
+    try {
+      if (!snapshot.epoch && !snapshot.error && pendingHistory.current.size) {
+        pendingHistory.current.clear();
+        for (const state of projects.current.values()) state.pending = false;
+        notify({ type: 'error', title: 'History interrupted',
+          description: 'History results were interrupted by an Engine reconnection.' });
+      }
+      const update = reconcileApplicationWorkspace(applicationState.current, snapshot);
+      if (update.error)
+        notify({ type: 'error', title: 'Application workspace', description: update.error });
+      if (update.refresh) layoutHub.requestApplication();
+      if (update.layout !== null) {
+        const document = parseWorkspace(JSON.parse(update.layout));
+        applicationWorkspace.current = document;
+        if (!project.current) {
+          cancelForApplicationRestore();
+          nextId.current = nextSplitNumber(document.fixed);
+          showDocument(document, false);
+          applyCameraRef.current();
+        }
+      }
+      for (const edit of update.send) {
+        if (applicationState.current.epoch !== edit.epoch) break;
+        sendApplicationEdit(edit);
+      }
+    } catch (error) {
+      reportError(error);
+    }
+  }), []);
+
   // Applies the Engine's answer to an undo or redo, unless the user has moved on since asking.
   useEffect(() => layoutHub.subscribeRestored((restored) => {
+    const pending = pendingHistory.current.get(restored.requestId);
+    if (restored.requestId !== 0) {
+      if (!pending || pending.projectId !== restored.id || pending.fromRevision !== restored.fromRevision) return;
+      pendingHistory.current.delete(restored.requestId);
+      pending.waiting = false;
+      const state = projects.current.get(restored.id);
+      if (state) state.pending = false;
+      if (restored.error) {
+        notify({ type: 'error', title: `Could not ${pending.direction}`, description: restored.error });
+        buttonVariantHub.refresh();
+        return;
+      }
+      if (!restored.changed) {
+        if ((project.current?.id ?? '') === pending.projectId)
+          notify({ type: 'error', title: `Nothing left to ${pending.direction}` });
+        return;
+      }
+      if (restored.domain === applicationWorkspaceDomain) {
+        try {
+          const document = parseWorkspace(JSON.parse(restored.payload));
+          if (restored.applicationEpoch !== pending.applicationEpoch ||
+              !restoreApplicationWorkspace(applicationState.current, restored.applicationEpoch,
+                                           pending.applicationVersion, restored.payload)) {
+            layoutHub.requestApplication();
+            return;
+          }
+          applicationWorkspace.current = document;
+          if (!project.current) {
+            cancelForApplicationRestore();
+            nextId.current = nextSplitNumber(document.fixed);
+            showDocument(document, true);
+            applyCameraRef.current();
+          }
+        } catch (error) {
+          reportError(error);
+        }
+        return;
+      }
+      if (restored.domain === 'application:styles') {
+        try {
+          if (restored.applicationEpoch !== pending.styleEpoch ||
+              !buttonVariantHub.restoreHistory(restored.payload, pending.styleEpoch, pending.styleEdit))
+            notify({ type: 'error', title: 'Style history changed',
+              description: 'The restored styles could not replace newer or unsaved local edits.' });
+        } catch (error) {
+          reportError(error);
+        }
+        return;
+      }
+      if (restored.domain !== layoutDomain) return;
+    }
     const state = projects.current.get(restored.id);
     if (!state) return;
     try {
@@ -1030,7 +1231,8 @@ export default function Workspace(): React.JSX.Element {
   useEffect(() => layoutHub.subscribeRequested((requested) => {
     const state = projects.current.get(requested.id);
     if (!state) return;
-    for (const [revision, json] of revisionsToSend(state, requested)) layoutHub.sendLayout(state.path, revision, json);
+    const revisions = revisionsToSend(state, requested);
+    for (const [revision, json] of revisions) layoutHub.sendLayout(state.path, revision, json);
   }), []);
 
   /**
@@ -1039,19 +1241,47 @@ export default function Workspace(): React.JSX.Element {
    */
   const stepHistory = (direction: 'undo' | 'redo'): void => {
     const active = project.current;
-    if (!active || active.id === previewProject || active.pending || drag.current || resize.current) return;
-    active.pending = true;
-    active.direction = direction;
-    window.setTimeout(() => { active.pending = false; }, historyTimeoutMs);
-    layoutHub.sendStep(active.path, direction, active.revision);
+    if (active?.id === previewProject || [...pendingHistory.current.values()].some((request) => request.waiting) ||
+        drag.current || resize.current ||
+        canvasGesture.current || settling.current) return;
+    if (pendingHistory.current.size >= maxOutstandingHistoryRequests) {
+      notify({ type: 'error', title: `Could not ${direction}`,
+        description: 'Too many history results are outstanding. Reconnect to the Engine before trying again.' });
+      return;
+    }
+    if (!applicationState.current.epoch) {
+      notify({ type: 'error', title: `Could not ${direction}`, description: 'Application workspace is still synchronizing.' });
+      return;
+    }
+    const styles = buttonVariantHub.historyState();
+    const styleEpoch = !styles.dirty && styles.epoch === applicationState.current.epoch ? styles.epoch : 0;
+    const pending: PendingHistory = { id: ++nextHistoryRequest.current, projectId: active?.id ?? '',
+      fromRevision: active?.revision ?? 0, applicationEpoch: applicationState.current.epoch,
+      applicationVersion: applicationState.current.version, styleEpoch, styleEdit: styles.edit,
+      direction, waiting: true };
+    pendingHistory.current.set(pending.id, pending);
+    if (active) {
+      active.pending = true;
+      active.direction = direction;
+    }
+    window.setTimeout(() => {
+      if (!pendingHistory.current.has(pending.id) || !pending.waiting) return;
+      pending.waiting = false;
+      if (active) active.pending = false;
+      notify({ type: 'error', title: `${direction === 'undo' ? 'Undo' : 'Redo'} result delayed`,
+        description: 'The Engine has not reported the result yet.' });
+    }, historyTimeoutMs);
+    layoutHub.sendStep(pending.projectId, direction, pending.fromRevision, pending.id, pending.styleEpoch,
+      styleEpoch ? styles.contents : '');
   };
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;
 
   useEffect(() => window.frayBridge?.onHistoryStep((direction) => {
-    // Text fields keep their own undo; project history applies everywhere else.
+    // Text fields keep their own undo; shared history applies everywhere else.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA)$/.test(focused.tagName)))
+    if (focused instanceof HTMLElement && (focused.isContentEditable || focused instanceof HTMLTextAreaElement ||
+        (focused instanceof HTMLInputElement && /^(text|search|url|tel|email|password|number)$/.test(focused.type))))
       document.execCommand(direction);
     else stepRef.current(direction);
   }), []);

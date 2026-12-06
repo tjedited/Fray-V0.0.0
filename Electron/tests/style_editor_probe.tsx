@@ -147,7 +147,7 @@ export function unmountAccordionProbe(): void {
 export function testAccordionVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   accordionVariantHub.setSender((operation) => operations.push(operation));
-  accordionVariantHub.receive({ ...accordionVariantHub.loadOperation(), error: '' });
+  accordionVariantHub.receive({ ...accordionVariantHub.loadOperation(), epoch: 1, error: '' });
   check(accordionVariantHub.current().ready, 'Older registry did not load Accordion Group defaults');
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -281,7 +281,7 @@ export function unmountAutocompleteProbe(): void {
 export function testAutocompleteVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   autocompleteVariantHub.setSender((operation) => operations.push(operation));
-  autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), error: '' });
+  autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), epoch: 1, error: '' });
   systemFontsHub.receive(['Arial', 'Font "Quoted"', 'Roboto']);
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -394,7 +394,7 @@ export function testDropdownVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   dropdownVariantHub.setSender((operation) => operations.push(operation));
   const load = dropdownVariantHub.loadOperation();
-  dropdownVariantHub.receive({ ...load, error: '' });
+  dropdownVariantHub.receive({ ...load, epoch: 1, error: '' });
   check(dropdownVariantHub.current().ready, 'Older registry did not load dropdown defaults');
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -518,7 +518,7 @@ export function testColorFieldVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   colorFieldVariantHub.setSender((operation) => operations.push(operation));
   const load = colorFieldVariantHub.loadOperation();
-  colorFieldVariantHub.receive({ ...load, error: '' });
+  colorFieldVariantHub.receive({ ...load, epoch: 1, error: '' });
   check(colorFieldVariantHub.current().ready, 'Older registry did not load Color Field defaults');
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -629,7 +629,7 @@ export function testIconButtonVariants(): void {
   const operations: ButtonVariantOperation[] = [];
   iconButtonVariantHub.setSender((operation) => operations.push(operation));
   const load = iconButtonVariantHub.loadOperation();
-  iconButtonVariantHub.receive({ ...load, error: '' });
+  iconButtonVariantHub.receive({ ...load, epoch: 1, error: '' });
   check(iconButtonVariantHub.current().ready && iconButtonVariantHub.current().variants.length === 5,
     'An older registry must load Icon Button defaults');
   const host = document.createElement('div');
@@ -1044,7 +1044,7 @@ export async function testStyleEditor(): Promise<void> {
     const variantOperations: ButtonVariantOperation[] = [];
     buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
     const variantLoad = buttonVariantHub.loadOperation();
-    buttonVariantHub.receive({ ...variantLoad, error: '' });
+    buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });
     check(statusIconVariantHub.current().ready &&
       statusIconVariantHub.current().variants.some((variant) => variant.id === 'fray-status-icon-default'),
     'Older registries without Status Icon data must load the packaged default');
@@ -2405,9 +2405,11 @@ export async function testStyleEditor(): Promise<void> {
       ] as const) {
         const builtin = builtins.find((item) => item.id === id);
         check(builtin, `Missing ${id}`);
-        const existing = { ...builtin, id: 'custom-before-notification' };
-        check(parseButtonVariants(JSON.stringify({ version: 1, variants: [existing] }), builtins).length === 1,
-          `Existing custom names must not conflict with ${id}`);
+        const duplicate = { ...builtin, id: 'custom-duplicate' };
+        let rejected = false;
+        try { parseButtonVariants(JSON.stringify({ version: 1, variants: [duplicate] }), builtins); }
+        catch { rejected = true; }
+        check(rejected, `Custom names must not conflict with ${id}`);
       }
     } finally {
       flushSync(() => {

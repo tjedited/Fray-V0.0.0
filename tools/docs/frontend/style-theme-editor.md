@@ -90,4 +90,4 @@ Select **Slider** under **Component** to edit and preview the range bar used bes
 
 ## Storage
 
-The Engine saves the shared native component variant registry in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Older registries load without the newer component sections. The former MUI button stylesheet editor is removed; existing `fray_button.css` files are left untouched but are no longer loaded or migrated.
+The Engine saves the shared native component variant registry in the `Fray Styles` folder next to the Engine, so edits persist across sessions. Component sections may be omitted and then use packaged defaults. Custom variant names must be distinct from all built-in names; a conflicting registry is reported without replacing the saved file. The former MUI button stylesheet editor is removed; existing `fray_button.css` files are left untouched but are no longer loaded or migrated.

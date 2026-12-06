@@ -87,7 +87,6 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Select, copy and filter Console entries', done: true },
     { title: 'Reconstruct historical multicast recipient counts', done: false },
     { title: 'Add Console command input', done: false },
-    { title: 'Migrate incompatible older log-session schemas', done: false },
   ] },
   { title: 'Prompts and extensions', features: [
     { title: 'Request prompts asynchronously from Engine, Main and Renderer', done: true },

@@ -90,6 +90,7 @@ enum MessageType {
   reserved "MESSAGE_TYPE_APPLICATION_STYLE";
   MESSAGE_TYPE_SYSTEM_FONTS = 34;
   MESSAGE_TYPE_BUTTON_VARIANTS = 35;
+  MESSAGE_TYPE_APPLICATION_WORKSPACE = 36;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -196,6 +197,26 @@ enum Command {
   COMMAND_BUTTON_VARIANTS_REQUEST = 50;
   // Engine sends the result of a button variant registry operation.
   COMMAND_BUTTON_VARIANTS = 51;
+  // Renderer requests or records the projectless workspace.
+  COMMAND_APPLICATION_WORKSPACE_REQUEST = 52;
+  // Engine sends the current projectless workspace or an operation error.
+  COMMAND_APPLICATION_WORKSPACE = 53;
+}
+
+// Request or authoritative result for the workspace used without an open project.
+message ApplicationWorkspace {
+  // True for an edit, false for a snapshot request.
+  bool save = 1;
+  // Edit's preceding serialized document.
+  string before = 2;
+  // Edited document in a request; current stored document in a result, or empty before the first edit.
+  string layout = 3;
+  // Engine database generation captured with the displayed workspace.
+  uint64 epoch = 4;
+  // Renderer edit identity; zero for an unsolicited or requested snapshot.
+  uint64 edit = 5;
+  // Error text if the requested operation failed.
+  string error = 6;
 }
 
 // Request or result for the application-wide native button variant registry.
@@ -208,6 +229,10 @@ message ButtonVariants {
   string error = 3;
   // Renderer edit number echoed in the result.
   uint64 edit = 4;
+  // Registry contents on which a save is based; empty for a load.
+  string before = 5;
+  // Selected application database generation.
+  uint64 epoch = 6;
 }
 
 // The font families installed on this computer, sorted and without duplicates. Read once at startup.
@@ -507,17 +532,24 @@ enum HistoryDirection {
   HISTORY_DIRECTION_REDO = 2;
 }
 
-// For project requests, an empty domain means global within the project; from_revision is the displayed
-// layout revision. An application request has no target project, names application:preferences, and uses
-// from_revision zero. Combined application/project navigation is not yet available.
+// For scoped project requests, an empty domain means global within the project; from_revision is the displayed
+// layout revision. An application request names application:preferences and uses from_revision zero.
+// A combined request names the active project by ID, or leaves project_id empty when none is open.
 message HistoryStep {
   HistoryDirection direction = 1;
   string domain = 2;
   uint64 from_revision = 3;
+  bool combined = 4;
+  string project_id = 5;
+  uint64 request_id = 6;
+  // Database generation of the displayed, saved styles, or zero when styles are unsynchronized.
+  uint64 style_epoch = 7;
+  // Displayed saved registry for a guarded style step; empty when styles are unsynchronized.
+  string style_before = 8;
 }
 
 // Result of a history step, including the revision and payload when a change occurred.
-// Application preference results have an empty id and a JSON-encoded ApplicationPreferences payload.
+// Application preference results have a JSON-encoded ApplicationPreferences payload.
 message HistoryRestored {
   // Stable project identity.
   string id = 1;
@@ -531,6 +563,12 @@ message HistoryRestored {
   uint64 revision = 5;
   // Domain-defined restored data when changed is true.
   string payload = 6;
+  // Error text if the step could not be completed.
+  string error = 7;
+  // Echoes the combined request's identity; zero for a scoped request.
+  uint64 request_id = 8;
+  // Database generation for an application-domain restoration.
+  uint64 application_epoch = 9;
 }
 
 // Request for locally retained revisions the Engine needs to reconstruct history.

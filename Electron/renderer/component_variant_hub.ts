@@ -29,6 +29,10 @@ export interface ButtonVariantOperation {
   save: boolean;
   /** Local edit generation echoed by the Engine. */
   edit: number;
+  /** Previous serialized registry for guarded saves. */
+  before: string;
+  /** Database generation for saves; zero for loads. */
+  epoch: number;
 }
 
 /** Component catalogs stored together in the native variant registry. */
@@ -92,6 +96,8 @@ let sliderStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
+let epoch = 0;
+let expectedEpoch = 0;
 
 /**
  * Publishes component catalogs together so a save cannot lose another component's changes.
@@ -166,6 +172,26 @@ function publishError(error: string, ready = true): void {
     slider: { ...snapshots.slider, ready, error },
   };
   for (const listener of [...listeners]) listener();
+}
+
+/**
+ * Requests the authoritative registry without discarding local edits.
+ * A failed operation may have committed before its response or file replacement failed.
+ * This asks for a fresh receipt, like checking the cabinet after an interrupted filing.
+ * See {@link createVariantHub}.
+ */
+function requestLoad(): void {
+  if (!sender) {
+    publishError('Component variant messaging is unavailable. Your changes have not been discarded.');
+    return;
+  }
+  try {
+    sender({ contents: initialContents, save: false, edit, before: '', epoch: 0 });
+  } catch (error) {
+    const message = `Could not request component variants: ${error instanceof Error ? error.message : String(error)}`;
+    publishError(message, snapshots.button.ready);
+    log.electronError(message);
+  }
 }
 
 /**
@@ -327,18 +353,19 @@ function save(kind: ComponentKind, catalog: Catalog): void {
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
   });
   const checked = parseCatalogs(next);
+  const before = contents;
   contents = next;
   dirty = true;
   const nextEdit = ++edit;
   apply(checked);
-  if (!sender) {
-    const error = 'Component variant messaging is unavailable. Your changes have not been saved.';
+  if (!sender || !epoch) {
+    const error = 'Component variants are not synchronized. Your changes have not been saved.';
     publishError(error);
     log.electronError(error);
     return;
   }
   try {
-    sender({ contents, save: true, edit: nextEdit });
+    sender({ before, contents, save: true, edit: nextEdit, epoch });
   } catch (error) {
     const message = `Could not send component variants: ${error instanceof Error ? error.message : String(error)}`;
     publishError(message);
@@ -405,7 +432,54 @@ function createVariantHub(kind: ComponentKind) {
     /** Installs the independent Engine sender. @param next Sender, or null during teardown. */
     setSender(next: ((operation: ButtonVariantOperation) => void) | null): void { sender = next; },
     /** Builds the initial load operation. @returns Empty registry and current edit generation. */
-    loadOperation(): ButtonVariantOperation { return { contents: initialContents, save: false, edit }; },
+    loadOperation(): ButtonVariantOperation { return { contents: initialContents, save: false, edit, before: '', epoch: 0 }; },
+    /**
+     * Synchronizes the registry after the selected application database changes.
+     * Pending edits must not be sent to a different history database.
+     * This requests a fresh cabinet label while preserving local drafts; see {@link receive}.
+     * @param next Selected database generation, or zero on reconnection.
+     */
+    selectDatabase(next: number): void {
+      if (!next) {
+        epoch = 0;
+        expectedEpoch = 0;
+        if (dirty) publishError('Component variant edits were interrupted. Your changes have not been discarded.');
+        return;
+      }
+      if (next <= expectedEpoch) return;
+      expectedEpoch = next;
+      epoch = 0;
+      if (dirty) publishError('The application database changed before component variants were confirmed. Your changes have not been discarded.');
+      requestLoad();
+    },
+    /** Requests an authoritative registry after an uncertain operation. */
+    refresh(): void { requestLoad(); },
+    /**
+     * Captures the registry generation for a combined history request.
+     * A later result must not replace a draft or an edit made after the request.
+     * This captures the current cabinet label and edit counter; see {@link restoreHistory}.
+     * @returns Current synchronization and edit state.
+     */
+    historyState(): { epoch: number; edit: number; dirty: boolean; contents: string } {
+      return { epoch, edit, dirty, contents };
+    },
+    /**
+     * Applies a guarded Engine history result to all component catalogs.
+     * An intervening edit or database switch must preserve the newer local registry.
+     * This checks the captured label before replacing the cabinet contents; see {@link historyState}.
+     * @param restored Restored registry.
+     * @param selectedEpoch Database generation captured at request time.
+     * @param selectedEdit Edit generation captured at request time.
+     * @returns Whether the restored registry was applied.
+     */
+    restoreHistory(restored: string, selectedEpoch: number, selectedEdit: number): boolean {
+      if (!epoch || epoch !== selectedEpoch || edit !== selectedEdit || dirty) return false;
+      const catalogs = parseCatalogs(restored);
+      contents = restored;
+      edit++;
+      apply(catalogs);
+      return true;
+    },
     /**
      * Registers an independent copy of a built-in or custom variant.
      * Copies do not inherit later source changes, preserving the user's chosen snapshot.
@@ -538,8 +612,17 @@ function createVariantHub(kind: ComponentKind) {
      * @param result Independent load or save result.
      */
     receive(result: ButtonVariantOperation & { error: string }): void {
+      if (result.epoch && result.epoch < expectedEpoch) return;
+      if (result.save && result.epoch !== epoch) {
+        if (result.error && result.edit === edit) {
+          publishError(result.error, snapshots[kind].ready);
+          requestLoad();
+        }
+        return;
+      }
       if (result.error) {
         if (result.edit >= edit) publishError(result.error, snapshots[kind].ready);
+        if (result.save && result.edit === edit) requestLoad();
         return;
       }
       if (result.save) {
@@ -549,10 +632,23 @@ function createVariantHub(kind: ComponentKind) {
         }
         return;
       }
-      if (result.edit !== edit) return;
+      if (!result.epoch) {
+        publishError('Component variants have no application database generation.', false);
+        return;
+      }
+      expectedEpoch = result.epoch;
+      epoch = result.epoch;
+      if (result.edit !== edit) {
+        if (dirty) publishError('Component variants changed while loading. Your unsaved changes have been preserved.');
+        return;
+      }
       if (dirty) {
         if (result.contents !== contents)
           publishError('Saved component variants differ from unsaved changes. Your changes have been preserved.');
+        else {
+          dirty = false;
+          if (snapshots[kind].error) publishError('');
+        }
         return;
       }
       try {

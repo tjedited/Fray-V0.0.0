@@ -144,6 +144,27 @@ const categories = [
 ] as const;
 type Category = typeof categories[number];
 
+/** One independently selected variant in a shared property editor. */
+export interface ComponentPropertyColumn {
+  /** Stable column identity, including when multiple columns show the same variant. */
+  id: string;
+  /** Component and variant represented by this column. */
+  component: ComponentKind;
+  variant: ButtonVariant;
+  /** Component registry and its packaged defaults. */
+  hub: typeof buttonVariantHub;
+  builtins: readonly ButtonVariant[];
+  /** Interaction state and whether the registry is ready for edits. */
+  state: ButtonVariantState;
+  ready: boolean;
+  /** Whether raw CSS has an unfinished draft for this variant and state. */
+  hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
+  /** Whether this column is the active compact preview. */
+  active: boolean;
+  /** Selects this column for compact previews. */
+  onPreview: () => void;
+}
+
 /**
  * Finds exact declarations without treating an expanded shorthand as an independently removable property.
  * Resetting a longhand must not remove a user's shorthand or unrelated styles.
@@ -224,6 +245,35 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
   previewId: string;
   onPreviewVariant: (variantId: string) => void;
 }): React.JSX.Element {
+  const columns = variants.map((variant): ComponentPropertyColumn => ({
+    id: variant.id, variant, hub, builtins, component, state, ready, hasDraft,
+    active: variant.id === previewId, onPreview: () => onPreviewVariant(variant.id),
+  }));
+  return <NativeComparisonProperties columns={columns} hasAnyDraft={hasAnyDraft}
+    resetSignal={resetSignal} component={component} hub={hub} ready={ready} />;
+}
+
+/**
+ * Renders one shared property catalog for independently selected component columns.
+ * Comparison columns need the same rows while reading and editing their own registries and states.
+ * It keeps drafts keyed by column and selection, like separate notes alongside a common property list.
+ * See {@link NativeComponentProperties} for the single-component adapter.
+ * @param props.columns Independent component and variation selections.
+ * @param props.hasAnyDraft Whether raw CSS contains an unfinished draft.
+ * @param props.resetSignal Built-in variant whose drafts should be discarded.
+ * @param props.component Component for custom-property management.
+ * @param props.hub Registry for custom-property management.
+ * @param props.ready Whether custom-property management is available.
+ * @returns Shared property catalog and column values.
+ */
+export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, component, hub, ready }: {
+  columns: readonly ComponentPropertyColumn[];
+  hasAnyDraft: boolean;
+  resetSignal: { id: string; revision: number } | null;
+  component: ComponentKind;
+  hub: typeof buttonVariantHub;
+  ready: boolean;
+}): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
   const [category, setCategory] = useState<Category>('Dimensions');
@@ -238,9 +288,14 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
   unfinishedDrafts.current = hasAnyDraft || drafts.size > 0;
   useEffect(() => {
     if (!resetSignal) return;
-    setDrafts((previous) => new Map([...previous].filter(([key]) => !key.startsWith(`${resetSignal.id}:`))));
-    setTextMode((previous) => new Set([...previous].filter((key) => !key.startsWith(`${resetSignal.id}:`))));
-  }, [resetSignal]);
+    /** Checks whether a draft belongs to the reset component and variant. @param key Serialized draft key. @returns Whether to discard it. */
+    const matchesReset = (key: string): boolean => {
+      const parts: unknown = JSON.parse(key);
+      return Array.isArray(parts) && parts[1] === component && parts[2] === resetSignal.id;
+    };
+    setDrafts((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
+    setTextMode((previous) => new Set([...previous].filter((key) => !matchesReset(key))));
+  }, [component, resetSignal]);
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
     Dimensions: dimensions,
     'Padding and margin': spacing,
@@ -264,7 +319,9 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
     'Specialized layout properties': specialized,
   };
   const properties: readonly Property[] = category === 'Custom'
-    ? [...new Set([...customProperties(hub.current().variants), ...customNames])].sort().map((name) => ({ name, label: name }))
+    ? [...new Set([...customProperties(hub.current().variants),
+      ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
+      .sort().map((name) => ({ name, label: name }))
     : propertyGroups[category] ?? [];
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
 
@@ -272,14 +329,16 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
    * Applies an individual value against the latest registry, keeping raw drafts untouched.
    * A concurrent registry update must not be overwritten by a stale rendered variant.
    * The current card is fetched before adding the note; see {@link buttonVariantHub.update}.
-   * @param variantId Variant being changed.
+   * @param column Column and registry being changed.
    * @param property CSS property name.
    * @param value Valid value, or an empty string to remove exact declarations.
    * @returns Whether the update was accepted.
    */
-  function apply(variantId: string, property: string, value: string): boolean {
+  function apply(column: ComponentPropertyColumn, property: string, value: string): boolean {
     try {
-      if (hasDraft(variantId, state)) throw new Error('Finish or discard the raw CSS draft before editing properties.');
+      const { variant, state, hub, builtins, component } = column;
+      const variantId = variant.id;
+      if (column.hasDraft(variantId, state)) throw new Error('Finish or discard the raw CSS draft before editing properties.');
       const current = hub.current().variants.find((variant) => variant.id === variantId);
       if (!current) throw new Error('The selected variant is no longer available.');
       if (current.id.startsWith('custom-')) {
@@ -356,13 +415,13 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
    * Invalid text must not replace the last valid registry or a separate raw CSS draft.
    * The local draft is a pencil note until it is valid; see {@link apply}.
    * @param key Variant, state and property key.
-   * @param variantId Edited variant.
+   * @param column Edited column.
    * @param property Edited property.
    * @param value Current input.
    */
-  function editText(key: string, variantId: string, property: string, value: string): void {
+  function editText(key: string, column: ComponentPropertyColumn, property: string, value: string): void {
     setTextMode((previous) => new Set(previous).add(key));
-    if (value && CSS.supports(property, value) && apply(variantId, property, value)) {
+    if (value && CSS.supports(property, value) && apply(column, property, value)) {
       setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
     } else {
       setDrafts((previous) => new Map(previous).set(key, value));
@@ -393,10 +452,10 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
             onChange={(value) => setActiveProperties((previous) => ({ ...previous, [category]: value }))} />
         </label>
         <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
-          <NativeDropdown label="Compact variant" value={variants.length ? previewId : ''} disabled={!variants.length}
-            options={variants.length ? variants.map((variant) => ({ value: variant.id, label: variant.name })) :
+          <NativeDropdown label="Compact variant" value={columns.find((column) => column.active)?.id ?? ''} disabled={!columns.length}
+            options={columns.length ? columns.map((column) => ({ value: column.id, label: column.variant.name })) :
               [{ value: '', label: 'No variants' }]}
-            onChange={onPreviewVariant} />
+            onChange={(value) => columns.find((column) => column.id === value)?.onPreview()} />
         </label>
       </div>
       {category === 'Custom' && (
@@ -422,14 +481,15 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
               aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
           </div>
           <div className="style-editor-property-values">
-            {variants.map((variant) => {
-              const key = `${variant.id}:${state}:${property.name}`;
+            {columns.map((column) => {
+              const { variant, state, hub } = column;
+              const key = JSON.stringify([column.id, column.component, variant.id, state, property.name]);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
               const defaultValue = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, property.name);
               const inherited = !explicitValue && !!defaultValue && !drafts.has(key);
               const value = drafts.get(key) ?? (explicitValue || defaultValue);
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
-              const disabled = !ready || hasDraft(variant.id, state);
+              const disabled = !column.ready || column.hasDraft(variant.id, state);
               const numeric = property.rules && parseScrubbingText(value, property.rules, true);
               const isColorProperty = property.name === 'background-color' || property.name === 'background' ||
                 property.name === 'background-image';
@@ -444,47 +504,47 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
               const graphical = !drafts.has(key) && !textMode.has(key) && (numeric || color || box);
               const label = `${variant.name} ${property.name}`;
               return (
-                <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={variant.id}
-                  data-active={variant.id === previewId} onMouseEnter={() => onPreviewVariant(variant.id)}
-                  onFocusCapture={() => onPreviewVariant(variant.id)}>
+                <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={column.id}
+                  data-active={column.active} onMouseEnter={column.onPreview}
+                  onFocusCapture={column.onPreview}>
                   <NativeText className="style-editor-property-variant-label">{variant.name}{inherited && ' (Default)'}</NativeText>
                   <button type="button" className="style-editor-property-preview"
                     aria-label={`Preview ${variant.name} for ${property.label}`}
-                    onFocus={() => onPreviewVariant(variant.id)} onClick={() => onPreviewVariant(variant.id)}>
+                    onFocus={column.onPreview} onClick={column.onPreview}>
                     <NativeText>{variant.name}{inherited && ' (Default)'}</NativeText>
                   </button>
                   <div className="style-editor-property-input">
                     {property.name === 'font-family' ? (
                       <NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
                         invalid={invalid} placeholder="No value shown"
-                        onChange={(next) => editText(key, variant.id, property.name, next)}
+                        onChange={(next) => editText(key, column, property.name, next)}
                         onSelect={(family) => {
-                          if (apply(variant.id, property.name, cssFontFamily(family)))
+                          if (apply(column, property.name, cssFontFamily(family)))
                             setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                         }}
                         onBlur={() => {
-                          if (drafts.get(key) === '' && apply(variant.id, property.name, ''))
+                          if (drafts.get(key) === '' && apply(column, property.name, ''))
                             setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                         }} />
                     ) : graphical && property.rules ? (
                       <FraySlider variant="value" aria-label={label} value={value} rules={property.rules} disabled={disabled}
-                        onValueChange={(next) => { apply(variant.id, property.name, next); }} />
+                        onValueChange={(next) => { apply(column, property.name, next); }} />
                     ) : graphical && color ? (
                       <NativeColorField label={label} value={emptyBackground ? '' : value}
                         modes={property.name === 'background-color' ? ['solid'] :
                           property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                         disabled={disabled}
-                        onChange={(next) => { apply(variant.id, property.name, next); }} />
+                        onChange={(next) => { apply(column, property.name, next); }} />
                     ) : graphical && box ? (
                       <NativeDropdown label={label} value={value} disabled={disabled}
                         options={[{ value: 'content-box', label: 'Content box' }, { value: 'border-box', label: 'Border box' }]}
-                        onChange={(next) => { apply(variant.id, property.name, next); }} />
+                        onChange={(next) => { apply(column, property.name, next); }} />
                     ) : (
                       <input aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
                         aria-invalid={invalid}
-                        onChange={(event) => editText(key, variant.id, property.name, event.target.value)}
+                        onChange={(event) => editText(key, column, property.name, event.target.value)}
                         onBlur={() => {
-                          if (drafts.get(key) === '' && apply(variant.id, property.name, ''))
+                          if (drafts.get(key) === '' && apply(column, property.name, ''))
                             setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                         }} />
                     )}
@@ -501,7 +561,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
                       hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
                       <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
                         onClick={() => {
-                          if (apply(variant.id, property.name, ''))
+                          if (apply(column, property.name, ''))
                             setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                         }}>Reset</button>
                     )}

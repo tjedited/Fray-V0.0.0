@@ -319,43 +319,16 @@ namespace fray
                         "console_visible INTEGER NOT NULL DEFAULT 1);";
                     if (sqlite3_exec(database->db, schema, nullptr, nullptr, nullptr) != SQLITE_OK)
                         return nullptr;
-                    bool hasVisibility = false;
-                    if (!hasConsoleVisibility(database->db, hasVisibility))
-                        return nullptr;
-                    if (!hasVisibility && sqlite3_exec(database->db,
-                            "ALTER TABLE log ADD COLUMN console_visible INTEGER NOT NULL DEFAULT 1;",
-                            nullptr, nullptr, nullptr) != SQLITE_OK)
-                        return nullptr;
-                    return database;
-                }
-
-                /**
-                 * @brief Checks whether a session schema records Console visibility.
-                 * Older session files may predate the visibility column, so readers need to detect it.
-                 * The helper queries SQLite's table metadata, like checking which fields a journal volume contains.
-                 * See fray::logs::LogStore::select for reading both schema versions.
-                 * @param db Session database, including legacy read-only sessions.
-                 * @param present Receives whether the column exists.
-                 * @return True when the schema was inspected successfully.
-                 */
-                static bool hasConsoleVisibility(
-                    sqlite3* db,
-                    bool& present)
-                {
-                    sqlite3_stmt* statement = nullptr;
-                    if (sqlite3_prepare_v2(db,
-                            "SELECT 1 FROM pragma_table_info('log') WHERE name='console_visible';",
-                            -1, &statement, nullptr) != SQLITE_OK)
+                    sqlite3_stmt* check = nullptr;
+                    if (sqlite3_prepare_v2(database->db, "SELECT console_visible FROM log LIMIT 0;",
+                                           -1, &check, nullptr) != SQLITE_OK)
                     {
-                        std::fprintf(stderr, "Cannot inspect log schema: %s\n", sqlite3_errmsg(db));
-                        return false;
+                        std::fprintf(stderr, "Cannot open log session: %s\n", sqlite3_errmsg(database->db));
+                        sqlite3_finalize(check);
+                        return nullptr;
                     }
-                    const int result = sqlite3_step(statement);
-                    present = result == SQLITE_ROW;
-                    if (result != SQLITE_ROW && result != SQLITE_DONE)
-                        std::fprintf(stderr, "Cannot inspect log schema: %s\n", sqlite3_errmsg(db));
-                    sqlite3_finalize(statement);
-                    return result == SQLITE_ROW || result == SQLITE_DONE;
+                    sqlite3_finalize(check);
+                    return database;
                 }
 
                 /**
@@ -463,13 +436,9 @@ namespace fray
                     std::size_t count,
                     std::vector<Entry>& out)
                 {
-                    bool hasVisibility = false;
-                    if (!hasConsoleVisibility(db, hasVisibility))
-                        return;
-                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text,kind,destination,operation,ref_uid,";
-                    sql += hasVisibility ? "console_visible" : "1";
-                    sql += " FROM log WHERE 1=1";
-                    if (query.consoleOnly && hasVisibility)
+                    std::string sql = "SELECT arrived_us,uid,process,level,thread,project,text,kind,destination,"
+                                      "operation,ref_uid,console_visible FROM log WHERE 1=1";
+                    if (query.consoleOnly)
                         sql += " AND console_visible = 1";
                     if (query.beforeUs)
                         sql += " AND arrived_us < ?";
