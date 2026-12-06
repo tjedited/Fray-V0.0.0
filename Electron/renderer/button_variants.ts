@@ -25,6 +25,10 @@ const selectors: Record<ButtonVariantState, string> = {
   default: '', enabled: ':enabled', hover: ':hover:not(:disabled)', pressed: ':active', focused: ':focus',
   keyboardFocus: ':focus-visible', disabled: ':disabled',
 };
+const previewSelectors: Record<ButtonVariantState, string> = {
+  default: '', enabled: ':enabled', hover: '[data-preview-hover]:not(:disabled)', pressed: '[data-preview-pressed]',
+  focused: '[data-preview-focused]', keyboardFocus: '[data-preview-keyboard-focus]', disabled: ':disabled',
+};
 
 /**
  * Extracts declarations from one built-in stylesheet rule.
@@ -117,6 +121,21 @@ export function parseButtonVariants(contents: string): ButtonVariant[] {
 }
 
 /**
+ * Writes variant rules in a shared state order for real buttons and their previews.
+ * Both surfaces need identical declaration order and equivalent selector specificity.
+ * This lays out each style card in the same sequence; see {@link buttonVariantCss}.
+ * @param variants Validated variants.
+ * @param className Target button class.
+ * @param stateSelectors Selectors for each state.
+ * @returns Stylesheet text.
+ */
+function variantCss(variants: readonly ButtonVariant[], className: string,
+  stateSelectors: Readonly<Record<ButtonVariantState, string>>): string {
+  return variants.flatMap((variant) => buttonVariantStates.map((state) =>
+    `.${className}[data-fray-variant="${variant.id}"]${stateSelectors[state]} {\n${variant.styles[state]}\n}`)).join('\n');
+}
+
+/**
  * Generates scoped CSS for custom button variants.
  * A distinct selector prevents one variant from styling another and leaves state conflicts to CSS.
  * Rules are emitted in state order like consecutive stylesheet entries; see {@link parseButtonVariants}.
@@ -124,6 +143,71 @@ export function parseButtonVariants(contents: string): ButtonVariant[] {
  * @returns Stylesheet text.
  */
 export function buttonVariantCss(variants: readonly ButtonVariant[]): string {
-  return variants.flatMap((variant) => buttonVariantStates.map((state) =>
-    `.fray-native-button[data-fray-variant="${variant.id}"]${selectors[state]} {\n${variant.styles[state]}\n}`)).join('\n');
+  return variantCss(variants, 'fray-native-button', selectors);
+}
+
+/**
+ * Generates preview-only state rules with the same ordering and specificity as custom buttons.
+ * The editor must show a chosen state without changing the application's real button selectors.
+ * Data attributes stand in for interaction pseudo-classes, like placing a sample in a controlled display case.
+ * See {@link buttonVariantCss} for the actual button rules.
+ * @param variants Validated variants to preview.
+ * @returns Scoped preview stylesheet text.
+ */
+export function buttonVariantPreviewCss(variants: readonly ButtonVariant[]): string {
+  return variantCss(variants, 'fray-native-button-preview', previewSelectors);
+}
+
+/**
+ * Reads a property's value from one state declaration block, including shorthand expansion.
+ * The editor must distinguish an authored value from an absent value without flattening the stylesheet.
+ * The browser interprets the declarations like a CSS reference sheet; see {@link updateVariantDeclaration} for edits.
+ * @param declarations CSS declarations in one state.
+ * @param property CSS property name.
+ * @returns The declared value, or an empty string when the block does not specify it.
+ */
+export function variantDeclarationValue(declarations: string, property: string): string {
+  const style = document.createElement('span').style;
+  style.cssText = declarations;
+  return style.getPropertyValue(property);
+}
+
+/**
+ * Edits one property while preserving other declarations, comments, ordering, and importance.
+ * An appended override keeps later shorthand declarations from hiding the edit.
+ * This adds a note at the end of the state rather than rewriting the whole style card.
+ * See {@link variantDeclarationValue} for reading the result.
+ * @param declarations CSS declarations in one state.
+ * @param property Property being changed.
+ * @param value Valid CSS value, or an empty string to remove exact declarations.
+ * @returns Updated declaration text.
+ */
+export function updateVariantDeclaration(declarations: string, property: string, value: string): string {
+  if (!CSS.supports(property, 'initial')) throw new Error(`Unknown CSS property: ${property}`);
+  if (value && !CSS.supports(property, value)) throw new Error(`Enter a valid ${property} value.`);
+  const root = postcss.parse(`x {${declarations}}`);
+  const rule = root.nodes[0];
+  if (root.nodes.length !== 1 || !rule || rule.type !== 'rule') throw new Error('Invalid state declarations.');
+  const sameProperty = (name: string) => property.startsWith('--') ? name === property : name.toLowerCase() === property;
+  if (!value) {
+    rule.walkDecls((declaration) => { if (sameProperty(declaration.prop)) declaration.remove(); });
+  } else {
+    const important = rule.nodes.some((node) => {
+      if (node.type !== 'decl' || !node.important) return false;
+      if (node.prop.toLowerCase() === 'all') return !property.startsWith('--');
+      const style = document.createElement('span').style;
+      style.setProperty(node.prop, node.value, 'important');
+      return style.getPropertyValue(property) !== '';
+    });
+    const last = rule.nodes.at(-1);
+    if (last?.type === 'decl' && sameProperty(last.prop) && !!last.important === important) {
+      last.value = value;
+      last.important = important;
+    } else {
+      rule.append({ prop: property, value, important });
+    }
+  }
+  const result = rule.toString().slice(3, -1);
+  validateDeclarations(result);
+  return result;
 }

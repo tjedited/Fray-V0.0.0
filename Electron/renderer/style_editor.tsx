@@ -20,6 +20,7 @@ import { clickSelection } from './console_selection';
 import { styleHub } from './style_hub';
 import { useNotifications } from './notifications';
 import { PanelHeaderContext } from './panel';
+import { NativeButtonEditor } from './native_button_editor';
 
 /**
  * Renders one editable :root setting, retaining incomplete field input locally. A CSS toggle beside it swaps a graphical control (select or scrubbing value) for free-form CSS.
@@ -499,13 +500,13 @@ export function StyleEditorHeader(): React.JSX.Element {
 }
 
 /**
- * Renders the preview, parameter search, and optionally linked minimum-width controls for each button column.
- * Search filters parameters without losing drafts, while link state is saved in the stylesheet.
- * The grouped controls act like adjustable values beneath a sample rack.
- * See {@link StyleEditorHeader} for the samples.
- * @returns The Style Editor front.
+ * Retains the former MUI preview, search, and linked minimum-width controls for compatibility tests.
+ * Existing MUI styles still need their editing behavior verified even though this view is no longer exposed.
+ * The grouped controls act like adjustable values beneath a sample rack; see {@link StyleEditorHeader}.
+ * @param active Whether this editor is the visible front view.
+ * @returns The legacy MUI editor.
  */
-export function StyleEditorFront(): React.JSX.Element {
+export function LegacyStyleEditorFront({ active }: { active: boolean }): React.JSX.Element {
   const snapshot = useSyncExternalStore(styleHub.subscribe, styleHub.current);
   const parsed = useMemo(() => parseButtonStyle(snapshot.css), [snapshot.css]);
   const lastValidRoot = useRef(parsed.root);
@@ -738,7 +739,7 @@ export function StyleEditorFront(): React.JSX.Element {
 
   return (
     <div className="style-editor style-editor-front">
-      {panelHeader?.active && panelHeader.header && createPortal(
+      {active && panelHeader?.active && panelHeader.header && createPortal(
         <div className="panel-search style-editor-search">
           <input className="panel-search-input" aria-label="Search style parameters" placeholder="Search" value={search}
             onChange={(event) => setSearch(event.target.value)} />
@@ -796,8 +797,24 @@ export function StyleEditorFront(): React.JSX.Element {
 }
 
 /**
- * Renders the raw application button stylesheet on the Style Editor's back.
- * @returns Raw CSS editor.
+ * Opens native button variant management as the Style Editor's front.
+ * The application needs a single editor while legacy MUI styles continue to serve existing components.
+ * This places the native workbench in the panel; see {@link NativeButtonEditor} for its controls.
+ * @returns The Style Editor front.
+ */
+export function StyleEditorFront(): React.JSX.Element {
+  return (
+    <div className="style-editor-host">
+      <div className="style-editor-page"><NativeButtonEditor /></div>
+    </div>
+  );
+}
+
+/**
+ * Renders the existing MUI button stylesheet on the Style Editor's back.
+ * Legacy components still use this stylesheet while native variants have separate state declarations.
+ * This keeps the old style sheet accessible like a separate workbench; see {@link NativeButtonEditor}.
+ * @returns Raw MUI CSS editor.
  */
 export function StyleEditorBack(): React.JSX.Element {
   const snapshot = useSyncExternalStore(styleHub.subscribe, styleHub.current);

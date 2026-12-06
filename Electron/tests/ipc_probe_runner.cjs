@@ -540,7 +540,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 }
                 while (Date.now() < deadline && !field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
                     await new Promise((resolve) => setTimeout(resolve, 20));
-                const preview = document.querySelector('.style-editor-preview .fray-button');
+                const preview = document.querySelector('.style-editor-variant-management .fray-button');
                 if (!field.value.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}) ||
                     getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
                     !styleHub.current().css.includes('--fray-button-min-width: ' + ${JSON.stringify(value)}))
@@ -555,18 +555,15 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
         try {
             const { linked, change } = JSON.parse(Buffer.from(command.slice('style-editor-link '.length), 'base64').toString('utf8'));
             await contents.executeJavaScript(`(async () => {
-                const deadline = Date.now() + 5000;
-                let button;
-                while (Date.now() < deadline) {
-                    button = document.querySelector('[aria-label="Link minimum widths"]');
-                    if (button && !button.disabled) break;
-                    await new Promise((resolve) => setTimeout(resolve, 20));
+                const { styleHub } = await import('/style_hub.ts');
+                const { parseButtonStyle, buttonStyleValue, updateButtonStyle, buttonMinWidthLinkSetting } = await import('/button_style.ts');
+                let root = parseButtonStyle(styleHub.current().css).root;
+                if (!root) throw new Error('Application stylesheet is invalid.');
+                if (${JSON.stringify(change)}) {
+                    styleHub.change(updateButtonStyle(root, buttonMinWidthLinkSetting, ${JSON.stringify(linked ? '1' : '0')}));
+                    root = parseButtonStyle(styleHub.current().css).root;
                 }
-                if (!button || button.disabled) throw new Error('Minimum width link is unavailable.');
-                if (${JSON.stringify(change)}) button.click();
-                while (Date.now() < deadline && button.getAttribute('aria-pressed') !== ${JSON.stringify(String(linked))})
-                    await new Promise((resolve) => setTimeout(resolve, 20));
-                if (button.getAttribute('aria-pressed') !== ${JSON.stringify(String(linked))})
+                if (!root || buttonStyleValue(root, buttonMinWidthLinkSetting.name).trim() !== ${JSON.stringify(linked ? '1' : '0')})
                     throw new Error('Minimum width link state did not match.');
             })()`);
             console.log('STYLE_EDITOR_LINK_CHECKED');
@@ -579,7 +576,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             await contents.executeJavaScript(`(async () => {
                 const { styleHub } = await import('/style_hub.ts');
                 const deadline = Date.now() + 5000;
-                document.querySelector('[aria-label="Show CSS"]').click();
+                document.querySelector('[aria-label="Show MUI stylesheet"]').click();
                 let raw;
                 while (Date.now() < deadline) {
                     raw = document.querySelector('#style-editor-css');
@@ -599,11 +596,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 if (styleHub.current().validationError || !styleHub.current().css.includes('--fray-button-min-width: 91px'))
                     throw new Error('Corrected raw CSS was not applied.');
                 await new Promise((resolve) => setTimeout(resolve, 450));
-                document.querySelector('[aria-label="Show button preview"]').click();
-                while (Date.now() < deadline && document.querySelector('.style-editor-front')?.closest('[hidden]'))
+                document.querySelector('[aria-label="Show variant editor"]').click();
+                while (Date.now() < deadline && document.querySelector('.style-editor-native')?.closest('[hidden]'))
                     await new Promise((resolve) => setTimeout(resolve, 20));
-                if (getComputedStyle(document.querySelector('.style-editor-preview .fray-button')).minWidth !== '91px')
-                    throw new Error('Raw CSS did not update the button preview.');
+                if (getComputedStyle(document.querySelector('.style-editor-variant-management .fray-button')).minWidth !== '91px')
+                    throw new Error('Raw CSS did not update the existing MUI button.');
             })()`);
             console.log('STYLE_EDITOR_RAW_CHECKED');
         } catch (error) {

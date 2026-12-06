@@ -62,7 +62,7 @@ const kinds: Record<string, PanelKind> = {
     title: () => 'Style Editor',
     front: <StyleEditorFront />,
     back: <StyleEditorBack />,
-    flipLabels: { front: 'Show button preview', back: 'Show CSS' },
+    flipLabels: { front: 'Show variant editor', back: 'Show MUI stylesheet' },
     showMenu: false,
   },
 };

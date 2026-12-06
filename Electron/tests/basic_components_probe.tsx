@@ -121,6 +121,10 @@ export function testNativeButtonVariants(): void {
     let rejectedBuiltIn = false;
     try { buttonVariantHub.update('fray-button-medium', 'Changed', copy.styles); } catch { rejectedBuiltIn = true; }
     check(rejectedBuiltIn, 'Built-in variant was editable');
+    let rejectedRemoval = false;
+    try { buttonVariantHub.remove('fray-button-medium'); } catch { rejectedRemoval = true; }
+    check(rejectedRemoval && buttonVariantHub.current().variants.some((variant) => variant.id === 'fray-button-medium'),
+      'Built-in variant was removable');
     let rejectedInvalid = false;
     try { buttonVariantHub.update(id, 'My button', { ...copy.styles, default: 'color: definitely-not-a-color' }); }
     catch { rejectedInvalid = true; }

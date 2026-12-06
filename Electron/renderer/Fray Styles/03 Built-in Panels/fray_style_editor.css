@@ -19,8 +19,373 @@
 }
 
 /* Start content after the title's 14px top padding and 18px line. */
-.panel-side:has(> .style-editor-front) {
+.panel-side:has(> .style-editor-front),
+.panel-side:has(> .style-editor-host) {
   inset-block-start: 32px;
+}
+
+.style-editor-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.style-editor-native select,
+.style-editor-native input:not([type="checkbox"]) {
+  color: inherit;
+  background: #161616;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.style-editor-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.style-editor-native {
+  container: native-editor / size;
+  padding: 0;
+  overflow: hidden;
+}
+
+.style-editor-native-content {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 8px 18px 24px;
+}
+
+.style-editor-native-toolbar {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.style-editor-native-management,
+.style-editor-native-css {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.style-editor-native-management[open] {
+  flex-basis: 100%;
+}
+
+.style-editor-native-management summary,
+.style-editor-native-css > summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.style-editor-native-preview {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-height: 35cqh;
+  overflow: auto;
+  margin: 8px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 28%);
+  padding-bottom: 8px;
+  background: #000;
+}
+
+.style-editor-native-preview-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+}
+
+.style-editor-native-preview-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: auto;
+}
+
+.style-editor-native-preview-item span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.style-editor-native-preview-toggle,
+.style-editor-property-preview {
+  display: none;
+}
+
+.style-editor-native-css {
+  margin-top: 20px;
+}
+
+.style-editor-variant-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 16px;
+  padding: 8px;
+  min-width: 0;
+  border: 1px solid rgb(255 255 255 / 28%);
+}
+
+.style-editor-variant-picker label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.style-editor-variant-management,
+.style-editor-variant-management form,
+.style-editor-native-state {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.style-editor-variant-management {
+  margin-bottom: 16px;
+}
+
+.style-editor-variant-management label,
+.style-editor-native-variant label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.style-editor-variant-management form,
+.style-editor-variant-management input,
+.style-editor-variant-management select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.style-editor-native-hint {
+  color: rgb(255 255 255 / 65%);
+}
+
+.style-editor-native-variants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+
+.style-editor .style-editor-native-variant {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 8px;
+  margin: 0;
+}
+
+.style-editor-native-variant summary {
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+
+.style-editor-native-variant details label {
+  width: 100%;
+}
+
+.style-editor-native-variant textarea {
+  box-sizing: border-box;
+  min-height: 120px;
+  max-width: 100%;
+  resize: vertical;
+  color: inherit;
+  background: #161616;
+  border: 1px solid #555;
+  padding: 8px;
+  font: 12px/1.5 monospace;
+}
+
+.style-editor-property-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.style-editor-property-compact {
+  display: none;
+}
+
+.style-editor-property-categories button,
+.style-editor-property-input button,
+.style-editor-custom-property button {
+  color: inherit;
+  background: #222;
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.style-editor-property-categories button[aria-pressed="true"] {
+  border-color: #aaa;
+  background: #444;
+}
+
+.style-editor-custom-property,
+.style-editor-property-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.style-editor-custom-property {
+  margin-top: 12px;
+}
+
+.style-editor-property-row {
+  padding: 8px 0;
+  border-top: 1px solid rgb(255 255 255 / 15%);
+}
+
+.style-editor-property-title {
+  margin-bottom: 4px;
+}
+
+.style-editor-property-title small {
+  color: rgb(255 255 255 / 55%);
+}
+
+.style-editor-property-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px 12px;
+}
+
+.style-editor-property-value {
+  min-width: 0;
+}
+
+.style-editor-property-value > span {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.style-editor-property-value.is-inherited {
+  opacity: .55;
+}
+
+.style-editor-property-value.is-inherited:hover,
+.style-editor-property-value.is-inherited:focus-within {
+  opacity: 1;
+}
+
+.style-editor-property-input input,
+.style-editor-property-input select {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.style-editor-property-input input[aria-invalid="true"] {
+  border-color: #e88;
+}
+
+@container native-editor (max-width: 560px) {
+  .style-editor-native-preview-toggle {
+    display: inline-block;
+    color: inherit;
+    background: #222;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 4px 6px;
+    font: inherit;
+    margin-bottom: 8px;
+  }
+
+  .style-editor-native-preview[data-preview-shown="false"] .style-editor-native-preview-items,
+  .style-editor-native-preview-item[data-active="false"] {
+    display: none;
+  }
+
+  .style-editor-property-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .style-editor-property-variant-label {
+    display: none !important;
+  }
+
+  .style-editor-property-preview {
+    display: block;
+    max-width: 100%;
+    padding: 0;
+    margin-bottom: 4px;
+    border: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+}
+
+@container native-editor (max-height: 240px) {
+  .style-editor-native-preview,
+  .style-editor-property-categories,
+  .style-editor-native-properties > .style-editor-native-hint,
+  .style-editor-property-row[data-current="false"] {
+    display: none;
+  }
+
+  .style-editor-property-compact {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .style-editor-property-compact label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .style-editor-property-compact select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .style-editor-compact-variant {
+    display: none !important;
+  }
+}
+
+@container native-editor (max-width: 560px) and (max-height: 240px) {
+  .style-editor-compact-variant {
+    display: flex !important;
+  }
+
+  .style-editor-property-value[data-active="false"] {
+    display: none;
+  }
+
+  .style-editor-property-preview {
+    display: none;
+  }
+
+  .style-editor-property-variant-label {
+    display: block !important;
+  }
 }
 
 /* Wide layouts keep the preview in place while the controls scroll. */

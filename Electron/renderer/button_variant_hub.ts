@@ -124,6 +124,19 @@ export const buttonVariantHub = {
     save(variants.map((variant) => variant.id === id ? { id, name: name.trim(), styles } : variant));
   },
   /**
+   * Removes a custom variant after its deletion has been confirmed by the caller.
+   * Built-ins must remain available, and missing references are handled by the button's fallback.
+   * Removing the catalog entry leaves existing references intact, like retiring a named template.
+   * See the native button's missing-variant behavior.
+   * @param id Custom variant identifier.
+   */
+  remove(id: string): void {
+    if (!snapshot.ready) throw new Error('Button variants have not loaded.');
+    const variants = snapshot.variants.filter((variant) => variant.id.startsWith('custom-'));
+    if (!variants.some((variant) => variant.id === id)) throw new Error(`Unknown or built-in button variant: ${id}`);
+    save(variants.filter((variant) => variant.id !== id));
+  },
+  /**
    * Handles an Engine result without replacing newer local edits.
    * Independent responses can arrive after newer changes, so edit generations guard the local catalog.
    * This works like comparing a returned filing receipt with the latest revision.

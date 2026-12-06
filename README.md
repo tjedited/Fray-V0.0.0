@@ -376,35 +376,27 @@ radius, typography, and padding for each standard variant and size are CSS
 variables in `fray_button.css`. Text buttons are borderless, outlined buttons
 use the Console buttons' dark background and light border, and contained buttons
 use a contrasting fill. Sizes differ in typography and padding; disabled buttons
-are dimmed. The Style Editor previews these button styles.
+are dimmed.
 The renderer's MUI theme consumes these variables so MUI `sx` can still override
 them per instance. MUI continues to handle button behavior and other unexposed
 styles. Existing saved stylesheets retain their customized values. The other basic component
 stylesheets are initially empty; MUI slot and state classes can be used for
 more specific styling. The Panel menu opens the Style Editor even without a project.
 The separate native button in `Electron/renderer/native_button.tsx` is an
-incremental replacement, not yet used by the Style Editor or existing button
-callers. Its built-in named variants are read-only; `buttonVariantHub.copy`
-creates an independent application-wide variant and `buttonVariantHub.update`
-changes a custom variant's name and state declarations. The Engine stores those
+incremental replacement, not yet used by existing button callers. The Style Editor
+lets you select visible native variants, preview their states, and create, rename,
+or delete custom copies. Built-in variants
+are read-only. Custom variants can be edited per state using Dimensions, Padding
+and margin, Background, and Custom property controls or raw CSS declarations.
+The native editor adapts to wide and narrow, tall and short panels. Further
+categories and linked editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
 State rules use normal CSS cascade and specificity. An unknown variant is logged
-and falls back to Fray Button Medium. Variant management UI and a plug-in API
-remain future work.
+and falls back to Fray Button Medium. A plug-in API remains future work.
 The application workspace and new projects open the Style Editor by default;
 the Console starts closed and can be opened from the Panel menu. Previously saved
 project layouts are left unchanged.
-Its front previews Button variants and sizes above four independent minimum-width controls.
-Use the panel-header search to filter parameters by name.
-Drag a value or click it to type, or use the CSS toggle revealed at the status circle
-to edit free-form CSS. The persistent link toggle scales graphical values together,
-or matches them when scaling is unavailable; CSS-mode values remain independent.
-Select field containers to copy or paste their values, using Command/Control or Shift
-for multiple selections. Editing a selected value scales or matches the other selected
-graphical values without clearing selection; the group link also includes unselected values.
-Pasting does not change linked neighbors.
-Existing shared minimum widths remain
-the fallback until a column is edited. Flip the panel to edit the complete CSS. Valid edits apply immediately
+Flip the panel to edit the existing MUI button CSS. Valid edits apply immediately
 and are saved by the Engine in `Fray Styles/01 Basic Components/fray_button.css`
 next to the Engine. Invalid drafts remain in the editor while the last valid
 stylesheet stays applied. Storage errors and conflicting reloads are reported
@@ -414,9 +406,6 @@ basic component rules, subject to CSS specificity and inline styles. The other
 style editor pages, plug-in panel styles, and project overrides remain future work.
 Panel flipping, including access to the raw CSS side, is currently available
 only in the fixed workspace mode.
-
-Narrow Style Editor panels stack the button previews and controls vertically. The preview
-header grows to fit its buttons, and the editor scrolls when necessary.
 
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit has Undo and Redo, which drive project history, followed by the

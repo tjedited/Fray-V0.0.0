@@ -4,7 +4,11 @@ import { flushSync } from 'react-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { frayTheme } from '../renderer/fray_theme';
 import { NotificationProvider } from '../renderer/notifications';
-import { StyleEditorBack, StyleEditorControls, StyleEditorHeader } from '../renderer/style_editor';
+import { PromptProvider } from '../renderer/prompts';
+import { buttonVariantHub, type ButtonVariantOperation } from '../renderer/button_variant_hub';
+import { updateVariantDeclaration, variantDeclarationValue } from '../renderer/button_variants';
+import { NativeButton } from '../renderer/native_button';
+import { LegacyStyleEditorFront, StyleEditorBack, StyleEditorControls, StyleEditorHeader } from '../renderer/style_editor';
 import { styleHub, type ButtonStyleOperation } from '../renderer/style_hub';
 import { logHub } from '../renderer/log_hub';
 import { systemFontsHub } from '../renderer/system_fonts_hub';
@@ -71,11 +75,12 @@ export async function testStyleEditor(): Promise<void> {
     const panelRoot = createRoot(panelHost);
     try {
       const kind = panelKindOf(styleEditorPanelType);
-      flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider>
+      flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
         <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu}
-          front={kind.front} back={kind.back} flipLabels={kind.flipLabels} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+          front={<div className="style-editor-host"><div className="style-editor-page"><LegacyStyleEditorFront active /></div></div>}
+          back={kind.back} flipLabels={kind.flipLabels} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
           onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
-      </NotificationProvider></ThemeProvider>));
+      </PromptProvider></NotificationProvider></ThemeProvider>));
       const panel = panelHost.querySelector<HTMLElement>('.panel')!;
       const header = panel.querySelector<HTMLElement>('.style-editor-header')!;
       const handle = panel.querySelector<HTMLElement>('.panel-handle')!;
@@ -590,15 +595,352 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => styleHub.change(beforeColumns));
       operations.length = 0;
       editText(search, 'no match');
-      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show CSS"]')!.click());
+      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show MUI stylesheet"]')!.click());
       await new Promise<void>((resolve) => setTimeout(resolve, 900));
       check(!panel.querySelector('[aria-label="Search style parameters"]'),
         'Parameter search should not appear on the raw CSS side');
-      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show button preview"]')!.click());
+      flushSync(() => panel.querySelector<HTMLButtonElement>('[aria-label="Show variant editor"]')!.click());
       await new Promise<void>((resolve) => setTimeout(resolve, 900));
       const restoredSearch = panel.querySelector<HTMLInputElement>('[aria-label="Search style parameters"]');
       check(restoredSearch?.value === 'no match' && group.hidden,
         'Parameter search should retain its filter after flipping back');
+      const variantOperations: ButtonVariantOperation[] = [];
+      buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
+      const variantLoad = buttonVariantHub.loadOperation();
+      buttonVariantHub.receive({ ...variantLoad, error: '' });
+      flushSync(() => panelRoot.render(<ThemeProvider theme={frayTheme}><NotificationProvider><PromptProvider>
+        <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu}
+          front={kind.front} back={kind.back} flipLabels={kind.flipLabels} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+          onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
+      </PromptProvider></NotificationProvider></ThemeProvider>));
+      check(!panel.querySelector('[aria-label="Button editor"]') && !panel.querySelector('[aria-label="Search style parameters"]'),
+        'The production Style Editor should open native variants without an MUI switch');
+      const native = panel.querySelector<HTMLElement>('.style-editor-native');
+      check(native && native.querySelectorAll('.style-editor-native-variant').length === 3,
+        'Native editor did not show the built-in variants');
+      panelHost.style.height = '700px';
+      panelHost.style.width = '700px';
+      const previews = Array.from(native.querySelectorAll<HTMLElement>('.style-editor-native-preview-item'));
+      const previewArea = native.querySelector<HTMLElement>('.style-editor-native-preview');
+      const widthRow = native.querySelector<HTMLElement>('.style-editor-property-row[data-current="true"]');
+      check(previews.length === 3 && previewArea && widthRow, 'Native preview or property rows are missing');
+      check(previews.every((preview) => preview.getBoundingClientRect().width > 0) &&
+        Math.abs(previews[0].getBoundingClientRect().top - previews[1].getBoundingClientRect().top) < 1,
+      'Wide, tall panels should show previews side by side');
+      const widthValues = Array.from(widthRow.querySelectorAll<HTMLElement>('.style-editor-property-value'));
+      check(widthValues.every((value) => value.getBoundingClientRect().width > 0) &&
+        Math.abs(widthValues[0].getBoundingClientRect().top - widthValues[1].getBoundingClientRect().top) < 1,
+      'Wide, tall panels should show property columns side by side');
+      const nativeContent = native.querySelector<HTMLElement>('.style-editor-native-content');
+      check(nativeContent, 'Native editor scroll area is missing');
+      nativeContent.scrollTop = nativeContent.scrollHeight;
+      check(Math.abs(previewArea.getBoundingClientRect().top - nativeContent.getBoundingClientRect().top) < 12,
+        `Preview should remain visible while scrolling through properties: preview=${previewArea.getBoundingClientRect().top}, area=${nativeContent.getBoundingClientRect().top}, scroll=${nativeContent.scrollTop}`);
+      nativeContent.scrollTop = 0;
+      const widthOverhead = panelHost.clientWidth - native.clientWidth;
+      panelHost.style.width = `${widthOverhead + 561}px`;
+      check(native.clientWidth > 560 && previews.every((preview) => preview.getBoundingClientRect().width > 0) &&
+        Math.abs(previews[0].getBoundingClientRect().top - previews[2].getBoundingClientRect().top) < 1,
+      'All three preview columns should fit just above the narrow breakpoint');
+      panelHost.style.width = `${widthOverhead + 560}px`;
+      check(native.clientWidth === 560 && previews.filter((preview) => preview.getBoundingClientRect().width > 0).length === 1,
+        'The narrow preview should start at the 560px editor width');
+      panelHost.style.width = '390px';
+      check(previews.filter((preview) => preview.getBoundingClientRect().width > 0).length === 1 &&
+        widthValues[1].getBoundingClientRect().top > widthValues[0].getBoundingClientRect().top,
+      'Narrow, tall panels should show one preview and stacked values');
+      flushSync(() => widthValues[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      check(previews[0].getBoundingClientRect().width > 0 && previews[1].getBoundingClientRect().width === 0,
+        `Narrow preview did not follow the hovered variant: ${previews.map((preview) => `${preview.dataset.active}:${preview.getBoundingClientRect().width}`).join(',')}`);
+      flushSync(() => widthValues[0].dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+      check(previews[0].getBoundingClientRect().width > 0, 'Narrow preview did not retain the last hovered variant');
+      const previewFocus = widthValues[2].querySelector<HTMLButtonElement>('.style-editor-property-preview');
+      check(previewFocus && getComputedStyle(previewFocus).display !== 'none', 'Keyboard preview control is missing');
+      flushSync(() => previewFocus.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+      check(previews[2].getBoundingClientRect().width > 0, 'Narrow preview did not follow keyboard focus');
+      const previewToggle = native.querySelector<HTMLButtonElement>('.style-editor-native-preview-toggle');
+      check(previewToggle && previewToggle.getAttribute('aria-expanded') === 'true', 'Preview toggle is missing');
+      flushSync(() => previewToggle.click());
+      check(previewToggle.textContent === 'Show preview' && previews.every((preview) => preview.getBoundingClientRect().width === 0),
+        'Hiding the preview did not leave a way to restore it');
+      panelHost.style.width = '700px';
+      check(previews.every((preview) => preview.getBoundingClientRect().width > 0),
+        'Hiding the narrow preview should not hide wide previews');
+      panelHost.style.width = '390px';
+      check(previews.every((preview) => preview.getBoundingClientRect().width === 0),
+        'Narrow preview visibility should survive resizing');
+      flushSync(() => previewToggle.click());
+      check(previews[2].getBoundingClientRect().width > 0, 'Restoring the preview lost the last focused variant');
+      panelHost.style.width = '700px';
+      const heightOverhead = panelHost.clientHeight - native.clientHeight;
+      panelHost.style.height = `${heightOverhead + 241}px`;
+      check(Math.abs(native.clientHeight - 241) < .1 && getComputedStyle(previewArea).display !== 'none',
+        'The tall layout should remain active above the height breakpoint');
+      panelHost.style.height = `${heightOverhead + 240}px`;
+      const compactProperty = native.querySelector<HTMLSelectElement>('[aria-label="Compact property"]');
+      const compactCategory = native.querySelector<HTMLSelectElement>('[aria-label="Compact property category"]');
+      const compactVariant = native.querySelector<HTMLSelectElement>('[aria-label="Compact variant"]');
+      check(compactProperty && compactCategory && compactVariant &&
+        native.clientHeight === 240 && getComputedStyle(previewArea).display === 'none' && compactProperty.getBoundingClientRect().width > 0,
+      'Wide, short panels should show compact property selectors instead of previews');
+      check(widthValues.every((value) => value.getBoundingClientRect().width > 0) &&
+        compactVariant.getBoundingClientRect().width === 0,
+      'Wide, short panels should retain all variant columns');
+      flushSync(() => { compactProperty.value = 'height'; compactProperty.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(widthRow.getBoundingClientRect().height === 0 &&
+        native.querySelector<HTMLElement>('.style-editor-property-row[data-current="true"]')?.textContent?.includes('Height'),
+      'Compact property selection did not change the visible row');
+      flushSync(() => { compactCategory.value = 'Background'; compactCategory.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(Array.from(compactProperty.options).some((option) => option.value === 'background-image'),
+        'The compact category selector did not expose background properties');
+      flushSync(() => { compactCategory.value = 'Dimensions'; compactCategory.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(compactProperty.value === 'height', 'Compact property choice should survive switching categories');
+      panelHost.style.width = '390px';
+      check(compactVariant.getBoundingClientRect().width > 0, 'Narrow, short panels need a variant selector');
+      const heightValues = Array.from(native.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'));
+      check(heightValues.filter((value) => value.getBoundingClientRect().width > 0).length === 1 &&
+        heightValues[2].getBoundingClientRect().width > 0, 'Narrow, short panels should show only the selected variant');
+      flushSync(() => { compactVariant.value = 'fray-button-small'; compactVariant.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(heightValues[0].getBoundingClientRect().width > 0 && heightValues[2].getBoundingClientRect().width === 0,
+        'Compact variant selection did not change the visible field');
+      panelHost.style.height = '700px';
+      check(previews[0].getBoundingClientRect().width > 0 &&
+        native.querySelector<HTMLElement>('.style-editor-property-row')!.getBoundingClientRect().height > 0,
+        'Growing the panel did not restore the full layout and selected preview');
+      panelHost.style.width = '230px';
+      const management = native.querySelector<HTMLDetailsElement>('.style-editor-native-management');
+      check(nativeContent && management, 'Native editor management is missing');
+      management.open = true;
+      check(nativeContent.scrollWidth <= nativeContent.clientWidth + 1, 'Variant management overflows a narrow panel');
+      management.open = false;
+      panelHost.style.width = '480px';
+      const visibleInputs = native.querySelectorAll<HTMLInputElement>('.style-editor-variant-picker input');
+      check(visibleInputs.length === 3 && Array.from(visibleInputs).every((input) => input.checked),
+        'Built-in variants should initially be selected');
+      flushSync(() => visibleInputs[2].click());
+      check(native.querySelectorAll('.style-editor-native-variant').length === 2, 'Visible variant selection did not update');
+      const builtInCss = native.querySelector<HTMLTextAreaElement>('[aria-label="Fray Button Medium Default CSS"]');
+      check(builtInCss?.readOnly, 'Built-in variant declarations should be read-only');
+      const name = native.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
+      check(name, 'Variant copy name field is missing');
+      editText(name, 'Test variant');
+      const create = Array.from(native.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Create copy');
+      check(create, 'Create copy button is missing');
+      flushSync(() => create.click());
+      const created = buttonVariantHub.current().variants.find((variant) => variant.name === 'Test variant');
+      check(created && variantOperations.length === 1 && native.querySelector('[aria-label="Test variant"]'),
+        'Creating a copy did not register, save, and show it');
+      const customCss = native.querySelector<HTMLTextAreaElement>('[aria-label="Test variant Default CSS"]');
+      check(customCss && !customCss.readOnly, 'Custom variant declarations are not editable');
+      const defaultCss = customCss.value;
+      const state = native.querySelector<HTMLSelectElement>('[aria-label="Button variant state"]');
+      check(state, 'State selector is missing');
+      check(Array.from(state.options, (option) => option.textContent).join(',') ===
+        'Default,Hover,Pressed,Focused,Keyboard focus,Disabled,Enabled', 'State selector options are incorrect');
+      const sampleVariant = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
+      flushSync(() => buttonVariantHub.update(sampleVariant.id, sampleVariant.name, {
+        ...sampleVariant.styles,
+        default: `${sampleVariant.styles.default}; transition: none; background-color: rgb(10, 10, 10)`,
+        enabled: 'color: rgb(1, 2, 3) !important',
+        hover: 'background-color: rgb(20, 30, 40); color: rgb(7, 8, 9)',
+        pressed: 'background-color: rgb(30, 40, 50)',
+        focused: 'outline: 2px solid rgb(4, 5, 6) !important',
+        keyboardFocus: 'outline: 5px solid red; border-left-width: 7px',
+        disabled: 'opacity: .25; color: rgb(12, 13, 14)',
+      }));
+      panelHost.style.width = '700px';
+      const preview = native.querySelector<HTMLButtonElement>(`.fray-native-button-preview[data-fray-variant="${created.id}"]`);
+      check(preview, 'Custom variant preview is missing');
+      const actual = document.createElement('button');
+      actual.className = 'fray-native-button';
+      actual.dataset.frayVariant = created.id;
+      actual.dataset.frayCustom = '';
+      document.body.append(actual);
+      try {
+        const chooseState = (value: string) => flushSync(() => {
+          state.value = value;
+          state.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        check(getComputedStyle(preview).color === getComputedStyle(actual).color &&
+          getComputedStyle(preview).backgroundColor === getComputedStyle(actual).backgroundColor,
+        'Default preview did not match the enabled native button');
+        chooseState('hover');
+        check(getComputedStyle(preview).backgroundColor === 'rgb(20, 30, 40)' &&
+          getComputedStyle(preview).color === 'rgb(1, 2, 3)',
+        'Hover preview did not apply its state or preserve enabled !important priority');
+        chooseState('pressed');
+        check(getComputedStyle(preview).backgroundColor === 'rgb(30, 40, 50)', 'Pressed preview did not apply its state');
+        chooseState('focused');
+        check(getComputedStyle(preview).outlineWidth === '2px', 'Focused preview did not apply its state');
+        chooseState('keyboardFocus');
+        check(getComputedStyle(preview).outlineWidth === '2px' && getComputedStyle(preview).borderLeftWidth === '7px',
+          'Keyboard focus must include focused rules and respect !important');
+        chooseState('disabled');
+        actual.disabled = true;
+        check(preview.disabled && getComputedStyle(preview).opacity === getComputedStyle(actual).opacity &&
+          getComputedStyle(preview).color === getComputedStyle(actual).color,
+        'Disabled preview did not match the disabled native button');
+        chooseState('enabled');
+        actual.disabled = false;
+        check(!preview.disabled && getComputedStyle(preview).color === getComputedStyle(actual).color,
+          'Enabled preview did not match the enabled native button');
+        check(preview.closest('[role="img"]')?.getAttribute('aria-label') === 'Test variant, Enabled preview',
+          'The selected preview state is not available to assistive technology');
+      } finally {
+        actual.remove();
+      }
+      flushSync(() => buttonVariantHub.update(sampleVariant.id, sampleVariant.name, sampleVariant.styles));
+      flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      panelHost.style.width = '480px';
+      const declarations = '/* retained */ padding: 2px 4px !important; color: red; padding-left: 9px;';
+      const updated = updateVariantDeclaration(declarations, 'padding-left', '12px');
+      check(updated.includes('/* retained */') && updated.includes('padding: 2px 4px !important') &&
+        updated.includes('color: red') && updated.includes('padding-left: 9px') &&
+        variantDeclarationValue(updated, 'padding-left') === '12px' && updated.includes('12px !important'),
+      `Property edit did not preserve the shorthand, priority, duplicates, and unrelated CSS: ${updated}; value=${variantDeclarationValue(updated, 'padding-left')}`);
+      const removed = updateVariantDeclaration(updated, 'padding-left', '');
+      check(!removed.includes('padding-left:') && variantDeclarationValue(removed, 'padding-left') === '4px' &&
+        removed.includes('/* retained */'), 'Reset did not expose the preserved shorthand');
+      check(updateVariantDeclaration('width: 20px; /* trailing */', 'height', '10px').includes('/* trailing */'),
+        'Adding a property discarded a trailing comment');
+      editText(customCss, `${defaultCss}; ${declarations}`);
+      const categories = native.querySelector<HTMLElement>('[aria-label="Property categories"]');
+      check(categories, 'Native property categories are missing');
+      const paddingCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Padding and margin');
+      check(paddingCategory, 'Padding and margin category is missing');
+      flushSync(() => paddingCategory.click());
+      const paddingSlider = native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding-left"]');
+      check(paddingSlider?.textContent === '4px', 'Padding shorthand was not represented by the scrubbing control');
+      flushSync(() => paddingSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      const paddingSliderInput = native.querySelector<HTMLInputElement>('input[aria-label="Test variant padding-left"]');
+      check(paddingSliderInput, 'Keyboard editing did not open the scrubbing control');
+      editText(paddingSliderInput, '6px');
+      flushSync(() => paddingSliderInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+        'padding-left') === '6px', 'Graphical scrubbing control did not save its value');
+      const paddingCssToggle = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant padding-left"]');
+      check(paddingCssToggle, 'The shorthand-derived padding value did not offer a graphical control');
+      flushSync(() => paddingCssToggle.click());
+      const paddingInput = native.querySelector<HTMLInputElement>('[aria-label="Test variant padding-left"]');
+      check(paddingInput && paddingInput.value === '6px', 'CSS mode did not retain the graphical edit');
+      editText(paddingInput, '12px');
+      check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+        'padding-left') === '12px', 'Property control did not update the variant');
+      const customCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Custom');
+      check(customCategory, 'Custom property category is missing');
+      flushSync(() => customCategory.click());
+      const customName = native.querySelector<HTMLInputElement>('[aria-label="Custom property name"]');
+      const addProperty = Array.from(native.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Add property');
+      check(customName && addProperty, 'Custom property form is missing');
+      editText(customName, '--accent');
+      flushSync(() => addProperty.click());
+      const customProperty = native.querySelector<HTMLInputElement>('[aria-label="Test variant --accent"]');
+      check(customProperty, 'New custom property control is missing');
+      editText(customProperty, 'tomato');
+      check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+        '--accent') === 'tomato', 'Custom property was not saved');
+      const dimensionsCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Dimensions');
+      const backgroundCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Background');
+      check(dimensionsCategory && backgroundCategory, 'Dimensions or Background category is missing');
+      flushSync(() => dimensionsCategory.click());
+      let width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
+      check(width, 'Width control is missing');
+      const beforeInvalidProperty = variantOperations.length;
+      editText(width, 'not-a-width');
+      check(width.getAttribute('aria-invalid') === 'true' && variantOperations.length === beforeInvalidProperty,
+        'Invalid property text should remain local without saving');
+      const focusedWidth = width;
+      flushSync(() => focusedWidth.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+      panelHost.style.height = '250px';
+      check(width.getBoundingClientRect().width > 0 && width.value === 'not-a-width',
+        'Shrinking the panel hid the focused property or discarded its draft');
+      panelHost.style.height = '700px';
+      flushSync(() => backgroundCategory.click());
+      const image = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
+      check(image, 'Background image control is missing');
+      editText(image, 'linear-gradient(red, blue)');
+      check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+        'background-image').includes('linear-gradient'), 'Background property was not saved');
+      flushSync(() => dimensionsCategory.click());
+      width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
+      check(width?.value === 'not-a-width', 'Switching categories discarded an invalid property draft');
+      editText(width, '100px');
+      flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      const inheritedWidth = native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value');
+      check(inheritedWidth?.classList.contains('is-inherited') && inheritedWidth.textContent?.includes('(Default)'),
+        'An absent state value should show the dimmed default declaration');
+      const hoverWidthCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant width"]');
+      check(hoverWidthCss, 'Inherited width should offer a graphical control');
+      flushSync(() => hoverWidthCss.click());
+      const hoverWidth = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
+      check(hoverWidth?.value === '100px', 'Default width was not shown in the hover state');
+      editText(hoverWidth, '110px');
+      const afterHover = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
+      check(variantDeclarationValue(afterHover.styles.hover, 'width') === '110px' &&
+        variantDeclarationValue(afterHover.styles.default, 'width') === '100px',
+      'Editing a state changed its default declaration');
+      check(!native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value')?.classList.contains('is-inherited'),
+        'An edited state value should no longer be dimmed');
+      flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      flushSync(() => customCategory.click());
+      editText(customCss, `${defaultCss}; min-width: 93px`);
+      check(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)?.styles.default.includes('93px'),
+        'Valid custom CSS was not applied');
+      const validOperations = variantOperations.length;
+      editText(customCss, 'min-width: invalid-value');
+      check(customCss.getAttribute('aria-invalid') === 'true' && variantOperations.length === validOperations &&
+        buttonVariantHub.current().variants.find((variant) => variant.id === created.id)?.styles.default.includes('93px'),
+      'Invalid CSS should remain a draft without replacing the last valid variant');
+      check(native.querySelector<HTMLInputElement>('[aria-label="Test variant --accent"]')?.disabled,
+        'Property controls must not overwrite an invalid raw CSS draft');
+      flushSync(() => { state.value = 'hover'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(native.querySelector('[aria-label="Test variant Hover CSS"]'), 'Hover state declarations are missing');
+      flushSync(() => { state.value = 'default'; state.dispatchEvent(new Event('change', { bubbles: true })); });
+      check(native.querySelector<HTMLTextAreaElement>('[aria-label="Test variant Default CSS"]')?.value === 'min-width: invalid-value',
+        'Switching states discarded the invalid draft');
+      const rename = native.querySelector<HTMLInputElement>('[aria-label="Rename variant"]');
+      check(rename, 'Rename field is missing');
+      editText(rename, 'Renamed variant');
+      const renameButton = Array.from(native.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Rename');
+      check(renameButton, 'Rename button is missing');
+      flushSync(() => renameButton.click());
+      check(buttonVariantHub.current().variants.some((variant) => variant.id === created.id && variant.name === 'Renamed variant'),
+        'Renaming did not preserve the variant identity');
+      const deleteButton = Array.from(native.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Delete');
+      check(deleteButton, 'Delete button is missing');
+      flushSync(() => deleteButton.click());
+      let dialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
+      check(dialog && dialog.textContent?.includes('fall back to Fray Button Medium'), 'Deletion did not explain the fallback');
+      let cancel = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Cancel');
+      check(cancel, 'Deletion cancel action is missing');
+      flushSync(() => cancel.click());
+      check(buttonVariantHub.current().variants.some((variant) => variant.id === created.id), 'Cancelled deletion removed the variant');
+      flushSync(() => deleteButton.click());
+      dialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
+      const confirm = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((button) => button.textContent === 'Delete');
+      check(confirm, 'Deletion confirmation action is missing');
+      const referenceHost = document.createElement('div');
+      document.body.appendChild(referenceHost);
+      const referenceRoot = createRoot(referenceHost);
+      let missingReported = false;
+      const previousError = console.error;
+      try {
+        flushSync(() => referenceRoot.render(<NativeButton variant={created.id}>In use</NativeButton>));
+        console.error = (...args) => {
+          if (args.some((arg) => String(arg).includes(`Unknown button variant: ${created.id}`))) missingReported = true;
+        };
+        flushSync(() => confirm.click());
+        check(referenceHost.querySelector('button')?.dataset.frayVariant === 'fray-button-medium' && missingReported,
+          'A button using the deleted variant did not fall back and report it');
+      } finally {
+        console.error = previousError;
+        flushSync(() => referenceRoot.unmount());
+        referenceHost.remove();
+      }
+      check(!buttonVariantHub.current().variants.some((variant) => variant.id === created.id) &&
+        variantOperations.at(-1)?.contents.includes(created.id) === false, 'Confirmed deletion was not persisted');
+      buttonVariantHub.setSender(null);
     } finally {
       flushSync(() => panelRoot.unmount());
       panelHost.remove();
