@@ -615,7 +615,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       <div className="console-list" tabIndex={-1} onKeyDown={onListKeyDown}>
       <div className="console-entries" ref={listRef} role="log" aria-label="Console entries" style={columnStyle} onPointerDown={onListPointerDown}
         onPointerMove={onListPointerMove} onPointerUp={onListPointerUp} onPointerCancel={onListPointerUp} onContextMenu={onListContextMenu}>
-        {!exhausted && <Button className="console-older" type="button" data-hidden={olderRequestedAt === lines.length}
+        {!exhausted && <Button variant="fray-button-contained-medium" className="console-older" type="button" data-hidden={olderRequestedAt === lines.length}
           tabIndex={olderRequestedAt === lines.length ? -1 : 0}
           onClick={() => { setOlderRequestedAt(lines.length); logHub.requestOlder(); }}>Load previous</Button>}
         {visible.map(({ at, line, command }) => command ? (
@@ -633,7 +633,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
         ))}
         {visible.length === 0 && <p className="console-empty"><NativeText>{lines.length || commands.length ? 'No matching entries.' : 'No log entries yet.'}</NativeText></p>}
       </div>
-      <Button className="console-older console-scroll-down" type="button" data-visible={awayFromBottom}
+      <Button variant="fray-button-contained-medium" className="console-older console-scroll-down" type="button" data-visible={awayFromBottom}
         tabIndex={awayFromBottom ? 0 : -1} aria-hidden={!awayFromBottom} onClick={() => { returning.current = true; setAwayFromBottom(false); consoleScroll.toBottom(); }}>Scroll down</Button>
       </div>
       <footer className="console-footer">

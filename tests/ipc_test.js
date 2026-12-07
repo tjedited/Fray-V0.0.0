@@ -1183,6 +1183,92 @@ test('Electron worker threads disconnect on an invalid prefix or protobuf header
     }
 });
 
+test('Main distinguishes startup readiness probes from failed renderer delivery', async () => {
+    const app = new EventEmitter();
+    app.setName = () => {};
+    app.dock = { setIcon() {} };
+    app.whenReady = () => Promise.resolve();
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    let ipc;
+    let win;
+    class ProbeIPCManager extends EventEmitter {
+        constructor() { super(); ipc = this; }
+        send() {}
+        markNotReady() {}
+        forgetNeighbor() {}
+    }
+    class BrowserWindow extends EventEmitter {
+        constructor() {
+            super();
+            win = this;
+            this.webContents = new EventEmitter();
+            this.sent = [];
+            this.webContents.send = (...args) => this.sent.push(args);
+        }
+        isDestroyed() { return false; }
+        setVibrancy() {}
+        setWindowButtonVisibility() {}
+        loadURL() { return Promise.resolve(); }
+    }
+    const originalLoad = Module._load;
+    const originalPort = process.env.FRAY_ENGINE_PORT;
+    const originalTitle = process.title;
+    const originalWarn = log.electronWarn;
+    const originalInfo = log.electronLogOnlyInfo;
+    const warnings = [];
+    const diagnostics = [];
+    const mainPath = require.resolve(path.join(mainDirectory, 'main'));
+    log.electronWarn = (...args) => warnings.push(args);
+    log.electronLogOnlyInfo = (...args) => diagnostics.push(args);
+    Module._load = function (request, ...args) {
+        if (request === 'electron') return {
+            app, BrowserWindow, ipcMain, nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+            Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
+        };
+        if (request === './ipc_manager.js' && args[0]?.filename === mainPath) return { IPCManager: ProbeIPCManager };
+        return originalLoad.call(this, request, ...args);
+    };
+    process.env.FRAY_ENGINE_PORT = '12345';
+    try {
+        delete require.cache[mainPath];
+        require(mainPath);
+        await Promise.resolve();
+        ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_LAUNCH,
+        }, { payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
+        assert.ok(win, 'The main window must be created');
+        const build = (operationId, senderKind = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN) =>
+            new Uint8Array(message.buildFrame({
+                senderKind, destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+                destinationId: 1, operationId,
+            }, { messageId: 1 }));
+        const probe = build(message.Command.COMMAND_REQUEST_READY);
+        ipc.emit('renderer-frame', probe, false, 1);
+        assert.equal(warnings.length, 0, 'A normal startup probe must not be a warning');
+        assert.equal(diagnostics.length, 1, 'A skipped startup probe must remain in the log');
+        ipc.emit('renderer-frame', build(message.Command.COMMAND_TEST), false, 1);
+        ipc.emit('renderer-frame', build(message.Command.COMMAND_REQUEST_READY, message.ProcessKind.PROCESS_KIND_ENGINE), false, 1);
+        assert.equal(warnings.length, 2, 'Other undelivered frames must still be reported');
+        ipcMain.emit('fray:renderer-state', { sender: win.webContents }, { state: 'ready', threads: ['renderer-messages'] });
+        ipc.emit('renderer-frame', probe, false, 1);
+        assert.equal(win.sent.length, 1, 'A ready renderer must receive the probe');
+    } finally {
+        delete require.cache[mainPath];
+        Module._load = originalLoad;
+        log.electronWarn = originalWarn;
+        log.electronLogOnlyInfo = originalInfo;
+        log.setSink(undefined);
+        process.title = originalTitle;
+        if (originalPort === undefined) delete process.env.FRAY_ENGINE_PORT;
+        else process.env.FRAY_ENGINE_PORT = originalPort;
+    }
+});
+
 test('frames over the maximum size are refused when built or parsed', () => {
     const header = { messageId: 1, senderName: 'Test' };
     assert.throws(() => message.buildFrame({ destinationKind: 1, senderKind: 3 }, header,

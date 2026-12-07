@@ -1,6 +1,8 @@
 ## Opening the Style Editor
 
-Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Each comparison column selects a native component, variant, and state. Use **+** to copy a column and **X** to remove one; column changes participate in application undo and redo. Unfinished property drafts remain attached to their columns.
+Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Each comparison column selects a native component, variant, and state. Use **+** in the wide layout to copy a column when another fits, and **X** to remove one. Shrinking the panel hides columns that no longer fit without removing them; use the column selector to choose one and widen the panel to show more. Column changes participate in application undo and redo. Unfinished property drafts remain attached to their columns.
+
+Drag the divider below the previews to resize their header, or focus it and use the up and down arrow keys. The divider is hidden when previews are hidden or the panel is in its short layout.
 
 ## Native Icon Button variants
 
@@ -10,7 +12,9 @@ Select **Icon Button** to edit native icon controls. Default provides a general-
 
 Variant creation, renaming, deletion, and raw state CSS editing are currently unavailable in the comparison workbench. Existing custom variants can still be selected and edited through property controls.
 
-There are nine built-in presets matching the former packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. Fray Button Small, Medium, and Large are the Outlined-style choices. Select a preset in a column's variant dropdown. Console controls, prompts, and Application Preferences use these native buttons. Existing custom copies remain independent.
+There are nine built-in presets in Small, Medium, and Large. Fray Button Small, Medium, and Large use an outlined, transparent background; the Text and Contained presets retain their distinct appearances. Select a preset in a column's variant dropdown. The Console's Load previous and Scroll down controls use Fray Button Contained Medium; prompts and Application Preferences also use native buttons. Existing custom copies remain independent.
+
+The standard outlined buttons fill white with dark text while pressed. Buttons with an explicitly controlled `aria-pressed="true"`, including property-category selectors, keep the Pressed state styles while selected; ordinary action buttons do not latch. Disabled buttons retain their Disabled appearance.
 
 Select a state and a property category to edit each visible variant. Dimensions and spacing offer scrubbing for supported numeric values; background colors and gradients offer a picker, box sizing offers a choice, and font-family offers installed-font suggestions. Selecting a font replaces the family value; type CSS directly to retain or create a fallback list. The `background` picker accepts a single color or gradient, while `background-image` accepts gradients and `background-color` accepts solid colors only. Empty, `none`, `initial`, or `unset` values for `background` and `background-image` can also be opened in the picker to create a value. Complex backgrounds and other unsupported values remain editable as CSS. Add custom properties by name in **Custom**.
 

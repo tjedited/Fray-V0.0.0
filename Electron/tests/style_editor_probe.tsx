@@ -225,6 +225,28 @@ async function testResponsiveWorkbench(): Promise<void> {
   document.body.appendChild(host);
   const root = createRoot(host);
   const edits: StyleWorkbenchEdit[] = [];
+  const resizeErrors: string[] = [];
+  let nestedResizeObserver: ResizeObserver | null = null;
+  const NativeResizeObserver = window.ResizeObserver;
+  let synchronousResizeChanges = 0;
+  window.ResizeObserver = class extends NativeResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      super((entries, observer) => {
+        const header = host.querySelector<HTMLElement>('.style-editor-comparison-columns');
+        const before = header && `${header.style.gridTemplateColumns}:${Array.from(header.children)
+          .map((column) => column.getAttribute('data-visible')).join(',')}`;
+        callback(entries, observer);
+        const after = header && `${header.style.gridTemplateColumns}:${Array.from(header.children)
+          .map((column) => column.getAttribute('data-visible')).join(',')}`;
+        if (before !== after) synchronousResizeChanges++;
+      });
+    }
+  };
+  /** Captures browser resize-loop diagnostics during the isolated fixture. @param event Browser error. */
+  const captureResizeError = (event: ErrorEvent): void => {
+    if (event.message.includes('ResizeObserver loop')) resizeErrors.push(event.message);
+  };
+  window.addEventListener('error', captureResizeError);
   styleWorkbenchHub.setSender((edit) => edits.push(edit));
   styleWorkbenchHub.announce({ columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
   /** Renders the editor while fullscreen is set, independently of its dimensions. @returns Editor fixture. */
@@ -258,6 +280,26 @@ async function testResponsiveWorkbench(): Promise<void> {
   try {
     flushSync(() => root.render(<Probe />));
     await resize(700, 300);
+    const categories = host.querySelectorAll<HTMLButtonElement>('.style-editor-comparison .style-editor-property-categories button');
+    check(categories.length > 0 && Array.from(categories).every((button) =>
+      button.classList.contains('fray-native-button') && button.dataset.frayVariant === 'fray-button-small'),
+    'Property categories must use the small native button variant');
+    const dimensions = Array.from(categories).find((button) => button.textContent === 'Dimensions');
+    const background = Array.from(categories).find((button) => button.textContent === 'Background');
+    check(dimensions && background, 'Category controls are missing');
+    dimensions.style.transition = 'none';
+    background.style.transition = 'none';
+    check(dimensions.getAttribute('aria-pressed') === 'true' &&
+      getComputedStyle(dimensions).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(dimensions.querySelector('.fray-native-text')!).color === 'rgb(0, 0, 0)',
+    'The selected category must have a filled background and dark text');
+    flushSync(() => background.click());
+    check(background.getAttribute('aria-pressed') === 'true' && dimensions.getAttribute('aria-pressed') === 'false' &&
+      getComputedStyle(background).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(background.querySelector('.fray-native-text')!).color === 'rgb(0, 0, 0)' &&
+      getComputedStyle(dimensions).backgroundColor === 'rgba(0, 0, 0, 0)',
+    'The fill must follow the selected category');
+    flushSync(() => dimensions.click());
     const width = host.querySelector<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]');
     check(width && !width.disabled, 'Comparison property control is missing');
     editText(width, 'invalid-value');
@@ -271,10 +313,6 @@ async function testResponsiveWorkbench(): Promise<void> {
     const widths = host.querySelectorAll<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]');
     check(widths.length === 2 && widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
       'Copied column did not receive an independent property draft');
-    const categories = host.querySelectorAll<HTMLButtonElement>('.style-editor-comparison .style-editor-property-categories button');
-    check(categories.length > 0 && Array.from(categories).every((button) =>
-      button.classList.contains('fray-native-button') && button.dataset.frayVariant === 'fray-button-small'),
-    'Property categories must use the small native button variant');
     const headers = host.querySelectorAll<HTMLElement>('.style-editor-comparison-column');
     const valueColumns = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-property-row')
       ?.querySelectorAll<HTMLElement>('.style-editor-property-value');
@@ -302,14 +340,153 @@ async function testResponsiveWorkbench(): Promise<void> {
     propertyScroll.scrollTop = 100;
     check(propertyScroll.scrollTop > 0 && Math.abs(header.getBoundingClientRect().top - headerTop) < 1,
       'Property scrolling must not cover or move the transparent header');
+    const divider = host.querySelector<HTMLElement>('[aria-label="Resize preview header"]');
+    check(divider?.getClientRects().length && divider.getAttribute('role') === 'separator',
+      'The preview header must have an accessible resize divider');
+    const editsBeforeHeaderResize = edits.length;
+    const initialHeight = header.offsetHeight;
+    let captured = false;
+    divider.setPointerCapture = () => { captured = true; };
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, isPrimary: true, button: 0, pointerId: 7, clientY: 100,
+    })));
+    check(captured, 'The divider did not capture the pointer');
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, isPrimary: true, pointerId: 7, buttons: 1, clientY: 70,
+    })));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    check(Math.abs(header.offsetHeight - (initialHeight - 30)) <= 1,
+      `Dragging the divider upward must shrink the preview header: ${initialHeight} -> ${header.offsetHeight}`);
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, isPrimary: true, pointerId: 7, buttons: 1, clientY: 1000,
+    })));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    check(propertyScroll.offsetHeight >= 63, 'Dragging downward must leave room for the properties');
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 })));
+    const maximumHeight = header.offsetHeight;
+    flushSync(() => divider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' })));
+    check(Math.abs(header.offsetHeight - (maximumHeight - 10)) <= 1, 'ArrowUp must resize the header');
+    flushSync(() => divider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })));
+    check(Math.abs(header.offsetHeight - maximumHeight) <= 1, 'ArrowDown must resize the header');
+    check(edits.length === editsBeforeHeaderResize, 'Resizing the header must not save workbench edits');
+    host.style.transform = 'scale(0.5)';
+    host.style.transformOrigin = 'top left';
+    const scaledHeight = header.offsetHeight;
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, isPrimary: true, button: 0, pointerId: 8, clientY: 100,
+    })));
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, isPrimary: true, pointerId: 8, buttons: 1, clientY: 90,
+    })));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 8 })));
+    check(Math.abs(header.offsetHeight - (scaledHeight - 20)) <= 1,
+      'Dragging the divider must account for canvas zoom');
+    host.style.transform = '';
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, isPrimary: true, button: 0, pointerId: 9, clientY: 100,
+    })));
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, isPrimary: true, pointerId: 9, buttons: 1, clientY: -1000,
+    })));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    flushSync(() => divider.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 9 })));
+    check(header.offsetHeight >= 79 && header.offsetHeight <= 81,
+      'Dragging upward must leave a usable, scrollable preview header');
+    flushSync(() => divider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })));
+    await resize(779, 300);
+    check(copy.disabled, 'A third column must not fit one pixel below the width threshold');
+    const editsAtLimit = edits.length;
+    flushSync(() => copy.click());
+    check(edits.length === editsAtLimit && host.querySelectorAll('.style-editor-comparison-column').length === 2,
+      'A disabled copy button must not add a column');
+    await resize(780, 300);
+    check(!copy.disabled, 'A third column must fit at the exact width threshold');
+    const copySecond = host.querySelector<HTMLButtonElement>('[aria-label="Copy comparison column 2"]');
+    check(copySecond && !copySecond.disabled, 'Second column copy control is unavailable');
+    flushSync(() => copySecond.click());
+    acknowledge();
+    check(host.querySelectorAll('.style-editor-comparison-column').length === 3 && copy.disabled,
+      'Copying to capacity must disable further additions');
+    nestedResizeObserver = new ResizeObserver(() => {});
+    for (const element of host.querySelectorAll('.style-editor-comparison-column, .style-editor-comparison-columns'))
+      nestedResizeObserver.observe(element);
+    for (const panelWidth of [779, 780, 700, 560, 561, 780, 779, 780])
+      await resize(panelWidth, 300);
+    check(resizeErrors.length === 0, `Resizing the workbench caused observer errors: ${resizeErrors.join(', ')}`);
+    check(synchronousResizeChanges === 0, 'ResizeObserver callbacks must not synchronously change the observed layout');
+    const savedThreeColumns = styleWorkbenchHub.current().columns;
+    const savedThreeDrafts = styleWorkbenchHub.current().drafts;
+    const editsBeforeResize = edits.length;
+    for (const panelWidth of [779, 700, 600]) {
+      await resize(panelWidth, 300);
+      const visibleHeaders = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column'))
+        .filter((element) => element.getClientRects().length);
+      const visibleValues = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'))
+        .filter((element) => element.getClientRects().length);
+      const scroll = host.querySelector<HTMLElement>('.style-editor-comparison-scroll');
+      check(visibleHeaders.length === 2 && visibleValues.length === 2 &&
+        visibleHeaders[1].getAttribute('aria-label') === 'Comparison column 3' &&
+        visibleValues.every((value, index) => Math.abs(value.getBoundingClientRect().left - visibleHeaders[index].getBoundingClientRect().left) < 1) &&
+        scroll && scroll.scrollWidth <= scroll.clientWidth + 1,
+      `At ${panelWidth}px, only fitting and aligned columns may be displayed: ${JSON.stringify({
+        headers: visibleHeaders.map((element) => [element.getAttribute('aria-label'), element.getBoundingClientRect().left]),
+        values: visibleValues.map((element) => element.getBoundingClientRect().left),
+        scrollWidth: scroll?.scrollWidth, clientWidth: scroll?.clientWidth,
+      })}`);
+      check(styleWorkbenchHub.current().columns === savedThreeColumns && styleWorkbenchHub.current().drafts === savedThreeDrafts,
+        'Resizing must not remove comparison columns or drafts');
+    }
+    await resize(560, 241);
+    check(Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'))
+      .filter((element) => element.getClientRects().length).length === 3 &&
+      host.querySelector<HTMLElement>('[aria-label="Comparison column 3"]')?.getClientRects().length,
+    'Narrow and tall must retain property navigation for hidden columns and the active preview');
+    await resize(560, 240);
+    const narrowValues = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'))
+      .filter((element) => element.getClientRects().length);
+    check(narrowValues.length === 1 && narrowValues[0].dataset.active === 'true',
+      'Narrow and short must show only the active property value even with hidden columns');
+    check(edits.length === editsBeforeResize, 'Resizing must not save changes to the Engine');
+    await resize(600, 300);
+    const secondVisibleValue = host.querySelector<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value[data-comparison-visible="true"]');
+    check(secondVisibleValue, 'The first fitting property value is missing');
+    flushSync(() => secondVisibleValue.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    check(host.querySelector<HTMLElement>('[aria-label="Comparison column 2"]')?.getClientRects().length &&
+      host.querySelector<HTMLElement>('[aria-label="Comparison column 3"]')?.getClientRects().length,
+    'Moving between visible columns must not unexpectedly shift the visible group');
+    const columnSelector = host.querySelector<HTMLButtonElement>('[aria-label="Visible comparison column"]');
+    check(columnSelector?.getClientRects().length, 'Hidden comparison columns must remain selectable');
+    const firstSavedColumn = JSON.parse(savedThreeColumns).columns[0].id;
+    selectDropdown(columnSelector, firstSavedColumn);
+    check(host.querySelector<HTMLElement>('[aria-label="Comparison column 1"]')?.getClientRects().length &&
+      !host.querySelector<HTMLElement>('[aria-label="Comparison column 3"]')?.getClientRects().length,
+    'Selecting a hidden column must bring it into the fitting group');
+    await resize(780, 300);
+    check(Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column')).every((element) => element.getClientRects().length) &&
+      !host.querySelector('[aria-label="Visible comparison column"]'),
+    'Growing to the exact threshold must restore all columns');
+    const removeThird = host.querySelector<HTMLButtonElement>('[aria-label="Remove comparison column 3"]');
+    check(removeThird, 'Third column remove control is missing');
+    flushSync(() => removeThird.click());
+    acknowledge();
+    check(!copy.disabled && host.querySelectorAll('.style-editor-comparison-column').length === 2,
+      'Removing a column must restore capacity');
+    const secondComponent = headers[1].querySelector<HTMLButtonElement>('[aria-label="Component for column 2"]');
+    check(secondComponent, 'Second component selector is missing');
+    flushSync(() => secondComponent.focus());
     await resize(560, 241);
     check(headers[0].getClientRects().length === 0 && headers[1].getClientRects().length > 0,
       'Narrow and tall must show only the active comparison header');
+    const narrowCopy = headers[1].querySelector<HTMLElement>('[aria-label="Copy comparison column 2"]');
+    const narrowRemove = headers[1].querySelector<HTMLElement>('[aria-label="Remove comparison column 2"]');
+    check(narrowCopy && !narrowCopy.getClientRects().length && narrowRemove?.getClientRects().length,
+      'Single-preview mode must hide the copy button while retaining the remove button');
     const toggle = host.querySelector<HTMLButtonElement>('.style-editor-comparison-toggle');
     check(toggle && toggle.getClientRects().length > 0 && toggle.getAttribute('aria-expanded') === 'true',
       'Narrow preview toggle is missing');
     flushSync(() => toggle.click());
-    check(!header.getClientRects().length && toggle.getAttribute('aria-expanded') === 'false',
+    check(!header.getClientRects().length && !divider.getClientRects().length && toggle.getAttribute('aria-expanded') === 'false',
       'Hiding the preview must release its header space');
     flushSync(() => toggle.click());
     check(header.getClientRects().length && toggle.getAttribute('aria-expanded') === 'true',
@@ -318,6 +495,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     const columnPicker = host.querySelector<HTMLButtonElement>('.style-editor-comparison [aria-label="Compact variant"]');
     check(!header.getClientRects().length && !toggle.getClientRects().length && columnPicker?.getClientRects().length,
       'Narrow and short must show a column selector without the preview');
+    check(!divider.getClientRects().length, 'The resize divider must be hidden in short layouts');
     const firstColumnId = JSON.parse(styleWorkbenchHub.current().columns).columns[0].id;
     selectDropdown(columnPicker, firstColumnId);
     check(widths[0].getClientRects().length && !widths[1].getClientRects().length,
@@ -330,6 +508,8 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(headers[0].getClientRects().length && headers[1].getClientRects().length &&
       widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
     'Wide and tall must restore both columns and their drafts');
+    check(plus.getClientRects().length && narrowCopy.getClientRects().length,
+      'Copy buttons must return when the editor becomes wide');
     await resize(700, 300);
     editText(widths[1], 'different-invalid');
     acknowledge();
@@ -417,6 +597,9 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(!host.querySelector('[aria-label="Comparison column needing attention"]'),
       'Repairing the missing variant did not restore the normal layout');
   } finally {
+    nestedResizeObserver?.disconnect();
+    window.ResizeObserver = NativeResizeObserver;
+    window.removeEventListener('error', captureResizeError);
     flushSync(() => root.unmount());
     host.remove();
     styleWorkbenchHub.setSender(null);
@@ -542,6 +725,12 @@ function testPanelFullscreenContext(): void {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
+  const missingTargets: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => {
+    if (args.some((arg) => String(arg).includes('GSAP target'))) missingTargets.push(args.map(String).join(' '));
+    else originalWarn(...args);
+  };
   /** Exposes the current context and preserves a local edit across fullscreen transitions. @returns Test panel content. */
   function Probe(): React.JSX.Element {
     const panel = React.useContext(PanelHeaderContext);
@@ -566,8 +755,13 @@ function testPanelFullscreenContext(): void {
     render(false);
     check(host.querySelector('output')?.dataset.fullscreen === 'false' && input.value === 'draft',
       'Leaving fullscreen lost the mounted panel state');
+    flushSync(() => root.render(<Panel title="Single panel" showMenu={false} canFlip={false} canFullscreen={false}
+      onHandlePointerDown={() => {}} onHandlePointerMove={() => {}} onHandlePointerUp={() => {}}
+      onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />));
+    check(!missingTargets.length, `A panel without extra controls must not animate missing targets: ${missingTargets.join(', ')}`);
   } finally {
     flushSync(() => root.unmount());
+    console.warn = originalWarn;
     host.remove();
   }
 }
@@ -1531,6 +1725,9 @@ export async function testStyleEditor(): Promise<void> {
     check(consoleSearch && older && scrollDown, 'Console controls are missing');
     check(older.classList.contains('fray-native-button') && scrollDown.classList.contains('fray-native-button'),
       'Console controls must use native buttons');
+    check(older.dataset.frayVariant === 'fray-button-contained-medium' &&
+      scrollDown.dataset.frayVariant === 'fray-button-contained-medium',
+    'Console paging controls must use the contained medium button variant');
     check(getComputedStyle(scrollDown).position === 'absolute' &&
       getComputedStyle(scrollDown).pointerEvents === 'none' && scrollDown.getAttribute('tabindex') === '-1',
     'Hidden Scroll down must remain a noninteractive overlay');
@@ -1539,17 +1736,17 @@ export async function testStyleEditor(): Promise<void> {
     const variantLoad = buttonVariantHub.loadOperation();
     buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });
     const previousButtonOverride = buttonVariantHub.current().builtInOverrides
-      .find((item) => item.id === 'fray-button-medium')?.styles.default ?? '';
+      .find((item) => item.id === 'fray-button-contained-medium')?.styles.default ?? '';
     const previousTransition = scrollDown.style.transition;
     scrollDown.style.transition = 'none';
     const consolePosition = getComputedStyle(scrollDown).position;
     const consoleWidth = scrollDown.getBoundingClientRect().width;
-    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'background-color: rgb(17, 34, 51)'));
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-contained-medium', 'default', 'background-color: rgb(17, 34, 51)'));
     check(getComputedStyle(scrollDown).position === consolePosition && consolePosition === 'absolute' &&
       Math.abs(scrollDown.getBoundingClientRect().width - consoleWidth) < 1 &&
       getComputedStyle(scrollDown).backgroundColor === 'rgb(17, 34, 51)',
     'A button color override changed the Console overlay layout or did not reach the button');
-    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', previousButtonOverride));
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-contained-medium', 'default', previousButtonOverride));
     scrollDown.style.transition = previousTransition;
     testSparseBuiltInOverrides();
     await testResponsiveWorkbench();
@@ -1707,6 +1904,7 @@ export async function testStyleEditor(): Promise<void> {
     check(builtInCss && !builtInCss.readOnly && builtInCss.value === '', 'Built-in overrides should be editable');
     const builtInWidth = native.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium width"]');
     check(builtInWidth && !builtInWidth.disabled, 'Built-in property control should be editable');
+    const containedWidths = [getComputedStyle(older).width, getComputedStyle(scrollDown).width];
     editText(builtInWidth, '101px');
     check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('101px'),
       'Built-in property edit was not saved as an override');
@@ -1719,8 +1917,8 @@ export async function testStyleEditor(): Promise<void> {
     editText(builtInCss, 'color: rgb(17, 18, 19); width: 102px');
     check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('17, 18, 19'),
       'Built-in state CSS overrides were not saved');
-    check(getComputedStyle(older).width === '102px' && getComputedStyle(scrollDown).width === '102px',
-      'Button variant edits must reach both Console controls');
+    check(getComputedStyle(older).width === containedWidths[0] && getComputedStyle(scrollDown).width === containedWidths[1],
+      'Outlined button edits must not change the contained Console controls');
     editText(builtInCss, 'width: invalid-value');
     check(builtInCss.getAttribute('aria-invalid') === 'true' &&
       buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('102px'),
@@ -2065,7 +2263,7 @@ export async function testStyleEditor(): Promise<void> {
     const editorLabels = [
       textEditor.querySelector<HTMLElement>('label .fray-native-text'),
       textEditor.querySelector<HTMLElement>('.style-editor-native-management summary .fray-native-text'),
-      textEditor.querySelector<HTMLElement>('.style-editor-property-categories button .fray-native-text'),
+      textEditor.querySelector<HTMLElement>('.style-editor-property-categories button[aria-pressed="false"] .fray-native-text'),
       textEditor.querySelector<HTMLElement>('.style-editor-property-title .fray-native-text'),
       textEditor.querySelector<HTMLElement>('.style-editor-property-variant-label'),
       textEditor.querySelector<HTMLElement>('.style-editor-native-variant h4 .fray-native-text'),

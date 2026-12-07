@@ -2,7 +2,7 @@
  * Presents the Engine-backed responsive Style Editor comparison workbench.
  * @module
  */
-import React, { useCallback, useContext, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ComponentDraftContext, NativeComponentPreviews, nativeComponentCatalog } from './native_component_editor';
 import { NativeComparisonProperties, copyComponentPropertyDrafts, type ComponentPropertyColumn } from './native_component_properties';
 import { NativeDropdown } from './native_dropdown';
@@ -40,6 +40,21 @@ const stateLabels: Record<ButtonVariantState, string> = {
   default: 'Default', hover: 'Hover', pressed: 'Pressed', focused: 'Focused',
   keyboardFocus: 'Keyboard focus', disabled: 'Disabled', enabled: 'Enabled',
 };
+const columnMinWidth = 240;
+const columnGap = 12;
+
+/**
+ * Measures the scrollport's usable, unscaled content width.
+ * Padding and non-overlay scrollbars cannot hold columns, so they are excluded.
+ * This measures the desk rather than its frame; see {@link StyleComparisonWorkbench}.
+ * @param element Comparison scrollport.
+ * @returns Available width in CSS pixels.
+ */
+function comparisonWidth(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  const borderBox = parseFloat(style.width) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+  return Math.max(0, Math.min(element.clientWidth, borderBox) - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+}
 
 /**
  * Validates the stored column document before exposing controls that could replace it.
@@ -120,6 +135,17 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   const [active, setActive] = useState('');
   const [previewShown, setPreviewShown] = useState(true);
   const [error, setError] = useState('');
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const [windowStart, setWindowStart] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState<number | null>(null);
+  const [headerPercent, setHeaderPercent] = useState(55);
+  const scrollport = useRef<HTMLDivElement>(null);
+  const headerDrag = useRef<{ pointerId: number; startY: number; height: number; scale: number } | null>(null);
+  const headerId = React.useId();
+  /** Clears a captured drag if the divider is removed during variant recovery. @param element Mounted divider, or null. */
+  const setDividerRef = useCallback((element: HTMLDivElement | null): void => {
+    if (!element) headerDrag.current = null;
+  }, []);
   const parsed = useMemo(() => {
     if (!workbench) return { document: null, drafts: null, error: '' };
     try {
@@ -128,6 +154,37 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
       return { document: null, drafts: null, error: problem instanceof Error ? problem.message : String(problem) };
     }
   }, [workbench?.columns, workbench?.drafts]);
+  const hasLayout = !!workbench && !!parsed.document && !!parsed.drafts && !parsed.error;
+  useLayoutEffect(() => {
+    const element = scrollport.current;
+    if (!element) return;
+    /** Updates the usable width when the panel changes size. */
+    const measure = (): void => {
+      setAvailableWidth(comparisonWidth(element));
+      const header = element.querySelector<HTMLElement>('.style-editor-comparison-columns');
+      const properties = element.querySelector<HTMLElement>('.style-editor-native-properties');
+      if (header?.offsetHeight && properties?.offsetHeight) {
+        const percent = Math.round(100 * header.offsetHeight / (header.offsetHeight + properties.offsetHeight));
+        setHeaderPercent(percent);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const header = element.querySelector('.style-editor-comparison-columns');
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [hasLayout]);
+  const layoutColumns = parsed.document?.columns ?? [];
+  const capacity = Math.max(1, Math.floor((availableWidth + columnGap) / (columnMinWidth + columnGap)));
+  const visibleCount = Math.min(layoutColumns.length, capacity);
+  const activeIndex = Math.max(0, layoutColumns.findIndex((column) => column.id === active));
+  const boundedStart = Math.min(windowStart, Math.max(0, layoutColumns.length - visibleCount));
+  const visibleStart = !visibleCount ? 0 : activeIndex < boundedStart ? activeIndex :
+    Math.max(boundedStart, activeIndex - visibleCount + 1);
+  useLayoutEffect(() => {
+    setWindowStart(visibleStart);
+  }, [visibleStart]);
 
   /**
    * Saves the next document and scratchpad without waiting for the Engine.
@@ -170,7 +227,10 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   const enabled = !!workbench.epoch && !workbench.error && !workbench.recovery;
   const activeColumn = columns.find((column) => column.id === active) ?? columns[0];
   const activeCatalog = nativeComponentCatalog[activeColumn.component];
-  const template = `repeat(${columns.length}, minmax(240px, 1fr))`;
+  const visibleIds = new Set(columns.slice(visibleStart, visibleStart + visibleCount).map((column) => column.id));
+  const template = `repeat(${visibleCount}, minmax(${columnMinWidth}px, 1fr))`;
+  const nextColumnsWidth = (columns.length + 1) * columnMinWidth + columns.length * columnGap;
+  const canCopy = enabled && availableWidth >= nextColumnsWidth;
   const propertyColumns: ComponentPropertyColumn[] = [];
   for (const column of columns) {
     const catalog = nativeComponentCatalog[column.component];
@@ -182,6 +242,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
       state: column.state, ready: enabled && snapshot.ready,
       hasDraft: (id, state) => raw?.drafts[column.component]?.has(`${id}:${state}`) ?? false,
       active: column.id === activeColumn.id,
+      visible: visibleIds.has(column.id),
       onPreview: () => { setActive(column.id); },
     });
   }
@@ -223,15 +284,41 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
     }
   }
 
+  /**
+   * Resizes the preview while reserving space for the independently scrolling properties.
+   * Bounds use the current layout so a panel resize cannot make the property area disappear.
+   * This moves the desk divider; see {@link StyleComparisonWorkbench}.
+   * @param requested Desired header height in unscaled CSS pixels.
+   */
+  function resizeHeader(requested: number): void {
+    const header = scrollport.current?.querySelector<HTMLElement>('.style-editor-comparison-columns');
+    const properties = scrollport.current?.querySelector<HTMLElement>('.style-editor-native-properties');
+    if (!header || !properties) return;
+    const maximum = Math.max(0, header.offsetHeight + properties.offsetHeight - 64);
+    const minimum = Math.min(80, maximum);
+    setHeaderHeight(Math.max(minimum, Math.min(maximum, requested)));
+  }
+
   return <div className="style-editor style-editor-comparison">
     {(!enabled && !workbench.error) && <p role="status">Waiting for the comparison workbench to synchronize...</p>}
     {(error || parsed.error) && <p className="style-editor-error" role="alert">{error || parsed.error}</p>}
-    <div className="style-editor-comparison-scroll">
-      <div className="style-editor-comparison-content" style={{ '--comparison-min-width': `${columns.length * 240}px` } as React.CSSProperties}>
+    <div className="style-editor-comparison-scroll" ref={scrollport}>
+      <div className="style-editor-comparison-content" style={{
+        '--comparison-min-width': `${visibleCount * columnMinWidth + (visibleCount - 1) * columnGap}px`,
+        '--comparison-column-gap': `${columnGap}px`,
+        ...(headerHeight === null ? {} : { '--comparison-header-height': `${headerHeight}px` }),
+      } as React.CSSProperties}>
         <NativeButton variant="fray-button-small" className="style-editor-comparison-toggle"
           aria-expanded={previewShown} onClick={() => setPreviewShown((shown) => !shown)}>
           {previewShown ? 'Hide preview' : 'Show preview'}
         </NativeButton>
+        {visibleCount < columns.length && <div className="style-editor-comparison-column-picker">
+          <NativeDropdown label="Visible comparison column" value={activeColumn.id}
+            options={columns.map((column, index) => ({
+              value: column.id, label: `${index + 1}: ${nativeComponentCatalog[column.component].label}`,
+            }))}
+            onChange={setActive} />
+        </div>}
         {missingVariants && <div className="style-editor-comparison-missing-column">
           <NativeDropdown label="Comparison column needing attention" value={activeColumn.id}
             options={columns.map((column, index) => ({
@@ -239,7 +326,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             }))}
             onChange={setActive} />
         </div>}
-        <div className="style-editor-comparison-columns" data-preview-shown={previewShown}
+        <div id={headerId} className="style-editor-comparison-columns" data-preview-shown={previewShown}
           data-missing={missingVariants} style={{ gridTemplateColumns: template }}>
           {columns.map((column, index) => {
             const catalog = nativeComponentCatalog[column.component];
@@ -248,6 +335,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             return <section className="style-editor-comparison-column" key={column.id}
               aria-label={`Comparison column ${index + 1}`}
               data-active={column.id === activeColumn.id}
+              data-visible={visibleIds.has(column.id)}
               onFocusCapture={() => focusColumn(column.id)}>
               <div className="style-editor-comparison-top">
                 <div className="style-editor-comparison-selectors">
@@ -281,11 +369,14 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
               <div className="style-editor-comparison-preview">
                 {!variant ? <p className="style-editor-error" role="alert">Select an available variant to edit this column.</p> :
                   <NativeComponentPreviews component={column.component} selected={[variant]} state={column.state} previewId={variant.id} />}
-                <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon" disabled={!enabled}
+                <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon style-editor-comparison-copy" disabled={!canCopy}
                   aria-label={`Copy comparison column ${index + 1}`} onClick={() => {
                     try {
                       const current = styleWorkbenchHub.current();
                       const document = parseColumns(current.columns);
+                      if (!scrollport.current || comparisonWidth(scrollport.current) <
+                          (document.columns.length + 1) * columnMinWidth + document.columns.length * columnGap)
+                        throw new Error('There is not enough room to add another comparison column.');
                       const source = document.columns.findIndex((item) => item.id === column.id);
                       if (source < 0) throw new Error('The comparison column is no longer available.');
                       const id = crypto.randomUUID();
@@ -330,6 +421,34 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             </section>;
           })}
         </div>
+        {!missingVariants && <div className="style-editor-comparison-divider" ref={setDividerRef} role="separator"
+          aria-label="Resize preview header" aria-orientation="horizontal"
+          aria-controls={headerId} aria-valuemin={0} aria-valuemax={100} aria-valuenow={headerPercent} tabIndex={0}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary || headerDrag.current) return;
+            const header = scrollport.current?.querySelector<HTMLElement>('.style-editor-comparison-columns');
+            if (!header?.offsetHeight) return;
+            const scale = header.getBoundingClientRect().height / header.offsetHeight;
+            if (!scale) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            headerDrag.current = { pointerId: event.pointerId, startY: event.clientY, height: header.offsetHeight, scale };
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onPointerMove={(event) => {
+            const drag = headerDrag.current;
+            if (drag?.pointerId === event.pointerId) resizeHeader(drag.height + (event.clientY - drag.startY) / drag.scale);
+          }}
+          onPointerUp={(event) => { if (headerDrag.current?.pointerId === event.pointerId) headerDrag.current = null; }}
+          onPointerCancel={(event) => { if (headerDrag.current?.pointerId === event.pointerId) headerDrag.current = null; }}
+          onLostPointerCapture={(event) => { if (headerDrag.current?.pointerId === event.pointerId) headerDrag.current = null; }}
+          onKeyDown={(event) => {
+            const delta = event.key === 'ArrowUp' ? -10 : event.key === 'ArrowDown' ? 10 : 0;
+            const header = scrollport.current?.querySelector<HTMLElement>('.style-editor-comparison-columns');
+            if (!delta || !header) return;
+            event.preventDefault();
+            resizeHeader(header.offsetHeight + delta);
+          }} />}
         {missingVariants ? <p role="status">Select available variants in all columns to show properties.</p> :
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
             setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub}

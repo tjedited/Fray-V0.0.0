@@ -116,6 +116,8 @@ can ask with `COMMAND_REQUEST_READY`. Both are sent to the broadcast destination
 (`PROCESS_KIND_BROADCAST`, every process except the sender) or to one process.
 
 - Requests are sent at startup and once per second while probing a neighbor.
+  If a Main-originated probe reaches a renderer window that is still starting,
+  Main records the skipped probe in the log; later probes continue normally.
 - A request is answered with a `READY` sent only to the requester, never
   broadcast.
 - A `READY` from a neighbor that was not marked ready is answered with a
@@ -395,9 +397,12 @@ narrower, one column is previewed at a time and the preview can be hidden or
 restored. At 240 px or shorter, previews and category buttons are hidden in
 favor of property selectors; narrow panels show one selected column's value.
 Each column selects its own component, variant, and state;
-`+` copies that column and `X` removes it. The shared property grid aligns with
+`+` copies that column in the wide layout when another column fits, and `X`
+removes it. Resizing hides columns that no longer fit without removing them; a selector
+keeps hidden columns accessible. The shared property grid aligns with
 the previews, and the header shares the panel's background while the properties
-scroll below it. Column and selection changes use Engine undo and redo, while
+scroll below it. Drag the divider or use its arrow keys to resize the preview header.
+Column and selection changes use Engine undo and redo, while
 unfinished property drafts remain attached to their columns, including removed
 columns restored by undo. A column's Reset restores its built-in variant across
 all states and clears its unfinished drafts; custom variants cannot be reset.

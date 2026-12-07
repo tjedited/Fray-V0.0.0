@@ -407,6 +407,12 @@ function sendToRenderer(frame: Uint8Array | ArrayBuffer, broadcast = false, dest
     if (!broadcast && targetId !== candidate.id) continue;
     if (candidate.id === LOADING_WINDOW_ID && loadingShutdownTimer) continue;
     if (!candidate.win || candidate.win.isDestroyed() || candidate.state !== 'ready' || shuttingDown) {
+      if (!broadcast && candidate.win && !candidate.win.isDestroyed() && !shuttingDown &&
+          candidate.state === 'starting' && prefix.senderKind === SELF &&
+          message.isCommand(prefix, message.Command.COMMAND_REQUEST_READY)) {
+        log.electronLogOnlyInfo('Readiness probe skipped: renderer %d is starting.', candidate.id);
+        continue;
+      }
       if (!broadcast) log.electronWarn('Cannot forward frame: renderer %d is not ready.', candidate.id);
       continue;
     }

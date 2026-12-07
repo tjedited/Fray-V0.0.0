@@ -162,6 +162,8 @@ export interface ComponentPropertyColumn {
   hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
   /** Whether this column is the active compact preview. */
   active: boolean;
+  /** Whether the comparison column fits in the wide layout. */
+  visible?: boolean;
   /** Selects this column for compact previews. */
   onPreview: () => void;
 }
@@ -544,7 +546,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const label = `${variant.name} ${property.name}`;
               return (
                 <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={column.id}
-                  data-active={column.active} onMouseEnter={column.onPreview}
+                  data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   onFocusCapture={column.onPreview}>
                   <NativeText className="style-editor-property-variant-label">{variant.name}{inherited && ' (Default)'}</NativeText>
                   <button type="button" className="style-editor-property-preview"

@@ -91,6 +91,7 @@ function builtInGroup(ids: readonly string[]): string {
 export const builtInButtonVariants: readonly ButtonVariant[] = Object.freeze(appearances.flatMap((appearance) =>
   sizes.map((size) => {
     const id = appearance === 'outlined' ? `fray-button-${size}` : `fray-button-${appearance}-${size}`;
+    const outlinedSelector = builtInGroup(sizes.map((item) => `fray-button-${item}`));
     const appearanceSelector = appearance === 'outlined' ? '' : builtInGroup(sizes.map((item) => `fray-button-${appearance}-${item}`));
     const sizeSelector = appearance === 'outlined' ? `${builtInSelector}[data-fray-variant="${id}"]`
       : builtInGroup([`fray-button-text-${size}`, `fray-button-contained-${size}`]);
@@ -103,9 +104,12 @@ export const builtInButtonVariants: readonly ButtonVariant[] = Object.freeze(app
         default: [base, appearanceSelector && builtInDeclarations(appearanceSelector), builtInDeclarations(sizeSelector)].filter(Boolean).join(';\n'),
         enabled: '',
         hover: [sharedHover, appearanceSelector && builtInDeclarations(`${appearanceSelector}:hover:not(:disabled)`)].filter(Boolean).join(';\n'),
-        pressed: appearance === 'contained' ? builtInDeclarations(`${appearanceSelector}:active`) : '',
+        pressed: appearance === 'outlined' ? builtInDeclarations(`${outlinedSelector}:is(:active, [aria-pressed="true"]):not(:disabled)`)
+          : appearance === 'contained' ? builtInDeclarations(`${appearanceSelector}:active:not(:disabled)`) : '',
         focused: '',
-        keyboardFocus: [sharedKeyboardFocus, appearance === 'contained' && builtInDeclarations(`${appearanceSelector}:focus-visible`)].filter(Boolean).join(';\n'),
+        keyboardFocus: [sharedKeyboardFocus,
+          appearance === 'outlined' && builtInDeclarations(`${outlinedSelector}:focus-visible`),
+          appearance === 'contained' && builtInDeclarations(`${appearanceSelector}:focus-visible`)].filter(Boolean).join(';\n'),
         disabled: sharedDisabled,
       }),
     });
@@ -422,7 +426,9 @@ function variantCss(variants: readonly ButtonVariant[], className: string,
  * @returns Stylesheet text.
  */
 export function buttonVariantCss(variants: readonly ButtonVariant[]): string {
-  return variantCss(variants, 'fray-native-button', selectors);
+  return variantCss(variants, 'fray-native-button', {
+    ...selectors, pressed: ':is(:active, [aria-pressed="true"]):not(:disabled)',
+  });
 }
 
 /**
@@ -434,7 +440,9 @@ export function buttonVariantCss(variants: readonly ButtonVariant[]): string {
  * @returns Scoped preview stylesheet text.
  */
 export function buttonVariantPreviewCss(variants: readonly ButtonVariant[]): string {
-  return variantCss(variants, 'fray-native-button-preview', previewSelectors);
+  return variantCss(variants, 'fray-native-button-preview', {
+    ...previewSelectors, pressed: ':is(:active, [aria-pressed="true"], [data-preview-pressed]):not(:disabled)',
+  });
 }
 
 /**

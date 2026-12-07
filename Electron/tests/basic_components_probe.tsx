@@ -24,7 +24,6 @@ function check(condition: unknown, message: string): asserts condition {
 
 let keyboardProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let presetStateProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; style: HTMLStyleElement } | undefined;
-
 /**
  * Mounts native and copied presets for Chromium state comparisons.
  * The samples must be live buttons so real browser pseudo-classes resolve their styles.
@@ -195,6 +194,19 @@ export function testNativeButtonVariants(): void {
       'Built-in override did not survive a registry reload');
     flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
     check(getComputedStyle(builtIn).color === originalBuiltInColor, 'Built-in reset did not restore packaged styling');
+    buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
+    builtIn.setAttribute('aria-pressed', 'true');
+    check(getComputedStyle(builtIn).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(builtIn).color === 'rgb(0, 0, 0)', 'Selected buttons must use the filled pressed appearance');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'pressed', 'background-color: rgb(21, 22, 23)'));
+    check(getComputedStyle(builtIn).backgroundColor === 'rgb(21, 22, 23)',
+      'Pressed state edits must apply to persistently selected buttons');
+    builtIn.disabled = true;
+    check(getComputedStyle(builtIn).backgroundColor !== 'rgb(21, 22, 23)',
+      'A disabled selected button must not receive the enabled pressed appearance');
+    builtIn.disabled = false;
+    builtIn.removeAttribute('aria-pressed');
+    flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
     buttonVariantHub.receive({ ...operations[operations.length - 1], error: '' });
     let missingReported = false;
     const originalError = console.error;
@@ -382,6 +394,12 @@ export function testNativeButtonPresetDefaults(): void {
     ];
     for (const pair of host.querySelectorAll<HTMLElement>('[data-preset]')) {
       const [native, copy] = Array.from(pair.children);
+      if (/^fray-button-(small|medium|large)-false$/.test(pair.dataset.preset ?? '')) {
+        check(getComputedStyle(native).backgroundColor === 'rgba(0, 0, 0, 0)',
+          `${pair.dataset.preset} must have a fully transparent default background`);
+        check(getComputedStyle(native).backdropFilter === 'none',
+          `${pair.dataset.preset} must not blur its backdrop by default`);
+      }
       for (const property of properties) {
         const expected = getComputedStyle(native).getPropertyValue(property);
         for (const [label, element] of [['built-in', native], ['copy', copy]] as const) {

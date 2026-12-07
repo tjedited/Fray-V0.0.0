@@ -13,7 +13,7 @@
   min-width: 0;
   border: 1px solid rgb(255 255 255 / 55%);
   border-radius: 5px;
-  background: #000;
+  background: transparent;
   color: rgb(255 255 255 / 55%);
   font: 400 13.3333px/normal Arial;
   letter-spacing: normal;
@@ -81,13 +81,27 @@
   box-shadow: none;
 }
 
-.fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-contained-small"], [data-fray-variant="fray-button-contained-medium"], [data-fray-variant="fray-button-contained-large"]):active {
+.fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-small"], [data-fray-variant="fray-button-medium"], [data-fray-variant="fray-button-large"]):is(:active, [aria-pressed="true"]):not(:disabled) {
+  border-color: transparent;
+  background: #fff;
+  color: #000;
+}
+
+.fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-small"], [data-fray-variant="fray-button-medium"], [data-fray-variant="fray-button-large"]):is(:active, [aria-pressed="true"]):not(:disabled) .fray-native-text {
+  color: inherit;
+}
+
+.fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-contained-small"], [data-fray-variant="fray-button-contained-medium"], [data-fray-variant="fray-button-contained-large"]):active:not(:disabled) {
   box-shadow: 0px 5px 5px -3px rgba(0, 0, 0, .2), 0px 8px 10px 1px rgba(0, 0, 0, .14), 0px 3px 14px 2px rgba(0, 0, 0, .12);
 }
 
 .fray-native-button:where(:not([data-fray-custom]))[data-fray-variant]:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+
+.fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-small"], [data-fray-variant="fray-button-medium"], [data-fray-variant="fray-button-large"]):focus-visible {
+  outline-color: #fff;
 }
 
 .fray-native-button:where(:not([data-fray-custom])):is([data-fray-variant="fray-button-contained-small"], [data-fray-variant="fray-button-contained-medium"], [data-fray-variant="fray-button-contained-large"]):focus-visible {

@@ -139,7 +139,7 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
     const icons = (showMenu
       ? [codeRef.current, ...extraControls, canFullscreen ? fullscreenRef.current : null, menuRef.current]
       : [canFullscreen ? fullscreenRef.current : null, codeRef.current, ...extraControls]).filter(Boolean);
-    gsap.set(icons, { autoAlpha: 0 });
+    if (icons.length) gsap.set(icons, { autoAlpha: 0 });
     // The indicator only becomes the drag icon when dragging is possible, which it is not in fullscreen.
     const dots = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
     // The tweens record their start values on first render, so the dots must be at rest when they are built.

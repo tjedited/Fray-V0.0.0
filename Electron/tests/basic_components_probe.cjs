@@ -63,6 +63,15 @@ app.whenReady().then(async () => {
                             return '';
                         })()`);
                         if (mismatch) throw new Error(`${id} ${label} ${mismatch}`);
+                        if (appearance === 'outlined' && label === 'pressed') {
+                            const colors = await window.webContents.executeJavaScript(`(() => {
+                                const button = document.querySelector('#native-preset-state-probe [data-preset="${id}"] > button');
+                                const style = getComputedStyle(button);
+                                return [style.backgroundColor, style.color];
+                            })()`);
+                            if (colors[0] !== 'rgb(255, 255, 255)' || colors[1] !== 'rgb(0, 0, 0)')
+                                throw new Error(`${id} pressed state is not filled with dark text: ${colors.join(', ')}`);
+                        }
                     }
                     for (const nodeId of nodeIds)
                         await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
