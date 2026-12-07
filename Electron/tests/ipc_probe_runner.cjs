@@ -25,6 +25,11 @@ let loadingShownAt;
 let styleHistoryId;
 app.on('browser-window-created', (_event, win) => {
     if (win.getSize()[0] === 576) {
+        const setVibrancy = win.setVibrancy.bind(win);
+        win.setVibrancy = (material) => {
+            console.log(`LOADING_VIBRANCY:${material}`);
+            setVibrancy(material);
+        };
         win.once('show', () => { loadingShownAt = Date.now(); console.log('LOADING_SHOWN'); });
         win.once('closed', () => console.log('LOADING_CLOSED'));
         win.webContents.once('did-finish-load', async () => {
@@ -103,6 +108,11 @@ app.on('browser-window-created', (_event, win) => {
             }
         });
     } else if (win.getSize()[0] === 1280) {
+        const setVibrancy = win.setVibrancy.bind(win);
+        win.setVibrancy = (material) => {
+            console.log(`MAIN_VIBRANCY:${material}`);
+            setVibrancy(material);
+        };
         win.once('show', () => console.log(`SHOWN:${win.getOpacity()}:SHOWN_END:${Date.now() - loadingShownAt}`));
     }
 });
@@ -162,7 +172,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                     labels: labels.map((label) => ({ name: label.dataset.label, loaded: label.complete && label.naturalWidth > 0,
                         left: label.getBoundingClientRect().left, opacity: Number(getComputedStyle(label).opacity) })),
                     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-                    shadow: getComputedStyle(document.querySelector('.logo-labels'), '::after').backgroundImage,
+                    shadow: getComputedStyle(document.querySelector('.logo-labels')).maskImage,
                     shadowWidth: parseFloat(getComputedStyle(document.querySelector('.logo-labels'))
                         .getPropertyValue('--logo-shadow-width')),
                 };
@@ -191,13 +201,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             loading.webContents.sendInputEvent({ type: 'mouseMove', x: 500, y: 30 });
             await delay();
             let state = await inspect();
+            if (process.platform === 'darwin') {
+                const image = await loading.capturePage();
+                const alpha = image.toBitmap()[3];
+                if (alpha !== 0) throw new Error(`Loading surface has an overlay: alpha=${alpha}`);
+                console.log('LOADING_TRANSPARENCY_OK');
+            }
             const names = ['engine-plugins', 'engine', 'main', 'user-interface', 'ui-plugins'];
             if (state.bars.map((bar) => bar.name).join(',') !== names.join(',') ||
                 state.reducedMotion !== (process.env.FRAY_TEST_REDUCED_MOTION === '1') ||
                 state.labels.some((label) => !label.loaded) ||
                 state.labels.find((label) => label.name === 'fray').opacity < 0.95 ||
                 state.labels.some((label) => label.name !== 'fray' && label.opacity > 0.05) ||
-                state.bars.some((bar) => bar.background !== 'rgb(0, 0, 0)') ||
+                state.bars.some((bar) => bar.background !== 'rgba(0, 0, 0, 0)') ||
                 state.shadowWidth > 0.5 ||
                 !state.shadow.includes('linear-gradient'))
                 throw new Error(`Loading logo did not settle: ${JSON.stringify(state)}`);
@@ -494,6 +510,105 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             const hasConsole = await contents.executeJavaScript(`!!document.querySelector('[data-console-side="terminal"]')`);
             if (!hasEditor || !editor.checked || consoleItem.checked || hasConsole) throw new Error('Default workspace is incorrect.');
             console.log('DEFAULT_WORKSPACE_CHECKED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workbench-storage-test') {
+        try {
+            await contents.executeJavaScript(`(async () => {
+                const { styleWorkbenchHub } = await import('/style_workbench_hub.ts');
+                let latest;
+                const unsubscribe = styleWorkbenchHub.subscribe((value) => { latest = value; });
+                const until = async (condition) => {
+                    const deadline = Date.now() + 5000;
+                    while (!condition() && Date.now() < deadline)
+                        await new Promise((resolve) => setTimeout(resolve, 20));
+                    if (!condition()) throw new Error('Style workbench response timed out.');
+                };
+                try {
+                    styleWorkbenchHub.request();
+                    await until(() => latest && latest.epoch && !latest.edit);
+                    if (latest.error || latest.columns || latest.drafts)
+                        throw new Error('Unexpected initial workbench snapshot.');
+                    const epoch = latest.epoch;
+                    const columns = '{"columns":["probe"]}';
+                    const key = JSON.stringify(['initial', 'button', 'fray-button-medium', 'default', 'width']);
+                    const drafts = JSON.stringify({ version: 1, properties: [[key, 'unfinished']] });
+                    latest = undefined;
+                    styleWorkbenchHub.send({ before: columns, columns, draftsBefore: '', drafts, epoch, edit: 1 });
+                    await until(() => latest && latest.edit === 1);
+                    if (latest.error || latest.epoch !== epoch || latest.columns || latest.drafts !== drafts)
+                        throw new Error('Workbench draft save failed: ' + JSON.stringify(latest));
+                    latest = undefined;
+                    styleWorkbenchHub.request();
+                    await until(() => latest && !latest.edit);
+                    if (latest.error || latest.epoch !== epoch || latest.drafts !== drafts)
+                        throw new Error('Workbench draft reload failed: ' + JSON.stringify(latest));
+                    const local = styleWorkbenchHub.current();
+                    const externalDrafts = JSON.stringify({ version: 1, properties: [[key, 'external']] });
+                    latest = undefined;
+                    styleWorkbenchHub.send({ before: local.columns, columns: local.columns, draftsBefore: drafts,
+                        drafts: externalDrafts, epoch, edit: 999 });
+                    await until(() => latest && latest.edit === 999);
+                    if (latest.error) throw new Error('Could not set up workbench conflict: ' + latest.error);
+                    const retainedDrafts = JSON.stringify({ version: 1, properties: [[key, 'retained']] });
+                    styleWorkbenchHub.update(local.columns, retainedDrafts);
+                    await until(() => !!styleWorkbenchHub.current().error);
+                    if (styleWorkbenchHub.current().drafts !== retainedDrafts)
+                        throw new Error('Workbench conflict discarded the local draft.');
+                    styleWorkbenchHub.retry();
+                    await until(() => !styleWorkbenchHub.current().error && !styleWorkbenchHub.current().pending.length);
+                    latest = undefined;
+                    styleWorkbenchHub.request();
+                    await until(() => latest && !latest.edit);
+                    if (latest.error || latest.drafts !== retainedDrafts)
+                        throw new Error('Workbench retry did not persist the retained draft.');
+                } finally {
+                    unsubscribe();
+                }
+            })()`);
+            console.log('WORKBENCH_STORAGE_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'workbench-responsive-test') {
+        try {
+            const until = async (script, message) => {
+                const deadline = Date.now() + 7000;
+                while (Date.now() < deadline) {
+                    if (await contents.executeJavaScript(script)) return;
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                }
+                throw new Error(message);
+            };
+            const idle = `import('/style_workbench_hub.ts').then(({ styleWorkbenchHub }) =>
+                !styleWorkbenchHub.current().error && !styleWorkbenchHub.current().pending.length)`;
+            await until(`(() => {
+                const button = document.querySelector('[aria-label="Copy comparison column 1"]');
+                return !!button && button.getClientRects().length > 0;
+            })()`, 'Comparison workbench did not appear at the default panel size.');
+            await until(idle, 'Workbench did not synchronize.');
+            await contents.executeJavaScript(`document.querySelector('[aria-label="Copy comparison column 1"]').click()`);
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 2`, 'Column copy did not appear.');
+            await until(idle, 'Column copy was not confirmed.');
+            contents.send('fray:history-step', 'undo');
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 1`, 'Engine undo did not remove the copy.');
+            contents.send('fray:history-step', 'redo');
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 2`, 'Engine redo did not restore the copy.');
+            await contents.executeJavaScript(`document.querySelector('[aria-label="Remove comparison column 2"]').click()`);
+            await until(idle, 'Column removal was not confirmed.');
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 1`, 'Column removal did not appear.');
+            contents.send('fray:history-step', 'undo');
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 2`, 'Engine undo did not restore the removed column.');
+            const values = await contents.executeJavaScript(`Array.from(document.querySelectorAll(
+                '.style-editor-comparison [aria-label="Fray Button Medium width"]'), (input) => input.value)`);
+            if (values.length !== 2 || values.some((value) => value !== 'retained'))
+                throw new Error('Column drafts were not preserved through real Engine history: ' + JSON.stringify(values));
+            contents.send('fray:history-step', 'redo');
+            await until(`document.querySelectorAll('.style-editor-comparison-column').length === 1`, 'Engine redo did not remove the column again.');
+            console.log('WORKBENCH_RESPONSIVE_TEST:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
@@ -810,7 +925,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 const deadline = Date.now() + 5000;
                 let field;
                 while (Date.now() < deadline) {
-                    field = document.querySelector('[aria-label="Fray Button Medium Default CSS"]');
+                    field = document.querySelector('.style-editor-comparison input[aria-label="Fray Button Medium min-width"]');
+                    const edit = document.querySelector('.style-editor-comparison [aria-label="Edit CSS for Fray Button Medium min-width"]');
+                    if (buttonVariantHub.current().ready && edit && !edit.disabled) edit.click();
                     if (buttonVariantHub.current().ready && field && !field.disabled) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 }
@@ -820,8 +937,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                         panels: [...document.querySelectorAll('.panel')].map((panel) => panel.getAttribute('aria-label')),
                     }));
                 if (${JSON.stringify(change)}) {
-                    const css = 'min-width: ' + ${JSON.stringify(value)};
-                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, css);
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
                     field.dispatchEvent(new Event('input', { bubbles: true }));
                 }
                 if (!document.querySelector('.console-scroll-down')) {
@@ -833,12 +949,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 while (Date.now() < deadline) {
                     preview = document.querySelector('.fray-native-button-preview[data-fray-variant="fray-button-medium"]');
                     consoleButton = document.querySelector('.console-scroll-down');
-                    if (field.value.includes('min-width: ' + ${JSON.stringify(value)}) && preview && consoleButton &&
+                    if (field.value === ${JSON.stringify(value)} && preview && consoleButton &&
                         getComputedStyle(preview).minWidth === ${JSON.stringify(value)} &&
                         getComputedStyle(consoleButton).minWidth === ${JSON.stringify(value)}) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 }
-                if (!preview || !consoleButton || !field.value.includes('min-width: ' + ${JSON.stringify(value)}) ||
+                if (!preview || !consoleButton || field.value !== ${JSON.stringify(value)} ||
                     getComputedStyle(preview).minWidth !== ${JSON.stringify(value)} ||
                     getComputedStyle(consoleButton).minWidth !== ${JSON.stringify(value)} ||
                     !buttonVariantHub.current().builtInOverrides.some((entry) =>
@@ -2573,7 +2689,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
         const pixel = (x, y) => {
             const index = (Math.floor(y * size.height / page.viewportHeight) * size.width +
                 Math.floor(x * size.width / page.viewportWidth)) * 4;
-            return [...bitmap.subarray(index, index + 3)];
+            return [...bitmap.subarray(index, index + 4)];
         };
         console.log(`WINDOW:${JSON.stringify({
             page, fullscreen: win.isFullScreen(), bounds: win.getBounds(), contentBounds: win.getContentBounds(),

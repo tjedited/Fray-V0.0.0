@@ -4,8 +4,8 @@ import { flushSync } from 'react-dom';
 import { ColorField } from '@orshot/colorshot/react';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
-import { builtInContainerVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
+import { builtInButtonVariants, builtInContainerVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeContainer } from '../renderer/native_container';
@@ -22,15 +22,58 @@ import { systemFontsHub } from '../renderer/system_fonts_hub';
 import { NativeScrollableText } from '../renderer/native_scrollable_text';
 import { NativeSlider } from '../renderer/native_slider';
 import { FraySlider } from '../renderer/basic_components';
-import { NativeComponentEditor } from '../renderer/native_component_editor';
+import { ComponentDraftContext, NativeComponentEditor, NativeComponentPreviews, nativeComponentCatalog, type Draft } from '../renderer/native_component_editor';
+import { copyComponentPropertyDrafts, NativeComparisonProperties, type ComponentPropertyColumn } from '../renderer/native_component_properties';
 import { StyleEditorFront } from '../renderer/style_editor';
-import Panel from '../renderer/panel';
+import { styleWorkbenchHub, type StyleWorkbenchEdit } from '../renderer/style_workbench_hub';
+import { initialStyleWorkbenchColumns } from '../renderer/style_workbench_state';
+import Panel, { PanelHeaderContext } from '../renderer/panel';
 import { panelKindOf } from '../renderer/panel_kinds';
 import { styleEditorPanelType } from '../renderer/panel_types';
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+/**
+ * Keeps the component editor's existing isolated tests independent of the public comparison UI.
+ * The legacy editor still exercises registry and CSS behavior without being exposed in the panel.
+ * Opened editors remain mounted like separate notebooks; see {@link NativeComponentEditor}.
+ * @returns Fixture for component editor tests.
+ */
+function CompactEditorProbe(): React.JSX.Element {
+  const [component, setComponent] = React.useState<ComponentKind>('button');
+  const [opened, setOpened] = React.useState<ReadonlySet<ComponentKind>>(new Set(['button']));
+  const [drafts, setDrafts] = React.useState<Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>>({});
+  const [resets, setResets] = React.useState<Partial<Record<ComponentKind, { id: string; revision: number }>>>({});
+  const host = React.useRef<HTMLDivElement>(null);
+  const focus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!focus.current) return;
+    focus.current = false;
+    host.current?.querySelector<HTMLButtonElement>('[data-component-editor]:not([hidden]) [aria-label="Style component"]')?.focus();
+  }, [component]);
+  return <div ref={host} className="style-editor-host">
+    <ComponentDraftContext.Provider value={{ drafts, setDrafts, resets, resetVariant: (kind, id) => {
+      nativeComponentCatalog[kind].hub.resetBuiltIn(id);
+      setDrafts((previous) => {
+        const next = new Map(previous[kind] ?? []);
+        for (const key of next.keys()) if (key.startsWith(`${id}:`)) next.delete(key);
+        return { ...previous, [kind]: next };
+      });
+      setResets((previous) => ({ ...previous, [kind]: { id, revision: (previous[kind]?.revision ?? 0) + 1 } }));
+    } }}>
+      {[...opened].map((kind) => <div className="style-editor-page" data-component-editor={kind}
+        key={kind} hidden={component !== kind}>
+        <NativeComponentEditor component={kind} onComponentChange={(next) => {
+          focus.current = next !== component;
+          setOpened((previous) => new Set(previous).add(next));
+          setComponent(next);
+        }} />
+      </div>)}
+    </ComponentDraftContext.Provider>
+  </div>;
 }
 
 /**
@@ -79,6 +122,454 @@ function dropdownOptions(dropdown: HTMLButtonElement): { value: string; label: s
     (option) => ({ value: option.dataset.value ?? '', label: option.textContent ?? '' }));
   flushSync(() => dropdown.click());
   return options;
+}
+
+/**
+ * Verifies recovery requires confirmation and saves retained drafts against the new baseline.
+ * The isolated sender acts as the Engine so no saved style data is touched.
+ * It tests the recovery prompt and work order together; see {@link StyleEditorFront}.
+ */
+function testWorkbenchRecovery(): void {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const edits: StyleWorkbenchEdit[] = [];
+  let request = 0;
+  styleWorkbenchHub.initialize(initialStyleWorkbenchColumns);
+  styleWorkbenchHub.setSender((edit) => edits.push(edit));
+  styleWorkbenchHub.setRequester((id = 0) => { request = id; });
+  try {
+    styleWorkbenchHub.announce({ columns: 'saved', drafts: '', epoch: 1, edit: 0, error: '' });
+    styleWorkbenchHub.update('local', 'unfinished');
+    styleWorkbenchHub.announce({ columns: 'saved', drafts: '', epoch: 1, edit: edits[0].edit, error: 'Rejected.' });
+    flushSync(() => root.render(<PromptProvider><StyleEditorFront /></PromptProvider>));
+    const retry = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Retry saving workbench');
+    check(retry && host.textContent?.includes('Rejected.'), 'Workbench recovery error is not visible');
+    flushSync(() => retry.click());
+    let dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    check(dialog, 'Recovery confirmation is missing');
+    check(dialog.textContent?.includes('replace the selected application database'), 'Recovery confirmation does not explain replacement');
+    const cancel = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Cancel');
+    check(cancel, 'Recovery cancel button is missing');
+    flushSync(() => cancel.click());
+    check(!request, 'Cancelled recovery requested a snapshot');
+    flushSync(() => retry.click());
+    dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Retry');
+    check(confirm, 'Recovery confirmation button is missing');
+    flushSync(() => confirm.click());
+    check(request > 0 && retry.disabled, 'Recovery did not request a snapshot');
+    flushSync(() => styleWorkbenchHub.announce({ columns: 'new saved', drafts: 'new saved draft',
+      epoch: 1, edit: 0, snapshotId: request, error: '' }));
+    const edit = edits[1];
+    check(edit && edit.before === 'new saved' && edit.draftsBefore === 'new saved draft' &&
+      edit.columns === 'local' && edit.drafts === 'unfinished', 'Recovery did not retain and rebase local work');
+    flushSync(() => styleWorkbenchHub.announce({ columns: 'local', drafts: 'unfinished', epoch: 1, edit: edit.edit, error: '' }));
+    check(!host.textContent?.includes('Retry saving workbench'), 'Recovered workbench still shows an error');
+    styleWorkbenchHub.setSender(null);
+    let failed = false;
+    try { flushSync(() => styleWorkbenchHub.update('local', 'unsent draft')); } catch { failed = true; }
+    check(failed && styleWorkbenchHub.current().drafts === 'unsent draft' && !!styleWorkbenchHub.current().error,
+      'A missing sender must retain the attempted draft and report failure');
+    styleWorkbenchHub.setSender((next) => edits.push(next));
+    flushSync(() => styleWorkbenchHub.retry());
+    flushSync(() => styleWorkbenchHub.announce({ columns: 'local', drafts: 'unfinished', epoch: 1, edit: 0,
+      snapshotId: request, error: '' }));
+    const retryEdit = edits[2];
+    check(retryEdit?.drafts === 'unsent draft', 'Retry did not retain the unsent draft');
+    flushSync(() => styleWorkbenchHub.announce({ columns: 'local', drafts: 'unsent draft', epoch: 1,
+      edit: retryEdit.edit, error: '' }));
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.setRequester(null);
+    styleWorkbenchHub.reset();
+  }
+}
+
+/**
+ * Checks sparse built-in overrides for every native component catalog.
+ * Unedited packaged declarations must remain in their original cascade rather than being re-emitted.
+ * This checks each shelf's single edited note; see {@link nativeComponentCatalog}.
+ */
+function testSparseBuiltInOverrides(): void {
+  for (const [kind, catalog] of Object.entries(nativeComponentCatalog)) {
+    const previous = catalog.hub.current().builtInOverrides.find((item) => item.id === catalog.fallback)?.styles.default ?? '';
+    const styleId = kind === 'scrollable-text' ? 'fray-scrollable-text-variants' : `fray-native-${kind}-variants`;
+    try {
+      flushSync(() => catalog.hub.updateBuiltInState(catalog.fallback, 'default', '--fray-test-sparse: 12px'));
+      const sheet = document.querySelector<HTMLStyleElement>(`#${styleId}`)?.sheet;
+      check(sheet, `Missing ${kind} variant stylesheet`);
+      const matching = Array.from(sheet.cssRules).filter((rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule && rule.selectorText.includes(`"${catalog.fallback}"`) &&
+        rule.style.getPropertyValue('--fray-test-sparse') === '12px');
+      check(matching.length === 1 && matching[0].style.length === 1,
+        `${kind} override re-emitted unchanged packaged declarations`);
+    } finally {
+      flushSync(() => catalog.hub.updateBuiltInState(catalog.fallback, 'default', previous));
+    }
+  }
+}
+
+/**
+ * Exercises size-dependent columns, retained drafts and Engine history reconciliation.
+ * The simulated transport keeps this probe isolated from the user's saved registry.
+ * It tests the real panel surface as a shared desk; see {@link StyleEditorFront}.
+ */
+async function testResponsiveWorkbench(): Promise<void> {
+  const host = document.createElement('div');
+  host.style.cssText = 'height: 300px; width: 480px;';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const edits: StyleWorkbenchEdit[] = [];
+  styleWorkbenchHub.setSender((edit) => edits.push(edit));
+  styleWorkbenchHub.announce({ columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
+  /** Renders the editor while fullscreen is set, independently of its dimensions. @returns Editor fixture. */
+  function Probe(): React.JSX.Element {
+    return <PromptProvider>
+      <PanelHeaderContext.Provider value={{ header: null, controls: null, active: true, expanded: false, fullscreen: true,
+        setControlCount: () => {}, setHeaderOpen: () => {} }}><StyleEditorFront /></PanelHeaderContext.Provider>
+    </PromptProvider>;
+  }
+  /**
+   * Resizes the fixture and waits for container queries to update.
+   * The same workbench must remain mounted independently of fullscreen.
+   * This moves the wall around the desk; see {@link StyleEditorFront}.
+   * @param width Editor width in pixels.
+   * @param height Editor height in pixels.
+   * @returns Completion after layout updates.
+   */
+  async function resize(width: number, height: number): Promise<void> {
+    host.style.width = `${width}px`;
+    host.style.height = `${height}px`;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    check(host.querySelector<HTMLElement>('.style-editor-comparison')?.getClientRects().length,
+      `Comparison workbench is missing at ${width} × ${height}`);
+  }
+  /** Confirms the latest independent edit with the simulated Engine. */
+  function acknowledge(): void {
+    const edit = edits[edits.length - 1];
+    check(edit, 'Expected a workbench edit');
+    flushSync(() => styleWorkbenchHub.announce({ ...edit, error: '' }));
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    await resize(700, 300);
+    const width = host.querySelector<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]');
+    check(width && !width.disabled, 'Comparison property control is missing');
+    editText(width, 'invalid-value');
+    acknowledge();
+    const beforeCopy = styleWorkbenchHub.current().columns;
+    const copy = host.querySelector<HTMLButtonElement>('[aria-label="Copy comparison column 1"]');
+    check(copy, 'Copy column control is missing');
+    flushSync(() => copy.click());
+    acknowledge();
+    const copied = styleWorkbenchHub.current().columns;
+    const widths = host.querySelectorAll<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]');
+    check(widths.length === 2 && widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
+      'Copied column did not receive an independent property draft');
+    const categories = host.querySelectorAll<HTMLButtonElement>('.style-editor-comparison .style-editor-property-categories button');
+    check(categories.length > 0 && Array.from(categories).every((button) =>
+      button.classList.contains('fray-native-button') && button.dataset.frayVariant === 'fray-button-small'),
+    'Property categories must use the small native button variant');
+    const headers = host.querySelectorAll<HTMLElement>('.style-editor-comparison-column');
+    const valueColumns = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-property-row')
+      ?.querySelectorAll<HTMLElement>('.style-editor-property-value');
+    check(valueColumns?.length === 2 && Array.from(valueColumns).every((value, index) =>
+      Math.abs(value.getBoundingClientRect().left - headers[index].getBoundingClientRect().left) < 1),
+    'Preview headers and property columns are not aligned');
+    const header = host.querySelector<HTMLElement>('.style-editor-comparison-columns');
+    const top = headers[0].querySelector<HTMLElement>('.style-editor-comparison-top');
+    const preview = headers[0].querySelector<HTMLElement>('.style-editor-comparison-preview');
+    const bottom = headers[0].querySelector<HTMLElement>('.style-editor-comparison-bottom');
+    const close = headers[0].querySelector<HTMLElement>('[aria-label="Remove comparison column 1"]');
+    const plus = headers[0].querySelector<HTMLElement>('[aria-label="Copy comparison column 1"]');
+    const selectors = headers[0].querySelectorAll<HTMLElement>('.style-editor-comparison-selectors .fray-native-dropdown');
+    const propertyScroll = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-native-properties');
+    check(header && top && preview && bottom && close && plus && selectors.length === 2 && propertyScroll,
+      'Comparison header controls are missing');
+    check(getComputedStyle(header).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      selectors[0].getBoundingClientRect().top < selectors[1].getBoundingClientRect().top &&
+      close.getBoundingClientRect().left > selectors[0].getBoundingClientRect().left &&
+      plus.getBoundingClientRect().top > top.getBoundingClientRect().bottom &&
+      plus.getBoundingClientRect().bottom <= bottom.getBoundingClientRect().top &&
+      preview.getBoundingClientRect().top >= top.getBoundingClientRect().bottom,
+    'Comparison header does not match the stacked selectors, centered preview, and bottom controls');
+    const headerTop = header.getBoundingClientRect().top;
+    propertyScroll.scrollTop = 100;
+    check(propertyScroll.scrollTop > 0 && Math.abs(header.getBoundingClientRect().top - headerTop) < 1,
+      'Property scrolling must not cover or move the transparent header');
+    await resize(560, 241);
+    check(headers[0].getClientRects().length === 0 && headers[1].getClientRects().length > 0,
+      'Narrow and tall must show only the active comparison header');
+    const toggle = host.querySelector<HTMLButtonElement>('.style-editor-comparison-toggle');
+    check(toggle && toggle.getClientRects().length > 0 && toggle.getAttribute('aria-expanded') === 'true',
+      'Narrow preview toggle is missing');
+    flushSync(() => toggle.click());
+    check(!header.getClientRects().length && toggle.getAttribute('aria-expanded') === 'false',
+      'Hiding the preview must release its header space');
+    flushSync(() => toggle.click());
+    check(header.getClientRects().length && toggle.getAttribute('aria-expanded') === 'true',
+      'Hidden preview could not be restored');
+    await resize(560, 240);
+    const columnPicker = host.querySelector<HTMLButtonElement>('.style-editor-comparison [aria-label="Compact variant"]');
+    check(!header.getClientRects().length && !toggle.getClientRects().length && columnPicker?.getClientRects().length,
+      'Narrow and short must show a column selector without the preview');
+    const firstColumnId = JSON.parse(styleWorkbenchHub.current().columns).columns[0].id;
+    selectDropdown(columnPicker, firstColumnId);
+    check(widths[0].getClientRects().length && !widths[1].getClientRects().length,
+      'Narrow and short must show only the selected column value');
+    await resize(561, 240);
+    check(!header.getClientRects().length && !columnPicker.getClientRects().length &&
+      widths[0].getClientRects().length && widths[1].getClientRects().length,
+    'Wide and short must show the shared value row without previews');
+    await resize(561, 241);
+    check(headers[0].getClientRects().length && headers[1].getClientRects().length &&
+      widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
+    'Wide and tall must restore both columns and their drafts');
+    await resize(700, 300);
+    editText(widths[1], 'different-invalid');
+    acknowledge();
+    check(widths[0].value === 'invalid-value' && String(widths[1].value) === 'different-invalid',
+      'Copied column drafts are not independent');
+    const component = host.querySelector<HTMLButtonElement>('[aria-label="Component for column 2"]');
+    check(component, 'Second component selector is missing');
+    selectDropdown(component, 'text');
+    acknowledge();
+    const state = host.querySelector<HTMLButtonElement>('[aria-label="State for column 2"]');
+    check(state, 'Second state selector is missing');
+    selectDropdown(state, 'hover');
+    acknowledge();
+    check(host.querySelector('[aria-label="Fray Text Default, Hover preview"]'), 'Independent text hover preview is missing');
+    selectDropdown(component, 'button');
+    acknowledge();
+    selectDropdown(state, 'default');
+    acknowledge();
+    check(host.querySelectorAll<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]')[1]?.value === 'different-invalid',
+      'Switching components discarded a column draft');
+    const remove = host.querySelector<HTMLButtonElement>('[aria-label="Remove comparison column 2"]');
+    check(remove, 'Remove column control is missing');
+    flushSync(() => remove.click());
+    acknowledge();
+    const history = styleWorkbenchHub.historyState();
+    flushSync(() => { check(styleWorkbenchHub.restoreHistory(copied, history.epoch, history.version), 'History restore failed'); });
+    check(host.querySelectorAll<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]')[1]?.value === 'different-invalid',
+      'Restoring a removed column discarded its newer draft');
+    const redo = styleWorkbenchHub.historyState();
+    flushSync(() => { check(styleWorkbenchHub.restoreHistory(beforeCopy, redo.epoch, redo.version), 'History redo failed'); });
+    check(host.querySelectorAll('.style-editor-comparison-column').length === 1, 'History did not remove the column again');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'min-width: 41px'));
+    const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset variant for column 1"]');
+    check(reset && !reset.disabled, 'Built-in comparison reset is missing');
+    flushSync(() => reset.click());
+    let dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    check(dialog, 'Comparison reset confirmation is missing');
+    const cancel = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Cancel');
+    check(cancel, 'Comparison reset cancellation is missing');
+    flushSync(() => cancel.click());
+    check(styleWorkbenchHub.current().drafts.includes('different-invalid'), 'Cancelled reset discarded drafts');
+    flushSync(() => reset.click());
+    dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Reset');
+    check(confirm, 'Comparison reset confirmation is missing');
+    flushSync(() => confirm.click());
+    acknowledge();
+    check(!styleWorkbenchHub.current().drafts.includes('invalid'), 'Reset did not clear drafts from all comparison columns');
+    check(!buttonVariantHub.current().builtInOverrides.some((item) => item.id === 'fray-button-medium'),
+      'Reset did not restore the packaged variant');
+    let custom = '';
+    flushSync(() => { custom = buttonVariantHub.copy('fray-button-medium', 'Comparison reset test'); });
+    const variant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 1"]');
+    check(variant, 'Comparison variant selector is missing');
+    selectDropdown(variant, custom);
+    acknowledge();
+    check(host.querySelector<HTMLButtonElement>('[aria-label="Reset variant for column 1"]')?.disabled,
+      'Reset should be unavailable for custom variants');
+    selectDropdown(variant, 'fray-button-medium');
+    acknowledge();
+    flushSync(() => buttonVariantHub.remove(custom));
+    const first = host.querySelector<HTMLButtonElement>('[aria-label="Component for column 1"]');
+    check(first, 'First component selector is missing');
+    selectDropdown(first, 'text');
+    acknowledge();
+    await resize(480, 300);
+    check(host.querySelector('[aria-label="Fray Text Default, Default preview"]')?.getClientRects().length,
+      'Resizing did not retain the selected component');
+    const currentDocument = JSON.parse(styleWorkbenchHub.current().columns);
+    currentDocument.columns.push({ ...currentDocument.columns[0], id: 'missing-column', variant: 'missing-variant' });
+    const missingHistory = styleWorkbenchHub.historyState();
+    flushSync(() => {
+      check(styleWorkbenchHub.restoreHistory(JSON.stringify(currentDocument), missingHistory.epoch, missingHistory.version),
+        'Could not restore a workbench with a missing variant');
+    });
+    await resize(480, 240);
+    const recoveryPicker = host.querySelector<HTMLButtonElement>('[aria-label="Comparison column needing attention"]');
+    check(recoveryPicker?.getClientRects().length, 'Missing columns cannot be selected in a narrow, short panel');
+    selectDropdown(recoveryPicker, 'missing-column');
+    const missingVariant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 2"]');
+    check(missingVariant?.getClientRects().length, 'Missing variant cannot be repaired in a short panel');
+    selectDropdown(missingVariant, 'fray-text-default');
+    acknowledge();
+    check(!host.querySelector('[aria-label="Comparison column needing attention"]'),
+      'Repairing the missing variant did not restore the normal layout');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.reset();
+  }
+}
+
+/**
+ * Verifies shared property rows edit independent registries and retain separate column drafts.
+ * The existing renderer probe supplies a simulated registry transport; see {@link testStyleEditor}.
+ * @param operations Captured registry operations.
+ * @param baseline Original registry to restore after the probe.
+ */
+function testComparisonProperties(operations: ButtonVariantOperation[], baseline: string): void {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Renders independent columns. @param props.switched Changes the first variant. @param props.hidden Removes the first column. @returns Test property grid. */
+  function Probe({ switched, hidden = false }: { switched: boolean; hidden?: boolean }): React.JSX.Element {
+    const buttons = React.useSyncExternalStore(buttonVariantHub.subscribe, buttonVariantHub.current);
+    const texts = React.useSyncExternalStore(textVariantHub.subscribe, textVariantHub.current);
+    const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
+    const button = buttons.variants.find((variant) => variant.id === 'fray-button-medium');
+    const otherButton = buttons.variants.find((variant) => variant.id === 'fray-button-small');
+    const text = texts.variants.find((variant) => variant.id === 'fray-text-default');
+    check(button && otherButton && text, 'Comparison variants are unavailable');
+    const columns: ComponentPropertyColumn[] = [
+      ...hidden ? [] : [{ id: 'first', component: 'button' as const, variant: switched ? otherButton : button, hub: buttonVariantHub,
+        builtins: builtInButtonVariants, state: 'default' as const, ready: true, hasDraft: () => false, active: true, onPreview: () => {} }],
+      { id: 'second', component: 'button', variant: button, hub: buttonVariantHub,
+        builtins: builtInButtonVariants, state: 'default', ready: true, hasDraft: () => false, active: false, onPreview: () => {} },
+      { id: 'text', component: 'text', variant: text, hub: textVariantHub,
+        builtins: builtInTextVariants, state: 'hover', ready: true, hasDraft: () => false, active: false, onPreview: () => {} },
+    ];
+    return <PromptProvider><button type="button" onClick={() =>
+      setDrafts((previous) => copyComponentPropertyDrafts(previous, 'first', 'second'))}>Copy drafts</button>
+      <NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub}
+        ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} /></PromptProvider>;
+  }
+  try {
+    flushSync(() => root.render(<Probe switched={false} />));
+    const buttonInputs = host.querySelectorAll<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]');
+    const textInput = host.querySelector<HTMLInputElement>('input[aria-label="Fray Text Default max-width"]');
+    check(buttonInputs.length === 2 && textInput, 'Comparison property columns are missing');
+    editText(buttonInputs[0], 'invalid-first');
+    const copy = host.querySelector<HTMLButtonElement>('button');
+    check(copy, 'Copy draft control is missing');
+    flushSync(() => copy.click());
+    check(String(buttonInputs[1].value) === 'invalid-first', 'Copied column did not receive its property draft');
+    editText(buttonInputs[1], 'invalid-second');
+    check(buttonInputs[0].value === 'invalid-first' && buttonInputs[1].value === 'invalid-second',
+      'Drafts in duplicate variant columns must remain independent');
+    editText(textInput, '17px');
+    check(textVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-text-default')?.styles.hover.includes('17px'),
+      'Text column did not update its own registry and state');
+    check(!buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('17px'),
+      'Text column changed the button registry');
+    flushSync(() => root.render(<Probe switched />));
+    flushSync(() => root.render(<Probe switched={false} />));
+    const restored = host.querySelectorAll<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]');
+    check(restored.length === 2 && restored[0].value === 'invalid-first' && restored[1].value === 'invalid-second',
+      'Changing a column selection discarded its draft');
+    flushSync(() => root.render(<Probe switched={false} hidden />));
+    flushSync(() => root.render(<Probe switched={false} />));
+    const restoredAfterRemoval = host.querySelectorAll<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]');
+    check(restoredAfterRemoval.length === 2 && restoredAfterRemoval[0].value === 'invalid-first',
+      'Removing and restoring a column discarded its draft');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    const last = operations.at(-1);
+    if (last) buttonVariantHub.receive({ ...last, error: '' });
+    const captured = buttonVariantHub.historyState();
+    check(buttonVariantHub.restoreHistory(baseline, captured.epoch, captured.edit),
+      'Could not restore registry after comparison property probe');
+    operations.length = 0;
+  }
+}
+
+/**
+ * Verifies that duplicate comparison previews maintain independent interactive sample values.
+ * Matching variants in different columns must not share temporary preview input.
+ * Each preview is a separate sample card; see {@link NativeComponentPreviews}.
+ */
+function testComparisonPreviews(): void {
+  const variant = textFieldVariantHub.current().variants.find((item) => item.id === 'fray-text-field-default');
+  check(variant, 'Text field preview variant is unavailable');
+  const selectedVariant = variant;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Renders two independent copies with a selectable first interaction state. @param props.hover Whether the first preview simulates hover. @returns Preview pair. */
+  function Pair({ hover }: { hover: boolean }): React.JSX.Element {
+    return <>
+      <NativeComponentPreviews component="text-field" selected={[selectedVariant]} state={hover ? 'hover' : 'focused'} previewId={selectedVariant.id} />
+      <NativeComponentPreviews component="text-field" selected={[selectedVariant]} state="default" previewId={selectedVariant.id} />
+    </>;
+  }
+  try {
+    flushSync(() => root.render(<Pair hover />));
+    const first = host.querySelector<HTMLInputElement>('input[aria-label="Fray Text Field Default, Hover preview"]');
+    const second = host.querySelector<HTMLInputElement>('input[aria-label="Fray Text Field Default, Default preview"]');
+    check(first && second, 'Independent text field previews are missing');
+    check(first.hasAttribute('data-preview-hover') && !second.hasAttribute('data-preview-hover'),
+      'Preview interaction states are not independent');
+    editText(first, 'First column');
+    check(first.value === 'First column' && second.value === 'Text',
+      'Editing a preview changed another column');
+    flushSync(() => root.render(<Pair hover={false} />));
+    const focused = host.querySelector<HTMLInputElement>('input[aria-label="Fray Text Field Default, Focused preview"]');
+    check(focused?.value === 'First column', 'Changing preview state discarded its sample value');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
+ * Verifies panel content receives its own fullscreen state without being remounted.
+ * The comparison workbench must switch surfaces without losing mounted drafts; see {@link PanelHeaderContext}.
+ */
+function testPanelFullscreenContext(): void {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Exposes the current context and preserves a local edit across fullscreen transitions. @returns Test panel content. */
+  function Probe(): React.JSX.Element {
+    const panel = React.useContext(PanelHeaderContext);
+    const [value, setValue] = React.useState('');
+    return <><output data-fullscreen={panel?.fullscreen} /><input aria-label="Fullscreen draft"
+      value={value} onChange={(event) => setValue(event.target.value)} /></>;
+  }
+  /** Renders the same panel in the requested mode. @param fullscreen Whether the panel is fullscreen. */
+  function render(fullscreen: boolean): void {
+    flushSync(() => root.render(<Panel title="Fullscreen context probe" fullscreen={fullscreen} front={<Probe />}
+      onHandlePointerDown={() => {}} onHandlePointerMove={() => {}} onHandlePointerUp={() => {}}
+      onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />));
+  }
+  try {
+    render(false);
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Fullscreen draft"]');
+    check(input && host.querySelector('output')?.dataset.fullscreen === 'false', 'Panel did not report normal mode');
+    editText(input, 'draft');
+    render(true);
+    check(host.querySelector('output')?.dataset.fullscreen === 'true' && input.value === 'draft',
+      'Fullscreen transition lost the mounted panel state');
+    render(false);
+    check(host.querySelector('output')?.dataset.fullscreen === 'false' && input.value === 'draft',
+      'Leaving fullscreen lost the mounted panel state');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+  }
 }
 
 let interactivePreviewProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; id: string } | undefined;
@@ -163,7 +654,7 @@ export function testAccordionVariants(): void {
         <span>Second body</span>
       </NativeAccordion>
       <button type="button" onClick={() => setControlled(true)}>Open controlled</button>
-      <StyleEditorFront />
+      <CompactEditorProbe />
     </PromptProvider>;
   }
   try {
@@ -288,7 +779,7 @@ export function testAutocompleteVariants(): void {
   const root = createRoot(host);
   let copy = '';
   try {
-    flushSync(() => root.render(<PromptProvider><StyleEditorFront /></PromptProvider>));
+    flushSync(() => root.render(<PromptProvider><CompactEditorProbe /></PromptProvider>));
     const workbench = host.querySelector<HTMLElement>('.style-editor-native');
     check(workbench, 'Style workbench is missing');
     workbench.style.cssText = 'width: 900px; height: 600px';
@@ -411,7 +902,7 @@ export function testDropdownVariants(): void {
       <NativeDropdown label="Multi dropdown" multiple value={values} onChange={setValues} options={[
         { value: 'one', label: 'One' }, { value: 'disabled', label: 'Disabled', disabled: true }, { value: 'two', label: 'Two' },
       ]} />
-      <StyleEditorFront />
+      <CompactEditorProbe />
     </PromptProvider>;
   }
   try {
@@ -530,7 +1021,7 @@ export function testColorFieldVariants(): void {
         <ColorField label="Previous color" value="#33669980" style={{ fontFamily: 'system-ui, sans-serif' }} modes={['solid']} />
         <NativeColorField label="Live color" value="#33669980" onChange={() => {}} modes={['solid']} />
       </div>
-      <StyleEditorFront />
+      <CompactEditorProbe />
     </PromptProvider>));
     const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
@@ -639,7 +1130,7 @@ export function testIconButtonVariants(): void {
   try {
     flushSync(() => root.render(<PromptProvider>
       <NativeIconButton variant="fray-icon-button-panel" aria-label="Live icon">+</NativeIconButton>
-      <StyleEditorFront />
+      <CompactEditorProbe />
     </PromptProvider>));
     const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
@@ -1019,6 +1510,8 @@ export function unmountStatusMenuProbe(): void {
  * @returns Probe completion.
  */
 export async function testStyleEditor(): Promise<void> {
+  testPanelFullscreenContext();
+  testWorkbenchRecovery();
   const panelHost = document.createElement('div');
   panelHost.style.cssText = 'height: 300px; width: 480px;';
   document.body.appendChild(panelHost);
@@ -1028,7 +1521,7 @@ export async function testStyleEditor(): Promise<void> {
     check(kind.canFlip === false && !kind.back, 'Style Editor must not expose the removed MUI stylesheet');
     flushSync(() => panelRoot.render(<NotificationProvider><PromptProvider>
       <Panel title={kind.title('Style Editor')} showMenu={kind.showMenu} canFlip={kind.canFlip}
-        front={kind.front} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+        front={<CompactEditorProbe />} onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
         onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />
     </PromptProvider></NotificationProvider>));
     const panel = panelHost.querySelector<HTMLElement>('.panel')!;
@@ -1045,6 +1538,23 @@ export async function testStyleEditor(): Promise<void> {
     buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
     const variantLoad = buttonVariantHub.loadOperation();
     buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });
+    const previousButtonOverride = buttonVariantHub.current().builtInOverrides
+      .find((item) => item.id === 'fray-button-medium')?.styles.default ?? '';
+    const previousTransition = scrollDown.style.transition;
+    scrollDown.style.transition = 'none';
+    const consolePosition = getComputedStyle(scrollDown).position;
+    const consoleWidth = scrollDown.getBoundingClientRect().width;
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'background-color: rgb(17, 34, 51)'));
+    check(getComputedStyle(scrollDown).position === consolePosition && consolePosition === 'absolute' &&
+      Math.abs(scrollDown.getBoundingClientRect().width - consoleWidth) < 1 &&
+      getComputedStyle(scrollDown).backgroundColor === 'rgb(17, 34, 51)',
+    'A button color override changed the Console overlay layout or did not reach the button');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', previousButtonOverride));
+    scrollDown.style.transition = previousTransition;
+    testSparseBuiltInOverrides();
+    await testResponsiveWorkbench();
+    testComparisonProperties(variantOperations, variantLoad.contents);
+    testComparisonPreviews();
     check(statusIconVariantHub.current().ready &&
       statusIconVariantHub.current().variants.some((variant) => variant.id === 'fray-status-icon-default'),
     'Older registries without Status Icon data must load the packaged default');

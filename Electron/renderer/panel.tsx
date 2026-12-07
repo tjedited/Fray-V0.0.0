@@ -26,6 +26,8 @@ export const PanelHeaderContext = createContext<{
   controls: HTMLDivElement | null;
   active: boolean;
   expanded: boolean;
+  /** Whether this particular panel is fullscreen. */
+  fullscreen: boolean;
   setControlCount: React.Dispatch<React.SetStateAction<number>>;
   setHeaderOpen: React.Dispatch<React.SetStateAction<boolean>>;
 } | null>(null);
@@ -100,8 +102,7 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
     if (variantSnapshot.ready && !foundVariant) log.electronError(`Unknown panel variant: ${variant}. Using Fray Panel Default.`);
   }, [foundVariant, variantSnapshot.ready, variant]);
   const resolvedVariant = foundVariant?.id ?? 'fray-panel-default';
-  const customizedVariant = resolvedVariant.startsWith('custom-') ||
-    variantSnapshot.builtInOverrides.some((item) => item.id === resolvedVariant);
+  const customizedVariant = resolvedVariant.startsWith('custom-');
   const [panelHovered, setPanelHovered] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -379,11 +380,11 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
       {showTitle && <NativeText as="div" variant="fray-text-panel-title" className="panel-title">{title}</NativeText>}
       {/* Both sides stay mounted so a hidden app keeps its state. */}
       <PanelHeaderContext.Provider value={{ header: headerSlot, controls: controlsSlot, active: side === 'plugin',
-        expanded, setControlCount: setHeaderControlCount, setHeaderOpen }}>
+        expanded, fullscreen, setControlCount: setHeaderControlCount, setHeaderOpen }}>
         <div className="panel-side" data-side="plugin" hidden={side !== 'plugin'}>{front}</div>
       </PanelHeaderContext.Provider>
       <PanelHeaderContext.Provider value={{ header: headerSlot, controls: controlsSlot, active: side === 'editor',
-        expanded, setControlCount: setHeaderControlCount, setHeaderOpen }}>
+        expanded, fullscreen, setControlCount: setHeaderControlCount, setHeaderOpen }}>
         <div className="panel-side" data-side="editor" hidden={side !== 'editor'}>{back}</div>
       </PanelHeaderContext.Provider>
       <div

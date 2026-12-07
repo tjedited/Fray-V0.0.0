@@ -31,7 +31,7 @@ export function NativeContainer(props: NativeContainerProps): React.JSX.Element 
     if (snapshot.ready && !found) log.electronError(`Unknown container variant: ${variant}. Using Fray Container Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-container-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const attributes = {
     className: className ? `fray-native-container ${className}` : 'fray-native-container',
     'data-fray-custom': customized ? '' : undefined,

@@ -455,7 +455,9 @@ function createLoadingWindow() {
     resizable: false,
     closable: false,
     show: false,
-    backgroundColor: "#000000",
+    transparent: process.platform === "darwin",
+    backgroundColor: process.platform === "darwin" ? "#00000000" : "#000000",
+    visualEffectState: "active",
     icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
@@ -463,6 +465,7 @@ function createLoadingWindow() {
       backgroundThrottling: false
     }
   });
+  if (process.platform === "darwin") win.setVibrancy("under-window");
   loadingWindow = win;
   win.webContents.on("render-process-gone", (_event, details) => {
     if (loadingWindow !== win) return;
@@ -493,7 +496,9 @@ function createMainWindow() {
     width: 1280,
     height: 720,
     frame: false,
-    backgroundColor: "#000000",
+    transparent: process.platform === "darwin",
+    backgroundColor: process.platform === "darwin" ? "#00000000" : "#000000",
+    visualEffectState: "active",
     show: false,
     icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
@@ -502,7 +507,10 @@ function createMainWindow() {
       backgroundThrottling: false
     }
   });
-  if (process.platform === "darwin") win.setWindowButtonVisibility(true);
+  if (process.platform === "darwin") {
+    win.setVibrancy("under-window");
+    win.setWindowButtonVisibility(true);
+  }
   window = win;
   win.once("ready-to-show", () => {
     if (window !== win || shuttingDown || rendererState === "failed" || rendererState === "gone") return;

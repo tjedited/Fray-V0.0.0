@@ -28,7 +28,7 @@ export function NativeIconButton({
     if (snapshot.ready && !found) log.electronError(`Unknown icon button variant: ${variant}. Using Fray Icon Button Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-icon-button-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   return <button {...props} type={type}
     className={className ? `fray-native-icon-button ${className}` : 'fray-native-icon-button'}
     data-fray-custom={customized ? '' : undefined} data-fray-variant={resolved} />;

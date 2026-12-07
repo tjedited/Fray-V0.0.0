@@ -60,7 +60,7 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
     if (snapshot.ready && !found) log.electronError(`Unknown dropdown variant: ${variant}. Using Fray Dropdown Menu Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-dropdown-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const [open, setOpen] = React.useState(false);
   const [active, setActive] = React.useState(typeof value === 'string' ? value : value[0] ?? '');
   const trigger = React.useRef<HTMLButtonElement>(null);

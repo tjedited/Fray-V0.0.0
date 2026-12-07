@@ -389,6 +389,20 @@ Shadows and effects, Positioning, Layout and alignment, Transforms, Clipping and
 Transitions, Animation, Cursor and interaction, Overflow and scrolling, Generated content,
 Rendering and performance, Specialized layout properties, and Custom property controls or raw
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
+The Style Editor keeps the same comparison workbench at every panel size.
+Above 560 × 240 px its columns show their previews side by side. At 560 px or
+narrower, one column is previewed at a time and the preview can be hidden or
+restored. At 240 px or shorter, previews and category buttons are hidden in
+favor of property selectors; narrow panels show one selected column's value.
+Each column selects its own component, variant, and state;
+`+` copies that column and `X` removes it. The shared property grid aligns with
+the previews, and the header shares the panel's background while the properties
+scroll below it. Column and selection changes use Engine undo and redo, while
+unfinished property drafts remain attached to their columns, including removed
+columns restored by undo. A column's Reset restores its built-in variant across
+all states and clears its unfinished drafts; custom variants cannot be reset.
+Custom-property removal applies to the currently selected column's component.
+Variant management and raw CSS editing are currently unavailable in the workbench.
 Linked and multi-selection editing remain future work. The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
 The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Dropdown Menu, Autocomplete, Accordion Group, Scrollable Text, and Slider variants. The Style Editor's Component
@@ -436,9 +450,11 @@ overrides remain future work.
 The application menu has File and Edit menus. New Project and Open Project are
 enabled; the other project commands are disabled placeholders. Edit has Undo and Redo, which drive project history, followed by the
 native Cut, Copy, Paste and Select All roles so text fields keep the platform shortcuts. On macOS, the application menu retains Quit. Engine commands Main to
-launch the black 576 × 336 loading window hidden and separately queues the
+launch the 576 × 336 loading window hidden and separately queues the
 application build name and version from `Engine/main.hpp` to its Renderer;
 Engine's process ID and separate version are defined in `Engine/fray/fray.hpp`.
+On macOS its transparent surface uses native vibrancy to blur content behind the
+window without an added dark overlay; other platforms retain an opaque black background.
 After applying that information, the loading Renderer sends a readiness intent
 to Engine, which commands Main to show it and launch the main window hidden.
 The Engine tracks five equally weighted milestones: Engine IPC started, Main connected,
@@ -467,10 +483,11 @@ The Engine's fixed intro timer also applies when reduced motion skips the animat
 The latest startup log appears as one line beneath the bar, starting with
 `Application starting.` until the first log arrives.
 Engine window commands can launch, show, hide and close either window.
-The main window starts
-frameless and windowed, with a draggable dark title bar above a black renderer.
-On macOS, the native window buttons remain visible. A fullscreen preference is
-not yet implemented.
+The main window starts frameless and windowed, with a draggable title bar.
+On macOS, native vibrancy blurs the desktop behind the workspace and title bar,
+while panels retain their backgrounds and the native window buttons remain
+visible. Other platforms keep a dark title bar and black workspace background.
+A fullscreen preference is not yet implemented.
 
 ### Notifications
 

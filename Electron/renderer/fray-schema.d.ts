@@ -69,6 +69,24 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): ApplicationWorkspaceMessage;
   }
 
+  interface StyleWorkbenchMessage {
+    save: boolean;
+    before: string;
+    columns: string;
+    draftsBefore: string;
+    drafts: string;
+    epoch: number | { toString(): string };
+    edit: number | { toString(): string };
+    error: string;
+    snapshotId: number | { toString(): string };
+  }
+  interface StyleWorkbenchStatic {
+    fromObject(object: { save?: boolean; before?: string; columns?: string; draftsBefore?: string;
+      drafts?: string; epoch?: number; edit?: number; snapshotId?: number }): object;
+    encode(message: object): { finish(): Uint8Array };
+    decode(bytes: Uint8Array): StyleWorkbenchMessage;
+  }
+
   interface ButtonVariantsMessage {
     contents: string;
     save: boolean;
@@ -197,7 +215,8 @@ declare module 'virtual:fray-schema' {
 
   interface HistoryStepStatic {
     fromObject(object: { direction: number; domain?: string; fromRevision: number; combined?: boolean;
-      projectId?: string; requestId?: number; styleEpoch?: number; styleBefore?: string }): object;
+      projectId?: string; requestId?: number; styleEpoch?: number; styleBefore?: string;
+      workbenchEpoch?: number; workbenchBefore?: string }): object;
     encode(message: object): { finish(): Uint8Array };
   }
   interface HistoryRestoredMessage {
@@ -314,6 +333,7 @@ declare module 'virtual:fray-schema' {
     const ApplicationPreferences: ApplicationPreferencesStatic;
     const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
     const ApplicationWorkspace: ApplicationWorkspaceStatic;
+    const StyleWorkbench: StyleWorkbenchStatic;
     const ButtonVariants: ButtonVariantsStatic;
     const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;

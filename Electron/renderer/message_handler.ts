@@ -7,8 +7,9 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
+import { styleWorkbenchHub, type StyleWorkbenchEdit } from './style_workbench_hub';
 import { systemFontsHub } from './system_fonts_hub';
 import { buttonVariantHub, type ButtonVariantOperation } from './component_variant_hub';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
@@ -342,7 +343,10 @@ export function createMessageHandler(
   sendLayout: (project: string, revision: number, layout: string) => void;
   sendApplicationWorkspace: (before: string, layout: string, epoch: number, edit: number) => void;
   requestApplicationWorkspace: () => void;
-  sendHistoryStep: (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string) => void;
+  sendStyleWorkbench: (edit: StyleWorkbenchEdit) => void;
+  requestStyleWorkbench: (snapshotId?: number) => void;
+  sendHistoryStep: (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number,
+    styleEpoch: number, styleBefore: string, workbenchEpoch: number, workbenchBefore: string) => void;
   sendLog: (level: string, text: string) => void;
   sendLogPage: (request: PageRequest) => void;
   sendNotification: (report: NotificationReport) => void;
@@ -400,6 +404,14 @@ export function createMessageHandler(
     send(frames.build({ operation: Command.COMMAND_APPLICATION_WORKSPACE_REQUEST, destination: ProcessKind.PROCESS_KIND_ENGINE,
       payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
       messageType: MessageType.MESSAGE_TYPE_APPLICATION_WORKSPACE, flags: MESSAGE_FLAG_NO_CONSOLE }));
+  }
+
+  /** Requests the selected database's comparison workbench without waiting. @param snapshotId Recovery request identity, or zero for a regular snapshot. */
+  function requestStyleWorkbench(snapshotId = 0): void {
+    const payload = StyleWorkbench.encode(StyleWorkbench.fromObject({ snapshotId })).finish();
+    send(frames.build({ operation: Command.COMMAND_STYLE_WORKBENCH_REQUEST, destination: ProcessKind.PROCESS_KIND_ENGINE,
+      payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+      messageType: MessageType.MESSAGE_TYPE_STYLE_WORKBENCH, flags: SILENT_FLAGS }));
   }
 
   /** Sends an Engine close/package request and tracks its packaging mode by message id. @param packageProject Whether to package before closing. @param targetProject Optional target project identity. @sideEffects Encodes and sends a frame; rolls back tracking if synchronous send fails, but does not await Engine completion. */
@@ -604,12 +616,20 @@ export function createMessageHandler(
       }));
     },
     requestApplicationWorkspace,
-    /** Requests an Engine-authoritative combined undo or redo operation. @param projectId Active project id, or empty without a project. @param direction Undo or redo. @param fromRevision Current UI revision used to reject stale restores. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @sideEffects Sends asynchronously; does not wait for restoration. */
-    sendHistoryStep(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore) {
+    /** Sends one guarded comparison workbench update without waiting. @param edit Previous and updated documents. */
+    sendStyleWorkbench(edit) {
+      const payload = StyleWorkbench.encode(StyleWorkbench.fromObject({ ...edit, save: true })).finish();
+      send(frames.build({ destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_STYLE_WORKBENCH_REQUEST,
+        payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF,
+        messageType: MessageType.MESSAGE_TYPE_STYLE_WORKBENCH, flags: SILENT_FLAGS }));
+    },
+    requestStyleWorkbench,
+    /** Requests an Engine-authoritative combined undo or redo operation. @param projectId Active project id, or empty without a project. @param direction Undo or redo. @param fromRevision Current UI revision used to reject stale restores. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @param workbenchEpoch Saved workbench generation, or zero when unsynchronized. @param workbenchBefore Displayed columns, or empty when unsynchronized. @sideEffects Sends asynchronously; does not wait for restoration. */
+    sendHistoryStep(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore, workbenchEpoch, workbenchBefore) {
       try {
         const payload = HistoryStep.encode(HistoryStep.fromObject({
           direction: direction === 'undo' ? HistoryDirection.HISTORY_DIRECTION_UNDO : HistoryDirection.HISTORY_DIRECTION_REDO,
-          fromRevision, combined: true, projectId, requestId, styleEpoch, styleBefore,
+          fromRevision, combined: true, projectId, requestId, styleEpoch, styleBefore, workbenchEpoch, workbenchBefore,
         })).finish();
         send(frames.build({
           destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_HISTORY_STEP,
@@ -952,6 +972,25 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
+      if (prefix.operationId === Command.COMMAND_STYLE_WORKBENCH && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+        try {
+          if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== MessageType.MESSAGE_TYPE_STYLE_WORKBENCH)
+            throw new Error('Unexpected style workbench format.');
+          const workbench = StyleWorkbench.decode(payload);
+          const epoch = Number(workbench.epoch.toString());
+          const edit = Number(workbench.edit.toString());
+          const snapshotId = Number(workbench.snapshotId.toString());
+          if (!Number.isSafeInteger(epoch) || !Number.isSafeInteger(edit) || !Number.isSafeInteger(snapshotId) ||
+              (!epoch && !workbench.error) || workbench.save !== (edit !== 0) || (edit && snapshotId))
+            throw new Error('Invalid style workbench generation or edit identity.');
+          styleWorkbenchHub.announce({ columns: workbench.columns, drafts: workbench.drafts, epoch, edit, snapshotId, error: workbench.error });
+        } catch (error) {
+          const status = `Invalid style workbench: ${(error as Error).message}`;
+          log.electronError(status);
+          setStatus(status);
+        }
+      }
       if (prefix.operationId === Command.COMMAND_APPLICATION_WORKSPACE && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
@@ -1054,7 +1093,9 @@ export function createMessageHandler(
       if (kind === ProcessKind.PROCESS_KIND_ENGINE && syncProjectState) {
         buttonVariantHub.selectDatabase(0);
         layoutHub.resetApplication();
+        styleWorkbenchHub.reset();
         requestApplicationWorkspace();
+        requestStyleWorkbench();
         sendButtonVariants(buttonVariantHub.loadOperation());
         send(frames.build({ operation: Command.COMMAND_APPLICATION_PREFERENCES_REQUEST, destination: kind,
           flags: MESSAGE_FLAG_NO_CONSOLE }));

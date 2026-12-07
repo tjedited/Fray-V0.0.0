@@ -27,7 +27,7 @@ export function NativeStatusIcon({ variant = 'fray-status-icon-default', classNa
     if (snapshot.ready && !found) log.electronError(`Unknown status icon variant: ${variant}. Using Fray Status Icon Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-status-icon-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   return <span {...rest} className={className ? `fray-native-status-icon ${className}` : 'fray-native-status-icon'}
     data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined} />;
 }

@@ -40,7 +40,7 @@ export function NativeColorField({
     if (snapshot.ready && !found) log.electronError(`Unknown color field variant: ${variant}. Using Fray Color Field Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-color-field-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const [live, setLive] = React.useState(value);
   const [dragged, setDragged] = React.useState(false);
   if (!dragged && live !== value) setLive(value);

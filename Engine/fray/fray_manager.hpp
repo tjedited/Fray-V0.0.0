@@ -47,6 +47,8 @@ namespace fray
     inline constexpr const char* applicationWorkspaceDomain = "application:workspace";
     /** @brief History domain for the shared native component variant registry. */
     inline constexpr const char* applicationStyleDomain = "application:styles";
+    /** @brief History domain for Style Editor comparison column selections. */
+    inline constexpr const char* applicationStyleWorkbenchDomain = "application:style-workbench";
 
     /**
      * @brief Owns and coordinates projects, their queues, application work, prompts, and logs.
@@ -2335,7 +2337,233 @@ namespace fray
                 return applicationHistoryTransactionLocked(std::forward<Function>(function));
             }
 
+            /**
+             * @brief Reads the optional Style Editor scratchpad without treating a new database as an error.
+             * A scratchpad may not exist until the first draft is saved.
+             * This checks the drawer before reading it; see fray::FrayManager::readApplicationStyleWorkbench.
+             * @param state Open application state.
+             * @param drafts Receives the serialized scratchpad, or empty when absent.
+             * @return NONE on success, otherwise a state error.
+             */
+            static F_err readStyleWorkbenchDrafts(
+                state::StateManager& state,
+                std::string& drafts)
+            {
+                drafts.clear();
+                return state.withDatabase([&](sqlite3* db) -> F_err
+                {
+                    if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS fray_style_workbench_drafts "
+                        "(id INTEGER PRIMARY KEY CHECK(id=1), drafts TEXT NOT NULL)", nullptr, nullptr, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot initialize style workbench drafts: %s", sqlite3_errmsg(db));
+                        return errors::FAILED_LOAD_STATE;
+                    }
+                    sqlite3_stmt* raw = nullptr;
+                    if (sqlite3_prepare_v2(db, "SELECT drafts FROM fray_style_workbench_drafts WHERE id=1",
+                                           -1, &raw, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot read style workbench drafts: %s", sqlite3_errmsg(db));
+                        sqlite3_finalize(raw);
+                        return errors::FAILED_LOAD_STATE;
+                    }
+                    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(raw, sqlite3_finalize);
+                    const int result = sqlite3_step(query.get());
+                    if (result == SQLITE_DONE) return errors::NONE;
+                    if (result != SQLITE_ROW || sqlite3_column_type(query.get(), 0) != SQLITE_TEXT)
+                    {
+                        log::engineError("Cannot read style workbench drafts: invalid data or database error.");
+                        return errors::FAILED_LOAD_STATE;
+                    }
+                    const auto* text = sqlite3_column_text(query.get(), 0);
+                    if (!text)
+                    {
+                        log::engineError("Cannot read style workbench drafts: invalid text.");
+                        return errors::FAILED_LOAD_STATE;
+                    }
+                    drafts.assign(reinterpret_cast<const char*>(text), sqlite3_column_bytes(query.get(), 0));
+                    return errors::NONE;
+                });
+            }
+
+            /**
+             * @brief Saves the Style Editor scratchpad inside its enclosing application transaction.
+             * Draft text needs durable storage without logging its full contents on every keystroke.
+             * This replaces one private scratchpad row, like filing notes without publishing them to the console.
+             * See fray::FrayManager::readStyleWorkbenchDrafts for its reader.
+             * @param state Open application state.
+             * @param drafts Serialized scratchpad.
+             * @return NONE on success, otherwise a state error.
+             */
+            static F_err writeStyleWorkbenchDrafts(
+                state::StateManager& state,
+                const std::string& drafts)
+            {
+                return state.withDatabase([&](sqlite3* db) -> F_err
+                {
+                    sqlite3_stmt* raw = nullptr;
+                    if (sqlite3_prepare_v2(db, "INSERT INTO fray_style_workbench_drafts(id, drafts) VALUES(1, ?1) "
+                        "ON CONFLICT(id) DO UPDATE SET drafts=excluded.drafts", -1, &raw, nullptr) != SQLITE_OK)
+                    {
+                        log::engineError("Cannot prepare style workbench drafts: %s", sqlite3_errmsg(db));
+                        sqlite3_finalize(raw);
+                        return errors::FAILED_SAVE_STATE;
+                    }
+                    std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw, sqlite3_finalize);
+                    if (sqlite3_bind_text64(statement.get(), 1, drafts.data(), drafts.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK ||
+                        sqlite3_step(statement.get()) != SQLITE_DONE)
+                    {
+                        log::engineError("Cannot save style workbench drafts: %s", sqlite3_errmsg(db));
+                        return errors::FAILED_SAVE_STATE;
+                    }
+                    return errors::NONE;
+                });
+            }
+
         public:
+            /**
+             * @brief Reads comparison columns and their retained unfinished drafts.
+             * Drafts must survive removed columns and restarts without making each keystroke an undo step.
+             * This reads the journal bookmark and its separate scratchpad together, like checking a desk and its notes.
+             * See fray::FrayManager::recordApplicationStyleWorkbench for guarded updates.
+             * @param head Current columns, or empty before the first column change.
+             * @param drafts Retained draft document, or empty before the first draft update.
+             * @param epoch Selected application database generation.
+             * @return NONE on success, otherwise a state or history error.
+             */
+            F_err readApplicationStyleWorkbench(
+                std::optional<history::Node>& head,
+                std::string& drafts,
+                std::uint64_t& epoch)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                head.reset();
+                drafts.clear();
+                epoch = _applicationHistoryEpoch;
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot read style workbench: store is not open.");
+                    return errors::FAILED_LOAD_STATE;
+                }
+                auto& state = *found->second;
+                const F_err draftStatus = readStyleWorkbenchDrafts(state, drafts);
+                if (draftStatus != errors::NONE) return draftStatus;
+                return history::HistoryManager(state).head(applicationStyleWorkbenchDomain, head);
+            }
+
+            /**
+             * @brief Records comparison column changes and independently persists unfinished drafts.
+             * Draft edits should survive restart but must not each become a shared undo action.
+             * A guarded transaction files changed columns in history and updates the scratchpad atomically,
+             * like saving a journal entry alongside its loose notes.
+             * See fray::FrayManager::readApplicationStyleWorkbench for the current documents.
+             * Invoke on the application queue.
+             * @param before Previous serialized columns.
+             * @param after Updated serialized columns.
+             * @param draftsBefore Previous serialized drafts, or empty before the first save.
+             * @param draftsAfter Updated serialized drafts.
+             * @param epoch Database generation observed by the editor.
+             * @return NONE on success, otherwise an invalid input, stale state, or history error.
+             */
+            F_err recordApplicationStyleWorkbench(
+                const std::string& before,
+                const std::string& after,
+                const std::string& draftsBefore,
+                const std::string& draftsAfter,
+                std::uint64_t epoch)
+            {
+                if (before.empty() || after.empty() || draftsAfter.empty() ||
+                    before.size() > maxLayoutBytes || after.size() > maxLayoutBytes ||
+                    draftsBefore.size() > maxLayoutBytes || draftsAfter.size() > maxLayoutBytes)
+                {
+                    log::engineError("Cannot record style workbench: invalid document size.");
+                    return errors::INVALID_MESSAGE;
+                }
+                return applicationHistoryTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                {
+                    if (epoch != _applicationHistoryEpoch)
+                    {
+                        log::engineError("Cannot record style workbench: database changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    std::optional<history::Node> head;
+                    std::optional<history::Node> latest;
+                    std::string currentDrafts;
+                    const F_err draftStatus = readStyleWorkbenchDrafts(state, currentDrafts);
+                    if (draftStatus != errors::NONE) return draftStatus;
+                    if (history.head(applicationStyleWorkbenchDomain, head) != errors::NONE ||
+                        history.latest(applicationStyleWorkbenchDomain, latest) != errors::NONE)
+                        return errors::FAILED_HISTORY;
+                    if (currentDrafts != draftsBefore || (head && head->payload != before) || (!head && latest) ||
+                        (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
+                    {
+                        log::engineError("Cannot record style workbench: history or drafts are stale.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    if (before != after)
+                    {
+                        bool created = false;
+                        if (!head && (history.record(applicationStyleWorkbenchDomain, 0, before, created) != errors::NONE || !created))
+                            return errors::FAILED_HISTORY;
+                        const std::uint64_t revision = latest ? latest->revision + 1 : 1;
+                        if (history.record(applicationStyleWorkbenchDomain, revision, after, created) != errors::NONE || !created)
+                            return errors::FAILED_HISTORY;
+                    }
+                    if (currentDrafts != draftsAfter)
+                        return writeStyleWorkbenchDrafts(state, draftsAfter);
+                    return errors::NONE;
+                });
+            }
+
+            /**
+             * @brief Applies a selected comparison-column history action without replacing newer drafts.
+             * Column undo must not roll back text being edited in the separate scratchpad.
+             * The transaction moves the guarded bookmark while leaving its notes intact.
+             * See fray::history::HistoryManager::snapshot for selecting the action.
+             * Invoke on the application queue.
+             * @param redo True for redo, false for undo.
+             * @param selected Captured history action and database change counter.
+             * @param epoch Database generation captured with the selection.
+             * @param projectId Expected active project identity, or empty for none.
+             * @param before Displayed, synchronized column document.
+             * @param restored Receives the authoritative destination node on success.
+             * @return NONE on success, otherwise a stale selection or history error.
+             */
+            F_err stepApplicationStyleWorkbench(
+                bool redo,
+                const history::Selection& selected,
+                std::uint64_t epoch,
+                const std::string& projectId,
+                const std::string& before,
+                std::optional<history::Node>& restored)
+            {
+                restored.reset();
+                std::optional<history::Node> result;
+                const F_err status = applicationHistoryTransaction([&](state::StateManager&, history::HistoryManager& history) -> F_err
+                {
+                    if (!selected.step || selected.step->action.domain != applicationStyleWorkbenchDomain ||
+                        epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
+                    {
+                        log::engineError("Cannot restore style workbench: selection is stale or invalid.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    std::optional<history::Node> head;
+                    if (history.head(applicationStyleWorkbenchDomain, head) != errors::NONE ||
+                        !head || head->payload != before)
+                    {
+                        log::engineError("Cannot restore style workbench: displayed columns changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
+                        history.head(applicationStyleWorkbenchDomain, result) != errors::NONE || !result)
+                        return errors::FAILED_HISTORY;
+                    return errors::NONE;
+                });
+                if (status == errors::NONE)
+                    restored = std::move(result);
+                return status;
+            }
+
             /**
              * @brief Reads the selected database's projectless workspace history head.
              * Workspace synchronization needs the document and database generation from the same selection.

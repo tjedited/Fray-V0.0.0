@@ -34,7 +34,7 @@ export function NativeSlider({ value, onValueChange, strip = true, variant = 'fr
     if (snapshot.ready && !found) log.electronError(`Unknown slider variant: ${variant}. Using Fray Slider Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-slider-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const minimum = Number(min);
   const maximum = Number(max);
   const progress = maximum > minimum ? Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum))) * 100 : 0;

@@ -72,9 +72,9 @@ const builtInSelector = '.fray-native-button:where(:not([data-fray-custom]))';
 const base = builtInDeclarations(builtInSelector);
 const sizes = ['small', 'medium', 'large'] as const;
 const appearances = ['outlined', 'text', 'contained'] as const;
-const sharedHover = builtInDeclarations(`${builtInSelector}:hover:not(:disabled)`);
-const sharedKeyboardFocus = builtInDeclarations(`${builtInSelector}:focus-visible`);
-const sharedDisabled = builtInDeclarations(`${builtInSelector}:disabled`);
+const sharedHover = builtInDeclarations(`${builtInSelector}[data-fray-variant]:hover:not(:disabled)`);
+const sharedKeyboardFocus = builtInDeclarations(`${builtInSelector}[data-fray-variant]:focus-visible`);
+const sharedDisabled = builtInDeclarations(`${builtInSelector}[data-fray-variant]:disabled`);
 
 /**
  * Builds the exact selector for a group of packaged presets.
@@ -129,12 +129,12 @@ export const builtInIconButtonVariants: readonly ButtonVariant[] = Object.freeze
       default: [builtInDeclarations(iconButtonSelector, iconButtonCss),
         builtInDeclarations(`${iconButtonSelector}[data-fray-variant="${id}"]`, iconButtonCss)].filter(Boolean).join(';\n'),
       enabled: '',
-      hover: [builtInDeclarations(`${iconButtonSelector}:hover:not(:disabled)`, iconButtonCss),
+      hover: [builtInDeclarations(`${iconButtonSelector}[data-fray-variant]:hover:not(:disabled)`, iconButtonCss),
         ['panel', 'notification', 'title-bar'].includes(kind) ? builtInDeclarations(iconButtonColoredHover, iconButtonCss) : ''].filter(Boolean).join(';\n'),
       pressed: '', focused: '',
-      keyboardFocus: [builtInDeclarations(`${iconButtonSelector}:focus-visible`, iconButtonCss),
+      keyboardFocus: [builtInDeclarations(`${iconButtonSelector}[data-fray-variant]:focus-visible`, iconButtonCss),
         ['panel', 'notification'].includes(kind) ? builtInDeclarations(iconButtonColoredFocus, iconButtonCss) : ''].filter(Boolean).join(';\n'),
-      disabled: builtInDeclarations(`${iconButtonSelector}:disabled`, iconButtonCss),
+      disabled: builtInDeclarations(`${iconButtonSelector}[data-fray-variant]:disabled`, iconButtonCss),
     }),
   });
 }));

@@ -7,6 +7,12 @@ body,
   background: #000;
 }
 
+html.fray-native-vibrancy,
+.fray-native-vibrancy body,
+.fray-native-vibrancy #root {
+  background: transparent;
+}
+
 .title-bar {
   display: flex;
   align-items: center;
@@ -14,6 +20,10 @@ body,
   height: 35px;
   background: #1a1a1a;
   -webkit-app-region: drag;
+}
+
+.fray-native-vibrancy .title-bar {
+  background: transparent;
 }
 
 .title-bar {

@@ -29,6 +29,10 @@
   min-height: 0;
 }
 
+.style-editor-workbench-error {
+  padding: 8px 12px;
+}
+
 .style-editor-native input:not([type="checkbox"]):not(.fray-native-text-field):not(.fray-native-slider):not(.fray-native-autocomplete) {
   color: inherit;
   background: #161616;
@@ -41,6 +45,129 @@
 .style-editor-page {
   flex: 1;
   min-height: 0;
+}
+
+.style-editor-comparison {
+  container: native-editor / size;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.style-editor-comparison-scroll {
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 18px 24px;
+  box-sizing: border-box;
+}
+
+.style-editor-comparison-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: var(--comparison-min-width);
+}
+
+.style-editor-comparison-toggle.fray-native-button {
+  display: none;
+  align-self: flex-start;
+  margin: 8px 0;
+}
+
+.style-editor-comparison-missing-column {
+  display: none;
+}
+
+.style-editor-comparison-columns {
+  flex: 0 0 min(55%, 360px);
+  display: grid;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid rgb(255 255 255 / 28%);
+  background: transparent;
+}
+
+.style-editor .style-editor-comparison-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+}
+
+.style-editor-comparison-column:not(:last-child)::after {
+  position: absolute;
+  top: 8px;
+  right: -6px;
+  bottom: 8px;
+  width: 1px;
+  background: rgb(255 255 255 / 28%);
+  content: "";
+}
+
+.style-editor-comparison-top,
+.style-editor-comparison-bottom,
+.style-editor-comparison-preview {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.style-editor-comparison-top {
+  align-items: flex-start;
+}
+
+.style-editor-comparison-selectors {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.style-editor-comparison-preview {
+  flex: 1;
+  align-items: center;
+  min-height: 0;
+}
+
+.style-editor-comparison-bottom {
+  align-items: center;
+}
+
+.style-editor-comparison-icon.fray-native-icon-button {
+  flex: none;
+  color: inherit;
+}
+
+.style-editor-comparison-icon.fray-native-icon-button:disabled {
+  opacity: .35;
+}
+
+.style-editor-comparison .style-editor-native-preview {
+  flex: 1;
+  min-width: 0;
+  max-height: 100%;
+  margin: 0;
+}
+
+.style-editor-comparison .style-editor-native-preview-item > .fray-native-text:first-child {
+  display: none;
+}
+
+.style-editor-comparison .style-editor-native-preview-toggle {
+  display: none;
+}
+
+.style-editor-comparison .style-editor-native-properties {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .style-editor-native {
@@ -234,7 +361,6 @@
   display: none;
 }
 
-.style-editor-property-categories button,
 .style-editor-property-input button,
 .style-editor-custom-property button {
   color: inherit;
@@ -246,8 +372,8 @@
 }
 
 .style-editor-property-categories button[aria-pressed="true"] {
-  border-color: #aaa;
-  background: #444;
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
 }
 
 .style-editor-custom-property,
@@ -311,6 +437,35 @@
 }
 
 @container native-editor (max-width: 560px) {
+  .style-editor-comparison-content {
+    min-width: 0;
+  }
+
+  .style-editor-comparison-columns {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .style-editor-comparison-column[data-active="false"],
+  .style-editor-comparison-columns[data-preview-shown="false"] {
+    display: none;
+  }
+
+  .style-editor-comparison-column::after {
+    display: none;
+  }
+
+  .style-editor-comparison-toggle.fray-native-button {
+    display: inline-flex;
+  }
+
+  .style-editor-comparison-missing-column {
+    display: block;
+  }
+
+  .style-editor-comparison .style-editor-native-preview-toggle {
+    display: none;
+  }
+
   .style-editor-native-preview-toggle {
     display: inline-block;
     color: inherit;
@@ -328,7 +483,7 @@
   }
 
   .style-editor-property-values {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 
   .style-editor-property-variant-label {
@@ -351,6 +506,15 @@
 }
 
 @container native-editor (max-height: 240px) {
+  .style-editor-comparison-columns,
+  .style-editor-comparison-toggle.fray-native-button {
+    display: none;
+  }
+
+  .style-editor-comparison-columns[data-missing="true"] {
+    display: grid;
+  }
+
   .style-editor-native-preview,
   .style-editor-property-categories,
   .style-editor-native-properties > .style-editor-native-hint,

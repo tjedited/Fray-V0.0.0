@@ -54,7 +54,7 @@ export function NativeStatusIconMenu({ variant = 'fray-status-icon-menu-default'
     if (snapshot.ready && !found) log.electronError(`Unknown status icon menu variant: ${variant}. Using Fray Status Icon Menu Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-status-icon-menu-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [clicked, setClicked] = useState(false);

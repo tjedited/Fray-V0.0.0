@@ -36,7 +36,7 @@ export function NativeText(props: NativeTextProps): React.JSX.Element {
     if (snapshot.ready && !found) log.electronError(`Unknown text variant: ${variant}. Using Fray Text Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-text-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const attributes = {
     className: className ? `fray-native-text ${className}` : 'fray-native-text',
     'data-fray-custom': customized ? '' : undefined,

@@ -49,7 +49,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
     if (snapshot.ready && !found) log.electronError(`Unknown scrollable text variant: ${variant}. Using Fray Scrollable Text Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-scrollable-text-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const value = normalizeScrubbingText(stored, rules);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);

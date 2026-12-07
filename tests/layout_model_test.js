@@ -10,6 +10,10 @@ const {
 const {
     newApplicationWorkspaceState, recordApplicationWorkspace, reconcileApplicationWorkspace, restoreApplicationWorkspace,
 } = require('../Electron/renderer/application_workspace_state.ts');
+const {
+    beginStyleWorkbenchRecovery, completeStyleWorkbenchRecovery, newStyleWorkbenchState, recordStyleWorkbench,
+    reconcileStyleWorkbench, restoreStyleWorkbench, styleWorkbenchDelayedError, initialStyleWorkbenchDrafts,
+} = require('../Electron/renderer/style_workbench_state.ts');
 
 const panel = (id, constraints = {}) => ({
     kind: 'panel', id, panelType: 'example',
@@ -18,6 +22,156 @@ const panel = (id, constraints = {}) => ({
 });
 const empty = () => ({ version: 1, root: null });
 const placement = (targetId, side, splitId) => ({ targetId, side, splitId });
+
+test('workbench reconciles out-of-order results without overwriting newer drafts', () => {
+    const state = newStyleWorkbenchState('default columns');
+    assert.throws(() => recordStyleWorkbench(state, 'other', 'draft'), /synchronizing/);
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: '', drafts: '', error: '' });
+    const first = recordStyleWorkbench(state, 'two columns', 'first draft');
+    const second = recordStyleWorkbench(state, 'two columns', 'newer draft');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: second.edit, columns: 'two columns', drafts: 'newer draft', error: '' });
+    reconcileStyleWorkbench(state, { epoch: 1, edit: first.edit, columns: 'two columns', drafts: 'first draft', error: '' });
+    assert.equal(state.columns, 'two columns');
+    assert.equal(state.drafts, 'newer draft');
+    assert.equal(state.pending.length, 0);
+    const version = state.version;
+    assert.equal(restoreStyleWorkbench(state, 1, version, 'one column'), true);
+    assert.equal(state.drafts, 'newer draft');
+    assert.equal(restoreStyleWorkbench(state, 1, version, 'stale'), false);
+});
+
+test('workbench keeps unfinished drafts on failures and database switches', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'saved columns', drafts: 'saved drafts', error: '' });
+    const edit = recordStyleWorkbench(state, 'local columns', 'unfinished drafts');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: edit.edit, columns: 'saved columns', drafts: 'saved drafts', error: 'Rejected.' });
+    assert.equal(state.columns, 'local columns');
+    assert.equal(state.drafts, 'unfinished drafts');
+    assert.match(state.error, /not been discarded/);
+    reconcileStyleWorkbench(state, { epoch: 2, edit: 0, columns: 'other database', drafts: '', error: '' });
+    assert.equal(state.columns, 'local columns');
+    assert.equal(state.drafts, 'unfinished drafts');
+    assert.equal(state.epoch, 0);
+    assert.throws(() => recordStyleWorkbench(state, 'overwrite', 'discarded'), /Rejected/);
+});
+
+test('workbench reconnect rejects late replies and stale history without dropping local edits', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 4, edit: 0, columns: 'saved', drafts: '', error: '' });
+    const version = state.version;
+    const edit = recordStyleWorkbench(state, 'saved', 'draft');
+    assert.equal(restoreStyleWorkbench(state, 4, version, 'undo'), false);
+    reconcileStyleWorkbench(state, { epoch: 0, edit: 0, columns: '', drafts: '', error: '' });
+    reconcileStyleWorkbench(state, { epoch: 4, edit: edit.edit, columns: 'saved', drafts: 'draft', error: '' });
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'restored', drafts: '', error: '' });
+    assert.equal(state.columns, 'saved');
+    assert.equal(state.drafts, 'draft');
+    assert.equal(state.epoch, 0);
+    assert.match(state.error, /interrupted/);
+});
+
+test('workbench history races preserve drafts and block edits based on an obsolete history head', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'saved', drafts: '', error: '' });
+    const version = state.version;
+    recordStyleWorkbench(state, 'saved', 'new draft');
+    assert.equal(restoreStyleWorkbench(state, 1, version, 'restored'), false);
+    assert.equal(state.columns, 'saved');
+    assert.equal(state.drafts, 'new draft');
+    assert.match(state.error, /not been discarded/);
+    assert.throws(() => recordStyleWorkbench(state, 'other', 'new draft'), /not been discarded/);
+
+    const otherDatabase = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(otherDatabase, { epoch: 2, edit: 0, columns: 'other', drafts: '', error: '' });
+    assert.equal(restoreStyleWorkbench(otherDatabase, 1, version, 'restored'), false);
+    assert.equal(otherDatabase.error, '');
+    assert.equal(otherDatabase.columns, 'other');
+});
+
+test('workbench clears a delay only when all outstanding edits are confirmed', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'saved', drafts: '', error: '' });
+    const first = recordStyleWorkbench(state, 'saved', 'first draft');
+    const second = recordStyleWorkbench(state, 'saved', 'second draft');
+    state.error = styleWorkbenchDelayedError;
+    reconcileStyleWorkbench(state, { epoch: 1, edit: first.edit, columns: 'saved', drafts: 'first draft', error: '' });
+    assert.equal(state.error, styleWorkbenchDelayedError);
+    reconcileStyleWorkbench(state, { epoch: 1, edit: second.edit, columns: 'saved', drafts: 'second draft', error: '' });
+    assert.equal(state.error, '');
+    assert.equal(state.drafts, 'second draft');
+
+    const failed = recordStyleWorkbench(state, 'saved', 'third draft');
+    state.error = styleWorkbenchDelayedError;
+    reconcileStyleWorkbench(state, { epoch: 1, edit: failed.edit, columns: 'saved', drafts: 'second draft', error: 'Rejected.' });
+    assert.match(state.error, /Rejected/);
+});
+
+test('workbench recovery rebases retained documents only on the matching snapshot', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'saved', drafts: '', error: '' });
+    const failed = recordStyleWorkbench(state, 'local columns', 'local draft');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: failed.edit, columns: 'saved', drafts: '', error: 'Rejected.' });
+    const id = beginStyleWorkbenchRecovery(state);
+    assert.throws(() => beginStyleWorkbenchRecovery(state), /already in progress/);
+    assert.equal(completeStyleWorkbenchRecovery(state,
+        { epoch: 1, edit: 0, snapshotId: id + 1, columns: 'stale', drafts: '', error: '' }).matched, false);
+    const recovered = completeStyleWorkbenchRecovery(state,
+        { epoch: 1, edit: 0, snapshotId: id, columns: 'new saved', drafts: 'new saved draft', error: '' });
+    assert.deepEqual(recovered.edit, { before: 'new saved', columns: 'local columns',
+        draftsBefore: 'new saved draft', drafts: 'local draft', epoch: 1, edit: failed.edit + 1 });
+    assert.equal(state.columns, 'local columns');
+    assert.equal(state.drafts, 'local draft');
+    assert.equal(state.error, '');
+    assert.equal(state.pending.length, 1);
+    reconcileStyleWorkbench(state, { epoch: 1, edit: failed.edit, columns: 'saved', drafts: '', error: '' });
+    assert.equal(state.pending.length, 1);
+    reconcileStyleWorkbench(state, { epoch: 1, edit: recovered.edit.edit, columns: 'local columns',
+        drafts: 'local draft', error: '' });
+    assert.equal(state.pending.length, 0);
+});
+
+test('workbench recovery keeps drafts across snapshot errors, switches, and disconnects', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 3, edit: 0, columns: 'saved', drafts: '', error: '' });
+    const version = state.version;
+    recordStyleWorkbench(state, 'saved', 'local draft');
+    restoreStyleWorkbench(state, 3, version, 'restored');
+    let id = beginStyleWorkbenchRecovery(state);
+    completeStyleWorkbenchRecovery(state, { epoch: 3, edit: 0, snapshotId: id, columns: '', drafts: '', error: 'Unavailable.' });
+    assert.match(state.error, /Unavailable/);
+    assert.equal(state.drafts, 'local draft');
+    id = beginStyleWorkbenchRecovery(state);
+    completeStyleWorkbenchRecovery(state, { epoch: 4, edit: 0, snapshotId: id, columns: 'other', drafts: '', error: '' });
+    assert.equal(state.epoch, 0);
+    assert.equal(state.drafts, 'local draft');
+    id = beginStyleWorkbenchRecovery(state);
+    reconcileStyleWorkbench(state, { epoch: 5, edit: 0, columns: 'new database', drafts: '', error: '' });
+    assert.equal(state.recovery, 0);
+    assert.equal(completeStyleWorkbenchRecovery(state,
+        { epoch: 4, edit: 0, snapshotId: id, columns: 'old', drafts: '', error: '' }).matched, false);
+    assert.equal(state.drafts, 'local draft');
+    id = beginStyleWorkbenchRecovery(state);
+    reconcileStyleWorkbench(state, { epoch: 0, edit: 0, columns: '', drafts: '', error: '' });
+    assert.equal(state.recovery, 0);
+    assert.equal(completeStyleWorkbenchRecovery(state,
+        { epoch: 4, edit: 0, snapshotId: id, columns: 'old', drafts: '', error: '' }).matched, false);
+    id = beginStyleWorkbenchRecovery(state);
+    const retried = completeStyleWorkbenchRecovery(state,
+        { epoch: 4, edit: 0, snapshotId: id, columns: 'other', drafts: '', error: '' });
+    assert.equal(retried.edit.before, 'other');
+    assert.equal(retried.edit.drafts, 'local draft');
+});
+
+test('workbench recovery persists an empty scratchpad without dropping the saved baseline', () => {
+    const state = newStyleWorkbenchState('default columns');
+    reconcileStyleWorkbench(state, { epoch: 1, edit: 0, columns: 'saved', drafts: '', error: '' });
+    state.error = 'Interrupted.';
+    const id = beginStyleWorkbenchRecovery(state);
+    const recovered = completeStyleWorkbenchRecovery(state,
+        { epoch: 1, edit: 0, snapshotId: id, columns: 'saved', drafts: '', error: '' });
+    assert.equal(recovered.edit.draftsBefore, '');
+    assert.equal(recovered.edit.drafts, initialStyleWorkbenchDrafts);
+});
 
 test('projectless workspace reconciles startup edits and database switches without replaying stale edits', () => {
     const state = newApplicationWorkspaceState('default');

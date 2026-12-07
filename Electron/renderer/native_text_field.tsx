@@ -30,7 +30,7 @@ export function NativeTextField({ variant = 'fray-text-field-default', className
     if (snapshot.ready && !found) log.electronError(`Unknown text field variant: ${variant}. Using Fray Text Field Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-text-field-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   return <input {...props} className={className ? `fray-native-text-field ${className}` : 'fray-native-text-field'}
     data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined} />;
 }

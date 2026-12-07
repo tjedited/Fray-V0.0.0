@@ -3,6 +3,7 @@
  * @module
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { NativeButton } from './native_button';
 import postcss from 'postcss';
 import { parseColor, parseGradient } from '@orshot/colorshot';
 import { FraySlider } from './basic_components';
@@ -166,6 +167,33 @@ export interface ComponentPropertyColumn {
 }
 
 /**
+ * Copies unfinished property drafts to a new comparison column.
+ * A copied column must retain scratch values without sharing later edits with its source.
+ * It duplicates the source's keyed notes into a new map; see {@link NativeComparisonProperties}.
+ * @param drafts Current property drafts.
+ * @param source Source column identity.
+ * @param destination New column identity.
+ * @returns Draft map containing independent copies.
+ */
+export function copyComponentPropertyDrafts(
+  drafts: ReadonlyMap<string, string>, source: string, destination: string,
+): ReadonlyMap<string, string> {
+  if (!source || !destination || source === destination) throw new Error('Invalid comparison column identity.');
+  const entries = [...drafts].map(([key, value]) => {
+    const parts: unknown = JSON.parse(key);
+    if (!Array.isArray(parts) || parts.length !== 5 || parts.some((part) => typeof part !== 'string'))
+      throw new Error('Invalid comparison property draft key.');
+    return { parts, value };
+  });
+  if (entries.some(({ parts }) => parts[0] === destination))
+    throw new Error('Comparison destination already has property drafts.');
+  const copy = new Map(drafts);
+  for (const { parts, value } of entries)
+    if (parts[0] === source) copy.set(JSON.stringify([destination, ...parts.slice(1)]), value);
+  return copy;
+}
+
+/**
  * Finds exact declarations without treating an expanded shorthand as an independently removable property.
  * Resetting a longhand must not remove a user's shorthand or unrelated styles.
  * This checks the labels on individual notes, not their combined effect; see {@link updateVariantDeclaration}.
@@ -245,12 +273,13 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
   previewId: string;
   onPreviewVariant: (variantId: string) => void;
 }): React.JSX.Element {
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const columns = variants.map((variant): ComponentPropertyColumn => ({
     id: variant.id, variant, hub, builtins, component, state, ready, hasDraft,
     active: variant.id === previewId, onPreview: () => onPreviewVariant(variant.id),
   }));
   return <NativeComparisonProperties columns={columns} hasAnyDraft={hasAnyDraft}
-    resetSignal={resetSignal} component={component} hub={hub} ready={ready} />;
+    drafts={drafts} setDrafts={setDrafts} resetSignal={resetSignal} component={component} hub={hub} ready={ready} />;
 }
 
 /**
@@ -260,19 +289,25 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * See {@link NativeComponentProperties} for the single-component adapter.
  * @param props.columns Independent component and variation selections.
  * @param props.hasAnyDraft Whether raw CSS contains an unfinished draft.
+ * @param props.drafts Unfinished property values owned by the workbench.
+ * @param props.setDrafts Updates the workbench's unfinished property values.
  * @param props.resetSignal Built-in variant whose drafts should be discarded.
  * @param props.component Component for custom-property management.
  * @param props.hub Registry for custom-property management.
  * @param props.ready Whether custom-property management is available.
+ * @param props.columnsTemplate Optional fixed grid shared with comparison headers.
  * @returns Shared property catalog and column values.
  */
-export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, component, hub, ready }: {
+export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, ready, columnsTemplate }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
+  drafts: ReadonlyMap<string, string>;
+  setDrafts: React.Dispatch<React.SetStateAction<ReadonlyMap<string, string>>>;
   resetSignal: { id: string; revision: number } | null;
   component: ComponentKind;
   hub: typeof buttonVariantHub;
   ready: boolean;
+  columnsTemplate?: string;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
@@ -281,7 +316,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
   const [customNames, setCustomNames] = useState<readonly string[]>([]);
   const [customName, setCustomName] = useState('');
   const [nameError, setNameError] = useState('');
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
   const [textMode, setTextMode] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState('');
   const unfinishedDrafts = useRef(false);
@@ -295,7 +329,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
     };
     setDrafts((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
     setTextMode((previous) => new Set([...previous].filter((key) => !matchesReset(key))));
-  }, [component, resetSignal]);
+  }, [component, resetSignal, setDrafts]);
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
     Dimensions: dimensions,
     'Padding and margin': spacing,
@@ -338,6 +372,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
     try {
       const { variant, state, hub, builtins, component } = column;
       const variantId = variant.id;
+      if (!column.ready) throw new Error('The component or comparison workbench is not ready for edits.');
       if (column.hasDraft(variantId, state)) throw new Error('Finish or discard the raw CSS draft before editing properties.');
       const current = hub.current().variants.find((variant) => variant.id === variantId);
       if (!current) throw new Error('The selected variant is no longer available.');
@@ -432,7 +467,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
     <section className="style-editor-native-properties" aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}>
       <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
-          <button type="button" key={name} aria-pressed={category === name} onClick={() => setCategory(name)}><NativeText>{name}</NativeText></button>
+          <NativeButton variant="fray-button-small" key={name} aria-pressed={category === name}
+            onClick={() => setCategory(name)}><NativeText>{name}</NativeText></NativeButton>
         ))}
       </nav>
       <div className="style-editor-property-compact">
@@ -453,13 +489,16 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
         </label>
         <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
           <NativeDropdown label="Compact variant" value={columns.find((column) => column.active)?.id ?? ''} disabled={!columns.length}
-            options={columns.length ? columns.map((column) => ({ value: column.id, label: column.variant.name })) :
+            options={columns.length ? columns.map((column, index) => ({
+              value: column.id, label: columnsTemplate ? `${index + 1}: ${column.variant.name}` : column.variant.name,
+            })) :
               [{ value: '', label: 'No variants' }]}
             onChange={(value) => columns.find((column) => column.id === value)?.onPreview()} />
         </label>
       </div>
       {category === 'Custom' && (
         <form className="style-editor-custom-property" onSubmit={addCustom}>
+          <NativeText>Custom property removal applies to {component} variants.</NativeText>
           <label><NativeText>Custom property name</NativeText>
             <input aria-label="Custom property name" value={customName} onChange={(event) => setCustomName(event.target.value)} />
           </label>
@@ -480,7 +519,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, resetSignal, 
             {category === 'Custom' && <button type="button" disabled={!ready}
               aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
           </div>
-          <div className="style-editor-property-values">
+          <div className="style-editor-property-values" style={{ gridTemplateColumns: columnsTemplate }}>
             {columns.map((column) => {
               const { variant, state, hub } = column;
               const key = JSON.stringify([column.id, column.component, variant.id, state, property.name]);

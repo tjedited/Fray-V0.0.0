@@ -58,7 +58,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     if (snapshot.ready && !found) log.electronError(`Unknown autocomplete variant: ${variant}. Using Fray Autocomplete Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-autocomplete-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const input = React.useRef<HTMLInputElement>(null);
   const list = React.useRef<HTMLDivElement>(null);
   const id = React.useId();

@@ -96,6 +96,50 @@ namespace fray
     }
 
     /**
+     * @brief Publishes the selected database's comparison columns and retained drafts.
+     * The renderer needs both documents and their database generation for guarded updates.
+     * This sends an independent snapshot, like mailing a bookmark and its scratchpad.
+     * See fray::FrayManager::readApplicationStyleWorkbench for the atomic read.
+     * @param application Application state owner.
+     * @param ipc IPC manager for independent delivery.
+     * @param renderer Destination renderer.
+     * @param edit Renderer edit identity, or zero for a snapshot.
+     * @param error Operation error to report, or empty on success.
+     * @param snapshotId Renderer snapshot identity, or zero for unsolicited snapshots.
+     */
+    inline void sendStyleWorkbench(
+        FrayManager& application,
+        ipc::IPCManager& ipc,
+        F_ulong renderer,
+        std::uint64_t edit = 0,
+        const std::string& error = "",
+        std::uint64_t snapshotId = 0)
+    {
+        std::optional<history::Node> head;
+        std::string drafts;
+        std::uint64_t epoch = 0;
+        StyleWorkbench workbench;
+        workbench.set_save(edit != 0);
+        workbench.set_edit(edit);
+        workbench.set_snapshot_id(snapshotId);
+        if (application.readApplicationStyleWorkbench(head, drafts, epoch) != errors::NONE)
+            workbench.set_error("Could not read the style workbench. See the Engine log.");
+        else
+        {
+            workbench.set_epoch(epoch);
+            if (head) workbench.set_columns(head->payload);
+            workbench.set_drafts(drafts);
+            workbench.set_error(error);
+        }
+        message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_STYLE_WORKBENCH, renderer};
+        options.payload = workbench.SerializeAsString();
+        options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+        options.messageType = MESSAGE_TYPE_STYLE_WORKBENCH;
+        options.flags = MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE;
+        ipc.sendBuilt(options);
+    }
+
+    /**
      * @brief Builds the result of an application preference history step.
      * The shared history response needs a UTF-8 payload that identifies the restored application values.
      * This encodes the snapshot as protobuf JSON, like including a readable settings card with the result.
@@ -184,7 +228,7 @@ namespace fray
      * Different application domains restore their own state without interpreting each other's payloads.
      * The guarded step dispatches to the owning domain, like returning a revised card to its own drawer.
      * See fray::FrayManager::stepApplicationPreferences, fray::FrayManager::stepApplicationWorkspace,
-     * and fray::FrayManager::stepApplicationStyles.
+     * fray::FrayManager::stepApplicationStyles, and fray::FrayManager::stepApplicationStyleWorkbench.
      * @param application Application state owner.
      * @param ipc IPC manager for independent delivery.
      * @param renderer Destination renderer.
@@ -216,6 +260,28 @@ namespace fray
                 log::engineError("Cannot apply combined application style history.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Could not restore application style history. See the Engine log.");
+                return;
+            }
+            sendCombinedHistoryResult(ipc, renderer, request, head, "", epoch);
+            return;
+        }
+        if (selected.step && selected.step->action.domain == applicationStyleWorkbenchDomain)
+        {
+            if (!request.workbench_epoch() || request.workbench_epoch() != epoch)
+            {
+                log::engineError("Cannot apply combined style workbench history: renderer workbench is unsynchronized.");
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                          "Style workbench changes are unsaved or still synchronizing.");
+                return;
+            }
+            std::optional<history::Node> head;
+            if (application.stepApplicationStyleWorkbench(request.direction() == HISTORY_DIRECTION_REDO,
+                                                          selected, epoch, request.project_id(),
+                                                          request.workbench_before(), head) != errors::NONE || !head)
+            {
+                log::engineError("Cannot apply combined style workbench history.");
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                                          "Could not restore style workbench history. Please try again.");
                 return;
             }
             sendCombinedHistoryResult(ipc, renderer, request, head, "", epoch);
@@ -846,6 +912,42 @@ namespace fray
             }
             return;
         }
+        if (prefix.operationId == COMMAND_STYLE_WORKBENCH_REQUEST)
+        {
+            StyleWorkbench request;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
+                incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_STYLE_WORKBENCH ||
+                !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
+                !request.error().empty() ||
+                (request.save() ? (request.edit() == 0 || request.epoch() == 0 || request.snapshot_id() != 0)
+                                : (request.edit() != 0 || request.epoch() != 0 ||
+                                   !request.before().empty() || !request.columns().empty() ||
+                                   !request.drafts_before().empty() || !request.drafts().empty())))
+            {
+                log::engineError("Cannot handle style workbench: invalid request.");
+                return;
+            }
+            const auto renderer = prefix.senderId;
+            if (!postApplication([this, &ipc, renderer, request]
+            {
+                const F_err result = request.save()
+                    ? recordApplicationStyleWorkbench(request.before(), request.columns(),
+                                                      request.drafts_before(), request.drafts(), request.epoch())
+                    : errors::NONE;
+                if (result != errors::NONE)
+                    log::engineError("Cannot update style workbench: %s", errors::description(result));
+                sendStyleWorkbench(*this, ipc, renderer, request.edit(), result == errors::NONE ? "" :
+                    "Could not save the style workbench.", request.snapshot_id());
+            }))
+            {
+                log::engineError("Cannot handle style workbench: application worker is stopping.");
+                sendStyleWorkbench(*this, ipc, renderer, request.edit(),
+                                   "Style workbench is unavailable during shutdown.", request.snapshot_id());
+            }
+            return;
+        }
         if (prefix.operationId == COMMAND_APPLICATION_WORKSPACE_REQUEST)
         {
             ApplicationWorkspace request;
@@ -914,7 +1016,10 @@ namespace fray
                     "Could not update application preferences. See the Engine log.");
                 if (result == errors::NONE && changing && change.change_case() == ApplicationPreferenceChange::kDatabasePath &&
                     applicationHistoryEpoch() != previousEpoch)
+                {
                     sendApplicationWorkspace(*this, ipc, renderer);
+                    sendStyleWorkbench(*this, ipc, renderer);
+                }
             }))
             {
                 log::engineError("Cannot handle application preferences: application worker is stopping.");
@@ -943,6 +1048,9 @@ namespace fray
                     request.style_before().size() > style::maximumStyleSize ||
                     request.style_before().find('\0') != std::string::npos ||
                     (!request.style_epoch() && !request.style_before().empty()) ||
+                    request.workbench_before().size() > maxLayoutBytes ||
+                    request.workbench_before().find('\0') != std::string::npos ||
+                    (!request.workbench_epoch() && !request.workbench_before().empty()) ||
                     (request.project_id().empty() && request.from_revision() != 0))
                 {
                     log::engineError("Cannot step combined history: invalid request.");

@@ -2,7 +2,7 @@
  * Manages application-wide native component variant catalogs in the Style Editor.
  * @module
  */
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
 import { NativeButton } from './native_button';
 import { NativeContainer } from './native_container';
 import CloseIcon from '@mui/icons-material/Close';
@@ -32,7 +32,7 @@ const editorStates: readonly ButtonVariantState[] = [
 ];
 
 /** Variant catalogs and initial selection for each component editor. */
-const components = {
+export const nativeComponentCatalog = {
   button: { hub: buttonVariantHub, builtins: builtInButtonVariants, fallback: 'fray-button-medium',
     fallbackName: 'Fray Button Medium', label: 'Button', visible: ['fray-button-small', 'fray-button-medium', 'fray-button-large'] },
   'icon-button': { hub: iconButtonVariantHub, builtins: builtInIconButtonVariants, fallback: 'fray-icon-button-default',
@@ -72,35 +72,37 @@ const components = {
 }>;
 
 /** Unfinished state CSS and its validation error, retained while another state is selected. */
-interface Draft {
+export interface Draft {
   /** Unapplied declaration text. */
   value: string;
   /** Why the draft cannot be applied. */
   error: string;
 }
 
+/** Raw CSS scratchpads shared by the compact and comparison editors. */
+export const ComponentDraftContext = createContext<{
+  drafts: Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>;
+  setDrafts: React.Dispatch<React.SetStateAction<Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>>>;
+  resets: Partial<Record<ComponentKind, { id: string; revision: number }>>;
+  resetVariant: (component: ComponentKind, variantId: string) => void;
+} | null>(null);
+
 /**
- * Renders variant selection, previews, management and state declaration editing.
- * Users need a way to edit and copy native component variants independently.
- * This view edits the Engine-backed registry like a set of named style cards.
- * See {@link buttonVariantHub} for validation and independent persistence.
- * @param props.component Component whose variants are edited.
- * @param props.onComponentChange Switches the editor without losing drafts.
- * @returns Native component variant editor.
+ * Renders interactive previews for independently selected variants.
+ * Comparison and compact editors need identical component behavior and preview styling.
+ * It presents the same sample cards in either workspace; see {@link NativeComponentEditor}.
+ * @param props.component Component represented by the variants.
+ * @param props.selected Variants to preview.
+ * @param props.state Interaction state to simulate.
+ * @param props.previewId Active preview for narrow layouts.
+ * @returns Interactive variant previews.
  */
-export function NativeComponentEditor({ component = 'button', onComponentChange }: {
-  component?: ComponentKind;
-  onComponentChange?: (component: ComponentKind) => void;
+export function NativeComponentPreviews({ component, selected, state, previewId }: {
+  component: ComponentKind;
+  selected: readonly ButtonVariant[];
+  state: ButtonVariantState;
+  previewId: string;
 }): React.JSX.Element {
-  const { hub, builtins, fallback, fallbackName, label: componentLabel, visible: defaultVisible } = components[component];
-  const snapshot = useSyncExternalStore(hub.subscribe, hub.current);
-  const showPrompt = usePrompts();
-  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set(defaultVisible));
-  const [sourceId, setSourceId] = useState(fallback);
-  const [newName, setNewName] = useState('');
-  const [rename, setRename] = useState('');
-  const [state, setState] = useState<ButtonVariantState>('default');
-  const [previewId, setPreviewId] = useState(fallback);
   const [showPreview, setShowPreview] = useState(true);
   const [menuPresentation, setMenuPresentation] = useState<'beside' | 'replace'>('beside');
   const [menuActivation, setMenuActivation] = useState<'hover-focus' | 'click'>('hover-focus');
@@ -108,225 +110,8 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
   const [previewText, setPreviewText] = useState<Record<string, string>>({});
   const [previewSlider, setPreviewSlider] = useState<Record<string, number>>({});
   const [previewStrip, setPreviewStrip] = useState(true);
-  const [error, setError] = useState('');
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
-  const [resetSignal, setResetSignal] = useState<{ id: string; revision: number } | null>(null);
-  const source = snapshot.variants.find((variant) => variant.id === sourceId);
-  const selected = snapshot.variants.filter((variant) => visible.has(variant.id));
   const previewVariant = selected.find((variant) => variant.id === previewId) ?? selected[0];
-
-  /**
-   * Creates and selects an independent copy of the chosen variant.
-   * The original remains unchanged and validation failures stay visible beside the form.
-   * A copy is a new style card; see {@link buttonVariantHub.copy}.
-   * @param event Copy form submission.
-   */
-  function createVariant(event: React.FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    try {
-      const id = hub.copy(sourceId, newName);
-      setVisible((previous) => new Set([...previous, id]));
-      setSourceId(id);
-      setNewName('');
-      setRename('');
-      setError('');
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    }
-  }
-
-  /**
-   * Renames the selected custom variant without replacing its current styles.
-   * Reading the latest registry prevents a stale form from overwriting newer style edits.
-   * The stable ID stays the same, like changing a card's label.
-   * See {@link buttonVariantHub.update} for validation and persistence.
-   * @param event Rename form submission.
-   */
-  function renameVariant(event: React.FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    try {
-      const current = hub.current().variants.find((variant) => variant.id === sourceId);
-      if (!current) throw new Error('The selected variant is no longer available.');
-      hub.update(current.id, rename, current.styles);
-      setRename('');
-      setError('');
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    }
-  }
-
-  /**
-   * Requests confirmation before removing a custom variant and retaining its existing references.
-   * Components that still reference it use the registered fallback and report the missing variant.
-   * The prompt is a final check before retiring a card; see {@link buttonVariantHub.remove}.
-   * @param variant Variant to remove.
-   */
-  function confirmDelete(variant: ButtonVariant): void {
-    showPrompt({
-      title: `Delete ${component} variant?`,
-      description: `Delete "${variant.name}"? ${componentLabel} instances using it will fall back to ${fallbackName} and report the missing variant.`,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Delete', value: 'delete' }],
-      onResponse: (response) => {
-        if (response !== 'delete') return;
-        try {
-          hub.remove(variant.id);
-          setVisible((previous) => {
-            const next = new Set(previous);
-            next.delete(variant.id);
-            return next;
-          });
-          setDrafts((previous) => {
-            const next = new Map(previous);
-            for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
-            return next;
-          });
-          setSourceId((previous) => previous === variant.id ? fallback : previous);
-          setRename('');
-          setError('');
-        } catch (problem) {
-          setError(problem instanceof Error ? problem.message : String(problem));
-        }
-      },
-    });
-  }
-
-  /**
-   * Confirms restoration of one built-in variant to its packaged defaults.
-   * Resetting also discards its unfinished drafts so they cannot restore removed edits.
-   * This clears the variant's annotations; see {@link buttonVariantHub.resetBuiltIn}.
-   * @param variant Built-in variant to reset.
-   */
-  function confirmReset(variant: ButtonVariant): void {
-    showPrompt({
-      title: `Reset ${component} variant?`,
-      description: `Reset "${variant.name}" to Fray defaults? Its edits and unfinished drafts will be discarded.`,
-      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Reset', value: 'reset' }],
-      onResponse: (response) => {
-        if (response !== 'reset') return;
-        try {
-          hub.resetBuiltIn(variant.id);
-          setDrafts((previous) => {
-            const next = new Map(previous);
-            for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
-            return next;
-          });
-          setResetSignal((previous) => ({ id: variant.id, revision: (previous?.revision ?? 0) + 1 }));
-          setError('');
-        } catch (problem) {
-          setError(problem instanceof Error ? problem.message : String(problem));
-        }
-      },
-    });
-  }
-
-  /**
-   * Applies valid CSS declarations and keeps invalid or incomplete text as a local draft.
-   * The registry remains on its last valid version while a user edits a state.
-   * Each variant-state pair gets its own scratch card; see {@link buttonVariantHub.update}.
-   * @param variantId Edited variant identifier.
-   * @param selectedState Edited interaction state.
-   * @param value Draft CSS declarations.
-   */
-  function editState(variantId: string, selectedState: ButtonVariantState, value: string): void {
-    const key = `${variantId}:${selectedState}`;
-    try {
-      const current = hub.current().variants.find((variant) => variant.id === variantId);
-      if (!current) throw new Error('The selected variant is no longer available.');
-      if (variantId.startsWith('custom-'))
-        hub.update(variantId, current.name, { ...current.styles, [selectedState]: value });
-      else hub.updateBuiltInState(variantId, selectedState, value);
-      setDrafts((previous) => {
-        const next = new Map(previous);
-        next.delete(key);
-        return next;
-      });
-    } catch (problem) {
-      setDrafts((previous) => new Map(previous).set(key, {
-        value, error: problem instanceof Error ? problem.message : String(problem),
-      }));
-    }
-  }
-
   return (
-    <div className="style-editor style-editor-native">
-      <div className="style-editor-native-content">
-      <NativeContainer className="style-editor-native-header" variant="fray-container-style-editor-header">
-      <div className="style-editor-native-toolbar">
-      {onComponentChange && <>
-        <NativeDropdown label="Style component" value={component}
-          options={Object.entries(components).map(([value, entry]) => ({ value, label: entry.label }))}
-          onChange={(value) => {
-            const next = (Object.keys(components) as ComponentKind[]).find((key) => key === value);
-            if (!next) throw new Error('Unknown style component.');
-            onComponentChange(next);
-          }} />
-      </>}
-      <details className="style-editor-native-management">
-        <summary><NativeText>Manage variants</NativeText></summary>
-        <fieldset className="style-editor-variant-picker">
-        <legend><NativeText>Visible variants</NativeText></legend>
-        {snapshot.variants.map((variant) => (
-          <label key={variant.id}>
-            <input type="checkbox" checked={visible.has(variant.id)} onChange={(event) => {
-              const checked = event.target.checked;
-              setVisible((previous) => {
-                const next = new Set(previous);
-                if (checked) next.add(variant.id); else next.delete(variant.id);
-                return next;
-              });
-            }} />
-            <NativeText>{variant.name}</NativeText>
-          </label>
-        ))}
-        </fieldset>
-        <div className="style-editor-variant-management">
-        <label><NativeText>Variant</NativeText>
-          <NativeDropdown label="Variant to manage" value={source ? sourceId : ''} disabled={!snapshot.ready}
-            options={[...(!source ? [{ value: '', label: 'Select a variant' }] : []),
-              ...snapshot.variants.map((variant) => ({ value: variant.id, label: variant.name }))]}
-            onChange={(value) => { setSourceId(value); setRename(''); setError(''); }} />
-        </label>
-        <form onSubmit={createVariant}>
-          <label><NativeText>New variant name</NativeText>
-            <input aria-label="New variant name" value={newName} disabled={!snapshot.ready || !source}
-              onChange={(event) => setNewName(event.target.value)} />
-          </label>
-          <NativeButton type="submit" variant="fray-button-small" disabled={!snapshot.ready || !source || !newName.trim()}>
-            Create copy
-          </NativeButton>
-        </form>
-        {source?.id.startsWith('custom-') && (
-          <form onSubmit={renameVariant}>
-            <label><NativeText>Rename variant</NativeText>
-              <input aria-label="Rename variant" value={rename} placeholder={source.name} disabled={!snapshot.ready}
-                onChange={(event) => setRename(event.target.value)} />
-            </label>
-            <NativeButton type="submit" variant="fray-button-small" disabled={!snapshot.ready || !rename.trim()}>Rename</NativeButton>
-            <NativeButton type="button" variant="fray-button-small" disabled={!snapshot.ready}
-              onClick={() => confirmDelete(source)}>Delete</NativeButton>
-          </form>
-        )}
-        {source && !source.id.startsWith('custom-') && (
-          <NativeButton type="button" variant="fray-button-small" disabled={!snapshot.ready}
-            onClick={() => confirmReset(source)}>Reset to defaults</NativeButton>
-        )}
-        {error && <p className="style-editor-error" role="alert">{error}</p>}
-        </div>
-      </details>
-      <label className="style-editor-native-state"><NativeText>State</NativeText>
-        <NativeDropdown label={`${componentLabel} variant state`} value={state}
-          options={editorStates.map((value) => ({ value, label: stateLabels[value] }))}
-          onChange={(value) => {
-            const next = buttonVariantStates.find((candidate) => candidate === value);
-            if (!next) throw new Error('Unknown component variant state.');
-            setState(next);
-          }} />
-      </label>
-      </div>
-      {!snapshot.ready && <p role="status">Loading {component} variants...</p>}
-      {snapshot.error && <p className="style-editor-error" role="alert">{snapshot.error}</p>}
-      {drafts.size > 0 && <p className="style-editor-error" role="alert">An invalid state CSS draft needs attention. Open State CSS to edit it.</p>}
-      {!selected.length && <p role="status">Choose variants in Manage variants to preview and edit.</p>}
       <div className="style-editor-native-preview" aria-label="Variant previews" data-preview-shown={showPreview}>
         <style>{component === 'button' ? buttonVariantPreviewCss(selected) :
           component === 'icon-button' ? iconButtonVariantCss(selected, true) :
@@ -516,6 +301,267 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
           ))}
         </div>
       </div>
+  );
+}
+
+/**
+ * Renders variant selection, previews, management and state declaration editing.
+ * Users need a way to edit and copy native component variants independently.
+ * This view edits the Engine-backed registry like a set of named style cards.
+ * See {@link buttonVariantHub} for validation and independent persistence.
+ * @param props.component Component whose variants are edited.
+ * @param props.onComponentChange Switches the editor without losing drafts.
+ * @returns Native component variant editor.
+ */
+export function NativeComponentEditor({ component = 'button', onComponentChange }: {
+  component?: ComponentKind;
+  onComponentChange?: (component: ComponentKind) => void;
+}): React.JSX.Element {
+  const { hub, builtins, fallback, fallbackName, label: componentLabel, visible: defaultVisible } = nativeComponentCatalog[component];
+  const snapshot = useSyncExternalStore(hub.subscribe, hub.current);
+  const showPrompt = usePrompts();
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set(defaultVisible));
+  const [sourceId, setSourceId] = useState(fallback);
+  const [newName, setNewName] = useState('');
+  const [rename, setRename] = useState('');
+  const [state, setState] = useState<ButtonVariantState>('default');
+  const [previewId, setPreviewId] = useState(fallback);
+  const [error, setError] = useState('');
+  const [localDrafts, setLocalDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
+  const sharedDrafts = useContext(ComponentDraftContext);
+  const drafts = sharedDrafts?.drafts[component] ?? localDrafts;
+  /** Updates this component's scratchpad without disturbing other component editors. @param update Draft map or updater. */
+  function setDrafts(update: React.SetStateAction<ReadonlyMap<string, Draft>>): void {
+    if (!sharedDrafts) {
+      setLocalDrafts(update);
+      return;
+    }
+    sharedDrafts.setDrafts((previous) => {
+      const current = previous[component] ?? localDrafts;
+      const next = typeof update === 'function' ? update(current) : update;
+      return { ...previous, [component]: next };
+    });
+  }
+  const [localResetSignal, setResetSignal] = useState<{ id: string; revision: number } | null>(null);
+  const resetSignal = sharedDrafts?.resets[component] ?? localResetSignal;
+  const source = snapshot.variants.find((variant) => variant.id === sourceId);
+  const selected = snapshot.variants.filter((variant) => visible.has(variant.id));
+  const previewVariant = selected.find((variant) => variant.id === previewId) ?? selected[0];
+
+  /**
+   * Creates and selects an independent copy of the chosen variant.
+   * The original remains unchanged and validation failures stay visible beside the form.
+   * A copy is a new style card; see {@link buttonVariantHub.copy}.
+   * @param event Copy form submission.
+   */
+  function createVariant(event: React.FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    try {
+      const id = hub.copy(sourceId, newName);
+      setVisible((previous) => new Set([...previous, id]));
+      setSourceId(id);
+      setNewName('');
+      setRename('');
+      setError('');
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }
+
+  /**
+   * Renames the selected custom variant without replacing its current styles.
+   * Reading the latest registry prevents a stale form from overwriting newer style edits.
+   * The stable ID stays the same, like changing a card's label.
+   * See {@link buttonVariantHub.update} for validation and persistence.
+   * @param event Rename form submission.
+   */
+  function renameVariant(event: React.FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    try {
+      const current = hub.current().variants.find((variant) => variant.id === sourceId);
+      if (!current) throw new Error('The selected variant is no longer available.');
+      hub.update(current.id, rename, current.styles);
+      setRename('');
+      setError('');
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }
+
+  /**
+   * Requests confirmation before removing a custom variant and retaining its existing references.
+   * Components that still reference it use the registered fallback and report the missing variant.
+   * The prompt is a final check before retiring a card; see {@link buttonVariantHub.remove}.
+   * @param variant Variant to remove.
+   */
+  function confirmDelete(variant: ButtonVariant): void {
+    showPrompt({
+      title: `Delete ${component} variant?`,
+      description: `Delete "${variant.name}"? ${componentLabel} instances using it will fall back to ${fallbackName} and report the missing variant.`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Delete', value: 'delete' }],
+      onResponse: (response) => {
+        if (response !== 'delete') return;
+        try {
+          hub.remove(variant.id);
+          setVisible((previous) => {
+            const next = new Set(previous);
+            next.delete(variant.id);
+            return next;
+          });
+          setDrafts((previous) => {
+            const next = new Map(previous);
+            for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
+            return next;
+          });
+          setSourceId((previous) => previous === variant.id ? fallback : previous);
+          setRename('');
+          setError('');
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : String(problem));
+        }
+      },
+    });
+  }
+
+  /**
+   * Confirms restoration of one built-in variant to its packaged defaults.
+   * Resetting also discards its unfinished drafts so they cannot restore removed edits.
+   * This clears the variant's annotations; see {@link buttonVariantHub.resetBuiltIn}.
+   * @param variant Built-in variant to reset.
+   */
+  function confirmReset(variant: ButtonVariant): void {
+    showPrompt({
+      title: `Reset ${component} variant?`,
+      description: `Reset "${variant.name}" to Fray defaults? Its edits and unfinished drafts will be discarded.`,
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Reset', value: 'reset' }],
+      onResponse: (response) => {
+        if (response !== 'reset') return;
+        try {
+          if (sharedDrafts) sharedDrafts.resetVariant(component, variant.id);
+          else hub.resetBuiltIn(variant.id);
+          setDrafts((previous) => {
+            const next = new Map(previous);
+            for (const key of next.keys()) if (key.startsWith(`${variant.id}:`)) next.delete(key);
+            return next;
+          });
+          setResetSignal((previous) => ({ id: variant.id, revision: (previous?.revision ?? 0) + 1 }));
+          setError('');
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : String(problem));
+        }
+      },
+    });
+  }
+
+  /**
+   * Applies valid CSS declarations and keeps invalid or incomplete text as a local draft.
+   * The registry remains on its last valid version while a user edits a state.
+   * Each variant-state pair gets its own scratch card; see {@link buttonVariantHub.update}.
+   * @param variantId Edited variant identifier.
+   * @param selectedState Edited interaction state.
+   * @param value Draft CSS declarations.
+   */
+  function editState(variantId: string, selectedState: ButtonVariantState, value: string): void {
+    const key = `${variantId}:${selectedState}`;
+    try {
+      const current = hub.current().variants.find((variant) => variant.id === variantId);
+      if (!current) throw new Error('The selected variant is no longer available.');
+      if (variantId.startsWith('custom-'))
+        hub.update(variantId, current.name, { ...current.styles, [selectedState]: value });
+      else hub.updateBuiltInState(variantId, selectedState, value);
+      setDrafts((previous) => {
+        const next = new Map(previous);
+        next.delete(key);
+        return next;
+      });
+    } catch (problem) {
+      setDrafts((previous) => new Map(previous).set(key, {
+        value, error: problem instanceof Error ? problem.message : String(problem),
+      }));
+    }
+  }
+
+  return (
+    <div className="style-editor style-editor-native">
+      <div className="style-editor-native-content">
+      <NativeContainer className="style-editor-native-header" variant="fray-container-style-editor-header">
+      <div className="style-editor-native-toolbar">
+      {onComponentChange && <>
+        <NativeDropdown label="Style component" value={component}
+          options={Object.entries(nativeComponentCatalog).map(([value, entry]) => ({ value, label: entry.label }))}
+          onChange={(value) => {
+            const next = (Object.keys(nativeComponentCatalog) as ComponentKind[]).find((key) => key === value);
+            if (!next) throw new Error('Unknown style component.');
+            onComponentChange(next);
+          }} />
+      </>}
+      <details className="style-editor-native-management">
+        <summary><NativeText>Manage variants</NativeText></summary>
+        <fieldset className="style-editor-variant-picker">
+        <legend><NativeText>Visible variants</NativeText></legend>
+        {snapshot.variants.map((variant) => (
+          <label key={variant.id}>
+            <input type="checkbox" checked={visible.has(variant.id)} onChange={(event) => {
+              const checked = event.target.checked;
+              setVisible((previous) => {
+                const next = new Set(previous);
+                if (checked) next.add(variant.id); else next.delete(variant.id);
+                return next;
+              });
+            }} />
+            <NativeText>{variant.name}</NativeText>
+          </label>
+        ))}
+        </fieldset>
+        <div className="style-editor-variant-management">
+        <label><NativeText>Variant</NativeText>
+          <NativeDropdown label="Variant to manage" value={source ? sourceId : ''} disabled={!snapshot.ready}
+            options={[...(!source ? [{ value: '', label: 'Select a variant' }] : []),
+              ...snapshot.variants.map((variant) => ({ value: variant.id, label: variant.name }))]}
+            onChange={(value) => { setSourceId(value); setRename(''); setError(''); }} />
+        </label>
+        <form onSubmit={createVariant}>
+          <label><NativeText>New variant name</NativeText>
+            <input aria-label="New variant name" value={newName} disabled={!snapshot.ready || !source}
+              onChange={(event) => setNewName(event.target.value)} />
+          </label>
+          <NativeButton type="submit" variant="fray-button-small" disabled={!snapshot.ready || !source || !newName.trim()}>
+            Create copy
+          </NativeButton>
+        </form>
+        {source?.id.startsWith('custom-') && (
+          <form onSubmit={renameVariant}>
+            <label><NativeText>Rename variant</NativeText>
+              <input aria-label="Rename variant" value={rename} placeholder={source.name} disabled={!snapshot.ready}
+                onChange={(event) => setRename(event.target.value)} />
+            </label>
+            <NativeButton type="submit" variant="fray-button-small" disabled={!snapshot.ready || !rename.trim()}>Rename</NativeButton>
+            <NativeButton type="button" variant="fray-button-small" disabled={!snapshot.ready}
+              onClick={() => confirmDelete(source)}>Delete</NativeButton>
+          </form>
+        )}
+        {source && !source.id.startsWith('custom-') && (
+          <NativeButton type="button" variant="fray-button-small" disabled={!snapshot.ready}
+            onClick={() => confirmReset(source)}>Reset to defaults</NativeButton>
+        )}
+        {error && <p className="style-editor-error" role="alert">{error}</p>}
+        </div>
+      </details>
+      <label className="style-editor-native-state"><NativeText>State</NativeText>
+        <NativeDropdown label={`${componentLabel} variant state`} value={state}
+          options={editorStates.map((value) => ({ value, label: stateLabels[value] }))}
+          onChange={(value) => {
+            const next = buttonVariantStates.find((candidate) => candidate === value);
+            if (!next) throw new Error('Unknown component variant state.');
+            setState(next);
+          }} />
+      </label>
+      </div>
+      {!snapshot.ready && <p role="status">Loading {component} variants...</p>}
+      {snapshot.error && <p className="style-editor-error" role="alert">{snapshot.error}</p>}
+      {drafts.size > 0 && <p className="style-editor-error" role="alert">An invalid state CSS draft needs attention. Open State CSS to edit it.</p>}
+      {!selected.length && <p role="status">Choose variants in Manage variants to preview and edit.</p>}
+      <NativeComponentPreviews component={component} selected={selected} state={state} previewId={previewVariant?.id ?? ''} />
       </NativeContainer>
       <NativeComponentProperties variants={selected} hub={hub} builtins={builtins} component={component} state={state} ready={snapshot.ready}
         hasDraft={(variantId, selectedState) => drafts.has(`${variantId}:${selectedState}`)}

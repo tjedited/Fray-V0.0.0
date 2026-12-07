@@ -2,117 +2,87 @@
  * Renders the Style Editor's native component variant workbenches.
  * @module
  */
-import React, { useLayoutEffect, useRef, useState } from 'react';
-import { NativeComponentEditor } from './native_component_editor';
+import React, { useState, useSyncExternalStore } from 'react';
+import { ComponentDraftContext, nativeComponentCatalog, type Draft } from './native_component_editor';
+import { StyleComparisonWorkbench, parseComparisonDrafts, serializeComparisonDrafts } from './style_comparison_workbench';
+import { NativeButton } from './native_button';
+import { usePrompts } from './prompts';
+import { styleWorkbenchHub } from './style_workbench_hub';
 import type { ComponentKind } from './component_variant_hub';
 
 /**
- * Opens native component variant management in the Style Editor.
- * Each opened workbench stays mounted so incomplete drafts survive component switches,
- * like keeping multiple notebooks open. See {@link NativeComponentEditor} for its controls.
+ * Keeps one comparison workbench mounted as the panel changes size.
+ * Shared drafts remain attached to their columns rather than being replaced on resize,
+ * like keeping the same notebooks on a smaller desk. See {@link StyleComparisonWorkbench}.
  * @returns The Style Editor.
  */
 export function StyleEditorFront(): React.JSX.Element {
-  const [component, setComponent] = useState<ComponentKind>('button');
-  const host = useRef<HTMLDivElement>(null);
-  const restoreSelectorFocus = useRef(false);
-  const [iconButtonOpened, setIconButtonOpened] = useState(false);
-  const [textOpened, setTextOpened] = useState(false);
-  const [containerOpened, setContainerOpened] = useState(false);
-  const [panelOpened, setPanelOpened] = useState(false);
-  const [statusIconOpened, setStatusIconOpened] = useState(false);
-  const [statusIconMenuOpened, setStatusIconMenuOpened] = useState(false);
-  const [processIndicatorOpened, setProcessIndicatorOpened] = useState(false);
-  const [linkOpened, setLinkOpened] = useState(false);
-  const [textFieldOpened, setTextFieldOpened] = useState(false);
-  const [colorFieldOpened, setColorFieldOpened] = useState(false);
-  const [dropdownOpened, setDropdownOpened] = useState(false);
-  const [autocompleteOpened, setAutocompleteOpened] = useState(false);
-  const [accordionOpened, setAccordionOpened] = useState(false);
-  const [scrollableTextOpened, setScrollableTextOpened] = useState(false);
-  const [sliderOpened, setSliderOpened] = useState(false);
-
-  useLayoutEffect(() => {
-    if (!restoreSelectorFocus.current) return;
-    restoreSelectorFocus.current = false;
-    host.current?.querySelector<HTMLButtonElement>('[data-component-editor]:not([hidden]) [aria-label="Style component"]')?.focus();
-  }, [component]);
+  const [rawDrafts, setRawDrafts] = useState<Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>>({});
+  const [resetSignals, setResetSignals] = useState<Partial<Record<ComponentKind, { id: string; revision: number }>>>({});
+  const workbench = useSyncExternalStore(styleWorkbenchHub.subscribeState, styleWorkbenchHub.currentIfInitialized);
+  const showPrompt = usePrompts();
+  const [recoveryError, setRecoveryError] = useState('');
+  /**
+   * Resets a built-in variant and discards its unfinished notes in both editor modes.
+   * All columns must agree about reset scope so a hidden draft cannot restore old edits.
+   * This clears the shared card and its notes; see {@link StyleComparisonWorkbench}.
+   * @param kind Component catalog containing the variant.
+   * @param id Built-in variant identifier.
+   */
+  function resetVariant(kind: ComponentKind, id: string): void {
+    const workbench = styleWorkbenchHub.currentIfInitialized();
+    const drafts = workbench ? parseComparisonDrafts(workbench.drafts) : new Map<string, string>();
+    const retained = new Map([...drafts].filter(([key]) => {
+      const parts: unknown = JSON.parse(key);
+      return !Array.isArray(parts) || parts[1] !== kind || parts[2] !== id;
+    }));
+    if (retained.size !== drafts.size && (!workbench?.epoch || workbench.error || workbench.recovery))
+      throw new Error('Synchronize the comparison workbench before resetting its unfinished drafts.');
+    nativeComponentCatalog[kind].hub.resetBuiltIn(id);
+    if (workbench && retained.size !== drafts.size)
+      styleWorkbenchHub.update(workbench.columns, serializeComparisonDrafts(retained));
+    setRawDrafts((previous) => {
+      const next = new Map(previous[kind] ?? []);
+      for (const key of next.keys()) if (key.startsWith(`${id}:`)) next.delete(key);
+      return { ...previous, [kind]: next };
+    });
+    setResetSignals((previous) => ({ ...previous, [kind]: { id, revision: (previous[kind]?.revision ?? 0) + 1 } }));
+  }
 
   /**
-   * Selects a component while keeping each opened editor's drafts mounted.
-   * Users can return to incomplete CSS without losing their work.
-   * This changes workbenches without clearing their notebooks; see {@link NativeComponentEditor}.
-   * @param next Component to edit.
+   * Confirms retrying local workbench documents against the selected database.
+   * The saved columns and scratchpad may differ, so replacing them must be explicit.
+   * This checks before filing retained notes over the saved copy; see {@link styleWorkbenchHub.retry}.
    */
-  function selectComponent(next: ComponentKind): void {
-    if (next !== component) restoreSelectorFocus.current = true;
-    if (next === 'icon-button') setIconButtonOpened(true);
-    if (next === 'text') setTextOpened(true);
-    if (next === 'container') setContainerOpened(true);
-    if (next === 'panel') setPanelOpened(true);
-    if (next === 'status-icon') setStatusIconOpened(true);
-    if (next === 'status-icon-menu') setStatusIconMenuOpened(true);
-    if (next === 'process-indicator') setProcessIndicatorOpened(true);
-    if (next === 'link') setLinkOpened(true);
-    if (next === 'text-field') setTextFieldOpened(true);
-    if (next === 'color-field') setColorFieldOpened(true);
-    if (next === 'dropdown') setDropdownOpened(true);
-    if (next === 'autocomplete') setAutocompleteOpened(true);
-    if (next === 'accordion') setAccordionOpened(true);
-    if (next === 'scrollable-text') setScrollableTextOpened(true);
-    if (next === 'slider') setSliderOpened(true);
-    setComponent(next);
+  function retryWorkbench(): void {
+    showPrompt({
+      title: 'Retry saving the style workbench?',
+      description: 'This will replace the selected application database’s saved comparison columns and drafts with the retained local workbench.',
+      buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Retry', value: 'retry' }],
+      onResponse: (response) => {
+        if (response !== 'retry') return;
+        try {
+          styleWorkbenchHub.retry();
+          setRecoveryError('');
+        } catch (problem) {
+          setRecoveryError(problem instanceof Error ? problem.message : String(problem));
+        }
+      },
+    });
   }
   return (
-    <div className="style-editor-host" ref={host}>
-      <div className="style-editor-page" data-component-editor="button" hidden={component !== 'button'}>
-        <NativeComponentEditor component="button" onComponentChange={selectComponent} />
+    <div className="style-editor-host">
+      {workbench?.error && <div className="style-editor-workbench-error">
+        <p className="style-editor-error" role="alert">{workbench.error}</p>
+        {recoveryError && <p className="style-editor-error" role="alert">{recoveryError}</p>}
+        <NativeButton type="button" variant="fray-button-small" disabled={!!workbench.recovery}
+          onClick={retryWorkbench}>{workbench.recovery ? 'Requesting saved workbench…' : 'Retry saving workbench'}</NativeButton>
+      </div>}
+      <ComponentDraftContext.Provider value={{ drafts: rawDrafts, setDrafts: setRawDrafts, resets: resetSignals, resetVariant }}>
+      <div className="style-editor-page">
+        <StyleComparisonWorkbench />
       </div>
-      {iconButtonOpened && <div className="style-editor-page" data-component-editor="icon-button" hidden={component !== 'icon-button'}>
-        <NativeComponentEditor component="icon-button" onComponentChange={selectComponent} />
-      </div>}
-      {textOpened && <div className="style-editor-page" data-component-editor="text" hidden={component !== 'text'}>
-        <NativeComponentEditor component="text" onComponentChange={selectComponent} />
-      </div>}
-      {containerOpened && <div className="style-editor-page" data-component-editor="container" hidden={component !== 'container'}>
-        <NativeComponentEditor component="container" onComponentChange={selectComponent} />
-      </div>}
-      {panelOpened && <div className="style-editor-page" data-component-editor="panel" hidden={component !== 'panel'}>
-        <NativeComponentEditor component="panel" onComponentChange={selectComponent} />
-      </div>}
-      {statusIconOpened && <div className="style-editor-page" data-component-editor="status-icon" hidden={component !== 'status-icon'}>
-        <NativeComponentEditor component="status-icon" onComponentChange={selectComponent} />
-      </div>}
-      {statusIconMenuOpened && <div className="style-editor-page" data-component-editor="status-icon-menu" hidden={component !== 'status-icon-menu'}>
-        <NativeComponentEditor component="status-icon-menu" onComponentChange={selectComponent} />
-      </div>}
-      {processIndicatorOpened && <div className="style-editor-page" data-component-editor="process-indicator" hidden={component !== 'process-indicator'}>
-        <NativeComponentEditor component="process-indicator" onComponentChange={selectComponent} />
-      </div>}
-      {linkOpened && <div className="style-editor-page" data-component-editor="link" hidden={component !== 'link'}>
-        <NativeComponentEditor component="link" onComponentChange={selectComponent} />
-      </div>}
-      {textFieldOpened && <div className="style-editor-page" data-component-editor="text-field" hidden={component !== 'text-field'}>
-        <NativeComponentEditor component="text-field" onComponentChange={selectComponent} />
-      </div>}
-      {colorFieldOpened && <div className="style-editor-page" data-component-editor="color-field" hidden={component !== 'color-field'}>
-        <NativeComponentEditor component="color-field" onComponentChange={selectComponent} />
-      </div>}
-      {dropdownOpened && <div className="style-editor-page" data-component-editor="dropdown" hidden={component !== 'dropdown'}>
-        <NativeComponentEditor component="dropdown" onComponentChange={selectComponent} />
-      </div>}
-      {autocompleteOpened && <div className="style-editor-page" data-component-editor="autocomplete" hidden={component !== 'autocomplete'}>
-        <NativeComponentEditor component="autocomplete" onComponentChange={selectComponent} />
-      </div>}
-      {accordionOpened && <div className="style-editor-page" data-component-editor="accordion" hidden={component !== 'accordion'}>
-        <NativeComponentEditor component="accordion" onComponentChange={selectComponent} />
-      </div>}
-      {scrollableTextOpened && <div className="style-editor-page" data-component-editor="scrollable-text" hidden={component !== 'scrollable-text'}>
-        <NativeComponentEditor component="scrollable-text" onComponentChange={selectComponent} />
-      </div>}
-      {sliderOpened && <div className="style-editor-page" data-component-editor="slider" hidden={component !== 'slider'}>
-        <NativeComponentEditor component="slider" onComponentChange={selectComponent} />
-      </div>}
+      </ComponentDraftContext.Provider>
     </div>
   );
 }

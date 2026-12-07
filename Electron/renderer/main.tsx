@@ -8,6 +8,8 @@ import App from './App';
 import { buttonVariantHub } from './component_variant_hub';
 import { IPCManager } from './ipc_manager';
 import { layoutHub } from './layout_hub';
+import { styleWorkbenchHub } from './style_workbench_hub';
+import { initialStyleWorkbenchColumns } from './style_workbench_state';
 import { applicationPreferencesHub } from './application_preferences_hub';
 import { projectPreferencesHub } from './project_preferences_hub';
 import { logHub } from './log_hub';
@@ -17,6 +19,8 @@ import { createMessageHandler } from './message_handler';
 import { NotificationProvider, useNotifications } from './notifications';
 import { PromptProvider, usePrompts } from './prompts';
 import { PromptMessagesContext, type PromptMessages } from './prompt_messages';
+
+if (window.platform === 'darwin') document.documentElement.classList.add('fray-native-vibrancy');
 
 /**
  * Connects renderer IPC, prompt requests, layout and log hubs to the bridge; binds project actions and cleans up on unmount.
@@ -70,6 +74,9 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     layoutHub.setSender(messages.sendLayout);
     layoutHub.setApplicationSender(messages.sendApplicationWorkspace);
     layoutHub.setApplicationRequester(messages.requestApplicationWorkspace);
+    styleWorkbenchHub.initialize(initialStyleWorkbenchColumns);
+    styleWorkbenchHub.setSender(messages.sendStyleWorkbench);
+    styleWorkbenchHub.setRequester(messages.requestStyleWorkbench);
     applicationPreferencesHub.setSender(messages.sendApplicationPreference);
     buttonVariantHub.setSender(messages.sendButtonVariants);
     projectPreferencesHub.setSender(messages.sendProjectPreference);
@@ -87,6 +94,8 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
       layoutHub.setSender(null);
       layoutHub.setApplicationSender(null);
       layoutHub.setApplicationRequester(null);
+      styleWorkbenchHub.setSender(null);
+      styleWorkbenchHub.setRequester(null);
       applicationPreferencesHub.setSender(null);
       buttonVariantHub.setSender(null);
       removePreferenceActive();

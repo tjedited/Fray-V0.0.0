@@ -48,7 +48,7 @@ export function NativeAccordion({ title, children, expanded, defaultExpanded = f
     if (snapshot.ready && !found) log.electronError(`Unknown accordion variant: ${variant}. Using Fray Accordion Group Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-accordion-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   const [uncontrolled, setUncontrolled] = React.useState(defaultExpanded);
   const open = expanded ?? uncontrolled;
   const id = React.useId();

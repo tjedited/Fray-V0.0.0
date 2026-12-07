@@ -37,7 +37,7 @@ export function NativeProcessIndicator({ selectedProcess, label, variant = 'fray
     if (snapshot.ready && !found) log.electronError(`Unknown process indicator variant: ${variant}. Using Fray Process Indicator Default.`);
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-process-indicator-default';
-  const customized = resolved.startsWith('custom-') || snapshot.builtInOverrides.some((item) => item.id === resolved);
+  const customized = resolved.startsWith('custom-');
   return <div {...rest} className={className ? `fray-native-process-indicator ${className}` : 'fray-native-process-indicator'}
     data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined} role="img" aria-label={label}>
     {PROCESS_INDICATOR_PROCESSES.map((process) => <span key={process}

@@ -91,6 +91,7 @@ enum MessageType {
   MESSAGE_TYPE_SYSTEM_FONTS = 34;
   MESSAGE_TYPE_BUTTON_VARIANTS = 35;
   MESSAGE_TYPE_APPLICATION_WORKSPACE = 36;
+  MESSAGE_TYPE_STYLE_WORKBENCH = 37;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -201,6 +202,32 @@ enum Command {
   COMMAND_APPLICATION_WORKSPACE_REQUEST = 52;
   // Engine sends the current projectless workspace or an operation error.
   COMMAND_APPLICATION_WORKSPACE = 53;
+  // Renderer requests or updates the Style Editor comparison workbench.
+  COMMAND_STYLE_WORKBENCH_REQUEST = 54;
+  // Engine sends the saved comparison columns and retained drafts.
+  COMMAND_STYLE_WORKBENCH = 55;
+}
+
+// Request or authoritative result for Style Editor comparison columns and unfinished drafts.
+message StyleWorkbench {
+  // True for an update, false for a snapshot request.
+  bool save = 1;
+  // Previous serialized columns.
+  string before = 2;
+  // Updated columns in a request; current history head in a result, or empty before the first edit.
+  string columns = 3;
+  // Previous serialized scratchpad, or empty before its first save.
+  string drafts_before = 4;
+  // Updated scratchpad in a request; current scratchpad in a result.
+  string drafts = 5;
+  // Engine database generation captured with the displayed documents.
+  uint64 epoch = 6;
+  // Renderer edit identity; zero for an unsolicited or requested snapshot.
+  uint64 edit = 7;
+  // Error text if the requested operation failed.
+  string error = 8;
+  // Renderer snapshot-request identity, or zero for unsolicited snapshots and saves.
+  uint64 snapshot_id = 9;
 }
 
 // Request or authoritative result for the workspace used without an open project.
@@ -546,6 +573,10 @@ message HistoryStep {
   uint64 style_epoch = 7;
   // Displayed saved registry for a guarded style step; empty when styles are unsynchronized.
   string style_before = 8;
+  // Database generation of the displayed, saved workbench, or zero when it is unsynchronized.
+  uint64 workbench_epoch = 9;
+  // Displayed saved column document for a guarded workbench step.
+  string workbench_before = 10;
 }
 
 // Result of a history step, including the revision and payload when a change occurred.

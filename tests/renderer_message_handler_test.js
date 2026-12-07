@@ -124,6 +124,61 @@ test('projectless workspace messages preserve edit identities and database gener
     }
 });
 
+test('style workbench messages preserve guarded documents and database generations', async () => {
+    const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
+    const server = await createServer({
+        configFile: path.join(__dirname, '../Electron/vite.config.ts'),
+        server: { middlewareMode: true }, appType: 'custom', logLevel: 'error',
+    });
+    try {
+        const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
+        const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
+        const { StyleWorkbench } = await server.ssrLoadModule('/message_schema.ts');
+        const { styleWorkbenchHub } = await server.ssrLoadModule('/style_workbench_hub.ts');
+        const frames = [];
+        const snapshots = [];
+        const errors = [];
+        const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), (error) => errors.push(error), undefined, 1);
+        styleWorkbenchHub.setRequester(handler.requestStyleWorkbench);
+        const unsubscribe = styleWorkbenchHub.subscribe((snapshot) => snapshots.push(snapshot));
+        handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
+        assert.ok(frames.some((frame) => frame.prefix.operationId === Command.COMMAND_STYLE_WORKBENCH_REQUEST));
+        handler.sendStyleWorkbench({ before: 'one', columns: 'two', draftsBefore: 'old', drafts: 'new', epoch: 3, edit: 7 });
+        const frame = frames.at(-1);
+        const edit = StyleWorkbench.decode(frame.payload);
+        assert.equal(frame.header.flags & 3, 3);
+        assert.equal(edit.before, 'one');
+        assert.equal(edit.columns, 'two');
+        assert.equal(edit.draftsBefore, 'old');
+        assert.equal(edit.drafts, 'new');
+        assert.equal(Number(edit.epoch), 3);
+        assert.equal(Number(edit.edit), 7);
+        const prefix = { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_STYLE_WORKBENCH };
+        const header = { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_STYLE_WORKBENCH };
+        handler.onMessage({ prefix, header, payload: StyleWorkbench.encode(StyleWorkbench.fromObject({
+            save: true, columns: 'saved', drafts: 'saved drafts', epoch: 3, edit: 7, error: 'Rejected.',
+        })).finish() });
+        assert.deepEqual(snapshots.at(-1), { columns: 'saved', drafts: 'saved drafts', epoch: 3, edit: 7, snapshotId: 0, error: 'Rejected.' });
+        handler.requestStyleWorkbench(17);
+        assert.equal(Number(StyleWorkbench.decode(frames.at(-1).payload).snapshotId), 17);
+        handler.onMessage({ prefix, header, payload: StyleWorkbench.encode(StyleWorkbench.fromObject({
+            save: true, epoch: 3,
+        })).finish() });
+        assert.match(errors.at(-1), /Invalid style workbench/);
+        unsubscribe();
+        const beforeResubscribe = frames.length;
+        const replayed = [];
+        const removeReplay = styleWorkbenchHub.subscribe((snapshot) => replayed.push(snapshot));
+        assert.deepEqual(replayed, []);
+        assert.equal(frames.length, beforeResubscribe + 1);
+        assert.equal(frames.at(-1).prefix.operationId, Command.COMMAND_STYLE_WORKBENCH_REQUEST);
+        removeReplay();
+        styleWorkbenchHub.setRequester(null);
+    } finally {
+        await server.close();
+    }
+});
+
 test('combined history requests and results preserve their request identity', async () => {
     const { createServer } = await import('../Electron/node_modules/vite/dist/node/index.js');
     const server = await createServer({
@@ -140,11 +195,13 @@ test('combined history requests and results preserve their request identity', as
         const unsubscribeRestored = layoutHub.subscribeRestored((value) => restored.push(value));
         const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), () => {}, undefined, 1);
         handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
-        handler.sendHistoryStep('project-id', 'undo', 12, 41, 3, '{"version":1}');
+        handler.sendHistoryStep('project-id', 'undo', 12, 41, 3, '{"version":1}', 3, '{"columns":[]}');
         const frame = frames.at(-1);
         const step = HistoryStep.decode(frame.payload);
         assert.equal(Number(step.styleEpoch), 3);
         assert.equal(step.styleBefore, '{"version":1}');
+        assert.equal(Number(step.workbenchEpoch), 3);
+        assert.equal(step.workbenchBefore, '{"columns":[]}');
         assert.equal(frame.prefix.operationId, Command.COMMAND_HISTORY_STEP);
         assert.ok(!frame.header.targetProject);
         assert.equal(step.direction, HistoryDirection.HISTORY_DIRECTION_UNDO);

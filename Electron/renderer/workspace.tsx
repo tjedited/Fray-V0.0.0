@@ -14,6 +14,7 @@ import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPane
   type LayoutSide, type LayoutSplit } from './layout_model';
 import { useNotifications } from './notifications';
 import { layoutHub } from './layout_hub';
+import { styleWorkbenchHub } from './style_workbench_hub';
 import { buttonVariantHub } from './component_variant_hub';
 import { workspaceHub } from './workspace_hub';
 import { addCanvasPanel, canvasPaintOrder, defaultPanel as panel, defaultWorkspace, enterCanvas, leaveCanvas, moveCanvasPanel, parseWorkspace,
@@ -168,6 +169,10 @@ interface PendingHistory {
   styleEdit: number;
   /** Component style database generation at request time. */
   styleEpoch: number;
+  /** Workbench document version at request time. */
+  workbenchVersion: number;
+  /** Workbench database generation at request time. */
+  workbenchEpoch: number;
   /** Requested direction. */
   direction: 'undo' | 'redo';
   /** Whether another request is currently guarded. */
@@ -1199,6 +1204,13 @@ export default function Workspace(): React.JSX.Element {
         }
         return;
       }
+      if (restored.domain === 'application:style-workbench') {
+        if (restored.applicationEpoch !== pending.workbenchEpoch ||
+            !styleWorkbenchHub.restoreHistory(restored.payload, pending.workbenchEpoch, pending.workbenchVersion))
+          notify({ type: 'error', title: 'Style workbench history changed',
+            description: 'The restored columns could not replace newer or unsaved workbench changes.' });
+        return;
+      }
       if (restored.domain !== layoutDomain) return;
     }
     const state = projects.current.get(restored.id);
@@ -1255,9 +1267,12 @@ export default function Workspace(): React.JSX.Element {
     }
     const styles = buttonVariantHub.historyState();
     const styleEpoch = !styles.dirty && styles.epoch === applicationState.current.epoch ? styles.epoch : 0;
+    const workbench = styleWorkbenchHub.historyState();
+    const workbenchEpoch = !workbench.dirty && workbench.epoch === applicationState.current.epoch ? workbench.epoch : 0;
     const pending: PendingHistory = { id: ++nextHistoryRequest.current, projectId: active?.id ?? '',
       fromRevision: active?.revision ?? 0, applicationEpoch: applicationState.current.epoch,
       applicationVersion: applicationState.current.version, styleEpoch, styleEdit: styles.edit,
+      workbenchEpoch, workbenchVersion: workbench.version,
       direction, waiting: true };
     pendingHistory.current.set(pending.id, pending);
     if (active) {
@@ -1272,7 +1287,7 @@ export default function Workspace(): React.JSX.Element {
         description: 'The Engine has not reported the result yet.' });
     }, historyTimeoutMs);
     layoutHub.sendStep(pending.projectId, direction, pending.fromRevision, pending.id, pending.styleEpoch,
-      styleEpoch ? styles.contents : '');
+      styleEpoch ? styles.contents : '', workbenchEpoch, workbenchEpoch ? workbench.columns : '');
   };
   const stepRef = useRef(stepHistory);
   stepRef.current = stepHistory;

@@ -18,11 +18,11 @@
   vertical-align: middle;
 }
 
-.fray-native-icon-button:where(:not([data-fray-custom])):hover:not(:disabled) {
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant]:hover:not(:disabled) {
   background: rgba(0, 0, 0, .04);
 }
 
-.fray-native-icon-button:where(:not([data-fray-custom])):focus-visible {
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant]:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
@@ -70,7 +70,7 @@
   color: #fff;
 }
 
-.fray-native-icon-button:where(:not([data-fray-custom])):disabled {
+.fray-native-icon-button:where(:not([data-fray-custom]))[data-fray-variant]:disabled {
   color: rgba(0, 0, 0, .26);
   pointer-events: none;
   cursor: default;

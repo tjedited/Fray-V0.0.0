@@ -1,6 +1,6 @@
 ## Opening the Style Editor
 
-Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Use **Component** to switch between native Button, Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Dropdown Menu, Autocomplete, Accordion Group, Scrollable Text, and Slider variants. Each editor retains its drafts when switching.
+Use **Panel > Style Editor** to open the built-in editor, even when no project is open. Each comparison column selects a native component, variant, and state. Use **+** to copy a column and **X** to remove one; column changes participate in application undo and redo. Unfinished property drafts remain attached to their columns.
 
 ## Native Icon Button variants
 
@@ -8,23 +8,23 @@ Select **Icon Button** to edit native icon controls. Default provides a general-
 
 ## Native button variants
 
-Open **Manage variants**, check the variants to show, then select a source and create an independent copy. Custom copies can be renamed or deleted. Confirming deletion leaves existing references intact: buttons using the removed variant fall back to Fray Button Medium and report the missing variant.
+Variant creation, renaming, deletion, and raw state CSS editing are currently unavailable in the comparison workbench. Existing custom variants can still be selected and edited through property controls.
 
-There are nine built-in presets matching the former packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. Fray Button Small, Medium, and Large are the Outlined-style choices. The other six can be selected in **Manage variants**. Console controls, prompts, Application Preferences, and variant management use these native buttons. Existing custom copies remain independent.
+There are nine built-in presets matching the former packaged MUI Text, Outlined, and Contained defaults in Small, Medium, and Large. Fray Button Small, Medium, and Large are the Outlined-style choices. Select a preset in a column's variant dropdown. Console controls, prompts, and Application Preferences use these native buttons. Existing custom copies remain independent.
 
 Select a state and a property category to edit each visible variant. Dimensions and spacing offer scrubbing for supported numeric values; background colors and gradients offer a picker, box sizing offers a choice, and font-family offers installed-font suggestions. Selecting a font replaces the family value; type CSS directly to retain or create a fallback list. The `background` picker accepts a single color or gradient, while `background-image` accepts gradients and `background-color` accepts solid colors only. Empty, `none`, `initial`, or `unset` values for `background` and `background-image` can also be opened in the picker to create a value. Complex backgrounds and other unsupported values remain editable as CSS. Add custom properties by name in **Custom**.
 
-Edits to built-in variants are saved as overrides over the packaged defaults, so untouched properties receive future default updates. Reset an individual property to remove its exact override declarations, or select the built-in under **Manage variants** and choose **Reset to defaults** to restore the entire variant and discard its unfinished drafts. Built-in **State CSS** edits only the override declarations; packaged defaults remain separate.
+Edits to built-in variants are saved as overrides over the packaged defaults, so untouched properties receive future default updates and retain their original cascade. Reset an individual property to remove its exact override declarations, or use a built-in column's **Reset** to restore the entire variant and discard its unfinished drafts.
 
-In **Custom**, remove a property to delete its declarations from every variant and state of the selected component, including hidden variants. This does not remove CSS references to the property. Finish any invalid property or state CSS drafts before removing it.
+In **Custom**, remove a property to delete its declarations from every variant and state of the active column's component, including hidden variants. This does not remove CSS references to the property. Finish invalid property drafts before removing it.
 
-Controls show values from the selected state's declarations, including browser-expanded shorthands. A dimmed Default value comes from that variant's default declarations; it is not necessarily the computed value because other CSS, logical properties, and overlapping states can affect the result. Edits preserve other declarations and append an override when needed. Reset removes exact declarations for that property, potentially revealing a value from a shorthand. Expand a variant's state CSS to inspect or edit its declarations directly.
+Controls show values from the selected state's declarations, including browser-expanded shorthands. A dimmed Default value comes from that variant's default declarations; it is not necessarily the computed value because other CSS, logical properties, and overlapping states can affect the result. Edits preserve other declarations and append an override when needed. Reset removes exact declarations for that property, potentially revealing a value from a shorthand.
 
-Valid edits apply and save; invalid property and CSS drafts stay in the editor while the last valid styles remain active. Property controls are disabled for a variant while its raw state CSS has an invalid draft.
+Valid edits apply and save; invalid property drafts stay in the editor while the last valid styles remain active.
 
 The category strips cover Dimensions, Padding and margin, Background, Borders, Corner radius, Outline, Typography, Text formatting, Shadows and effects, Positioning, Layout and alignment, Transforms, Clipping and masking, Transitions, Animation, Cursor and interaction, Overflow and scrolling, Generated content, Rendering and performance, Specialized layout properties, and Custom properties.
 
-The component controls and previews share a sticky header; when its contents are taller than the available space, the header scrolls independently. The editor adapts to its panel: tall, wide panels show variant previews and property columns; tall, narrow panels show one preview and stacked values. In the narrow layout, hover a variant's value or focus its preview label to change the preview; it retains the last choice. Use **Hide preview** and **Show preview** to toggle it. Short panels replace the previews with category and property selectors; short, narrow panels also provide a variant selector. Open **Manage variants** or **State CSS** to access those controls in any layout.
+The component controls and previews share a header separate from the scrolling property list. The workbench keeps the same columns at every panel size: above 560 × 240 px, previews and property columns appear side by side; at 560 px or narrower, one active preview appears above stacked values. Hover a column's value or focus its preview label to select it; use **Hide preview** and **Show preview** to toggle the header. At 240 px or shorter, category and property selectors replace the previews; narrow panels also provide a column selector.
 
 The previews show the selected state and also respond to real hover, focus, and press interactions. These states can overlap: normal CSS order, specificity, and `!important` priority decide the result. Enabled rules apply to non-disabled previews, and Keyboard focus includes Focused rules. The Disabled preview is disabled and cannot be interacted with. Unrelated selectors targeting real buttons are not applied to these samples. Search and linked or multi-selection editing are not available yet.
 
@@ -34,7 +34,7 @@ Select **Text** under **Component** to edit and preview its variants using the s
 
 ## Native Container variants
 
-Select **Container** under **Component** to edit and preview its variants using the same state and property controls. Fray Container Default matches the Console entry surface and is used by Console entries and the matching Style Editor containers. Fray Container Prompt styles the prompt surface, and Fray Container Style Editor Header styles the sticky editor header independently. Console-specific layout, selection, and severity indicators remain separate. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Container Default. Like Text, a Container is disabled when it has `aria-disabled="true"`.
+Select **Container** under **Component** to edit and preview its variants using the same state and property controls. Fray Container Default matches the Console entry surface and is used by Console entries and matching containers. Fray Container Prompt styles the prompt surface. Console-specific layout, selection, and severity indicators remain separate. Built-in overrides can be reset, and custom copies remain independent. Missing variants are reported and fall back to Fray Container Default. Like Text, a Container is disabled when it has `aria-disabled="true"`.
 
 ## Native Panel variants
 
@@ -46,7 +46,7 @@ Select **Status Icon** under **Component** to edit and preview the status marker
 
 ## Native Status Icon Menu variants
 
-Select **Status Icon Menu** under **Component** to edit its frame and preview its states. The preview can switch between beside and replacement presentations and between hover/focus and click activation; it contains two interactive sample items. Menus accept multiple caller-provided items. Beside menus unfurl with GSAP and keep their items reachable by keyboard, while replacement menus show items in place of the icon. Click menus close on outside press or Escape; Escape restores trigger focus. The Console retains its specialized collision-aware status-label animation, while the Style Editor's CSS toggle uses the replacement menu and remains visible while active. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Status Icon Menu Default.
+Select **Status Icon Menu** under **Component** to edit its frame and preview its states. The preview can switch between beside and replacement presentations and between hover/focus and click activation; it contains two interactive sample items. Menus accept multiple caller-provided items. Beside menus unfurl with GSAP and keep their items reachable by keyboard, while replacement menus show items in place of the icon. Click menus close on outside press or Escape; Escape restores trigger focus. The Console retains its specialized collision-aware status-label animation. Built-in overrides can be reset, custom copies remain independent, and missing variants are reported and fall back to Fray Status Icon Menu Default.
 
 ## Native Process Indicator variants
 
@@ -58,7 +58,7 @@ Select **Link** under **Component** to edit and preview link styles. Fray Link D
 
 ## Notification variants
 
-Notifications use dedicated built-in variants, available under **Manage variants**: Fray Container Notification; Fray Text Notification Title, Description, and Copy Error; Fray Link Notification Description and Console; and Fray Status Icon and Status Icon Menu Notification. These preserve the notification appearance while allowing independent edits and resets. The description link inherits its text size and uses the notification severity color by default. The status menu retains the existing animated copy and dismiss controls.
+Notifications use dedicated built-in variants, selectable in each column: Fray Container Notification; Fray Text Notification Title, Description, and Copy Error; Fray Link Notification Description and Console; and Fray Status Icon and Status Icon Menu Notification. These preserve the notification appearance while allowing independent edits and resets. The description link inherits its text size and uses the notification severity color by default. The status menu retains the existing animated copy and dismiss controls.
 
 ## Native Text Field variants
 

@@ -251,9 +251,12 @@ int main(
      * @param projectId Active project identity, or empty.
      * @param revision Displayed project layout revision.
      * @param requestId Renderer request identity.
+     * @param workbenchEpoch Synchronized workbench database generation, or zero.
+     * @param workbenchBefore Displayed workbench columns, or empty.
      */
     const auto combinedStep = [&](fray::HistoryDirection direction, const std::string& projectId,
-                                  std::uint64_t revision, std::uint64_t requestId)
+                                  std::uint64_t revision, std::uint64_t requestId,
+                                  std::uint64_t workbenchEpoch = 0, const std::string& workbenchBefore = "")
     {
         fray::HistoryStep step;
         step.set_direction(direction);
@@ -261,6 +264,8 @@ int main(
         step.set_project_id(projectId);
         step.set_from_revision(revision);
         step.set_request_id(requestId);
+        step.set_workbench_epoch(workbenchEpoch);
+        step.set_workbench_before(workbenchBefore);
         fray::message::Prefix prefix;
         prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
         prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
@@ -379,6 +384,70 @@ int main(
         std::uint64_t epoch = 0;
         return app.readApplicationWorkspace(workspaceHead, epoch) == fray::errors::NONE &&
             workspaceHead && workspaceHead->payload == "workspace edited";
+    });
+
+    /** @brief Routes a style workbench request through the application worker.
+     * @param request Workbench operation.
+     * @param sender Renderer instance sending the operation.
+     */
+    const auto routeWorkbench = [&](const fray::StyleWorkbench& request, F_ulong sender)
+    {
+        const auto payload = request.SerializeAsString();
+        fray::message::Prefix prefix;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = sender;
+        prefix.operationId = fray::COMMAND_STYLE_WORKBENCH_REQUEST;
+        fray::Header header;
+        header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
+        header.set_message_type(fray::MESSAGE_TYPE_STYLE_WORKBENCH);
+        auto bytes = std::make_shared<std::vector<F_uchar>>();
+        assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
+                                        payload.size(), *bytes) == fray::errors::NONE);
+        fray::message::InData incoming;
+        assert(fray::message::parseFrame(bytes, incoming) == fray::errors::NONE);
+        app.handleApplicationMessage(incoming, *ipc);
+        std::promise<void> barrier;
+        assert(app.postApplication([&] { barrier.set_value(); }));
+        assert(barrier.get_future().wait_for(10s) == std::future_status::ready);
+    };
+    fray::StyleWorkbench workbench;
+    workbench.set_save(true);
+    workbench.set_before("one");
+    workbench.set_columns("two");
+    workbench.set_drafts("unfinished");
+    workbench.set_epoch(workspaceEpoch);
+    workbench.set_edit(1);
+    routeWorkbench(workbench, fray::message::MAIN_WINDOW_ID + 1);
+    std::optional<fray::history::Node> workbenchHead;
+    std::string workbenchDrafts;
+    std::uint64_t workbenchEpoch = 0;
+    assert(app.readApplicationStyleWorkbench(workbenchHead, workbenchDrafts, workbenchEpoch) == fray::errors::NONE &&
+           !workbenchHead && workbenchDrafts.empty());
+    routeWorkbench(workbench, fray::message::MAIN_WINDOW_ID);
+    assert(app.readApplicationStyleWorkbench(workbenchHead, workbenchDrafts, workbenchEpoch) == fray::errors::NONE &&
+           workbenchHead && workbenchHead->payload == "two" && workbenchDrafts == "unfinished");
+    fray::history::Selection workbenchSelection;
+    assert(app.applicationHistory().snapshot("", false, workbenchSelection) == fray::errors::NONE &&
+           workbenchSelection.step && workbenchSelection.step->action.domain == fray::applicationStyleWorkbenchDomain);
+    fray::HistoryStep unsynchronized;
+    unsynchronized.set_direction(fray::HISTORY_DIRECTION_UNDO);
+    unsynchronized.set_project_id(combinedId);
+    fray::applyCombinedApplicationHistory(app, *ipc, fray::message::MAIN_WINDOW_ID,
+                                          unsynchronized, workbenchSelection, workbenchEpoch);
+    assert(app.readApplicationStyleWorkbench(workbenchHead, workbenchDrafts, workbenchEpoch) == fray::errors::NONE &&
+           workbenchHead && workbenchHead->payload == "two");
+    combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 5, 1001, workbenchEpoch, "two");
+    observe([&]
+    {
+        return app.readApplicationStyleWorkbench(workbenchHead, workbenchDrafts, workbenchEpoch) == fray::errors::NONE &&
+            workbenchHead && workbenchHead->payload == "one" && workbenchDrafts == "unfinished";
+    });
+    combinedStep(fray::HISTORY_DIRECTION_REDO, combinedId, 5, 1002, workbenchEpoch, "one");
+    observe([&]
+    {
+        return app.readApplicationStyleWorkbench(workbenchHead, workbenchDrafts, workbenchEpoch) == fray::errors::NONE &&
+            workbenchHead && workbenchHead->payload == "two" && workbenchDrafts == "unfinished";
     });
 
     // Scoped undos in different stores are redone in undo order, not original action order.

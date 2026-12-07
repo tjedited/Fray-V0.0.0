@@ -22,7 +22,8 @@ type RenameListener = (id: string, path: string) => void;
 /** Sends the current serialized layout to the Engine asynchronously. */
 type LayoutSender = (project: string, revision: number, layout: string) => void;
 /** Sends an undo/redo request to the Engine without waiting for history restoration. */
-type StepSender = (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string) => void;
+type StepSender = (projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number,
+  styleEpoch: number, styleBefore: string, workbenchEpoch: number, workbenchBefore: string) => void;
 
 /** An authoritative projectless workspace snapshot or the result of an edit. */
 export interface ApplicationWorkspaceSnapshot {
@@ -180,9 +181,10 @@ export const layoutHub = {
   setStepSender(next: StepSender | null): void {
     stepSender = next;
   },
-  /** Forwards an undo/redo request if a sender is installed. @param projectId Stable project id, or empty without a project. @param direction Requested history direction. @param fromRevision Current revision the request is based on. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @sideEffects Enqueues/sends through the installed callback; this hub does not wait for the Engine. */
-  sendStep(projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number, styleEpoch: number, styleBefore: string): void {
-    stepSender?.(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore);
+  /** Forwards an undo/redo request if a sender is installed. @param projectId Stable project id, or empty without a project. @param direction Requested history direction. @param fromRevision Current revision the request is based on. @param requestId Renderer-local request identity. @param styleEpoch Saved style generation, or zero when unsynchronized. @param styleBefore Displayed registry, or empty when unsynchronized. @param workbenchEpoch Saved workbench generation, or zero when unsynchronized. @param workbenchBefore Displayed columns, or empty when unsynchronized. @sideEffects Enqueues/sends through the installed callback; this hub does not wait for the Engine. */
+  sendStep(projectId: string, direction: 'undo' | 'redo', fromRevision: number, requestId: number,
+    styleEpoch: number, styleBefore: string, workbenchEpoch: number, workbenchBefore: string): void {
+    stepSender?.(projectId, direction, fromRevision, requestId, styleEpoch, styleBefore, workbenchEpoch, workbenchBefore);
   },
   /** Installs or clears the callback used to send layout snapshots. @param next Sender, or null when messaging is unavailable. */
   setSender(next: LayoutSender | null): void {

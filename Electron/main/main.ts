@@ -588,6 +588,8 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
 });
 
 /** Create the loading window hidden; navigation and renderer startup proceed asynchronously.
+ * macOS vibrancy blurs the desktop beneath the transparent loading surface, while
+ * other platforms keep an opaque black backdrop. See the loading renderer for its content.
  * @returns Nothing.
  */
 function createLoadingWindow(): void {
@@ -604,7 +606,9 @@ function createLoadingWindow(): void {
     resizable: false,
     closable: false,
     show: false,
-    backgroundColor: '#000000',
+    transparent: process.platform === 'darwin',
+    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#000000',
+    visualEffectState: 'active',
     icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -612,6 +616,7 @@ function createLoadingWindow(): void {
       backgroundThrottling: false,
     },
   });
+  if (process.platform === 'darwin') win.setVibrancy('under-window');
   loadingWindow = win;
   win.webContents.on('render-process-gone', (_event, details) => {
     if (loadingWindow !== win) return;
@@ -630,6 +635,8 @@ function createLoadingWindow(): void {
 }
 
 /** Create the application window hidden and install its renderer lifecycle listeners.
+ * macOS vibrancy reveals the desktop through the workspace and title bar while
+ * panels retain their backgrounds; see {@link createLoadingWindow}.
  * @returns Nothing; navigation and readiness callbacks complete asynchronously.
  */
 function createMainWindow(): void {
@@ -646,7 +653,9 @@ function createMainWindow(): void {
     width: 1280,
     height: 720,
     frame: false,
-    backgroundColor: '#000000',
+    transparent: process.platform === 'darwin',
+    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#000000',
+    visualEffectState: 'active',
     show: false,
     icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
@@ -655,7 +664,10 @@ function createMainWindow(): void {
       backgroundThrottling: false
     }
   })
-  if (process.platform === 'darwin') win.setWindowButtonVisibility(true);
+  if (process.platform === 'darwin') {
+    win.setVibrancy('under-window');
+    win.setWindowButtonVisibility(true);
+  }
   window = win;
   /** Mark the first frame ready; the Engine may not yet have commanded the window to appear. */
   win.once('ready-to-show', () => {

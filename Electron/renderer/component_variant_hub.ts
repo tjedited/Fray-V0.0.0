@@ -102,6 +102,8 @@ let expectedEpoch = 0;
 /**
  * Publishes component catalogs together so a save cannot lose another component's changes.
  * Each built-in is assembled from current packaged defaults and only its saved overrides.
+ * Built-in overrides are emitted separately so unchanged packaged declarations cannot override
+ * instance-specific layout; custom variants still receive their complete styles.
  * This updates the shelves from one filing operation; see {@link save}.
  * @param catalogs Validated custom variants and overrides by component.
  * @param error Storage error, if any.
@@ -119,7 +121,7 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
         styles[state] = [variant.styles[state], override.styles[state]].filter(Boolean).join(';\n');
       return Object.freeze({ ...variant, styles: Object.freeze(styles) });
     });
-    const styled = [...variants, ...builtins.filter((variant) => overrides.some((item) => item.id === variant.id))];
+    const styled = [...variants, ...overrides.map(({ id, styles }) => ({ id, name: id, styles }))];
     if (kind === 'button') buttonStyle.textContent = buttonVariantCss(styled);
     else if (kind === 'icon-button') iconButtonStyle.textContent = iconButtonVariantCss(styled);
     else if (kind === 'text') textStyle.textContent = textVariantCss(styled);

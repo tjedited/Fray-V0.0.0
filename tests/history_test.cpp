@@ -619,6 +619,96 @@ static void testApplicationWorkspaceHistory(
 }
 
 /**
+ * @brief Verifies persistent comparison columns and independent unfinished drafts.
+ * Removing and restoring columns must retain newer scratch text without making typing an undo action.
+ * This revisits column bookmarks while preserving notes in a separate drawer.
+ * See fray::FrayManager::recordApplicationStyleWorkbench.
+ * @param root Existing test directory.
+ */
+static void testApplicationStyleWorkbenchHistory(
+    const fs::path& root)
+{
+    const auto directory = root / "application-style-workbench-history";
+    assert(fs::create_directory(directory));
+    {
+        fray::files::FileManager files;
+        fray::state::StateManager state;
+        assert(files.openDirectory(directory, "OtherWorkbench") == fray::errors::NONE);
+        assert(state.open(files) == fray::errors::NONE);
+        assert(state.set("application.info.stateKind", "application") == fray::errors::NONE);
+        assert(state.close() == fray::errors::NONE);
+        assert(files.close() == fray::errors::NONE);
+    }
+    fs::path initial;
+    {
+        fray::FrayManager app("WorkbenchHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        initial = app.applicationStatePath();
+        std::optional<fray::history::Node> head;
+        std::uint64_t epoch = 0;
+        std::string drafts;
+        assert(app.readApplicationStyleWorkbench(head, drafts, epoch) == fray::errors::NONE &&
+               !head && drafts.empty() && epoch);
+        assert(app.recordApplicationStyleWorkbench("one", "one", "", "draft-a", epoch) == fray::errors::NONE);
+        fray::history::Selection selected;
+        assert(app.applicationHistory().snapshot("", false, selected) == fray::errors::NONE && !selected.step);
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "CREATE TRIGGER reject_workbench_drafts BEFORE UPDATE ON fray_style_workbench_drafts "
+                "BEGIN SELECT RAISE(ABORT, 'rejected'); END", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("one", "two", "draft-a", "draft-copy", epoch) != fray::errors::NONE);
+        std::uint64_t currentEpoch = 0;
+        assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
+               !head && drafts == "draft-a");
+        assert(app.state("Fray").withDatabase([](sqlite3* db)
+        {
+            return sqlite3_exec(db, "DROP TRIGGER reject_workbench_drafts", nullptr, nullptr, nullptr) == SQLITE_OK
+                ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+        }) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("one", "two", "draft-a", "draft-copy", epoch) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("two", "one", "draft-copy", "draft-copy", epoch) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("one", "one", "draft-copy", "draft-newer", epoch) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("one", "wrong", "draft-copy", "lost", epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.applicationHistory().snapshot("", false, selected) == fray::errors::NONE && selected.step &&
+               selected.step->action.domain == fray::applicationStyleWorkbenchDomain);
+        std::optional<fray::history::Node> restored;
+        assert(app.stepApplicationStyleWorkbench(false, selected, epoch, "", "stale", restored) == fray::errors::FAILED_HISTORY &&
+               !restored);
+        assert(app.stepApplicationStyleWorkbench(false, selected, epoch, "", "one", restored) == fray::errors::NONE &&
+               restored && restored->payload == "two");
+        assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
+               head && head->payload == "two" && drafts == "draft-newer");
+        assert(app.applicationHistory().snapshot("", true, selected) == fray::errors::NONE && selected.step);
+        assert(app.stepApplicationStyleWorkbench(true, selected, epoch, "", "two", restored) == fray::errors::NONE &&
+               restored && restored->payload == "one");
+        assert(app.applicationHistory().snapshot("", false, selected) == fray::errors::NONE && selected.step);
+        assert(app.stepApplicationStyleWorkbench(false, selected, epoch, "", "one", restored) == fray::errors::NONE &&
+               restored && restored->payload == "two");
+        assert(app.recordApplicationStyleWorkbench("two", "branch", "draft-newer", "draft-newer", epoch) == fray::errors::NONE);
+        assert(app.applicationHistory().snapshot("", true, selected) == fray::errors::NONE && !selected.step);
+        assert(app.switchApplicationState(directory / "OtherWorkbench.sqlite") == fray::errors::NONE);
+        assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
+               !head && drafts.empty() && currentEpoch != epoch);
+        assert(app.recordApplicationStyleWorkbench("branch", "stale", "draft-newer", "bad", epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.recordApplicationStyleWorkbench("other", "other", "", "other-draft", currentEpoch) == fray::errors::NONE);
+        assert(app.switchApplicationState(initial) == fray::errors::NONE);
+        assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
+               head && head->payload == "branch" && drafts == "draft-newer");
+    }
+    {
+        fray::FrayManager app("WorkbenchHistory");
+        assert(app.openApplicationState(directory) == fray::errors::NONE);
+        std::optional<fray::history::Node> head;
+        std::string drafts;
+        std::uint64_t epoch = 0;
+        assert(app.readApplicationStyleWorkbench(head, drafts, epoch) == fray::errors::NONE &&
+               head && head->payload == "branch" && drafts == "draft-newer");
+    }
+}
+
+/**
  * @brief Verifies application snapshot selection does not roll back an open project.
  * Application recovery must restore its own state without modifying a project's newer changes.
  * The test copies an application database, edits both scopes, and selects the copy like retrieving an older cabinet.
@@ -900,6 +990,7 @@ int main(
     testStyleHistory(root);
     testPreferenceHistory(root);
     testApplicationWorkspaceHistory(root);
+    testApplicationStyleWorkbenchHistory(root);
     testApplicationSnapshotKeepsProject(root);
     testSnapshotHistoryIdentity(root);
     testHistoryIdentityValidation(root);
