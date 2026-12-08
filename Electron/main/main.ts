@@ -490,7 +490,7 @@ ipcMain.on('fray:reveal-path', (event, target: unknown) => {
   shell.showItemInFolder(target);
 });
 
-/** Longest text Main will place on the clipboard for a Console copy, in characters. */
+/** Longest selected text Main accepts for a native copy menu, in characters. */
 const maxEntryMenuText = 1_000_000;
 
 /** Pop up the native context menu for selected Console entries; Copy writes the text without any reply to the Renderer.
@@ -510,6 +510,40 @@ ipcMain.on('fray:entry-menu', (event, text: unknown) => {
     { label: 'Copy', enabled: text.length > 0, click: () => clipboard.writeText(text) },
     { label: 'Select All', click: () => window?.webContents.send('fray:console-select-all') },
   ]).popup({ window });
+});
+
+/**
+ * Shows native clipboard actions for one Style Editor property selection.
+ * Menu identities route independent actions back to the originating grid, not a pending request callback.
+ * Like a labeled work order, the action names its destination; see the preload's showStylePropertyMenu.
+ * @param event IPC sender.
+ * @param id Untrusted menu identity.
+ * @param text Untrusted selected values.
+ * @param canPaste Whether the selection can receive values.
+ */
+ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown) => {
+  const owner = window;
+  if (!owner || event.sender !== owner.webContents) {
+    log.electronError('Rejected property menu request from an unknown renderer.');
+    return;
+  }
+  if (typeof id !== 'string' || !id || id.length > 128 ||
+      typeof text !== 'string' || text.length > maxEntryMenuText || typeof canPaste !== 'boolean') {
+    log.electronError('Rejected property menu request: invalid identity, values, or paste state.');
+    return;
+  }
+  Menu.buildFromTemplate([
+    { label: 'Copy', enabled: text.length > 0, click: () => clipboard.writeText(text) },
+    { label: 'Paste', enabled: canPaste,
+      click: () => {
+        void clipboard.readText().then((value) => {
+          if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'paste', value);
+        }).catch((problem: unknown) => log.electronError(`Could not read property clipboard: ${String(problem)}`));
+      } },
+    { label: 'Select All', click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'select-all', '');
+    } },
+  ]).popup({ window: owner });
 });
 
 /** Number of numbered panels exposed in the application menu. */

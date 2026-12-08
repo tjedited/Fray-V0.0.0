@@ -378,6 +378,32 @@ electron.ipcMain.on("fray:entry-menu", (event, text) => {
     { label: "Select All", click: () => window?.webContents.send("fray:console-select-all") }
   ]).popup({ window });
 });
+electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste) => {
+  const owner = window;
+  if (!owner || event.sender !== owner.webContents) {
+    log_manager.electronError("Rejected property menu request from an unknown renderer.");
+    return;
+  }
+  if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean") {
+    log_manager.electronError("Rejected property menu request: invalid identity, values, or paste state.");
+    return;
+  }
+  electron.Menu.buildFromTemplate([
+    { label: "Copy", enabled: text.length > 0, click: () => electron.clipboard.writeText(text) },
+    {
+      label: "Paste",
+      enabled: canPaste,
+      click: () => {
+        void electron.clipboard.readText().then((value) => {
+          if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "paste", value);
+        }).catch((problem) => log_manager.electronError(`Could not read property clipboard: ${String(problem)}`));
+      }
+    },
+    { label: "Select All", click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "select-all", "");
+    } }
+  ]).popup({ window: owner });
+});
 const panelCount = 5;
 electron.ipcMain.on("fray:panel-menu", (event, report) => {
   if (!window || event.sender !== window.webContents) {

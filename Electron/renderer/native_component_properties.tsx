@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NativeButton } from './native_button';
+import { NativeContainer } from './native_container';
 import postcss from 'postcss';
 import { parseColor, parseGradient } from '@orshot/colorshot';
 import { FraySlider } from './basic_components';
@@ -14,13 +15,18 @@ import { NativeIconButton } from './native_icon_button';
 import { NativeStatusIconMenu } from './native_status_icon_menu';
 import CssIcon from '@mui/icons-material/Css';
 import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
+import LinkIcon from '@mui/icons-material/Link';
+import LinkOffIcon from '@mui/icons-material/LinkOff';
 import { useSystemFonts } from './system_fonts_hub';
-import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
+import { buttonVariantHub, finishComponentPropertyGesture, updateComponentProperties, type ComponentKind, type ComponentPropertyUpdate } from './component_variant_hub';
 import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
-import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
+import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { usePrompts } from './prompts';
 import { getStylePropertyKeywords } from './style_property_keywords';
+import { stylePropertyDefault } from './style_property_defaults';
+import { clickSelection } from './console_selection';
+import { clipboardValues, pasteAssignments } from './style_clipboard';
 
 /** One property shown in the native editor's catalog. */
 interface Property {
@@ -30,6 +36,25 @@ interface Property {
   label: string;
   /** Optional numeric scrubbing rules. */
   rules?: ScrubbingRules;
+}
+
+/** A property and comparison column that can be selected independently. */
+interface PropertyTarget {
+  key: string;
+  column: ComponentPropertyColumn;
+  property: Property;
+}
+
+/**
+ * Identifies a property in one comparison column and interaction state.
+ * The key distinguishes duplicate variants and preserves their independent selection.
+ * It labels a single cell, like an address on a grid; see {@link NativeComparisonProperties}.
+ * @param column Comparison column.
+ * @param property CSS property name.
+ * @returns Stable serialized cell identity.
+ */
+function propertyKey(column: ComponentPropertyColumn, property: string): string {
+  return JSON.stringify([column.id, column.component, column.variant.id, column.state, property]);
 }
 
 const lengths: ScrubbingRules = {
@@ -338,10 +363,10 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.component Component for custom-property management.
  * @param props.hub Registry for custom-property management.
  * @param props.ready Whether custom-property management is available.
- * @param props.columnsTemplate Optional fixed grid shared with comparison headers.
+ * @param props.comparison Whether the columns belong to the comparison workbench.
  * @returns Shared property catalog and column values.
  */
-export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, ready, columnsTemplate }: {
+export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, ready, comparison = false }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
@@ -350,7 +375,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   component: ComponentKind;
   hub: typeof buttonVariantHub;
   ready: boolean;
-  columnsTemplate?: string;
+  comparison?: boolean;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
@@ -360,6 +385,20 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [customName, setCustomName] = useState('');
   const [nameError, setNameError] = useState('');
   const [modes, setModes] = useState<ReadonlyMap<string, 'css' | 'graphical'>>(new Map());
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
+  const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
+  const selectionAnchor = useRef<string | undefined>(undefined);
+  const selectionDrag = useRef<
+    { kind: 'cell'; pointerId: number; anchor: string; target: string } |
+    { kind: 'row'; pointerId: number; anchor: string; target: string; baseline: ReadonlySet<string> } | null>(null);
+  const suppressRowClick = useRef(false);
+  const propertiesRef = useRef<HTMLElement>(null);
+  const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string> } | null>(null);
+  const menuAction = useRef<(id: string, action: 'paste' | 'select-all', text: string) => void>(() => {});
+  useEffect(() => window.frayBridge?.onStylePropertyMenuAction((id, action, text) =>
+    menuAction.current(id, action, text)), []);
+  const scrubStart = useRef<{ key: string; values: ReadonlyMap<string, string>; token: symbol; pointerId: number } | null>(null);
   const [controlResets, setControlResets] = useState<ReadonlyMap<string, number>>(new Map());
   const controlResetsRef = useRef(controlResets);
   controlResetsRef.current = controlResets;
@@ -368,6 +407,29 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [error, setError] = useState('');
   const unfinishedDrafts = useRef(false);
   unfinishedDrafts.current = hasAnyDraft || drafts.size > 0;
+  /** Saves an interrupted scrub and clears its local baseline. */
+  function finishScrub(): void {
+    if (scrubStart.current) finishComponentPropertyGesture(scrubStart.current.token);
+    scrubStart.current = null;
+  }
+  useEffect(() => {
+    /** Ends a property gesture released outside the property list. @param event Pointer release or cancellation. */
+    function endDrag(event: PointerEvent): void {
+      if (selectionDrag.current?.pointerId === event.pointerId) selectionDrag.current = null;
+      if (scrubStart.current?.pointerId === event.pointerId) finishScrub();
+    }
+    /** Cancels a selection gesture when the window loses focus. */
+    function cancelDrag(): void { selectionDrag.current = null; finishScrub(); }
+    window.addEventListener('pointerup', endDrag, true);
+    window.addEventListener('pointercancel', endDrag, true);
+    window.addEventListener('blur', cancelDrag);
+    return () => {
+      finishScrub();
+      window.removeEventListener('pointerup', endDrag, true);
+      window.removeEventListener('pointercancel', endDrag, true);
+      window.removeEventListener('blur', cancelDrag);
+    };
+  }, []);
   useEffect(() => {
     if (!resetSignal) return;
     /** Checks whether a draft belongs to the reset component and variant. @param key Serialized draft key. @returns Whether to discard it. */
@@ -378,6 +440,31 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     setDrafts((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
     setModes((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
   }, [component, resetSignal, setDrafts]);
+  /**
+   * Derives whole-property selections from the currently displayed cells.
+   * A full row needs the same presentation regardless of how its cells were selected.
+   * This counts visible squares after layout; see {@link displayedKeys}.
+   */
+  function reconcileRows(): void {
+    const rows = propertiesRef.current?.querySelectorAll<HTMLElement>('.style-editor-property-row[data-property-name]') ?? [];
+    const complete = new Set<string>();
+    for (const row of rows) {
+      const cells = Array.from(row.querySelectorAll<HTMLElement>('[data-property-key]'))
+        .filter((cell) => cell.getClientRects().length > 0);
+      if (cells.length && cells.every((cell) => cell.dataset.selected === 'true') && row.dataset.propertyName)
+        complete.add(row.dataset.propertyName);
+    }
+    setSelectedRows((previous) => previous.size === complete.size && [...previous].every((name) => complete.has(name))
+      ? previous : complete);
+  }
+  useLayoutEffect(() => { reconcileRows(); }, [selected, columns, category, activeProperties]);
+  useEffect(() => {
+    const list = propertiesRef.current;
+    if (!list) return;
+    const observer = new ResizeObserver(reconcileRows);
+    observer.observe(list.closest('.style-editor-comparison, .style-editor-native') ?? list);
+    return () => observer.disconnect();
+  }, []);
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
     Dimensions: dimensions,
     'Padding and margin': spacing,
@@ -406,47 +493,194 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       .sort().map((name) => ({ name, label: name }))
     : propertyGroups[category] ?? [];
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
-  const propertyRoot = useRef<HTMLElement>(null);
-  const measurement = useRef({ columns, properties });
-  measurement.current = { columns, properties };
-  const [computedValues, setComputedValues] = useState<ReadonlyMap<string, string>>(new Map());
-  useLayoutEffect(() => {
-    let frame = 0;
-    /** Reads the current preview cascade without changing any declarations. */
-    function measure(): void {
-      const root = propertyRoot.current?.closest<HTMLElement>('.style-editor-comparison, .style-editor-native');
-      if (!root || root.closest('[hidden]')) return;
-      const comparison = root.classList.contains('style-editor-comparison');
-      const previewColumns = comparison ? Array.from(root.querySelectorAll<HTMLElement>('.style-editor-comparison-column')) : [];
-      const values = new Map<string, string>();
-      for (const column of measurement.current.columns) {
-        const scope = comparison ? previewColumns.find((item) => item.dataset.columnId === column.id) : root;
-        const item = Array.from(scope?.querySelectorAll<HTMLElement>('.style-editor-native-preview-item') ?? [])
-          .find((candidate) => candidate.dataset.variantId === column.variant.id);
-        const sample = item?.children.item(1);
-        if (!(sample instanceof HTMLElement)) continue;
-        const preview = sample.dataset.frayVariant === column.variant.id ? sample :
-          Array.from(sample.querySelectorAll<HTMLElement>('[data-fray-variant]'))
-            .find((candidate) => candidate.dataset.frayVariant === column.variant.id);
-        if (!preview || !preview.getClientRects().length) continue;
-        const style = getComputedStyle(preview);
-        for (const property of measurement.current.properties) {
-          const key = JSON.stringify([column.id, column.component, column.variant.id, column.state, property.name]);
-          values.set(key, style.getPropertyValue(property.name).trim());
-        }
-      }
-      setComputedValues((previous) => previous.size === values.size &&
-        [...values].every(([key, value]) => previous.get(key) === value) ? previous : values);
-    }
-    /** Keeps computed values current during layout, interaction, and CSS animations. */
-    function tick(): void {
-      measure();
-      frame = requestAnimationFrame(tick);
-    }
-    tick();
-    return () => cancelAnimationFrame(frame);
-  }, []);
+  const allProperties = [...Object.values(propertyGroups).flatMap((group) => group ?? []),
+    ...[...new Set([...customProperties(hub.current().variants),
+      ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
+      .sort().map((name) => ({ name, label: name }))];
+  const targets: PropertyTarget[] = allProperties.flatMap((property) =>
+    columns.map((column) => ({ property, column, key: propertyKey(column, property.name) })));
+  const visibleTargets = properties.flatMap((property) => columns.map((column) => propertyKey(column, property.name)));
 
+  /**
+   * Lists property cells currently displayed by this grid.
+   * Hidden comparison columns must not be included by Select All or rectangular ranges.
+   * This checks the visible squares on the board; see {@link propertyRange}.
+   * @returns Visible cell identities.
+   */
+  function displayedKeys(): Set<string> {
+    return new Set(Array.from(propertiesRef.current?.querySelectorAll<HTMLElement>('[data-property-key]') ?? [])
+      .filter((cell) => cell.getClientRects().length > 0)
+      .flatMap((cell) => cell.dataset.propertyKey ? [cell.dataset.propertyKey] : []));
+  }
+
+  /**
+   * Selects the visible rectangle between two property cells.
+   * Row-major list ranges spill into unrelated columns, so use grid coordinates instead.
+   * Hidden cells are skipped, like covered squares on a board; see {@link selectCell}.
+   * @param from Starting cell.
+   * @param to Ending cell.
+   * @returns Visible cell keys inside the rectangle.
+   */
+  function propertyRange(from: string, to: string): Set<string> {
+    const start = visibleTargets.indexOf(from);
+    const end = visibleTargets.indexOf(to);
+    if (end < 0 || !columns.length) return new Set();
+    const visible = displayedKeys();
+    if (start < 0 || !visible.has(from)) return new Set([to]);
+    const startRow = Math.floor(start / columns.length);
+    const endRow = Math.floor(end / columns.length);
+    const startColumn = start % columns.length;
+    const endColumn = end % columns.length;
+    return new Set(visibleTargets.filter((key, index) => {
+      const row = Math.floor(index / columns.length);
+      const column = index % columns.length;
+      return row >= Math.min(startRow, endRow) && row <= Math.max(startRow, endRow) &&
+        column >= Math.min(startColumn, endColumn) && column <= Math.max(startColumn, endColumn) && visible.has(key);
+    }));
+  }
+
+  /**
+   * Selects all displayed values in the property rows crossed by a drag.
+   * Whole-property gestures must not leave only part of a row selected.
+   * This spans the rows like a selection ruler; see {@link propertyRange}.
+   * @param from Starting property name.
+   * @param to Current property name.
+   * @returns Visible cell keys in the inclusive row range.
+   */
+  function propertyRowRange(from: string, to: string): Set<string> {
+    const start = properties.findIndex((property) => property.name === from);
+    const end = properties.findIndex((property) => property.name === to);
+    if (start < 0 || end < 0) return new Set();
+    const visible = displayedKeys();
+    return new Set(properties.slice(Math.min(start, end), Math.max(start, end) + 1)
+      .flatMap((property) => columns.map((column) => propertyKey(column, property.name)))
+      .filter((key) => visible.has(key)));
+  }
+
+  /**
+   * Reads a cell's latest authored value or its context-independent CSS default.
+   * Current registry snapshots avoid stale edits during successive linked changes.
+   * This reads the latest card rather than an old photograph; see {@link apply}.
+   * @param target Property cell.
+   * @returns Value shown by the cell.
+   */
+  function targetValue(target: PropertyTarget): string {
+    const { column, property, key } = target;
+    const current = column.hub.current().variants.find((variant) => variant.id === column.variant.id);
+    if (!current) throw new Error('The selected variant is no longer available.');
+    return drafts.get(key) ?? (variantDeclarationValue(current.styles[column.state], property.name) ||
+      (column.state === 'default' ? '' : variantDeclarationValue(current.styles.default, property.name)) ||
+      stylePropertyDefault(property.name));
+  }
+
+  /**
+   * Selects a cell using the same single, toggle, and range gestures as the Console.
+   * Editing controls remain separate so ordinary editing does not clear a selection.
+   * This moves a selection marker on the grid; see {@link clickSelection}.
+   * @param key Cell identity.
+   * @param event Pointer or keyboard modifiers.
+   */
+  function selectCell(key: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): void {
+    if (event.shiftKey && selectionAnchor.current !== undefined) {
+      setSelected(propertyRange(selectionAnchor.current, key));
+      return;
+    }
+    const result = clickSelection(visibleTargets, selected, selectionAnchor.current, key,
+      { shift: event.shiftKey, toggle: event.metaKey || event.ctrlKey });
+    selectionAnchor.current = result.anchor;
+    setSelected(result.selected);
+  }
+
+  /**
+   * Toggles all columns for a property without disturbing other selected properties.
+   * The property surface selects its visible values like one group; see {@link selectCell}.
+   * @param property CSS property name.
+   */
+  function toggleRow(property: string): void {
+    const visible = displayedKeys();
+    const keys = columns.map((column) => propertyKey(column, property)).filter((key) => visible.has(key));
+    if (!keys.length) return;
+    const remove = keys.every((key) => selected.has(key));
+    setSelected((previous) => {
+      const next = new Set(previous);
+      for (const key of keys) remove ? next.delete(key) : next.add(key);
+      return next;
+    });
+    selectionAnchor.current = keys[0];
+  }
+
+  /**
+   * Saves chosen cells together after checking that no raw draft would be overwritten.
+   * A shared registry revision keeps cross-component edits together in history.
+   * The batch is filed as one operation; see {@link updateComponentProperties}.
+   * @param assignments Values and cells to update.
+   * @param sourceDraft An actively edited cell whose draft may be replaced.
+   * @param gesture Optional scrubbing gesture to group into one history revision.
+   * @returns Whether the batch was accepted.
+   */
+  function applyBatch(assignments: readonly { target: PropertyTarget; value: string }[], sourceDraft?: string, gesture?: symbol): boolean {
+    try {
+      const updates: ComponentPropertyUpdate[] = [];
+      const seen = new Set<string>();
+      for (const { target, value } of assignments) {
+        const { column, property } = target;
+        if (!column.ready || column.hasDraft(column.variant.id, column.state) ||
+            (drafts.has(target.key) && target.key !== sourceDraft))
+          throw new Error('Finish or discard drafts before editing selected properties.');
+        if (!CSS.supports(property.name, value)) throw new Error(`Invalid value for ${property.name}: ${value}`);
+        const identity = JSON.stringify([column.component, column.variant.id, column.state, property.name]);
+        if (seen.has(identity)) continue;
+        seen.add(identity);
+        updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: property.name, value });
+      }
+      updateComponentProperties(updates, gesture);
+      setError('');
+      return true;
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+      return false;
+    }
+  }
+
+  /**
+   * Applies an edit to its cell and any linked or selected peers.
+   * Numeric peers keep their proportions; other compatible values match the edit.
+   * Like linked dials, changing one moves the rest; see {@link applyBatch}.
+   * @param column Edited column.
+   * @param property Edited property.
+   * @param value New valid value.
+   * @returns Whether the edit was accepted.
+   */
+  function applyLinked(column: ComponentPropertyColumn, property: string, value: string): boolean {
+    const key = propertyKey(column, property);
+    const source = targets.find((target) => target.key === key);
+    if (!source) return apply(column, property, value);
+    const peers = targets.filter((target) => target.key !== key &&
+      ((selected.has(key) && selected.has(target.key)) || (linked.has(property) && target.property.name === property)));
+    const gesture = scrubStart.current?.key === key ? scrubStart.current.token : undefined;
+    if (!peers.length && !gesture) return apply(column, property, value);
+    try {
+      const baseline = scrubStart.current?.key === key ? scrubStart.current.values : undefined;
+      const before = baseline?.get(key) ?? targetValue(source);
+      const beforeParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(before, source.property.rules) : before);
+      const afterParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(value, source.property.rules) : value);
+      const assignments = [{ target: source, value }];
+      for (const target of peers) {
+        const targetBefore = baseline?.get(target.key) ?? targetValue(target);
+        const parts = splitScrubbingText(target.property.rules ? normalizeScrubbingText(targetBefore, target.property.rules) : targetBefore);
+        let next = value;
+        if (beforeParts && afterParts && parts && beforeParts.number !== 0 && beforeParts.unit === afterParts.unit) {
+          const number = parts.number * afterParts.number / beforeParts.number;
+          next = formatScrubbingParts({ number: target.property.rules ? constrainScrubbingNumber(number, target.property.rules) : number, unit: parts.unit });
+        }
+        if (CSS.supports(target.property.name, next)) assignments.push({ target, value: next });
+      }
+      return applyBatch(assignments, key, gesture);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+      return false;
+    }
+  }
   /**
    * Applies an individual value against the latest registry, keeping raw drafts untouched.
    * A concurrent registry update must not be overwritten by a stale rendered variant.
@@ -545,15 +779,119 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    */
   function editText(key: string, column: ComponentPropertyColumn, property: string, value: string, cssMode = true): void {
     if (cssMode) setModes((previous) => new Map(previous).set(key, 'css'));
-    if (value && CSS.supports(property, value) && apply(column, property, value)) {
+    if (value && CSS.supports(property, value) && applyLinked(column, property, value)) {
       setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
     } else {
       setDrafts((previous) => new Map(previous).set(key, value));
     }
   }
 
+  /**
+   * Assigns pasted values through the same validation and batch path as keyboard paste.
+   * Invalid values are skipped without propagating through row links.
+   * This deals values in display order; see {@link pasteAssignments}.
+   * @param text Clipboard contents.
+   * @param keys Destination selection.
+   */
+  function pasteProperties(text: string, keys: ReadonlySet<string>): void {
+    const chosen = targets.filter((target) => keys.has(target.key));
+    const assignments = pasteAssignments(chosen.map((target) => ({
+      name: target.key, accepts: (value: string) => CSS.supports(target.property.name, value),
+    })), clipboardValues(text));
+    const changes = assignments.flatMap(({ name, value }) => {
+      const target = chosen.find((item) => item.key === name);
+      return target ? [{ target, value }] : [];
+    });
+    if (changes.length) applyBatch(changes);
+  }
+
+  menuAction.current = (id, action, text) => {
+    const menu = propertyMenu.current;
+    if (!menu || menu.id !== id) return;
+    propertyMenu.current = null;
+    if (action === 'select-all') setSelected(displayedKeys());
+    else pasteProperties(text, menu.keys);
+  };
+
   return (
-    <section ref={propertyRoot} className="style-editor-native-properties" aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}>
+    <section ref={propertiesRef} className="style-editor-native-properties" tabIndex={-1}
+      aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) {
+          setSelected(new Set());
+          selectionAnchor.current = undefined;
+        }
+      }}
+      onPointerMove={(event) => {
+        const drag = selectionDrag.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        if ((event.buttons & 1) === 0) { selectionDrag.current = null; return; }
+        const hit = document.elementFromPoint(event.clientX, event.clientY);
+        if (drag.kind === 'row') {
+          const row = hit?.closest<HTMLElement>('.style-editor-property-row[data-property-name]');
+          const property = row && event.currentTarget.contains(row) ? row.dataset.propertyName : undefined;
+          if (!property || property === drag.target) return;
+          drag.target = property;
+          setSelected(new Set([...drag.baseline, ...propertyRowRange(drag.anchor, property)]));
+        } else {
+          const cell = hit?.closest<HTMLElement>('[data-property-key]');
+          const key = cell && event.currentTarget.contains(cell) ? cell.dataset.propertyKey : undefined;
+          if (!key || key === drag.target || !visibleTargets.includes(key)) return;
+          drag.target = key;
+          setSelected(propertyRange(drag.anchor, key));
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented &&
+            !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
+          setSelected(new Set());
+          selectionAnchor.current = undefined;
+          selectionDrag.current = null;
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
+      onCopy={(event) => {
+        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !selected.size) return;
+        try {
+          const chosen = targets.filter((target) => selected.has(target.key));
+          if (!chosen.length) return;
+          event.clipboardData.setData('text/plain', chosen.map(targetValue).join('\n'));
+          event.preventDefault();
+        } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+      }}
+      onContextMenu={(event) => {
+        if (!(event.target instanceof Element) ||
+            event.target.closest('input, textarea, [contenteditable="true"]')) return;
+        const cell = event.target.closest<HTMLElement>('[data-property-key]');
+        const row = event.target.closest<HTMLElement>('.style-editor-property-row');
+        const title = row?.querySelector<HTMLElement>('.style-editor-property-title');
+        const property = row?.dataset.propertyName;
+        const visible = displayedKeys();
+        const rowKeys = property ? columns.map((column) => propertyKey(column, property)).filter((key) => visible.has(key)) : [];
+        const key = cell?.dataset.propertyKey ?? rowKeys[0];
+        if (!key || (cell ? !event.currentTarget.contains(cell) : !row || !event.currentTarget.contains(row))) return;
+        event.preventDefault();
+        try {
+          if (!window.frayBridge) throw new Error('Native property menu is unavailable: renderer bridge is missing.');
+          const preserve = cell ? selected.has(key) : rowKeys.every((rowKey) => selected.has(rowKey));
+          const chosen = preserve ? selected : new Set(cell ? [key] : rowKeys);
+          setSelected(chosen);
+          if (!preserve) {
+            selectionAnchor.current = key;
+          }
+          (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
+          const values = targets.filter((target) => chosen.has(target.key));
+          const id = crypto.randomUUID();
+          propertyMenu.current = { id, keys: new Set(chosen) };
+          window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
+            values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) && !drafts.has(key)));
+        } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+      }}
+      onPaste={(event) => {
+        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !selected.size) return;
+        event.preventDefault();
+        pasteProperties(event.clipboardData.getData('text/plain'), selected);
+      }}>
       <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
           <NativeButton variant="fray-button-small" key={name} aria-pressed={category === name}
@@ -579,7 +917,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
           <NativeDropdown label="Compact variant" value={columns.find((column) => column.active)?.id ?? ''} disabled={!columns.length}
             options={columns.length ? columns.map((column, index) => ({
-              value: column.id, label: columnsTemplate ? `${index + 1}: ${column.variant.name}` : column.variant.name,
+              value: column.id, label: comparison ? `${index + 1}: ${column.variant.name}` : column.variant.name,
             })) :
               [{ value: '', label: 'No variants' }]}
             onChange={(value) => columns.find((column) => column.id === value)?.onPreview()} />
@@ -596,24 +934,57 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </form>
       )}
       <p className="style-editor-native-hint">
-        Explicit values come from the selected state. Dimmed values reflect the preview's CSS cascade when available.
-        Shorthands, inheritance, other declarations, and active states can affect the rendered result.
+        Explicit values come from the selected state. Dimmed values come from the Default state or CSS defaults.
+        The rendered result can vary with inheritance, other declarations, and active states.
       </p>
       {error && <p className="style-editor-error" role="alert">{error}</p>}
       {properties.map((property) => (
-        <div className="style-editor-property-row" key={property.name} data-current={property.name === activeProperty?.name}
+        <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !(event.target instanceof Element) ||
+                event.target.closest('[data-property-key], input, textarea, [role="combobox"]')) return;
+            const button = event.target.closest('button');
+            if (button && !button.classList.contains('style-editor-property-name')) return;
+            event.preventDefault();
+            suppressRowClick.current = !!button;
+            const baseline = new Set(selected);
+            toggleRow(property.name);
+            selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
+              { kind: 'row', pointerId: event.pointerId, anchor: property.name, target: property.name, baseline };
+            event.currentTarget.querySelector<HTMLElement>('.style-editor-property-name')?.focus({ preventScroll: true });
+          }}
           onFocusCapture={() => setActiveProperties((previous) =>
             previous[category] === property.name ? previous : { ...previous, [category]: property.name })}>
-          <div className="style-editor-property-values" style={{ gridTemplateColumns: columnsTemplate }}>
+          <div className="style-editor-property-line"
+            data-row-selected={selectedRows.has(property.name)}
+            data-has-selection={columns.some((column) => selected.has(propertyKey(column, property.name)))}
+            style={{ gridTemplateColumns: `minmax(0, 1fr) minmax(0, ${Math.max(1, columns.filter((column) => column.visible !== false).length)}fr)` }}>
+            <div className="style-editor-property-title" title={property.name}>
+              <button type="button" className="style-editor-property-name"
+                aria-label={`Select all ${property.label} properties`}
+                aria-pressed={selectedRows.has(property.name)}
+                onClick={(event) => {
+                  const suppressed = event.detail > 0 && suppressRowClick.current;
+                  suppressRowClick.current = false;
+                  if (!suppressed) toggleRow(property.name);
+                }}><NativeText>{property.label}</NativeText></button>
+              <button type="button" className="style-editor-property-link"
+                aria-label={`${linked.has(property.name) ? 'Unlink' : 'Link'} ${property.label} values`}
+                aria-pressed={linked.has(property.name)} onClick={() => setLinked((previous) => {
+                  const next = new Set(previous);
+                  if (!next.delete(property.name)) next.add(property.name);
+                  return next;
+                })}>{linked.has(property.name) ? <LinkIcon /> : <LinkOffIcon />}</button>
+            </div>
+          <div className="style-editor-property-values"
+            style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.filter((column) => column.visible !== false).length)}, minmax(0, 1fr))` }}>
             {columns.map((column) => {
               const { variant, state, hub } = column;
-              const key = JSON.stringify([column.id, column.component, variant.id, state, property.name]);
+              const key = propertyKey(column, property.name);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
               const defaultValue = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, property.name);
-              const authoredValue = drafts.get(key) ?? (explicitValue || defaultValue);
-              const computed = !drafts.has(key) && !explicitValue;
-              const inherited = computed;
-              const value = computed ? computedValues.get(key) ?? '' : authoredValue;
+              const implicit = !drafts.has(key) && !explicitValue;
+              const value = drafts.get(key) ?? (explicitValue || defaultValue || stylePropertyDefault(property.name));
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
               const disabled = !column.ready || column.hasDraft(variant.id, state);
               const numericValue = property.name === 'aspect-ratio'
@@ -634,34 +1005,80 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const mode = modes.get(key);
               const graphical = mode !== 'css';
               const emptyNumeric = !!property.rules && !value;
-              const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && keyword) || emptyNumeric);
+              const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && (keyword || implicit)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
-              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={keyword && !computed ? value : ''}
-                options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled}
+              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={keyword ? value : ''}
+                options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled} notifyOnReselect={implicit}
                 onChange={(next) => {
-                  if (apply(column, property.name, next))
+                  if (applyLinked(column, property.name, next))
                     setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
                 }} />;
               return (
-                <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={column.id}
+                <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
-                  onFocusCapture={column.onPreview} title={computed ? 'Value from the preview CSS cascade' : inherited ? 'Value from Default state' : undefined}>
-                  <div className="style-editor-property-line">
-                    <div className="style-editor-property-title" title={property.name}>
-                      <NativeText className="style-editor-property-name">{property.label}</NativeText>
-                      <button type="button" className="style-editor-property-preview"
-                        aria-label={`Preview ${variant.name} for ${property.label}`}
-                        onFocus={column.onPreview} onClick={column.onPreview}>
-                        <NativeText>{property.label}</NativeText>
-                      </button>
-                    </div>
+                  data-selected={selected.has(key)} data-property-key={key} data-property-draft={drafts.has(key)} role="group" tabIndex={0}
+                  aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
+                  onFocusCapture={column.onPreview} title={implicit ? defaultValue ? 'Value from Default state' : 'CSS default' : undefined}
+                  onPointerDownCapture={(event) => {
+                    if (event.button !== 0 || !(event.target instanceof Element)) return;
+                    if ((event.metaKey || event.ctrlKey || event.shiftKey) &&
+                        event.target.closest('.style-editor-property-input') &&
+                        event.target.closest('button, input, textarea, [role="combobox"]')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      selectionDrag.current = null;
+                      selectCell(key, event);
+                      event.currentTarget.focus();
+                      return;
+                    }
+                    if (event.metaKey || event.ctrlKey || event.shiftKey ||
+                        !event.target.closest('button.fray-scrubbing-value')) return;
+                    finishScrub();
+                    try {
+                      const peers = targets.filter((target) => target.key === key ||
+                        (selected.has(key) && selected.has(target.key)) ||
+                        (linked.has(property.name) && target.property.name === property.name));
+                      scrubStart.current = { key, values: new Map(peers.map((target) => [target.key, targetValue(target)])),
+                        token: Symbol(), pointerId: event.pointerId };
+                    } catch (problem) {
+                      scrubStart.current = null;
+                      setError(problem instanceof Error ? problem.message : String(problem));
+                    }
+                  }}
+                  onLostPointerCapture={(event) => {
+                    if (scrubStart.current?.pointerId === event.pointerId) finishScrub();
+                  }}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0 || !(event.target instanceof Element)) return;
+                    const control = event.target.closest('button, input, textarea, [role="combobox"]');
+                    if (control && !event.metaKey && !event.ctrlKey && !event.shiftKey) return;
+                    event.preventDefault();
+                    selectCell(key, event);
+                    selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
+                      { kind: 'cell', pointerId: event.pointerId, anchor: key, target: key };
+                    event.currentTarget.focus();
+                  }}
+                  onClickCapture={(event) => {
+                    if ((event.metaKey || event.ctrlKey || event.shiftKey) &&
+                        event.target instanceof Element && event.target.closest('.style-editor-property-input')) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      selectCell(key, event);
+                    }
+                  }}>
                     <div className="style-editor-property-input">
                       {graphical && property.name === 'font-family' ? (
                         <span className="style-editor-keyword-control"><NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
+                          className="style-editor-property-font-input"
                           invalid={invalid} placeholder="No value shown"
                           onChange={(next) => editText(key, column, property.name, next, false)}
                           onSelect={(family) => {
-                            if (apply(column, property.name, cssFontFamily(family)))
+                            if (applyLinked(column, property.name, cssFontFamily(family)))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }}
                           onBlur={() => {
@@ -675,32 +1092,33 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
                           placeholder={emptyNumeric ? 'Not available' : undefined}
                           validate={(next) => CSS.supports(property.name, next)}
-                          keywords={choices} implicit={computed}
+                          keywords={choices} implicit={implicit}
                           onUncommittedDraft={(draft) => {
                             const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
                             const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
                             if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key))
                               setDrafts((previous) => new Map(previous).set(key, draft));
                           }}
-                          onValueChange={(next) => { apply(column, property.name, next); }} />
+                          onValueChange={(next) => { applyLinked(column, property.name, next); }} />
                       ) : graphical && canVisualize && color ? (
                         <span className="style-editor-keyword-control"><NativeColorField label={label} value={emptyBackground ? '' : value}
                           modes={property.name === 'background-color' ? ['solid'] :
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
-                          onChange={(next) => { apply(column, property.name, next); }} />{keywordMenu}</span>
-                      ) : graphical && !drafts.has(key) && (keyword || computed || !value) ? (
-                        <NativeDropdown label={label} value={computed ? '' : value} disabled={disabled}
-                          placeholder={computed && value ? choices.find((option) => option.value === value)?.label ?? value : 'Not available'}
+                          onChange={(next) => { applyLinked(column, property.name, next); }} />{keywordMenu}</span>
+                      ) : graphical && !drafts.has(key) && (keyword || implicit || !value) ? (
+                        <NativeDropdown label={label} value={implicit && !keyword ? '' : value} disabled={disabled}
+                          notifyOnReselect={implicit}
+                          placeholder={implicit && value ? choices.find((option) => option.value === value)?.label ?? value : 'Not available'}
                           options={choices} onChange={(next) => {
-                            if (apply(column, property.name, next))
+                            if (applyLinked(column, property.name, next))
                               setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
                           }} />
                       ) : graphical ? (
                         <span className="style-editor-keyword-control"><span className="style-editor-property-graphic-empty" role="img"
                           aria-label={`No graphical control available for ${label}`} />{keywordMenu}</span>
                       ) : (
-                        <input aria-label={label} value={authoredValue} placeholder="No value shown" disabled={disabled}
+                        <input className="style-editor-property-css-input" aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
                           aria-invalid={invalid}
                           onChange={(event) => editText(key, column, property.name, event.target.value)}
                           onBlur={() => {
@@ -731,10 +1149,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           }}>Reset</button>
                       )}
                     </div>
-                  </div>
-                </div>
+                </NativeContainer>
               );
             })}
+          </div>
           </div>
           {category === 'Custom' && <button type="button" className="style-editor-property-remove" disabled={!ready}
             aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}

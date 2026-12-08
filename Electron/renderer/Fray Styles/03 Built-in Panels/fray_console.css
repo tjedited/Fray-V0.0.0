@@ -160,10 +160,11 @@
 }
 
 .console-command {
+  box-sizing: border-box;
+  min-height: var(--fray-container-row-height);
   --entry-inset: 8px;
   --entry-time-overhang: calc(var(--entry-inset) + 4px);
   --entry-title-line-height: calc(12px * 1.35);
-  --entry-color: #1f6fd1;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
@@ -171,16 +172,10 @@
   user-select: none;
 }
 
-.console-command[data-severity="command"],
-.console-command[data-severity="info"] { --entry-color: #fff; }
-.console-command[data-severity="success"] { --entry-color: #2fa05a; --entry-border: #2fa05a; }
-.console-command[data-severity="warning"] { --entry-color: #d9a21b; --entry-border: #d9a21b; }
-.console-command[data-severity="error"] { --entry-color: #d63232; --entry-border: #d63232; }
-
 .console-command[data-severity="success"] .console-command-type,
 .console-command[data-severity="warning"] .console-command-type,
 .console-command[data-severity="error"] .console-command-type {
-  color: var(--entry-border);
+  color: var(--fray-container-severity-color);
 }
 
 /* A selected entry stays bright, with a lightened background and a white outline. */

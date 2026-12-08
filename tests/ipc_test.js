@@ -1427,6 +1427,111 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
     }
 });
 
+test('Style Editor native menu copies values and routes paste and select-all to its grid', async () => {
+    const app = new EventEmitter();
+    app.setName = () => {};
+    app.dock = { setIcon() {} };
+    app.whenReady = () => Promise.resolve();
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    let ipc;
+    let win;
+    let nativeMenu;
+    let popupOwner;
+    let clipboardText = '12px\n24px';
+    const sent = [];
+    class ProbeIPCManager extends EventEmitter {
+        constructor() { super(); ipc = this; }
+        send() {}
+        markNotReady() {}
+        forgetNeighbor() {}
+    }
+    class BrowserWindow extends EventEmitter {
+        constructor() {
+            super();
+            win = this;
+            this.webContents = new EventEmitter();
+            this.webContents.send = (...args) => sent.push(args);
+        }
+        setWindowButtonVisibility() {}
+        setVibrancy() {}
+        loadURL() {}
+        loadFile() { return Promise.resolve(); }
+        isDestroyed() { return false; }
+    }
+    const originalLoad = Module._load;
+    const originalPort = process.env.FRAY_ENGINE_PORT;
+    const originalTitle = process.title;
+    const mainPath = require.resolve(path.join(mainDirectory, 'main'));
+    Module._load = function (request, ...args) {
+        if (request === 'electron') return {
+            app, BrowserWindow, ipcMain,
+            nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+            clipboard: {
+                writeText: (text) => { clipboardText = text; },
+                readText: () => Promise.resolve(clipboardText),
+            },
+            Menu: {
+                buildFromTemplate: (items) => ({ popup: ({ window }) => { nativeMenu = items; popupOwner = window; } }),
+                setApplicationMenu() {},
+            },
+        };
+        if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
+            return { IPCManager: ProbeIPCManager };
+        return originalLoad.call(this, request, ...args);
+    };
+    process.env.FRAY_ENGINE_PORT = '12345';
+    try {
+        delete require.cache[mainPath];
+        require(mainPath);
+        await waitUntil(() => ipc, 'Main property menu initialization');
+        ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_LAUNCH,
+        }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
+        await waitUntil(() => win, 'Property menu window');
+        const event = { sender: win.webContents };
+        ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true);
+        assert.equal(popupOwner, win);
+        assert.deepEqual(nativeMenu.map((item) => item.label), ['Copy', 'Paste', 'Select All']);
+        assert.equal(nativeMenu[0].enabled, true);
+        assert.equal(nativeMenu[1].enabled, true);
+        nativeMenu[0].click();
+        assert.equal(clipboardText, '10px\n20px');
+        clipboardText = '12px\n24px';
+        nativeMenu[1].click();
+        await waitUntil(() => sent.some((item) => item[2] === 'paste'), 'Native property paste');
+        assert.deepEqual(sent.find((item) => item[2] === 'paste'),
+            ['fray:style-property-menu-action', 'grid-menu', 'paste', '12px\n24px']);
+        nativeMenu[2].click();
+        assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'select-all', '']);
+        ipcMain.emit('fray:style-property-menu', event, 'locked-menu', '', false);
+        assert.equal(nativeMenu[0].enabled, false);
+        assert.equal(nativeMenu[1].enabled, false);
+        const previousMenu = nativeMenu;
+        const previousLog = log.electronError;
+        const errors = [];
+        log.electronError = (text) => errors.push(text);
+        try {
+            ipcMain.emit('fray:style-property-menu', { sender: {} }, 'untrusted', 'text', true);
+            ipcMain.emit('fray:style-property-menu', event, '', 'text', true);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true);
+            assert.equal(nativeMenu, previousMenu);
+            assert.equal(errors.length, 3);
+        } finally { log.electronError = previousLog; }
+    } finally {
+        delete require.cache[mainPath];
+        Module._load = originalLoad;
+        log.setSink(undefined);
+        process.title = originalTitle;
+        if (originalPort === undefined) delete process.env.FRAY_ENGINE_PORT;
+        else process.env.FRAY_ENGINE_PORT = originalPort;
+    }
+});
+
 test('Main prompts survive Engine disconnect and remain available afterwards', async () => {
     const app = new EventEmitter();
     app.whenReady = () => Promise.resolve();

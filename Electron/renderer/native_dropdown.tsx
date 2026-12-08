@@ -37,6 +37,7 @@ export type NativeDropdownProps = {
   previewState?: { hover?: boolean; pressed?: boolean; focused?: boolean; keyboardFocus?: boolean };
 } & (
   | { /** Single selection. */ multiple?: false; /** Selected value. */ value: string;
+      /** Notify when the selected option is chosen again. */ notifyOnReselect?: boolean;
       /** Receives the selected value. */ onChange: (value: string) => void }
   | { /** Multiple independent selections. */ multiple: true; /** Selected values. */ value: readonly string[];
       /** Receives all selected values. */ onChange: (values: string[]) => void }
@@ -141,7 +142,7 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
         ? props.value.filter((item) => item !== option.value) : [...props.value, option.value]);
     } else {
       setOpen(false);
-      if (option.value !== props.value) props.onChange(option.value);
+      if (option.value !== props.value || props.notifyOnReselect) props.onChange(option.value);
     }
     trigger.current?.focus();
   }

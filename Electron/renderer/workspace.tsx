@@ -1293,10 +1293,13 @@ export default function Workspace(): React.JSX.Element {
   stepRef.current = stepHistory;
 
   useEffect(() => window.frayBridge?.onHistoryStep((direction) => {
-    // Text fields keep their own undo; shared history applies everywhere else.
+    // Unfinished text keeps native undo; saved property values use shared history.
     const focused = document.activeElement;
+    const savedPropertyInput = focused instanceof HTMLInputElement &&
+      focused.matches('.style-editor-property-css-input, .style-editor-property-font-input') &&
+      focused.closest('[data-property-key]')?.getAttribute('data-property-draft') === 'false';
     if (focused instanceof HTMLElement && (focused.isContentEditable || focused instanceof HTMLTextAreaElement ||
-        (focused instanceof HTMLInputElement && /^(text|search|url|tel|email|password|number)$/.test(focused.type))))
+        (focused instanceof HTMLInputElement && !savedPropertyInput && /^(text|search|url|tel|email|password|number)$/.test(focused.type))))
       document.execCommand(direction);
     else stepRef.current(direction);
   }), []);

@@ -1,8 +1,12 @@
+:root {
+  --fray-container-row-height: calc(12px * 1.35 + 18px);
+}
+
 .fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-default"] {
   padding: 8px;
   border: 1px solid rgb(255 255 255 / 22%);
   border-radius: 8px;
-  background: color-mix(in srgb, color-mix(in srgb, var(--entry-color, #1f6fd1) 55%, #111) var(--command-fill), transparent);
+  background: color-mix(in srgb, color-mix(in srgb, #fff 55%, #111) var(--command-fill), transparent);
   animation: console-command-flash 3s ease-out;
   filter: opacity(var(--command-opacity));
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
@@ -13,7 +17,45 @@
   transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
   filter: opacity(1);
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
-  border-color: var(--entry-border, rgb(255 255 255 / 22%));
+  border-color: rgb(255 255 255 / 22%);
+}
+
+.fray-native-container:where(:not([data-fray-custom])):is([data-fray-variant="fray-container-info"], [data-fray-variant="fray-container-success"], [data-fray-variant="fray-container-warning"], [data-fray-variant="fray-container-error"]) {
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 8px;
+  background: color-mix(in srgb, color-mix(in srgb, var(--fray-container-severity-color) 55%, #111) var(--command-fill), transparent);
+  animation: console-command-flash 3s ease-out;
+  filter: opacity(var(--command-opacity));
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 0%);
+  transition: --command-fill .25s ease, filter 3s ease, border-color 3s ease, box-shadow 3s ease;
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-info"] {
+  --fray-container-severity-color: #fff;
+  --fray-container-severity-border: rgb(255 255 255 / 22%);
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-success"] {
+  --fray-container-severity-color: #2fa05a;
+  --fray-container-severity-border: #2fa05a;
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-warning"] {
+  --fray-container-severity-color: #d9a21b;
+  --fray-container-severity-border: #d9a21b;
+}
+
+.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-error"] {
+  --fray-container-severity-color: #d63232;
+  --fray-container-severity-border: #d63232;
+}
+
+.fray-native-container:where(:not([data-fray-custom])):is([data-fray-variant="fray-container-info"], [data-fray-variant="fray-container-success"], [data-fray-variant="fray-container-warning"], [data-fray-variant="fray-container-error"]):hover:not([aria-disabled="true"]) {
+  transition: --command-fill .25s ease, filter .1s ease, border-color .1s ease, box-shadow .1s ease;
+  filter: opacity(1);
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 8%);
+  border-color: var(--fray-container-severity-border);
 }
 
 .fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="fray-container-notification"] {

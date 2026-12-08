@@ -98,6 +98,7 @@ let dirty = false;
 let contents = initialContents;
 let epoch = 0;
 let expectedEpoch = 0;
+let propertyGesture: { token: symbol; before: string; epoch: number } | null = null;
 
 /**
  * Publishes component catalogs together so a save cannot lose another component's changes.
@@ -309,14 +310,17 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
  * One revision labels the shared cabinet; see {@link parseCatalogs}.
  * @param kind Component being changed.
  * @param catalog Proposed custom variants and overrides.
+ * @param additional Other component catalogs changed in the same revision.
+ * @param gesture Optional property gesture whose intermediate values remain local.
  */
-function save(kind: ComponentKind, catalog: Catalog): void {
+function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<ComponentKind, Catalog>> = {}, gesture?: symbol): void {
+  if (propertyGesture && propertyGesture.token !== gesture) finishComponentPropertyGesture(propertyGesture.token);
   /**
    * Selects the proposed catalog or the latest unchanged component catalog.
    * @param component Component whose catalog is needed.
    * @returns Custom variants and built-in overrides.
    */
-  const current = (component: ComponentKind): Catalog => component === kind ? catalog : {
+  const current = (component: ComponentKind): Catalog => component === kind ? catalog : additional[component] ?? {
     variants: snapshots[component].variants.filter((variant) => variant.id.startsWith('custom-')),
     overrides: snapshots[component].builtInOverrides,
   };
@@ -356,23 +360,103 @@ function save(kind: ComponentKind, catalog: Catalog): void {
   });
   const checked = parseCatalogs(next);
   const before = contents;
+  if (gesture && !propertyGesture) propertyGesture = { token: gesture, before, epoch };
   contents = next;
   dirty = true;
   const nextEdit = ++edit;
   apply(checked);
-  if (!sender || !epoch) {
+  if (gesture) return;
+  sendSave(before, nextEdit, epoch);
+}
+
+/**
+ * Sends a guarded registry revision without waiting for its independent result.
+ * The captured baseline prevents another database or edit from being overwritten.
+ * This files the prepared card; see {@link finishComponentPropertyGesture}.
+ * @param before Registry before the revision.
+ * @param revision Local edit generation.
+ * @param selectedEpoch Database generation captured when the edit began.
+ */
+function sendSave(before: string, revision: number, selectedEpoch: number): void {
+  if (!sender || !selectedEpoch || selectedEpoch !== epoch) {
     const error = 'Component variants are not synchronized. Your changes have not been saved.';
     publishError(error);
     log.electronError(error);
     return;
   }
   try {
-    sender({ before, contents, save: true, edit: nextEdit, epoch });
+    sender({ before, contents, save: true, edit: revision, epoch: selectedEpoch });
   } catch (error) {
     const message = `Could not send component variants: ${error instanceof Error ? error.message : String(error)}`;
     publishError(message);
     log.electronError(message);
   }
+}
+
+/**
+ * Persists the last live value of a property gesture as one history revision.
+ * Intermediate values update previews locally without filling history with pointer movements.
+ * This files the final position of the dial; see {@link updateComponentProperties}.
+ * @param token Identity of the gesture to finish.
+ */
+export function finishComponentPropertyGesture(token: symbol): void {
+  if (!propertyGesture || propertyGesture.token !== token) return;
+  const { before, epoch: selectedEpoch } = propertyGesture;
+  propertyGesture = null;
+  sendSave(before, edit, selectedEpoch);
+}
+
+/** A single declaration update in the shared component registry. */
+export interface ComponentPropertyUpdate {
+  component: ComponentKind;
+  variantId: string;
+  state: ButtonVariantState;
+  property: string;
+  value: string;
+}
+
+/**
+ * Saves a group of property edits as one shared registry revision.
+ * Linked controls and paste can affect different component catalogs at once.
+ * The batch is prepared before filing, like editing several cards in one transaction.
+ * See {@link save} for persistence and history.
+ * @param updates Validated property assignments in display order.
+ * @param gesture Optional identity for a live scrubbing gesture.
+ */
+export function updateComponentProperties(updates: readonly ComponentPropertyUpdate[], gesture?: symbol): void {
+  const catalogs: Partial<Record<ComponentKind, Catalog>> = {};
+  let changed = false;
+  for (const { component, variantId, state, property, value } of updates) {
+    const snapshot = snapshots[component];
+    if (!snapshot.ready) throw new Error(`${component} variants have not loaded.`);
+    const catalog = catalogs[component] ?? {
+      variants: snapshot.variants.filter((variant) => variant.id.startsWith('custom-')),
+      overrides: [...snapshot.builtInOverrides],
+    };
+    if (variantId.startsWith('custom-')) {
+      const current = catalog.variants.find((variant) => variant.id === variantId);
+      if (!current) throw new Error(`Unknown ${component} variant: ${variantId}`);
+      const declarations = updateVariantDeclaration(current.styles[state], property, value);
+      if (declarations !== current.styles[state]) changed = true;
+      const styles = { ...current.styles, [state]: declarations };
+      catalog.variants = catalog.variants.map((variant) => variant.id === variantId ? { ...current, styles } : variant);
+    } else {
+      const base = packaged[component].find((variant) => variant.id === variantId);
+      if (!base) throw new Error(`Unknown built-in ${component} variant: ${variantId}`);
+      const existing = catalog.overrides.find((item) => item.id === variantId);
+      const previous = existing ? existing.styles : {
+        default: '', enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+      };
+      const declarations = updateVariantDeclaration(previous[state], property, value, base.styles[state]);
+      if (declarations !== previous[state]) changed = true;
+      const styles = { ...previous, [state]: declarations };
+      catalog.overrides = catalog.overrides.filter((item) => item.id !== variantId);
+      if (buttonVariantStates.some((key) => styles[key].trim())) catalog.overrides = [...catalog.overrides, { id: variantId, styles }];
+    }
+    catalogs[component] = catalog;
+  }
+  const first = updates[0]?.component;
+  if (first && changed) save(first, catalogs[first]!, catalogs, gesture);
 }
 
 /**

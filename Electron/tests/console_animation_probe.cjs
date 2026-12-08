@@ -206,12 +206,14 @@ app.whenReady().then(async () => {
             const target = document.querySelector(selector);
             const selectedBorder = getComputedStyle(target).borderTopColor;
             return { items: items.map((item) => ({
-                tag: item.tagName, variant: item.dataset.frayVariant, radius: getComputedStyle(item).borderRadius,
+                tag: item.tagName, severity: item.dataset.severity, variant: item.dataset.frayVariant, radius: getComputedStyle(item).borderRadius,
             })), selectedBorder };
         }, shortEntry);
         assert.ok(containers.items.length > 0 && containers.items.every((item) => item.tag === 'ARTICLE' &&
-            item.variant === 'fray-container-default' && item.radius === '17px'),
-        'Console entries must follow the editable Container variant and retain article semantics');
+            (item.severity === 'command'
+                ? item.variant === 'fray-container-default' && item.radius === '17px'
+                : item.variant === `fray-container-${item.severity}` && item.radius === '8px')),
+        'Console entries must use their editable command or severity Container and retain article semantics');
         assert.equal(containers.selectedBorder, 'rgb(255, 255, 255)', 'Selected entries must retain their selection outline');
         await moveTo(shortEntry);
         await wait(300);

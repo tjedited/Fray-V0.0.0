@@ -160,6 +160,14 @@ const frayBridge = {
    * @returns Nothing; Main shows the menu and copies on its own.
    */
   showEntryMenu: (text) => electron.ipcRenderer.send("fray:entry-menu", text),
+  /** Opens the native property selection menu. @param id Menu identity. @param text Values to copy. @param canPaste Whether values can be pasted. */
+  showStylePropertyMenu: (id, text, canPaste) => electron.ipcRenderer.send("fray:style-property-menu", id, text, canPaste),
+  /** Receives independent property menu actions. @param handler Action listener. @returns Listener cleanup. */
+  onStylePropertyMenuAction: (handler) => {
+    const listener = (_event, id, action, text) => handler(id, action, text);
+    electron.ipcRenderer.on("fray:style-property-menu-action", listener);
+    return () => electron.ipcRenderer.removeListener("fray:style-property-menu-action", listener);
+  },
   /** Subscribe to the Console menu's Select All request.
    * @param handler Called when the user chooses Select All.
    * @returns A function that removes this IPC listener.

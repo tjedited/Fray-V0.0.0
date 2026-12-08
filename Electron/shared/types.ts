@@ -185,6 +185,10 @@ export interface FrayBridge {
   showEntryMenu(text: string): void;
   /** Subscribes to the Console menu's Select All action. @param handler Menu listener. @returns Unsubscribe function. */
   onConsoleSelectAll(handler: () => void): () => void;
+  /** Opens the native property menu. @param id Menu identity. @param text Selected values to copy. @param canPaste Whether a selection can receive values. */
+  showStylePropertyMenu(id: string, text: string, canPaste: boolean): void;
+  /** Subscribes to independent property menu actions. @param handler Menu action listener. @returns Unsubscribe function. */
+  onStylePropertyMenuAction(handler: (id: string, action: 'paste' | 'select-all', text: string) => void): () => void;
 }
 /** Prompt input value, dismissal, or error reported by the renderer. */
 export type PromptResult = {

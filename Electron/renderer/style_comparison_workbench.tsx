@@ -338,7 +338,6 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             const variant = snapshot.variants.find((candidate) => candidate.id === column.variant);
             return <section className="style-editor-comparison-column" key={column.id}
               aria-label={`Comparison column ${index + 1}`}
-              data-column-id={column.id}
               data-active={column.id === activeColumn.id}
               data-visible={visibleIds.has(column.id)}
               onFocusCapture={() => focusColumn(column.id)}>
@@ -457,7 +456,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
         {missingVariants ? <p role="status">Select available variants in all columns to show properties.</p> :
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
             setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub}
-            ready={enabled && activeCatalog.hub.current().ready} columnsTemplate={template} />}
+            ready={enabled && activeCatalog.hub.current().ready} comparison />}
       </div>
     </div>
   </div>;

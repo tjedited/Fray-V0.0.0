@@ -12,7 +12,7 @@
 }
 
 .fray-native-link:where(:not([data-fray-custom]))[data-fray-variant="fray-link-default"]:focus-visible {
-  outline: auto;
+  outline: 2px solid #fff;
 }
 
 .fray-native-link:where(:not([data-fray-custom]))[data-fray-variant="fray-link-notification-description"] {
@@ -27,7 +27,7 @@
 }
 
 .fray-native-link:where(:not([data-fray-custom]))[data-fray-variant="fray-link-notification-description"]:focus-visible {
-  outline: auto;
+  outline: 2px solid #fff;
 }
 
 .fray-native-link:where(:not([data-fray-custom]))[data-fray-variant="fray-link-notification-console"] {
@@ -47,7 +47,7 @@
 }
 
 .fray-native-link:where(:not([data-fray-custom]))[data-fray-variant="fray-link-notification-console"]:focus-visible {
-  outline: auto;
+  outline: 2px solid #fff;
 }
 
 button.fray-native-link {

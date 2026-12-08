@@ -514,6 +514,132 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command === 'scrub-history-test') {
+        try {
+            const until = async (script, message) => {
+                const deadline = Date.now() + 7000;
+                while (Date.now() < deadline) {
+                    if (await contents.executeJavaScript(script)) return;
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                }
+                throw new Error(message);
+            };
+            const idle = `Promise.all([import('/component_variant_hub.ts'), import('/style_workbench_hub.ts')])
+                .then(([styles, workbench]) => styles.buttonVariantHub.current().ready &&
+                    !!styles.buttonVariantHub.historyState().epoch && !styles.buttonVariantHub.historyState().dirty &&
+                    !workbench.styleWorkbenchHub.current().pending.length)`;
+            await until(idle, 'Style history did not synchronize.');
+            const point = await contents.executeJavaScript(`(() => {
+                const button = [...document.querySelectorAll('button.fray-scrubbing-value[aria-label="Fray Button Medium width"]')]
+                    .find((element) => element.getClientRects().length);
+                if (!button) throw new Error('Width scrubber was not found.');
+                button.scrollIntoView({ block: 'center' });
+                const rect = button.getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            const before = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+            await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+            await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
+            await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: point.x + 5, y: point.y });
+            await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: point.x + 10, y: point.y });
+            await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: point.x + 10, y: point.y });
+            await until(idle, 'Scrub save did not synchronize.');
+            const after = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (before === after) throw new Error('Scrubbing did not change the registry.');
+            const editMenu = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')?.submenu;
+            const undo = editMenu?.items.find((entry) => entry.label === 'Undo');
+            const redo = editMenu?.items.find((entry) => entry.label === 'Redo');
+            if (!undo?.enabled || !redo?.enabled) throw new Error('History menu is unavailable.');
+            undo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(before)})`,
+                'One undo did not restore the pre-scrub registry.');
+            redo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(after)})`,
+                'Redo did not restore the final scrub registry.');
+            await contents.executeJavaScript(`(() => {
+                const toggle = [...document.querySelectorAll('button[aria-label="Edit CSS for Fray Button Medium width"]')]
+                    .find((element) => element.getClientRects().length);
+                if (!toggle) throw new Error('Width CSS toggle was not found.');
+                toggle.click();
+            })()`);
+            await until(`!![...document.querySelectorAll('input[aria-label="Fray Button Medium width"]')]
+                .find((element) => element.getClientRects().length)`, 'Width CSS input was not found.');
+            await contents.executeJavaScript(`(() => {
+                const input = [...document.querySelectorAll('input[aria-label="Fray Button Medium width"]')]
+                    .find((element) => element.getClientRects().length);
+                input.focus();
+                input.select();
+            })()`);
+            await contents.insertText('48px');
+            await until(idle, 'Typed CSS did not synchronize.');
+            const typed = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (typed === after) throw new Error('Typed CSS did not change the registry.');
+            undo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(after)})`,
+                'Undo from the focused CSS field did not restore the prior value.');
+            redo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(typed)})`,
+                'Redo from the focused CSS field did not restore the typed value.');
+            await contents.executeJavaScript(`(() => {
+                const input = document.activeElement;
+                if (!(input instanceof HTMLInputElement)) throw new Error('CSS field lost focus.');
+                input.select();
+            })()`);
+            await contents.insertText('not-a-width');
+            if (!await contents.executeJavaScript(`document.activeElement?.closest('[data-property-key]')?.getAttribute('data-property-draft') === 'true'`))
+                throw new Error('Invalid CSS was not retained as a draft.');
+            undo.click();
+            await until(`document.activeElement instanceof HTMLInputElement && document.activeElement.value === '48px'`,
+                'Native undo did not restore the unfinished CSS draft.');
+            if (await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`) !== typed)
+                throw new Error('Undoing an unfinished draft changed saved property history.');
+            await contents.executeJavaScript(`(() => {
+                const button = [...document.querySelectorAll('button[aria-label="Fray Button Medium box-sizing"]')]
+                    .find((element) => element.getClientRects().length);
+                if (!button) throw new Error('Box sizing dropdown was not found.');
+                button.focus();
+                button.click();
+            })()`);
+            await until(`!!document.querySelector('[role="listbox"][aria-label="Fray Button Medium box-sizing"]')`,
+                'Box sizing dropdown did not open.');
+            await contents.executeJavaScript(`(() => {
+                const options = [...document.querySelectorAll('[role="listbox"][aria-label="Fray Button Medium box-sizing"] [role="option"]')];
+                const option = options.find((item) => item.dataset.value === 'content-box' && item.getAttribute('aria-selected') !== 'true') ||
+                    options.find((item) => item.dataset.value === 'border-box' && item.getAttribute('aria-selected') !== 'true');
+                if (!option) throw new Error('No alternate box sizing option.');
+                option.click();
+            })()`);
+            await until(idle, 'Dropdown edit did not synchronize.');
+            const dropdown = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (dropdown === typed) throw new Error('Dropdown did not change the registry.');
+            undo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(typed)})`,
+                'Undo did not restore the value before the dropdown edit.');
+            redo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(dropdown)})`,
+                'Redo did not restore the dropdown edit.');
+            await contents.executeJavaScript(`(() => {
+                const reset = [...document.querySelectorAll('button[aria-label="Remove Fray Button Medium width declarations"]')]
+                    .find((element) => element.getClientRects().length);
+                if (!reset) throw new Error('Width reset was not found.');
+                reset.focus();
+                reset.click();
+            })()`);
+            await until(idle, 'Property reset did not synchronize.');
+            const reset = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (reset === dropdown) throw new Error('Property reset did not change the registry.');
+            undo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(dropdown)})`,
+                'Undo did not restore the property reset.');
+            redo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(reset)})`,
+                'Redo did not reapply the property reset.');
+            console.log('SCRUB_HISTORY_TEST:PASS');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command === 'workbench-storage-test') {
         try {
             await contents.executeJavaScript(`(async () => {

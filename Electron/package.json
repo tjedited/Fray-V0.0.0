@@ -41,6 +41,7 @@
     "@mui/material": "^9.6.0",
     "@orshot/colorshot": "^0.2.0",
     "gsap": "^3.15.1",
+    "mdn-data": "^2.38.1",
     "postcss": "^8.5.33",
     "protobufjs": "^8.8.1",
     "react": "^19.2.0",

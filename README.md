@@ -408,7 +408,8 @@ columns restored by undo. A column's Reset restores its built-in variant across
 all states and clears its unfinished drafts; custom variants cannot be reset.
 Custom-property removal applies to the currently selected column's component.
 Variant management and raw CSS editing are currently unavailable in the workbench.
-Linked and multi-selection editing remain future work. The Engine stores those
+Property containers support multi-selection, copy and paste, and linked editing.
+The Engine stores those
 variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
 The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Dropdown Menu, Autocomplete, Accordion Group, Scrollable Text, and Slider variants. The Style Editor's Component
 selector switches between these components while preserving drafts. Text starts with

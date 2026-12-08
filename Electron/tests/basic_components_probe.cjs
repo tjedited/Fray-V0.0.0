@@ -346,6 +346,367 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountPropertySelectionProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            /** Checks newly mounted property containers for the Console's blue flash. */
+            async function checkPropertyFlash() {
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                const flashing = await window.webContents.executeJavaScript(`(() =>
+                    [...document.querySelectorAll('#property-selection-probe .style-editor-property-value')]
+                        .map((cell) => {
+                            const style = getComputedStyle(cell);
+                            return { animation: style.animationName, fill: style.getPropertyValue('--command-fill').trim() };
+                        }).filter((style) => style.animation !== 'none' || style.fill !== '0%'))()`);
+                if (flashing.length) throw new Error(`Property containers flashed: ${JSON.stringify(flashing[0])}`);
+            }
+            await checkPropertyFlash();
+            await window.webContents.executeJavaScript(`(() => {
+                const category = [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
+                    .find((button) => button.textContent === 'Borders');
+                if (!category) throw new Error('Borders category is missing.');
+                category.click();
+            })()`);
+            await checkPropertyFlash();
+            await window.webContents.executeJavaScript(`(() => {
+                const category = [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
+                    .find((button) => button.textContent === 'Dimensions');
+                if (!category) throw new Error('Dimensions category is missing.');
+                category.click();
+            })()`);
+            await checkPropertyFlash();
+            const point = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe .style-editor-property-value');
+                const rect = cell.getBoundingClientRect();
+                const x = rect.left + 4, y = rect.top + rect.height / 2;
+                if (document.elementFromPoint(x, y) !== cell) throw new Error('Property value blank area is obscured.');
+                return { x, y };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            const result = await window.webContents.executeJavaScript(`(() => {
+                const cells = [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')][0]
+                    .querySelectorAll('.style-editor-property-value');
+                const style = getComputedStyle(cells[0]);
+                return { selected: cells[0].dataset.selected, other: cells[1].dataset.selected,
+                    hover: cells[0].matches(':hover'), border: style.borderColor };
+            })()`);
+            if (result.selected !== 'true' || result.other !== 'false' || !result.hover || result.border !== 'rgb(255, 255, 255)')
+                throw new Error(`Property container click or hovered selection appearance failed: ${JSON.stringify(result)}`);
+            await window.webContents.debugger.sendCommand('DOM.enable');
+            await window.webContents.debugger.sendCommand('CSS.enable');
+            const { root: selectionRoot } = await window.webContents.debugger.sendCommand('DOM.getDocument');
+            const { nodeId: selectedNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: selectionRoot.nodeId, selector: '#property-selection-probe .style-editor-property-value',
+            });
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: selectedNode, forcedPseudoClasses: ['focus', 'focus-visible'],
+            });
+            const outline = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector('#property-selection-probe .style-editor-property-value'));
+                return { width: style.outlineWidth, style: style.outlineStyle, border: style.borderStyle };
+            })()`);
+            if (outline.style !== 'none' || outline.border !== 'solid')
+                throw new Error(`Selected property has an additional focus outline: ${JSON.stringify(outline)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId: selectedNode, forcedPseudoClasses: [] });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+            });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+            });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const escaped = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe .style-editor-property-value');
+                const grid = cell.closest('.style-editor-native-properties');
+                const style = getComputedStyle(cell);
+                return { selected: cell.dataset.selected, focused: cell === document.activeElement,
+                    gridFocused: grid === document.activeElement, gridOutline: getComputedStyle(grid).outlineStyle,
+                    outline: style.outlineStyle, border: style.borderStyle };
+            })()`);
+            if (escaped.selected !== 'false' || escaped.focused || !escaped.gridFocused ||
+                escaped.gridOutline !== 'none' || escaped.outline !== 'none' || escaped.border !== 'solid')
+                throw new Error(`Escape must deselect without leaving a container focus border: ${JSON.stringify(escaped)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+            const secondPoint = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[0]
+                    .querySelectorAll('.style-editor-property-value')[1];
+                const rect = cell.getBoundingClientRect();
+                return { x: rect.left + 4, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...secondPoint });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, modifiers: 8, ...secondPoint });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, modifiers: 8, ...secondPoint });
+            const shiftSelection = await window.webContents.executeJavaScript(`(() => {
+                const cells = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[0]
+                    .querySelectorAll('.style-editor-property-value');
+                const line = cells[0].closest('.style-editor-property-line');
+                return { selected: [...cells].map((cell) => cell.dataset.selected), text: window.getSelection().toString(),
+                    row: line.dataset.rowSelected, shadow: getComputedStyle(line).boxShadow,
+                    borders: [...cells].map((cell) => getComputedStyle(cell).borderColor) };
+            })()`);
+            if (shiftSelection.selected.some((selected) => selected !== 'true') || shiftSelection.text ||
+                shiftSelection.row !== 'true' || shiftSelection.shadow === 'none' ||
+                shiftSelection.borders.some((border) => border !== 'rgba(0, 0, 0, 0)'))
+                throw new Error(`Shift-click selection failed: ${JSON.stringify(shiftSelection)}`);
+            const gridPoints = await window.webContents.executeJavaScript(`(() =>
+                [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3).map((row) =>
+                    [...row.querySelectorAll('.style-editor-property-value')].map((cell) => {
+                        const rect = cell.getBoundingClientRect();
+                        return { x: rect.left + 4, y: rect.top + rect.height / 2 };
+                    })))()`);
+            /** Reads the first three rows of property selection. @returns {Promise<string[][]>} Selected flags. */
+            async function propertySelection() {
+                return window.webContents.executeJavaScript(`(() =>
+                    [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3)
+                        .map((row) => [...row.querySelectorAll('.style-editor-property-value')].map((cell) => cell.dataset.selected)))()`);
+            }
+            /** Clicks a grid position, optionally extending the selection. @param {object} position Pointer coordinates. @param {number} modifiers Modifier mask. */
+            async function clickGrid(position, modifiers = 0) {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, modifiers, ...position });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, modifiers, ...position });
+            }
+            await clickGrid(gridPoints[0][1], 4);
+            const partialRow = await window.webContents.executeJavaScript(`(() => {
+                const line = document.querySelector('#property-selection-probe .style-editor-property-line');
+                return { row: line.dataset.rowSelected, cells: [...line.querySelectorAll('.style-editor-property-value')]
+                    .map((cell) => cell.dataset.selected) };
+            })()`);
+            if (partialRow.row !== 'false' || JSON.stringify(partialRow.cells) !== JSON.stringify(['true', 'false']))
+                throw new Error(`Deselecting one value must return to individual selection: ${JSON.stringify(partialRow)}`);
+            await clickGrid(gridPoints[0][0]);
+            await clickGrid(gridPoints[2][0], 8);
+            let gridSelection = await propertySelection();
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
+                throw new Error(`Vertical Shift-click selected other columns: ${JSON.stringify(gridSelection)}`);
+            await clickGrid(gridPoints[0][0]);
+            const scrubPoint = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[2];
+                const rect = row.querySelector('.style-editor-property-value .fray-scrubbing-value').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await clickGrid(scrubPoint, 8);
+            gridSelection = await propertySelection();
+            const openedEditor = await window.webContents.executeJavaScript(`!!document.querySelectorAll(
+                '#property-selection-probe .style-editor-property-row')[2].querySelector('.fray-scrubbing-value-input')`);
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]) || openedEditor)
+                throw new Error(`Shift-clicking a value failed selection or opened its editor: ${JSON.stringify(gridSelection)}, ${openedEditor}`);
+            await clickGrid(gridPoints[2][1], 8);
+            gridSelection = await propertySelection();
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Diagonal Shift-click did not select a rectangle: ${JSON.stringify(gridSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...gridPoints[0][0] });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...gridPoints[0][0] });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...gridPoints[2][0] });
+            gridSelection = await propertySelection();
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
+                throw new Error(`Vertical drag did not select the column: ${JSON.stringify(gridSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...gridPoints[2][1] });
+            gridSelection = await propertySelection();
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Diagonal drag did not select a rectangle: ${JSON.stringify(gridSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...gridPoints[1][0] });
+            gridSelection = await propertySelection();
+            if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['false', 'false']]))
+                throw new Error(`Reversing a drag did not shrink the selection: ${JSON.stringify(gridSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: 1, y: 1 });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: 1, y: 1 });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...gridPoints[2][1] });
+            const releasedSelection = await propertySelection();
+            if (JSON.stringify(releasedSelection) !== JSON.stringify(gridSelection))
+                throw new Error(`Releasing outside the list did not end the drag: ${JSON.stringify(releasedSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+            /** Clicks an element using actual pointer input. @param {string} selector Probe element selector. */
+            async function clickPropertyElement(selector) {
+                const coordinates = await window.webContents.executeJavaScript(`(() => {
+                    const element = document.querySelector(${JSON.stringify(selector)});
+                    if (!element) throw new Error('Property probe control is missing.');
+                    const rect = element.getBoundingClientRect();
+                    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+                })()`);
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...coordinates });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...coordinates });
+            }
+            const firstRow = '#property-selection-probe .style-editor-property-row[data-current="true"]';
+            await clickPropertyElement(`${firstRow} .style-editor-property-value:nth-child(2) .fray-scrubbing-value`);
+            await window.webContents.executeJavaScript(`(() => {
+                const cells = document.querySelectorAll(${JSON.stringify(firstRow + ' .style-editor-property-value')});
+                if (cells[0].dataset.selected !== 'true' || cells[1].dataset.selected !== 'false')
+                    throw new Error('Editing a property control changed the selection.');
+            })()`);
+            await clickPropertyElement(`${firstRow} .style-editor-property-link`);
+            await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector(${JSON.stringify(firstRow)});
+                const cells = row.querySelectorAll('.style-editor-property-value');
+                if (row.querySelector('.style-editor-property-link').getAttribute('aria-pressed') !== 'true' ||
+                    cells[0].dataset.selected !== 'true' || cells[1].dataset.selected !== 'false')
+                    throw new Error('Link toggle changed the selection or failed to activate.');
+            })()`);
+            await clickPropertyElement(`${firstRow} .style-editor-property-name`);
+            await window.webContents.executeJavaScript(`(() => {
+                const cells = document.querySelectorAll(${JSON.stringify(firstRow + ' .style-editor-property-value')});
+                const line = document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')});
+                if (![...cells].every((cell) => cell.dataset.selected === 'true') ||
+                    line.dataset.rowSelected !== 'true' || getComputedStyle(line).boxShadow === 'none' ||
+                    [...cells].some((cell) => getComputedStyle(cell).borderColor !== 'rgba(0, 0, 0, 0)'))
+                    throw new Error('Property title did not select the whole row: ' + JSON.stringify({
+                        selected: [...cells].map((cell) => cell.dataset.selected), row: line.dataset.rowSelected,
+                        shadow: getComputedStyle(line).boxShadow, borders: [...cells].map((cell) => getComputedStyle(cell).borderColor),
+                    }));
+            })()`);
+            const rowPoints = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector(${JSON.stringify(firstRow)});
+                const title = row.querySelector('.style-editor-property-title').getBoundingClientRect();
+                const cells = [...row.querySelectorAll('.style-editor-property-value')].map((cell) => cell.getBoundingClientRect());
+                const bounds = row.getBoundingClientRect();
+                return [
+                    { x: title.left + 3, y: title.top + title.height / 2 },
+                    { x: (cells[0].right + cells[1].left) / 2, y: cells[0].top + cells[0].height / 2 },
+                    { x: bounds.left + 3, y: bounds.top + 1 },
+                ];
+            })()`);
+            for (const rowPoint of rowPoints) {
+                await clickGrid(rowPoint);
+                let selected = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')}).dataset.rowSelected`);
+                if (selected !== 'false') throw new Error(`Clicking property background did not deselect the row: ${JSON.stringify(rowPoint)}`);
+                await clickGrid(rowPoint);
+                selected = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')}).dataset.rowSelected`);
+                if (selected !== 'true') throw new Error(`Clicking property background did not select the row: ${JSON.stringify(rowPoint)}`);
+            }
+            /** Clears the selection through the real keyboard handler. */
+            async function escapeSelection() {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                    type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+                });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                    type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+                });
+            }
+            const rowDragPoints = await window.webContents.executeJavaScript(`(() =>
+                [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3).map((row) => {
+                    const name = row.querySelector('.style-editor-property-name').getBoundingClientRect();
+                    const title = row.querySelector('.style-editor-property-title').getBoundingClientRect();
+                    return { name: { x: name.left + name.width / 2, y: name.top + name.height / 2 },
+                        background: { x: title.left + 3, y: title.top + title.height / 2 } };
+                }))()`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[2].name);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].name });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...rowDragPoints[0].name });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[1].name });
+            let rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Dragging a property name did not add whole rows: ${JSON.stringify(rows)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[0].name });
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'false'], ['true', 'true']]))
+                throw new Error(`Reversing a row drag did not shrink it while preserving earlier selection: ${JSON.stringify(rows)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: 0, y: 0 });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[1].name });
+            if (JSON.stringify(await propertySelection()) !== JSON.stringify(rows))
+                throw new Error('Row drag continued after release outside the property list.');
+            await escapeSelection();
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].background });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...rowDragPoints[0].background });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[2].background });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...rowDragPoints[2].background });
+            await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Dragging property backgrounds did not select whole rows: ${JSON.stringify(rows)}`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[0].name);
+            const { nodeId: nameNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: selectionRoot.nodeId, selector: `${firstRow} .style-editor-property-name`,
+            });
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: nameNode, forcedPseudoClasses: ['focus', 'focus-visible'],
+            });
+            const nameFocus = await window.webContents.executeJavaScript(`(() => {
+                const name = document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')});
+                const line = name.closest('.style-editor-property-line');
+                return { selected: line.dataset.rowSelected, outline: getComputedStyle(name).outlineStyle,
+                    shadow: getComputedStyle(line).boxShadow };
+            })()`);
+            if (nameFocus.selected !== 'true' || nameFocus.outline !== 'none' || nameFocus.shadow === 'none')
+                throw new Error(`Reselection after Escape left an extra focus outline: ${JSON.stringify(nameFocus)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId: nameNode, forcedPseudoClasses: [] });
+            await escapeSelection();
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: nameNode, forcedPseudoClasses: ['focus', 'focus-visible'],
+            });
+            const keyboardFocus = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}));
+                return { style: style.outlineStyle, color: style.outlineColor };
+            })()`);
+            if (keyboardFocus.style !== 'solid' || keyboardFocus.color !== 'rgb(255, 255, 255)')
+                throw new Error(`Unselected property keyboard focus is not monochrome: ${JSON.stringify(keyboardFocus)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId: nameNode, forcedPseudoClasses: [] });
+            await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}).focus()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
+            });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'char', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r',
+            });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
+            });
+            await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            rows = await propertySelection();
+            if (rows[0].some((selected) => selected !== 'true'))
+                throw new Error(`Keyboard activation did not select the property row: ${JSON.stringify(rows)}`);
+            await escapeSelection();
+            await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
+                .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = 'none'; })`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].name });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...rowDragPoints[0].name });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[2].name });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...rowDragPoints[2].name });
+            await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
+                throw new Error(`Row drag selected hidden property values: ${JSON.stringify(rows)}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const host = document.querySelector('#property-selection-probe');
+                for (const id of ['fray-link-default', 'fray-link-notification-description', 'fray-link-notification-console']) {
+                    const link = document.createElement('a');
+                    link.className = 'fray-native-link';
+                    link.dataset.frayVariant = id;
+                    host.appendChild(link);
+                }
+            })()`);
+            for (const id of ['fray-link-default', 'fray-link-notification-description', 'fray-link-notification-console']) {
+                const selector = `#property-selection-probe .fray-native-link[data-fray-variant="${id}"]`;
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                    nodeId: selectionRoot.nodeId, selector,
+                });
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: ['focus-visible'],
+                });
+                const focus = await window.webContents.executeJavaScript(`(() => {
+                    const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+                    return { style: style.outlineStyle, color: style.outlineColor };
+                })()`);
+                if (focus.style !== 'solid' || focus.color !== 'rgb(255, 255, 255)')
+                    throw new Error(`${id} keyboard focus is not monochrome: ${JSON.stringify(focus)}`);
+            }
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountPropertySelectionProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountScrollableTextProbe())`,
         );
         window.webContents.debugger.attach('1.3');

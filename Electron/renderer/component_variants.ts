@@ -158,17 +158,29 @@ export const builtInTextVariants: readonly ButtonVariant[] = Object.freeze([
   }),
 })));
 
-/** Packaged Container variant, sourced from the same stylesheet used before registry loading. */
+const severityContainerIds = ['fray-container-info', 'fray-container-success', 'fray-container-warning', 'fray-container-error'] as const;
+const severityContainerSelector = `.fray-native-container:where(:not([data-fray-custom])):is(${severityContainerIds.map((id) => `[data-fray-variant="${id}"]`).join(', ')})`;
+
+/** Packaged Container variants, sourced from the same stylesheet used before registry loading. */
 export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze([
   ['fray-container-default', 'Fray Container Default'],
+  ['fray-container-info', 'Fray Container Info'],
+  ['fray-container-success', 'Fray Container Success'],
+  ['fray-container-warning', 'Fray Container Warning'],
+  ['fray-container-error', 'Fray Container Error'],
   ['fray-container-notification', 'Fray Container Notification'],
   ['fray-container-prompt', 'Fray Container Prompt'],
   ['fray-container-style-editor-header', 'Fray Container Style Editor Header'],
 ].map(([id, name]) => Object.freeze({
   id, name,
   styles: Object.freeze({
-    default: builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]`, containerCss),
-    hover: builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:hover:not([aria-disabled="true"])`, containerCss),
+    default: [
+      ...(severityContainerIds.some((severityId) => severityId === id) ? [builtInDeclarations(severityContainerSelector, containerCss)] : []),
+      builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]`, containerCss),
+    ].filter(Boolean).join(';\n'),
+    hover: builtInDeclarations(severityContainerIds.some((severityId) => severityId === id)
+      ? `${severityContainerSelector}:hover:not([aria-disabled="true"])`
+      : `.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:hover:not([aria-disabled="true"])`, containerCss),
     enabled: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
   }),
 })));

@@ -1013,6 +1013,15 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.equal(startupUids[0].length, 1);
         electron.stdin.write('default-workspace-check\n');
         await Promise.race([waitFor(() => electronOutput.includes('DEFAULT_WORKSPACE_CHECKED'), 'default workspace'), ...failures]);
+        if (process.env.FRAY_SCRUB_HISTORY_PROBE_ONLY === '1') {
+            electron.stdin.write('scrub-history-test\n');
+            await Promise.race([waitFor(() => electronOutput.includes('SCRUB_HISTORY_TEST:PASS'), 'scrub undo and redo'), ...failures]);
+            electron.stdin.write('quit\n');
+            const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
+            assert.equal(electronCode, 0, electronOutput);
+            assert.equal(engineCode, 0, engineOutput);
+            return;
+        }
         electron.stdin.write('workbench-storage-test\n');
         await Promise.race([waitFor(() => electronOutput.includes('WORKBENCH_STORAGE_TEST:PASS'), 'workbench storage'), ...failures]);
         electron.stdin.write('workbench-responsive-test\n');

@@ -436,7 +436,8 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
     detailResize.current.observe(content);
   }
   return (
-    <NativeContainer as="article" onMouseEnter={() => revealDetail(true)} onMouseLeave={() => revealDetail(false)} className={notification ? 'console-command console-notification' : 'console-command'}
+    <NativeContainer as="article" variant={notification ? `fray-container-${notification}` : 'fray-container-default'}
+      onMouseEnter={() => revealDetail(true)} onMouseLeave={() => revealDetail(false)} className={notification ? 'console-command console-notification' : 'console-command'}
       style={{ '--console-meta-width': `${metadataWidth}px` } as React.CSSProperties}
       data-entry-uid={uid} data-selected={selected} data-severity={notification ?? 'command'}>
       <div className="console-command-type" role="img" aria-label={notification ? NOTIFICATION_LABELS[notification] : 'Command'}

@@ -164,7 +164,7 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
         <div className="style-editor-native-preview-items">
           {selected.map((variant) => (
             <div className="style-editor-native-preview-item" key={variant.id}
-              data-active={variant.id === previewVariant?.id} data-variant-id={variant.id}>
+              data-active={variant.id === previewVariant?.id}>
               <NativeText>{variant.name}</NativeText>
               {component === 'icon-button' ? <button type="button" className="fray-native-icon-button-preview" data-fray-variant={variant.id}
                 aria-label={`${variant.name}, ${stateLabels[state]} preview`}

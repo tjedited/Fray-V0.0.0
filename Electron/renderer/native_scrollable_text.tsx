@@ -27,7 +27,7 @@ export interface NativeScrollableTextProps {
   validate?: (value: string) => boolean;
   /** Optional nonnumeric choices displayed beside the scrubbable value. */
   keywords?: readonly DropdownOption[];
-  /** Whether the displayed value comes from the cascade instead of an authored declaration. */
+  /** Whether the displayed value comes from the Default state or CSS defaults. */
   implicit?: boolean;
   /** Preserves an unfinished valid typed value when the control is removed. */
   onUncommittedDraft?: (value: string) => void;
@@ -149,7 +149,8 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
       data-preview-focused={previewState?.focused ? '' : undefined}
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined}
       onPointerDown={(event) => {
-        const start = value === '' || keyword ? { number: 0, unit: rules.units[0] ?? '' } : splitScrubbingText(value);
+        const start = value === '' || keyword || (implicit && !splitScrubbingText(value))
+          ? { number: 0, unit: rules.units[0] ?? '' } : splitScrubbingText(value);
         if (!start || event.button !== 0 || drag.current) return;
         suppressClick.current = false;
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -178,7 +179,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
       onClick={(event) => {
         const suppressed = suppressClick.current && event.detail > 0;
         suppressClick.current = false;
-        if (!suppressed && !value) { setDraft(''); setEditing(true); }
+        if (!suppressed) { setDraft(value); setEditing(true); }
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') { setDraft(value); setEditing(true); }
@@ -188,8 +189,8 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   );
   if (!keywords?.length) return button;
   return <span className="fray-scrubbing-with-keywords">{button}
-    <NativeDropdown label={`${aria['aria-label'] ?? 'Value'} keywords`} value={keyword && !implicit ? value : ''}
-      options={keywords} disabled={disabled} iconOnly className="fray-scrubbing-keywords"
+    <NativeDropdown label={`${aria['aria-label'] ?? 'Value'} keywords`} value={keyword ? value : ''}
+      options={keywords} disabled={disabled} iconOnly className="fray-scrubbing-keywords" notifyOnReselect={implicit}
       onChange={onChange} />
   </span>;
 }
