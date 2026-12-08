@@ -393,13 +393,13 @@ Rendering and performance, Specialized layout properties, and Custom property co
 CSS declarations. The native editor adapts to wide and narrow, tall and short panels.
 The Style Editor keeps the same comparison workbench at every panel size.
 Above 560 × 240 px its columns show their previews side by side. At 560 px or
-narrower, one column is previewed at a time and the preview can be hidden or
-restored. At 240 px or shorter, previews and category buttons are hidden in
+narrower, one column is previewed at a time. The header icon beside the panel
+status icon hides or restores previews. At 240 px or shorter, previews and category buttons are hidden in
 favor of property selectors; narrow panels show one selected column's value.
 Each column selects its own component, variant, and state;
 `+` copies that column in the wide layout when another column fits, and `X`
-removes it. Resizing hides columns that no longer fit without removing them; a selector
-keeps hidden columns accessible. The shared property grid aligns with
+removes it. Resizing hides columns that no longer fit without removing them; widen the
+panel to restore them, or select a column in the narrow property list. The shared property grid aligns with
 the previews, and the header shares the panel's background while the properties
 scroll below it. Drag the divider or use its arrow keys to resize the preview header.
 Column and selection changes use Engine undo and redo, while

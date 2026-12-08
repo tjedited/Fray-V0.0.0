@@ -3,12 +3,14 @@ import test from 'node:test';
 import { constrainScrubbingNumber, normalizeScrubbingText, parseScrubbingText } from '../Electron/renderer/scrubbing_value.ts';
 
 const plain = { units: [''], min: 0, max: 1, step: 0.01 };
-const opacity = { units: ['%'], min: 0, max: 100, step: 1, decimals: 2, plainScale: 100 };
+const opacity = { units: ['%', ''], min: 0, max: 100, step: 1, decimals: 2, plainScale: 100 };
 const percent = { units: ['%'], min: 0, max: 100, step: 1 };
 const either = { units: ['px', ''], step: 1 };
 
 test('plain-only fields cut off units', () => {
   assert.deepEqual(parseScrubbingText('0.5px', plain), { number: 0.5, unit: '' });
+  assert.equal(parseScrubbingText('0.5px', { ...plain, strictUnits: true }), null);
+  assert.deepEqual(parseScrubbingText('0.5', { ...plain, strictUnits: true }), { number: 0.5, unit: '' });
 });
 
 test('fields with units reject other units and default a missing one', () => {

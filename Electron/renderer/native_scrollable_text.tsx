@@ -2,9 +2,10 @@
  * Renders an editable numeric value that can be adjusted by dragging.
  * @module
  */
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { scrollableTextVariantHub } from './component_variant_hub';
 import { NativeTextField } from './native_text_field';
+import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
 import * as log from './log_manager';
 
@@ -20,6 +21,16 @@ export interface NativeScrollableTextProps {
   variant?: 'fray-scrollable-text-default' | (string & {});
   /** Whether value editing is disabled. */
   disabled?: boolean;
+  /** Text shown when the value is unset. */
+  placeholder?: string;
+  /** Additional validation for the formatted value. */
+  validate?: (value: string) => boolean;
+  /** Optional nonnumeric choices displayed beside the scrubbable value. */
+  keywords?: readonly DropdownOption[];
+  /** Whether the displayed value comes from the cascade instead of an authored declaration. */
+  implicit?: boolean;
+  /** Preserves an unfinished valid typed value when the control is removed. */
+  onUncommittedDraft?: (value: string) => void;
   /** Additional caller or preview class. */
   className?: string;
   /** Accessible name of the value. */
@@ -42,7 +53,7 @@ export interface NativeScrollableTextProps {
  * @returns The interactive numeric value.
  */
 export function NativeScrollableText({ value: stored, rules, onChange, variant = 'fray-scrollable-text-default',
-  disabled, className, previewState, ...aria }: NativeScrollableTextProps): React.JSX.Element {
+  disabled, placeholder, validate, keywords, implicit, onUncommittedDraft, className, previewState, ...aria }: NativeScrollableTextProps): React.JSX.Element {
   const snapshot = useSyncExternalStore(scrollableTextVariantHub.subscribe, scrollableTextVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   useEffect(() => {
@@ -53,31 +64,84 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   const value = normalizeScrubbingText(stored, rules);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
+  const [invalid, setInvalid] = useState(false);
+  const pendingDraft = useRef<{ text: string; valid: boolean } | null>(null);
+  const draftHandler = useRef(onUncommittedDraft);
+  draftHandler.current = onUncommittedDraft;
+  useLayoutEffect(() => () => {
+    if (pendingDraft.current?.valid) draftHandler.current?.(pendingDraft.current.text);
+  }, []);
   const drag = useRef<{ pointerId: number; x: number; y: number; start: ScrubbingParts; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
   const hook = className ? `fray-scrubbing-value ${className}` : 'fray-scrubbing-value';
 
-  /** Commits valid typed text and leaves edit mode. @param commit Whether to keep the text. */
-  function finish(commit: boolean): void {
+  /**
+   * Formats an acceptable draft without changing the saved value.
+   * The rules and caller validation together guard the value, like a filter before the registry.
+   * See {@link parseScrubbingText} for unit and range handling.
+   * @param text Typed text.
+   * @returns Formatted value, or null if invalid.
+   */
+  function acceptedDraft(text: string): string | null {
+    const raw = splitScrubbingText(text);
+    const parts = parseScrubbingText(text, rules);
+    if (!raw || !parts) return null;
+    if (validate && !validate(formatScrubbingParts({ number: raw.number, unit: parts.unit }))) return null;
+    return formatScrubbingParts(parts);
+  }
+
+  /**
+   * Commits valid text or restores the stored value after cancellation or an invalid blur.
+   * Enter keeps invalid text editable; blur discards it like an abandoned pencil note.
+   * See {@link acceptedDraft} for validation.
+   * @param commit Whether to attempt a commit.
+   * @param revertInvalid Whether an invalid entry should be discarded.
+   */
+  function finish(commit: boolean, revertInvalid = false): void {
+    if (!commit) {
+      pendingDraft.current = null;
+      setInvalid(false);
+      setEditing(false);
+      return;
+    }
+    const next = acceptedDraft(draft);
+    if (next === null) {
+      if (revertInvalid || !validate) {
+        pendingDraft.current = null;
+        setInvalid(false);
+        setEditing(false);
+      } else setInvalid(true);
+      return;
+    }
+    setInvalid(false);
     setEditing(false);
-    const parts = commit ? parseScrubbingText(draft, rules) : null;
-    if (parts) onChange(formatScrubbingParts(parts));
+    pendingDraft.current = null;
+    onChange(next);
   }
 
   if (editing) {
     return (
       <NativeTextField variant="fray-text-field-scrollable-text" autoFocus disabled={disabled}
-        className={`${hook} fray-scrubbing-value-input`} value={draft} {...aria}
-        onFocus={(event) => event.currentTarget.select()}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') finish(true);
-          if (event.key === 'Escape') finish(false);
-        }}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => finish(true)} />
+          className={`${hook} fray-scrubbing-value-input`} value={draft} {...aria}
+          aria-invalid={invalid}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') finish(true);
+            if (event.key === 'Escape') finish(false);
+          }}
+          onChange={(event) => {
+            const text = event.target.value;
+            const valid = acceptedDraft(text) !== null;
+            pendingDraft.current = { text, valid };
+            setDraft(text);
+            setInvalid(!!validate && !valid);
+          }}
+          onBlur={() => finish(true, true)} />
     );
   }
 
-  return (
+  const keyword = !!keywords?.some((option) => option.value === value);
+  const button = (
     <button type="button" className={hook} disabled={disabled} {...aria}
       data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined}
       data-preview-hover={previewState?.hover ? '' : undefined}
@@ -85,8 +149,9 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
       data-preview-focused={previewState?.focused ? '' : undefined}
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined}
       onPointerDown={(event) => {
-        const start = splitScrubbingText(value);
+        const start = value === '' || keyword ? { number: 0, unit: rules.units[0] ?? '' } : splitScrubbingText(value);
         if (!start || event.button !== 0 || drag.current) return;
+        suppressClick.current = false;
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, start, moved: false };
       }}
@@ -99,20 +164,32 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
         state.moved = true;
         const number = constrainScrubbingNumber(state.start.number + distance * rules.step, rules);
         const next = formatScrubbingParts({ number, unit: state.start.unit });
-        if (next !== value) onChange(next);
+        if (next !== value && (!validate || validate(next))) onChange(next);
       }}
       onPointerUp={(event) => {
         const state = drag.current;
         if (!state || state.pointerId !== event.pointerId) return;
         drag.current = null;
+        suppressClick.current = state.moved;
         if (!state.moved) { setDraft(value); setEditing(true); }
       }}
       onPointerCancel={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
       onLostPointerCapture={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
+      onClick={(event) => {
+        const suppressed = suppressClick.current && event.detail > 0;
+        suppressClick.current = false;
+        if (!suppressed && !value) { setDraft(''); setEditing(true); }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') { setDraft(value); setEditing(true); }
       }}>
-      {value}
+      {value || placeholder}
     </button>
   );
+  if (!keywords?.length) return button;
+  return <span className="fray-scrubbing-with-keywords">{button}
+    <NativeDropdown label={`${aria['aria-label'] ?? 'Value'} keywords`} value={keyword && !implicit ? value : ''}
+      options={keywords} disabled={disabled} iconOnly className="fray-scrubbing-keywords"
+      onChange={onChange} />
+  </span>;
 }

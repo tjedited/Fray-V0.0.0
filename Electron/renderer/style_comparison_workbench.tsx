@@ -3,6 +3,7 @@
  * @module
  */
 import React, { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { ComponentDraftContext, NativeComponentPreviews, nativeComponentCatalog } from './native_component_editor';
 import { NativeComparisonProperties, copyComponentPropertyDrafts, type ComponentPropertyColumn } from './native_component_properties';
 import { NativeDropdown } from './native_dropdown';
@@ -10,11 +11,13 @@ import { NativeButton } from './native_button';
 import { NativeIconButton } from './native_icon_button';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
+import ViewAgendaIcon from '@mui/icons-material/ViewAgenda';
 import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import { buttonVariantStates, type ButtonVariantState } from './component_variants';
 import { styleWorkbenchHub } from './style_workbench_hub';
 import { initialStyleWorkbenchDrafts } from './style_workbench_state';
 import { usePrompts } from './prompts';
+import { PanelHeaderContext } from './panel';
 
 /** One independent preview and property column. */
 interface ComparisonColumn {
@@ -131,11 +134,13 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   const workbench = useSyncExternalStore(styleWorkbenchHub.subscribeState, styleWorkbenchHub.currentIfInitialized);
   useSyncExternalStore(buttonVariantHub.subscribe, buttonVariantHub.current);
   const raw = useContext(ComponentDraftContext);
+  const panelHeader = useContext(PanelHeaderContext);
   const showPrompt = usePrompts();
   const [active, setActive] = useState('');
   const [previewShown, setPreviewShown] = useState(true);
   const [error, setError] = useState('');
   const [availableWidth, setAvailableWidth] = useState(0);
+  const [shortLayout, setShortLayout] = useState(false);
   const [windowStart, setWindowStart] = useState(0);
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   const [headerPercent, setHeaderPercent] = useState(55);
@@ -161,6 +166,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
     /** Updates the usable width when the panel changes size. */
     const measure = (): void => {
       setAvailableWidth(comparisonWidth(element));
+      setShortLayout(element.clientHeight <= 240);
       const header = element.querySelector<HTMLElement>('.style-editor-comparison-columns');
       const properties = element.querySelector<HTMLElement>('.style-editor-native-properties');
       if (header?.offsetHeight && properties?.offsetHeight) {
@@ -300,6 +306,15 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   }
 
   return <div className="style-editor style-editor-comparison">
+    {panelHeader?.active && panelHeader.header && createPortal(
+      <div className="style-editor-header-controls">
+        <NativeIconButton variant="fray-icon-button-panel" aria-label="Toggle Style Editor header"
+          title={shortLayout && !missingVariants ? 'Header unavailable in short panels' : 'Toggle Style Editor header'}
+          aria-controls={headerId} aria-expanded={previewShown && (!shortLayout || missingVariants)}
+          disabled={shortLayout && !missingVariants} onClick={() => setPreviewShown((shown) => !shown)}>
+          <ViewAgendaIcon />
+        </NativeIconButton>
+      </div>, panelHeader.header)}
     {(!enabled && !workbench.error) && <p role="status">Waiting for the comparison workbench to synchronize...</p>}
     {(error || parsed.error) && <p className="style-editor-error" role="alert">{error || parsed.error}</p>}
     <div className="style-editor-comparison-scroll" ref={scrollport}>
@@ -308,17 +323,6 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
         '--comparison-column-gap': `${columnGap}px`,
         ...(headerHeight === null ? {} : { '--comparison-header-height': `${headerHeight}px` }),
       } as React.CSSProperties}>
-        <NativeButton variant="fray-button-small" className="style-editor-comparison-toggle"
-          aria-expanded={previewShown} onClick={() => setPreviewShown((shown) => !shown)}>
-          {previewShown ? 'Hide preview' : 'Show preview'}
-        </NativeButton>
-        {visibleCount < columns.length && <div className="style-editor-comparison-column-picker">
-          <NativeDropdown label="Visible comparison column" value={activeColumn.id}
-            options={columns.map((column, index) => ({
-              value: column.id, label: `${index + 1}: ${nativeComponentCatalog[column.component].label}`,
-            }))}
-            onChange={setActive} />
-        </div>}
         {missingVariants && <div className="style-editor-comparison-missing-column">
           <NativeDropdown label="Comparison column needing attention" value={activeColumn.id}
             options={columns.map((column, index) => ({
@@ -334,6 +338,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             const variant = snapshot.variants.find((candidate) => candidate.id === column.variant);
             return <section className="style-editor-comparison-column" key={column.id}
               aria-label={`Comparison column ${index + 1}`}
+              data-column-id={column.id}
               data-active={column.id === activeColumn.id}
               data-visible={visibleIds.has(column.id)}
               onFocusCapture={() => focusColumn(column.id)}>

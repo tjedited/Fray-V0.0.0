@@ -14,6 +14,8 @@ export interface ScrubbingRules {
   decimals?: number;
   /** Multiplier that converts stored unit-less values into the field's unit, such as 100 to show a stored 0.4 as 40%. Typed input is never scaled. */
   plainScale?: number;
+  /** Reject units for unitless fields instead of stripping them. */
+  strictUnits?: boolean;
 }
 
 /** A number paired with its unit. */
@@ -48,8 +50,8 @@ export function constrainScrubbingNumber(value: number, rules: ScrubbingRules): 
 
 /**
  * Validates typed text against the field's units. A unit-less field drops any unit
- * ("10px" becomes 10); a field with units rejects units it does not list and
- * defaults a missing unit to its first.
+ * ("10px" becomes 10) unless strictUnits is set; a field with units rejects
+ * units it does not list and defaults a missing unit to its first.
  * @param text Typed or stored text.
  * @param rules Field rules.
  * @param stored Whether the text is a stored value, whose unit-less numbers are scaled by plainScale.
@@ -60,10 +62,13 @@ export function parseScrubbingText(text: string, rules: ScrubbingRules, stored =
   if (!parts) return null;
   const plainOnly = rules.units.every((unit) => unit === '');
   let unit = parts.unit;
-  if (plainOnly) unit = '';
+  if (plainOnly) {
+    if (rules.strictUnits && unit) return null;
+    unit = '';
+  }
   else if (unit === '') {
     unit = rules.units[0];
-    if (stored && !rules.units.includes('')) parts.number *= rules.plainScale ?? 1;
+    if (stored) parts.number *= rules.plainScale ?? 1;
   }
   else if (!rules.units.includes(unit)) return null;
   return { number: constrainScrubbingNumber(parts.number, rules), unit };

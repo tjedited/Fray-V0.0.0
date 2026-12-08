@@ -2,20 +2,25 @@
  * Presents shared native component state declarations as categorized property controls.
  * @module
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NativeButton } from './native_button';
 import postcss from 'postcss';
 import { parseColor, parseGradient } from '@orshot/colorshot';
 import { FraySlider } from './basic_components';
 import { NativeColorField } from './native_color_field';
-import { NativeDropdown } from './native_dropdown';
+import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeAutocomplete } from './native_autocomplete';
+import { NativeIconButton } from './native_icon_button';
+import { NativeStatusIconMenu } from './native_status_icon_menu';
+import CssIcon from '@mui/icons-material/Css';
+import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
 import { useSystemFonts } from './system_fonts_hub';
 import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { parseScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { usePrompts } from './prompts';
+import { getStylePropertyKeywords } from './style_property_keywords';
 
 /** One property shown in the native editor's catalog. */
 interface Property {
@@ -28,9 +33,39 @@ interface Property {
 }
 
 const lengths: ScrubbingRules = {
-  units: ['px', '%', 'em', 'rem', 'vw', 'vh', 'vmin', 'vmax', 'ch', 'ex'], min: 0, step: 1, decimals: 2,
+  units: ['px', '%', 'em', 'ex', 'cap', 'ch', 'ic', 'rem', 'rex', 'rcap', 'rch', 'ric', 'lh', 'rlh',
+    'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax',
+    'lvw', 'lvh', 'lvi', 'lvb', 'lvmin', 'lvmax', 'dvw', 'dvh', 'dvi', 'dvb', 'dvmin', 'dvmax',
+    'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'q', 'in', 'pc', 'pt'],
+  min: 0, step: 1, decimals: 2,
 };
 const margins: ScrubbingRules = { ...lengths, min: undefined };
+const numbers: ScrubbingRules = { units: [''], step: 0.1, decimals: 3, strictUnits: true };
+const integers: ScrubbingRules = { ...numbers, step: 1, decimals: 0 };
+const nonnegativeNumbers: ScrubbingRules = { ...numbers, min: 0 };
+const times: ScrubbingRules = { units: ['s', 'ms'], min: 0, step: 0.1, decimals: 3 };
+const gridTracks: ScrubbingRules = { ...lengths, units: [...lengths.units, 'fr'] };
+const numericProperties: Readonly<Record<string, ScrubbingRules>> = {
+  'background-position': margins, 'background-position-x': margins, 'background-position-y': margins,
+  'background-size': lengths, 'border-width': lengths, 'outline-width': lengths, 'outline-offset': margins,
+  'font-size': lengths, 'font-weight': { ...numbers, min: 1, max: 1000, step: 1, decimals: 2 },
+  'font-stretch': { units: ['%'], min: 0, step: 1, decimals: 2 },
+  'font-size-adjust': nonnegativeNumbers,
+  'line-height': { ...lengths, units: ['', ...lengths.units], step: 0.05, decimals: 2 },
+  'letter-spacing': margins, 'word-spacing': margins, 'text-decoration-thickness': lengths, 'text-indent': margins,
+  opacity: { units: ['%', ''], min: 0, max: 100, step: 1, decimals: 2, plainScale: 100 },
+  inset: margins, top: margins, right: margins, bottom: margins, left: margins, 'z-index': integers,
+  gap: lengths, 'row-gap': lengths, 'column-gap': lengths,
+  perspective: lengths, 'transform-origin': margins, 'perspective-origin': margins,
+  'mask-position': margins, 'mask-size': lengths, 'object-position': margins,
+  'transition-duration': times, 'transition-delay': { ...times, min: undefined },
+  'animation-duration': times, 'animation-delay': { ...times, min: undefined },
+  'animation-iteration-count': nonnegativeNumbers, 'contain-intrinsic-size': lengths,
+  'grid-template-rows': gridTracks, 'grid-template-columns': gridTracks, 'grid-auto-rows': gridTracks, 'grid-auto-columns': gridTracks,
+  'grid-area': integers, 'grid-row': integers, 'grid-column': integers, 'flex-basis': lengths,
+  'flex-grow': nonnegativeNumbers, 'flex-shrink': nonnegativeNumbers, order: integers,
+  'column-count': { ...integers, min: 1 }, 'column-width': lengths,
+};
 const dimensions: Property[] = [
   { name: 'width', label: 'Width', rules: lengths },
   { name: 'height', label: 'Height', rules: lengths },
@@ -38,7 +73,7 @@ const dimensions: Property[] = [
   { name: 'max-width', label: 'Maximum width', rules: lengths },
   { name: 'min-height', label: 'Minimum height', rules: lengths },
   { name: 'max-height', label: 'Maximum height', rules: lengths },
-  { name: 'aspect-ratio', label: 'Width-to-height ratio' },
+  { name: 'aspect-ratio', label: 'Width-to-height ratio', rules: { units: [''], min: 0, step: 0.01, decimals: 3, strictUnits: true } },
   { name: 'box-sizing', label: 'Dimension calculation method' },
   { name: 'inline-size', label: 'Logical width', rules: lengths },
   { name: 'block-size', label: 'Logical height', rules: lengths },
@@ -55,11 +90,11 @@ const background: Property[] = [
   'background', 'background-color', 'background-image', 'background-position', 'background-position-x',
   'background-position-y', 'background-size', 'background-repeat', 'background-attachment', 'background-origin',
   'background-clip', 'background-blend-mode',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const borders: Property[] = [
   'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
   'border-inline', 'border-block', 'border-image', 'border-collapse',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const cornerRadius: Property[] = [
   'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius',
   'border-bottom-left-radius', 'border-start-start-radius', 'border-start-end-radius',
@@ -67,55 +102,41 @@ const cornerRadius: Property[] = [
 ].map((name) => ({ name, label: name, rules: lengths }));
 const outline: Property[] = [
   'outline', 'outline-width', 'outline-style', 'outline-color', 'outline-offset',
-].map((name) => ({ name, label: name, rules: name === 'outline-width' ? lengths : undefined }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const typography: Property[] = [
   'font', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch', 'font-size-adjust',
   'font-feature-settings', 'font-kerning', 'font-variant', 'line-height',
-].map((name) => ({
-  name,
-  label: name,
-  rules: name === 'font-size' || name === 'line-height' || name === 'font-weight'
-    ? name === 'font-weight'
-      ? { units: [''], min: 1, max: 1000, step: 1, decimals: 0 }
-      : name === 'line-height'
-        ? { units: ['', 'px', '%'], min: 0, step: 0.05, decimals: 2 }
-        : lengths
-    : undefined,
-}));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const textFormatting: Property[] = [
   'color', 'letter-spacing', 'word-spacing', 'text-align', 'text-decoration', 'text-decoration-color',
   'text-decoration-line', 'text-decoration-style', 'text-decoration-thickness', 'text-indent',
   'text-overflow', 'text-transform', 'text-wrap', 'white-space', 'word-break', 'word-wrap',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const effects: Property[] = [
   'box-shadow', 'text-shadow', 'filter', 'backdrop-filter', 'opacity', 'mix-blend-mode', 'isolation',
-].map((name) => ({
-  name,
-  label: name,
-  rules: name === 'opacity' ? { units: ['%', ''], min: 0, max: 100, step: 1, decimals: 2, plainScale: 100 } : undefined,
-}));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const positioning: Property[] = [
   'position', 'inset', 'top', 'right', 'bottom', 'left', 'z-index', 'float', 'clear',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const alignment: Property[] = [
   'display', 'align-content', 'align-items', 'align-self', 'justify-content', 'justify-items', 'justify-self',
   'place-content', 'place-items', 'place-self', 'gap', 'row-gap', 'column-gap',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const transforms: Property[] = [
   'transform', 'transform-origin', 'transform-style', 'perspective', 'perspective-origin', 'backface-visibility',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const masking: Property[] = [
   'clip', 'clip-path', 'mask', 'mask-image', 'mask-mode', 'mask-position', 'mask-repeat',
   'mask-size', 'mask-origin', 'mask-clip', 'mask-composite', 'object-fit', 'object-position',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const transitions: Property[] = [
   'transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay',
   'transition-behavior',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const animation: Property[] = [
   'animation', 'animation-name', 'animation-duration', 'animation-timing-function', 'animation-delay',
   'animation-iteration-count', 'animation-direction', 'animation-fill-mode', 'animation-play-state',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const interaction: Property[] = [
   'cursor', 'pointer-events', 'user-select', 'touch-action', 'caret-color', 'accent-color',
 ].map((name) => ({ name, label: name }));
@@ -129,13 +150,13 @@ const generated: Property[] = [
 const rendering: Property[] = [
   'appearance', 'contain', 'contain-intrinsic-size', 'content-visibility', 'will-change', 'visibility',
   'writing-mode', 'direction', 'unicode-bidi', 'forced-color-adjust',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const specialized: Property[] = [
   'grid', 'grid-template', 'grid-template-rows', 'grid-template-columns', 'grid-template-areas',
   'grid-auto-flow', 'grid-auto-rows', 'grid-auto-columns', 'grid-area', 'grid-row', 'grid-column',
   'flex', 'flex-flow', 'flex-direction', 'flex-wrap', 'flex-basis', 'flex-grow', 'flex-shrink',
   'order', 'columns', 'column-count', 'column-width', 'column-rule', 'break-before', 'break-after', 'break-inside',
-].map((name) => ({ name, label: name }));
+].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const categories = [
   'Dimensions', 'Padding and margin', 'Background', 'Borders', 'Corner radius', 'Outline',
   'Typography', 'Text formatting', 'Shadows and effects', 'Positioning', 'Layout and alignment',
@@ -144,6 +165,26 @@ const categories = [
   'Specialized layout properties', 'Custom',
 ] as const;
 type Category = typeof categories[number];
+const keywordOptions = new Map<string, readonly DropdownOption[]>();
+
+/**
+ * Builds stable dropdown choices for one property using the current browser's CSS support.
+ * The catalog avoids suggesting unsupported values, like a menu filtered to available dishes.
+ * See {@link getStylePropertyKeywords} for the property-specific keyword lists.
+ * @param property CSS property name.
+ * @returns Dropdown options for that property.
+ */
+function propertyKeywordOptions(property: string): readonly DropdownOption[] {
+  let options = keywordOptions.get(property);
+  if (!options) {
+    options = getStylePropertyKeywords(property).map((value) => ({
+      value, label: property === 'box-sizing' && value === 'content-box' ? 'Content box' :
+        property === 'box-sizing' && value === 'border-box' ? 'Border box' : value,
+    }));
+    keywordOptions.set(property, options);
+  }
+  return options;
+}
 
 /** One independently selected variant in a shared property editor. */
 export interface ComponentPropertyColumn {
@@ -318,7 +359,12 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [customNames, setCustomNames] = useState<readonly string[]>([]);
   const [customName, setCustomName] = useState('');
   const [nameError, setNameError] = useState('');
-  const [textMode, setTextMode] = useState<ReadonlySet<string>>(new Set());
+  const [modes, setModes] = useState<ReadonlyMap<string, 'css' | 'graphical'>>(new Map());
+  const [controlResets, setControlResets] = useState<ReadonlyMap<string, number>>(new Map());
+  const controlResetsRef = useRef(controlResets);
+  controlResetsRef.current = controlResets;
+  const resetSignalRef = useRef(resetSignal);
+  resetSignalRef.current = resetSignal;
   const [error, setError] = useState('');
   const unfinishedDrafts = useRef(false);
   unfinishedDrafts.current = hasAnyDraft || drafts.size > 0;
@@ -330,7 +376,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       return Array.isArray(parts) && parts[1] === component && parts[2] === resetSignal.id;
     };
     setDrafts((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
-    setTextMode((previous) => new Set([...previous].filter((key) => !matchesReset(key))));
+    setModes((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
   }, [component, resetSignal, setDrafts]);
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
     Dimensions: dimensions,
@@ -360,6 +406,46 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       .sort().map((name) => ({ name, label: name }))
     : propertyGroups[category] ?? [];
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
+  const propertyRoot = useRef<HTMLElement>(null);
+  const measurement = useRef({ columns, properties });
+  measurement.current = { columns, properties };
+  const [computedValues, setComputedValues] = useState<ReadonlyMap<string, string>>(new Map());
+  useLayoutEffect(() => {
+    let frame = 0;
+    /** Reads the current preview cascade without changing any declarations. */
+    function measure(): void {
+      const root = propertyRoot.current?.closest<HTMLElement>('.style-editor-comparison, .style-editor-native');
+      if (!root || root.closest('[hidden]')) return;
+      const comparison = root.classList.contains('style-editor-comparison');
+      const previewColumns = comparison ? Array.from(root.querySelectorAll<HTMLElement>('.style-editor-comparison-column')) : [];
+      const values = new Map<string, string>();
+      for (const column of measurement.current.columns) {
+        const scope = comparison ? previewColumns.find((item) => item.dataset.columnId === column.id) : root;
+        const item = Array.from(scope?.querySelectorAll<HTMLElement>('.style-editor-native-preview-item') ?? [])
+          .find((candidate) => candidate.dataset.variantId === column.variant.id);
+        const sample = item?.children.item(1);
+        if (!(sample instanceof HTMLElement)) continue;
+        const preview = sample.dataset.frayVariant === column.variant.id ? sample :
+          Array.from(sample.querySelectorAll<HTMLElement>('[data-fray-variant]'))
+            .find((candidate) => candidate.dataset.frayVariant === column.variant.id);
+        if (!preview || !preview.getClientRects().length) continue;
+        const style = getComputedStyle(preview);
+        for (const property of measurement.current.properties) {
+          const key = JSON.stringify([column.id, column.component, column.variant.id, column.state, property.name]);
+          values.set(key, style.getPropertyValue(property.name).trim());
+        }
+      }
+      setComputedValues((previous) => previous.size === values.size &&
+        [...values].every(([key, value]) => previous.get(key) === value) ? previous : values);
+    }
+    /** Keeps computed values current during layout, interaction, and CSS animations. */
+    function tick(): void {
+      measure();
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   /**
    * Applies an individual value against the latest registry, keeping raw drafts untouched.
@@ -455,9 +541,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    * @param column Edited column.
    * @param property Edited property.
    * @param value Current input.
+   * @param cssMode Whether the edit came from the CSS input rather than a graphical control.
    */
-  function editText(key: string, column: ComponentPropertyColumn, property: string, value: string): void {
-    setTextMode((previous) => new Set(previous).add(key));
+  function editText(key: string, column: ComponentPropertyColumn, property: string, value: string, cssMode = true): void {
+    if (cssMode) setModes((previous) => new Map(previous).set(key, 'css'));
     if (value && CSS.supports(property, value) && apply(column, property, value)) {
       setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
     } else {
@@ -466,7 +553,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   return (
-    <section className="style-editor-native-properties" aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}>
+    <section ref={propertyRoot} className="style-editor-native-properties" aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}>
       <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
           <NativeButton variant="fray-button-small" key={name} aria-pressed={category === name}
@@ -509,109 +596,148 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </form>
       )}
       <p className="style-editor-native-hint">
-        Values come from these state declarations, not the computed CSS cascade. Dimmed values come from Default.
-        Shorthands, logical properties, other declarations, or active states may affect the final value.
+        Explicit values come from the selected state. Dimmed values reflect the preview's CSS cascade when available.
+        Shorthands, inheritance, other declarations, and active states can affect the rendered result.
       </p>
       {error && <p className="style-editor-error" role="alert">{error}</p>}
       {properties.map((property) => (
         <div className="style-editor-property-row" key={property.name} data-current={property.name === activeProperty?.name}
           onFocusCapture={() => setActiveProperties((previous) =>
             previous[category] === property.name ? previous : { ...previous, [category]: property.name })}>
-          <div className="style-editor-property-title"><NativeText>{property.label}</NativeText> {property.label !== property.name && <small><NativeText>{property.name}</NativeText></small>}
-            {category === 'Custom' && <button type="button" disabled={!ready}
-              aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
-          </div>
           <div className="style-editor-property-values" style={{ gridTemplateColumns: columnsTemplate }}>
             {columns.map((column) => {
               const { variant, state, hub } = column;
               const key = JSON.stringify([column.id, column.component, variant.id, state, property.name]);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
               const defaultValue = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, property.name);
-              const inherited = !explicitValue && !!defaultValue && !drafts.has(key);
-              const value = drafts.get(key) ?? (explicitValue || defaultValue);
+              const authoredValue = drafts.get(key) ?? (explicitValue || defaultValue);
+              const computed = !drafts.has(key) && !explicitValue;
+              const inherited = computed;
+              const value = computed ? computedValues.get(key) ?? '' : authoredValue;
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
               const disabled = !column.ready || column.hasDraft(variant.id, state);
-              const numeric = property.rules && parseScrubbingText(value, property.rules, true);
+              const numericValue = property.name === 'aspect-ratio'
+                ? value.replace(/^\s*([+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*1(?:\.0*)?\s*$/, '$1')
+                : value;
+              const numeric = property.rules && CSS.supports(property.name, value) && parseScrubbingText(numericValue, property.rules, true);
               const isColorProperty = property.name === 'background-color' || property.name === 'background' ||
                 property.name === 'background-image';
-              const emptyBackground = property.name !== 'background-color' && ['', 'none', 'initial', 'unset'].includes(value);
+              const emptyBackground = !value || (property.name !== 'background-color' && ['none', 'initial', 'unset'].includes(value));
               const color = isColorProperty && (
                 emptyBackground ||
                 (CSS.supports(property.name, value) &&
                   ((property.name !== 'background-image' && parseColor(value) !== null) ||
                     (property.name !== 'background-color' && parseGradient(value) !== null)))
               );
-              const box = property.name === 'box-sizing' && ['border-box', 'content-box'].includes(value);
-              const graphical = !drafts.has(key) && !textMode.has(key) && (numeric || color || box);
+              const choices = propertyKeywordOptions(property.name);
+              const keyword = choices.some((option) => option.value === value);
+              const mode = modes.get(key);
+              const graphical = mode !== 'css';
+              const emptyNumeric = !!property.rules && !value;
+              const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && keyword) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
+              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={keyword && !computed ? value : ''}
+                options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled}
+                onChange={(next) => {
+                  if (apply(column, property.name, next))
+                    setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
+                }} />;
               return (
                 <div className={`style-editor-property-value${inherited ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
-                  onFocusCapture={column.onPreview}>
-                  <NativeText className="style-editor-property-variant-label">{variant.name}{inherited && ' (Default)'}</NativeText>
-                  <button type="button" className="style-editor-property-preview"
-                    aria-label={`Preview ${variant.name} for ${property.label}`}
-                    onFocus={column.onPreview} onClick={column.onPreview}>
-                    <NativeText>{variant.name}{inherited && ' (Default)'}</NativeText>
-                  </button>
-                  <div className="style-editor-property-input">
-                    {property.name === 'font-family' ? (
-                      <NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
-                        invalid={invalid} placeholder="No value shown"
-                        onChange={(next) => editText(key, column, property.name, next)}
-                        onSelect={(family) => {
-                          if (apply(column, property.name, cssFontFamily(family)))
-                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                        }}
-                        onBlur={() => {
-                          if (drafts.get(key) === '' && apply(column, property.name, ''))
-                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                        }} />
-                    ) : graphical && property.rules ? (
-                      <FraySlider variant="value" aria-label={label} value={value} rules={property.rules} disabled={disabled}
-                        onValueChange={(next) => { apply(column, property.name, next); }} />
-                    ) : graphical && color ? (
-                      <NativeColorField label={label} value={emptyBackground ? '' : value}
-                        modes={property.name === 'background-color' ? ['solid'] :
-                          property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
-                        disabled={disabled}
-                        onChange={(next) => { apply(column, property.name, next); }} />
-                    ) : graphical && box ? (
-                      <NativeDropdown label={label} value={value} disabled={disabled}
-                        options={[{ value: 'content-box', label: 'Content box' }, { value: 'border-box', label: 'Border box' }]}
-                        onChange={(next) => { apply(column, property.name, next); }} />
-                    ) : (
-                      <input aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
-                        aria-invalid={invalid}
-                        onChange={(event) => editText(key, column, property.name, event.target.value)}
-                        onBlur={() => {
-                          if (drafts.get(key) === '' && apply(column, property.name, ''))
-                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                        }} />
-                    )}
-                    {(property.rules || isColorProperty || property.name === 'box-sizing') && (
-                      <button type="button" disabled={disabled || (!graphical && !numeric && !color && !box)}
-                        aria-label={`${graphical ? 'Edit CSS for' : 'Use graphical control for'} ${label}`}
-                        onClick={() => setTextMode((previous) => {
-                          const next = new Set(previous);
-                          if (graphical) next.add(key); else next.delete(key);
-                          return next;
-                        })}>{graphical ? 'CSS' : 'Graphical'}</button>
-                    )}
-                    {hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
-                      hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
-                      <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
-                        onClick={() => {
-                          if (apply(column, property.name, ''))
-                            setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                        }}>Reset</button>
-                    )}
+                  onFocusCapture={column.onPreview} title={computed ? 'Value from the preview CSS cascade' : inherited ? 'Value from Default state' : undefined}>
+                  <div className="style-editor-property-line">
+                    <div className="style-editor-property-title" title={property.name}>
+                      <NativeText className="style-editor-property-name">{property.label}</NativeText>
+                      <button type="button" className="style-editor-property-preview"
+                        aria-label={`Preview ${variant.name} for ${property.label}`}
+                        onFocus={column.onPreview} onClick={column.onPreview}>
+                        <NativeText>{property.label}</NativeText>
+                      </button>
+                    </div>
+                    <div className="style-editor-property-input">
+                      {graphical && property.name === 'font-family' ? (
+                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
+                          invalid={invalid} placeholder="No value shown"
+                          onChange={(next) => editText(key, column, property.name, next, false)}
+                          onSelect={(family) => {
+                            if (apply(column, property.name, cssFontFamily(family)))
+                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                          }}
+                          onBlur={() => {
+                            if (drafts.get(key) === '' && apply(column, property.name, ''))
+                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                            else if (invalid)
+                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                          }} />{keywordMenu}</span>
+                      ) : graphical && canVisualize && property.rules ? (
+                        <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                          variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
+                          placeholder={emptyNumeric ? 'Not available' : undefined}
+                          validate={(next) => CSS.supports(property.name, next)}
+                          keywords={choices} implicit={computed}
+                          onUncommittedDraft={(draft) => {
+                            const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
+                            const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
+                            if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key))
+                              setDrafts((previous) => new Map(previous).set(key, draft));
+                          }}
+                          onValueChange={(next) => { apply(column, property.name, next); }} />
+                      ) : graphical && canVisualize && color ? (
+                        <span className="style-editor-keyword-control"><NativeColorField label={label} value={emptyBackground ? '' : value}
+                          modes={property.name === 'background-color' ? ['solid'] :
+                            property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
+                          disabled={disabled}
+                          onChange={(next) => { apply(column, property.name, next); }} />{keywordMenu}</span>
+                      ) : graphical && !drafts.has(key) && (keyword || computed || !value) ? (
+                        <NativeDropdown label={label} value={computed ? '' : value} disabled={disabled}
+                          placeholder={computed && value ? choices.find((option) => option.value === value)?.label ?? value : 'Not available'}
+                          options={choices} onChange={(next) => {
+                            if (apply(column, property.name, next))
+                              setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
+                          }} />
+                      ) : graphical ? (
+                        <span className="style-editor-keyword-control"><span className="style-editor-property-graphic-empty" role="img"
+                          aria-label={`No graphical control available for ${label}`} />{keywordMenu}</span>
+                      ) : (
+                        <input aria-label={label} value={authoredValue} placeholder="No value shown" disabled={disabled}
+                          aria-invalid={invalid}
+                          onChange={(event) => editText(key, column, property.name, event.target.value)}
+                          onBlur={() => {
+                            if (drafts.get(key) === '' && apply(column, property.name, ''))
+                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                          }} />
+                      )}
+                      <NativeStatusIconMenu className="style-editor-property-mode" presentation="replace"
+                        active={!graphical} dismissOnAction={!graphical}>
+                        <NativeIconButton variant="fray-icon-button-panel" className="style-editor-property-mode-button"
+                          aria-label={`${graphical ? 'Edit CSS for' : 'Use graphical control for'} ${label}`}
+                          aria-pressed={!graphical}
+                          onClick={(event) => {
+                            if (!graphical && event.detail > 0) event.currentTarget.blur();
+                            setModes((previous) => new Map(previous).set(key, graphical ? 'css' : 'graphical'));
+                          }}>
+                          {graphical ? <CssOutlinedIcon /> : <CssIcon />}
+                        </NativeIconButton>
+                      </NativeStatusIconMenu>
+                      {hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
+                        hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
+                        <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
+                          onClick={() => {
+                            if (apply(column, property.name, '')) {
+                              setControlResets((previous) => new Map(previous).set(key, (previous.get(key) ?? 0) + 1));
+                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
+                            }
+                          }}>Reset</button>
+                      )}
+                    </div>
                   </div>
-                  {invalid && <span className="style-editor-error" role="alert">Invalid CSS value.</span>}
                 </div>
               );
             })}
           </div>
+          {category === 'Custom' && <button type="button" className="style-editor-property-remove" disabled={!ready}
+            aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
         </div>
       ))}
     </section>

@@ -25,6 +25,10 @@ export type NativeDropdownProps = {
   options: readonly DropdownOption[];
   /** Whether interaction is disabled. */
   disabled?: boolean;
+  /** Text shown when a single selection is empty. */
+  placeholder?: string;
+  /** Show only the dropdown indicator while retaining the accessible label. */
+  iconOnly?: boolean;
   /** Registered built-in or custom variant. */
   variant?: 'fray-dropdown-default' | (string & {});
   /** Additional class on the trigger. */
@@ -53,7 +57,7 @@ const listProperties = [
  * @returns A dropdown trigger and, when open, its list.
  */
 export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
-  const { label, value, options, disabled = false, variant = 'fray-dropdown-default', className, previewState } = props;
+  const { label, value, options, disabled = false, placeholder, iconOnly = false, variant = 'fray-dropdown-default', className, previewState } = props;
   const snapshot = React.useSyncExternalStore(dropdownVariantHub.subscribe, dropdownVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   React.useEffect(() => {
@@ -186,7 +190,8 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       data-preview-pressed={previewState?.pressed ? '' : undefined}
       data-preview-focused={previewState?.focused ? '' : undefined}
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined}>
-      {props.multiple ? selected.join(', ') || 'Select' : selected[0] ?? props.value} <span aria-hidden="true">&#9662;</span>
+      {!iconOnly && <>{props.multiple ? selected.join(', ') || 'Select' : selected[0] || placeholder || props.value} </>}
+      <span aria-hidden="true">&#9662;</span>
     </button>
     {visible && createPortal(<div ref={list} id={`${id}-list`} className="fray-native-dropdown-list" role="listbox" aria-label={label}
       aria-multiselectable={props.multiple || undefined}>

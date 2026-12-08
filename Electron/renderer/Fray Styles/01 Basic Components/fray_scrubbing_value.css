@@ -30,3 +30,21 @@
   user-select: text;
   touch-action: auto;
 }
+
+.fray-scrubbing-with-keywords {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fray-scrubbing-with-keywords > .fray-scrubbing-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fray-scrubbing-keywords.fray-native-dropdown {
+  flex: none;
+  padding: 0 0 0 4px;
+}

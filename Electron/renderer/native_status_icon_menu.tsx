@@ -22,6 +22,8 @@ export interface NativeStatusIconMenuProps {
   children: React.ReactNode;
   /** Keep items visible while a caller-owned mode is active. */
   active?: boolean;
+  /** After a pointer action, hide replacement items until the pointer leaves. */
+  dismissOnAction?: boolean;
   /** Caller-supplied icon for external status and pointer behavior. */
   icon?: React.ReactNode;
   /** Additional caller or preview class. */
@@ -47,7 +49,7 @@ export interface NativeStatusIconMenuProps {
  */
 export function NativeStatusIconMenu({ variant = 'fray-status-icon-menu-default', presentation,
   activation = 'hover-focus', triggerLabel = 'Status menu', children, active = false, icon,
-  className, previewState }: NativeStatusIconMenuProps): React.JSX.Element {
+  dismissOnAction = false, className, previewState }: NativeStatusIconMenuProps): React.JSX.Element {
   const snapshot = useSyncExternalStore(statusIconMenuVariantHub.subscribe, statusIconMenuVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   useEffect(() => {
@@ -58,11 +60,13 @@ export function NativeStatusIconMenu({ variant = 'fray-status-icon-menu-default'
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [clicked, setClicked] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   const host = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const items = useRef<HTMLSpanElement>(null);
   const content = useRef<HTMLSpanElement>(null);
-  const open = !previewState?.disabled && (active || (activation === 'click' ? clicked : activation === 'hover-focus' && (hovered || focused)));
+  const open = !previewState?.disabled && (active || (activation === 'click' ? clicked :
+    activation === 'hover-focus' && !dismissed && (hovered || focused)));
 
   useLayoutEffect(() => {
     if (activation === 'external' || presentation !== 'beside') return;
@@ -118,8 +122,11 @@ export function NativeStatusIconMenu({ variant = 'fray-status-icon-menu-default'
       aria-disabled={previewState?.disabled || undefined}
       tabIndex={previewState && !previewState.disabled ? 0 : undefined}
       onPointerEnter={activation === 'hover-focus' && !previewState?.disabled ? () => setHovered(true) : undefined}
-      onPointerLeave={activation === 'hover-focus' ? () => setHovered(false) : undefined}
-      onFocusCapture={activation === 'hover-focus' && !previewState?.disabled ? () => setFocused(true) : undefined}
+      onPointerLeave={activation === 'hover-focus' ? () => { setHovered(false); setDismissed(false); } : undefined}
+      onClickCapture={dismissOnAction && presentation === 'replace' && activation === 'hover-focus'
+        ? (event) => { if (event.detail > 0) setDismissed(true); } : undefined}
+      onFocusCapture={activation === 'hover-focus' && !previewState?.disabled
+        ? () => { setDismissed(false); setFocused(true); } : undefined}
       onBlurCapture={activation === 'hover-focus' ? (event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       } : undefined}>

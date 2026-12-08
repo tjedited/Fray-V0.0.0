@@ -6,6 +6,7 @@ import React from 'react';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, splitScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
+import type { DropdownOption } from './native_dropdown';
 
 /** Joins a component's stable style hook with the caller's classes. @param hook Fray class. @param className Caller classes. @returns Combined classes. */
 function classes(hook: string, className?: string): string {
@@ -24,6 +25,16 @@ export interface FrayScrubbingSliderProps {
   onValueChange: (value: string) => void;
   /** Whether the "bar-value" bar highlights the strip to the left of the dragger; defaults to true. */
   strip?: boolean;
+  /** Text shown when the value is unset. */
+  placeholder?: string;
+  /** Additional validation for formatted values. */
+  validate?: (value: string) => boolean;
+  /** Optional keyword choices alongside the numeric value. */
+  keywords?: readonly DropdownOption[];
+  /** Whether the shown value comes from the cascade rather than an authored declaration. */
+  implicit?: boolean;
+  /** Preserves unfinished valid text when the value control is removed. */
+  onUncommittedDraft?: (value: string) => void;
   /** Content shown between the bar and the value in the "bar-value" variant; the bar shrinks to make room. */
   adornment?: React.ReactNode;
   disabled?: boolean;
@@ -40,9 +51,10 @@ export interface FrayScrubbingSliderProps {
  * @returns The slider.
  */
 export function FraySlider(props: FrayScrubbingSliderProps): React.JSX.Element {
-  const { variant, value, rules, onValueChange, strip = true, adornment, disabled, className, 'aria-label': label } = props;
+  const { variant, value, rules, onValueChange, strip = true, adornment, disabled, placeholder, validate, keywords, implicit, onUncommittedDraft, className, 'aria-label': label } = props;
   if (variant === 'value') {
     return <NativeScrollableText value={value} rules={rules} onChange={onValueChange} disabled={disabled}
+      placeholder={placeholder} validate={validate} keywords={keywords} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
       className={classes('fray-slider-value', className)} aria-label={label} />;
   }
   const shown = normalizeScrubbingText(value, rules);
@@ -56,6 +68,7 @@ export function FraySlider(props: FrayScrubbingSliderProps): React.JSX.Element {
         }} />
       {adornment}
       <NativeScrollableText value={value} rules={rules} onChange={onValueChange} disabled={disabled}
+        placeholder={placeholder} validate={validate} keywords={keywords} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
         className="fray-slider-value" aria-label={label ? `${label} value` : undefined} />
     </span>
   );
