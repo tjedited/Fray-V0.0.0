@@ -74,6 +74,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Edit raw button CSS in fixed workspace mode', done: true },
     { title: 'Persist validated application button styles next to the Engine', done: true },
     { title: 'Keep invalid CSS drafts while retaining the last valid stylesheet', done: true },
+    { title: 'Browse and persist local images for applicable Style Editor properties', done: false },
     { title: 'Add Style Editor pages for the remaining component and panel styles', done: false },
     { title: 'Support plug-in panel styles and project-specific style overrides', done: false },
   ] },

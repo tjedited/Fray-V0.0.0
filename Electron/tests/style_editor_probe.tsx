@@ -1786,7 +1786,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
   function Probe(): React.JSX.Element {
     const snapshot = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
     const [target, setTarget] = React.useState(listId);
-    const [state, setState] = React.useState<'default' | 'hover'>('default');
+    const [state, setState] = React.useState<'default' | 'hover' | 'pressed'>('default');
     const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
     const variant = snapshot.variants.find((item) => item.id === target);
     check(variant, 'Autocomplete Container variant is missing');
@@ -1803,6 +1803,8 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
       ]} />
       <button onClick={() => setTarget(optionId)}>Option</button>
       <button onClick={() => setState('hover')}>Hover</button>
+      <button onClick={() => setState('pressed')}>Pressed</button>
+      <NativeComponentPreviews component="container" selected={[variant]} state={state} previewId={variant.id} />
       <NativeComparisonProperties columns={columns} component="container" hub={containerVariantHub} builtins={builtInContainerVariants}
         ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} />
     </PromptProvider>;
@@ -1860,11 +1862,24 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
     check(getComputedStyle(list).backgroundColor === 'rgb(11, 12, 13)' &&
       getComputedStyle(dropdownList).backgroundColor === 'rgb(11, 12, 13)',
     'List property edits must reach both open popups');
+    category('Text formatting');
+    editText(propertyCssInput(host, 'Fray Container Menu List color'), 'rgb(61, 62, 63)');
     category('Padding and margin');
     editText(propertyCssInput(host, 'Fray Container Menu List padding-top'), '120px');
     const optionButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Option');
     check(optionButton, 'Option style selector is missing');
     flushSync(() => optionButton.click());
+    const optionPreview = host.querySelector<HTMLElement>('.fray-native-container-preview');
+    const dropdownOption = dropdownList.querySelector<HTMLElement>('[data-value="two"]');
+    check(optionPreview && dropdownOption && optionPreview.firstChild?.nodeType === Node.TEXT_NODE &&
+      getComputedStyle(optionPreview).color === 'rgb(61, 62, 63)' &&
+      getComputedStyle(optionPreview).color === getComputedStyle(dropdownOption).color,
+    'Option preview text must inherit the same list color as a real menu option');
+    category('Text formatting');
+    editText(propertyCssInput(host, 'Fray Container Menu Option color'), 'rgb(71, 72, 73)');
+    check(getComputedStyle(optionPreview).color === 'rgb(71, 72, 73)' &&
+      getComputedStyle(dropdownOption).color === 'rgb(71, 72, 73)',
+    'Default option color must apply to preview text and real option text');
     category('Background');
     editText(propertyCssInput(host, 'Fray Container Menu Option background'), 'rgb(14, 15, 16)');
     check(getComputedStyle(list.querySelector<HTMLElement>('[role="option"]')!).backgroundColor === 'rgb(14, 15, 16)' &&
@@ -1904,8 +1919,12 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
     check(option && getComputedStyle(option).backgroundColor === 'rgb(21, 22, 23)' &&
       getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="one"]')!).backgroundColor === 'rgb(21, 22, 23)',
     'Option hover styles must highlight active items in both menus');
+    category('Text formatting');
+    editText(propertyCssInput(host, 'Fray Container Menu Option color'), 'rgb(81, 82, 83)');
+    check(getComputedStyle(optionPreview).color === 'rgb(81, 82, 83)' && getComputedStyle(option).color === 'rgb(81, 82, 83)',
+      'Hover option color must match the preview text');
     flushSync(() => {
-      containerVariantHub.updateBuiltInState(optionId, 'pressed', 'background: rgb(24, 25, 26)');
+      containerVariantHub.updateBuiltInState(optionId, 'pressed', 'background: rgb(24, 25, 26); color: rgb(91, 92, 93)');
       containerVariantHub.updateBuiltInState(optionId, 'disabled', 'opacity: 0.3');
       dropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
     });
@@ -1913,6 +1932,12 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
       getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="two"]')!).backgroundColor === 'rgb(21, 22, 23)' &&
       getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="disabled"]')!).opacity === '0.3',
     'Dropdowns must use the shared pressed, hover, and disabled option states');
+    const pressedButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Pressed');
+    check(pressedButton, 'Option pressed selector is missing');
+    flushSync(() => pressedButton.click());
+    check(getComputedStyle(optionPreview).color === 'rgb(91, 92, 93)' &&
+      getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="one"]')!).color === 'rgb(91, 92, 93)',
+    'Selected option color must match the pressed preview text');
     const legacy = [
       'color: rgb(7, 8, 9)', '--fray-autocomplete-list-background: rgb(31, 32, 33)',
       '--fray-autocomplete-list-color: rgb(34, 35, 36)', '--fray-autocomplete-list-border: rgb(37, 38, 39)',

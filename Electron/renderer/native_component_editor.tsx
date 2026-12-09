@@ -7,6 +7,7 @@ import { NativeButton } from './native_button';
 import CloseIcon from '@mui/icons-material/Close';
 import { NativeComponentProperties } from './native_component_properties';
 import { NativeText } from './native_text';
+import { NativeContainer } from './native_container';
 import { NativeStatusIconMenu } from './native_status_icon_menu';
 import { NativeProcessIndicator, PROCESS_INDICATOR_PROCESSES } from './native_process_indicator';
 import { NativeLink } from './native_link';
@@ -89,6 +90,7 @@ export const ComponentDraftContext = createContext<{
 /**
  * Renders interactive previews for independently selected variants.
  * Comparison and compact editors need identical component behavior and preview styling.
+ * Container samples inherit their Container's text styles, with menu options inheriting from the shared list.
  * It presents the same sample cards in either workspace; see {@link NativeComponentEditor}.
  * @param props.component Component represented by the variants.
  * @param props.selected Variants to preview.
@@ -161,7 +163,24 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
         {component === 'slider' && <label><input type="checkbox" checked={previewStrip}
           onChange={(event) => setPreviewStrip(event.target.checked)} /> <NativeText>Highlighted strip</NativeText></label>}
         <div className="style-editor-native-preview-items">
-          {selected.map((variant) => (
+          {selected.map((variant) => {
+            const genericPreview = <div className={`fray-native-${component}-preview`} data-fray-variant={variant.id}
+              data-fray-arrival={component === 'container' && hasContainerArrivalFlash(variant) ? '' : undefined}
+              data-fray-monochrome={component === 'container' && hasContainerArrivalFlash(variant) &&
+                (variant.id === 'fray-container-default' || !variantDeclarationValue(variant.styles.default, 'color')) ? '' : undefined}
+              role={component === 'panel' ? 'region' : component === 'status-icon' ? 'img' : undefined}
+              aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
+              aria-disabled={state === 'disabled'}
+              data-preview-enabled={state === 'enabled' ? '' : undefined}
+              data-preview-disabled={state === 'disabled' ? '' : undefined}
+              data-preview-hover={state === 'hover' ? '' : undefined}
+              data-preview-pressed={state === 'pressed' ? '' : undefined}
+              data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
+              data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>
+              {component === 'status-icon' ? null : component === 'panel' ? <NativeText as="div" variant="fray-text-panel-title" className="panel-title">Panel</NativeText> :
+                'Container'}
+            </div>;
+            return (
             <div className="style-editor-native-preview-item" key={variant.id}
               data-active={variant.id === previewVariant?.id}>
               <NativeText>{variant.name}</NativeText>
@@ -283,24 +302,12 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                   data-preview-pressed={state === 'pressed' ? '' : undefined}
                   data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                   data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined} /> :
-                <div className={`fray-native-${component}-preview`} data-fray-variant={variant.id}
-                  data-fray-arrival={component === 'container' && hasContainerArrivalFlash(variant) ? '' : undefined}
-                  data-fray-monochrome={component === 'container' && hasContainerArrivalFlash(variant) &&
-                    (variant.id === 'fray-container-default' || !variantDeclarationValue(variant.styles.default, 'color')) ? '' : undefined}
-                  role={component === 'panel' ? 'region' : component === 'status-icon' ? 'img' : undefined}
-                  aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
-                  aria-disabled={state === 'disabled'}
-                  data-preview-enabled={state === 'enabled' ? '' : undefined}
-                  data-preview-disabled={state === 'disabled' ? '' : undefined}
-                  data-preview-hover={state === 'hover' ? '' : undefined}
-                  data-preview-pressed={state === 'pressed' ? '' : undefined}
-                  data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
-                  data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>
-                  {component === 'status-icon' ? null : component === 'panel' ? <NativeText as="div" variant="fray-text-panel-title" className="panel-title">Panel</NativeText> :
-                    <NativeText>Container</NativeText>}
-                </div>}
+                component === 'container' && variant.id === 'fray-container-autocomplete-option' ?
+                <NativeContainer variant="fray-container-autocomplete-list" style={{ display: 'contents' }}>{genericPreview}</NativeContainer> :
+                genericPreview}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
   );
