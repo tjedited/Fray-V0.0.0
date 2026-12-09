@@ -170,7 +170,8 @@ export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze(
   ['fray-container-error', 'Fray Container Error'],
   ['fray-container-notification', 'Fray Container Notification'],
   ['fray-container-prompt', 'Fray Container Prompt'],
-  ['fray-container-style-editor-header', 'Fray Container Style Editor Header'],
+  ['fray-container-autocomplete-list', 'Fray Container Menu List'],
+  ['fray-container-autocomplete-option', 'Fray Container Menu Option'],
 ].map(([id, name]) => Object.freeze({
   id, name,
   styles: Object.freeze({
@@ -180,8 +181,14 @@ export const builtInContainerVariants: readonly ButtonVariant[] = Object.freeze(
     ].filter(Boolean).join(';\n'),
     hover: builtInDeclarations(severityContainerIds.some((severityId) => severityId === id)
       ? `${severityContainerSelector}:hover:not([aria-disabled="true"])`
-      : `.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:hover:not([aria-disabled="true"])`, containerCss),
-    enabled: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+      : `.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]${id === 'fray-container-autocomplete-option' ? '[data-active]' : ':hover'}:not([aria-disabled="true"])`, containerCss) +
+      (severityContainerIds.some((severityId) => severityId === id) ? `;\n${builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:hover:not([aria-disabled="true"])`, containerCss)}` : ''),
+    enabled: '',
+    pressed: id === 'fray-container-autocomplete-option'
+      ? builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"][aria-selected="true"]:not([data-active])`, containerCss) : '',
+    focused: '', keyboardFocus: '',
+    disabled: id === 'fray-container-autocomplete-option'
+      ? builtInDeclarations(`.fray-native-container:where(:not([data-fray-custom]))[data-fray-variant="${id}"][aria-disabled="true"]`, containerCss) : '',
   }),
 })));
 
@@ -389,9 +396,11 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
  * The parser checks each annotation before layering it over the original card; see {@link builtInButtonVariants}.
  * @param contents JSON registry.
  * @param builtins Packaged variants for this component.
+ * @param retiredIds Removed built-in identities whose saved overrides remain valid.
  * @returns Validated built-in overrides.
  */
-export function parseBuiltInButtonOverrides(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants): BuiltInButtonOverride[] {
+export function parseBuiltInButtonOverrides(contents: string, builtins: readonly ButtonVariant[] = builtInButtonVariants,
+  retiredIds: readonly string[] = []): BuiltInButtonOverride[] {
   const parsed: unknown = JSON.parse(contents);
   if (!parsed || typeof parsed !== 'object') throw new Error('Invalid component variant registry.');
   if (!('builtins' in parsed)) return [];
@@ -399,7 +408,7 @@ export function parseBuiltInButtonOverrides(contents: string, builtins: readonly
   const ids = new Set<string>();
   return parsed.builtins.map((item: unknown) => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' ||
-        !builtins.some((variant) => variant.id === item.id) || ids.has(item.id) ||
+        (!builtins.some((variant) => variant.id === item.id) && !retiredIds.includes(item.id)) || ids.has(item.id) ||
         !('styles' in item) || !item.styles || typeof item.styles !== 'object' ||
         Object.keys(item.styles).length !== buttonVariantStates.length)
       throw new Error('Invalid or duplicate built-in component override.');
@@ -470,6 +479,11 @@ export function iconButtonVariantCss(variants: readonly ButtonVariant[], preview
     preview ? previewSelectors : selectors);
 }
 
+const nonButtonSelectors: Record<ButtonVariantState, string> = {
+  ...selectors, enabled: ':not([aria-disabled="true"])', disabled: '[aria-disabled="true"]',
+  hover: ':hover:not([aria-disabled="true"])', pressed: ':active:not([aria-disabled="true"])',
+};
+
 /**
  * Generates scoped rules for a non-button component or its editor previews.
  * ARIA state selectors keep interaction behavior consistent for non-button elements.
@@ -480,15 +494,11 @@ export function iconButtonVariantCss(variants: readonly ButtonVariant[], preview
  * @returns Scoped stylesheet text.
  */
 function nonButtonVariantCss(variants: readonly ButtonVariant[], className: string, preview: boolean): string {
-  const textSelectors: Record<ButtonVariantState, string> = {
-    ...selectors, enabled: ':not([aria-disabled="true"])', disabled: '[aria-disabled="true"]',
-    hover: ':hover:not([aria-disabled="true"])', pressed: ':active:not([aria-disabled="true"])',
-  };
   return variantCss(variants, className,
     preview ? { ...previewSelectors, enabled: ':is(:not([aria-disabled="true"]), [data-preview-enabled])',
       hover: ':is(:hover, [data-preview-hover]):not([aria-disabled="true"])',
       pressed: ':is(:active, [data-preview-pressed]):not([aria-disabled="true"])',
-      disabled: ':is([aria-disabled="true"], [data-preview-disabled])' } : textSelectors);
+      disabled: ':is([aria-disabled="true"], [data-preview-disabled])' } : nonButtonSelectors);
 }
 
 /**
@@ -506,13 +516,23 @@ export function textVariantCss(variants: readonly ButtonVariant[], preview = fal
 /**
  * Generates scoped Container variant rules for real elements or editor previews.
  * Non-button elements share ARIA-based disabled and live interaction handling.
- * This addresses Container style cards; see {@link nonButtonVariantCss}.
+ * Menu options use Hover for the active item and Pressed for a selected item.
+ * The selected and active selectors never overlap; see {@link nonButtonVariantCss}.
  * @param variants Container variants.
  * @param preview Whether to target editor previews.
  * @returns Scoped stylesheet text.
  */
 export function containerVariantCss(variants: readonly ButtonVariant[], preview = false): string {
-  return nonButtonVariantCss(variants, preview ? 'fray-native-container-preview' : 'fray-native-container', preview);
+  if (preview) return nonButtonVariantCss(variants, 'fray-native-container-preview', true);
+  const options = variants.filter((variant) => variant.id === 'fray-container-autocomplete-option');
+  const others = variants.filter((variant) => variant.id !== 'fray-container-autocomplete-option');
+  return [
+    nonButtonVariantCss(others, 'fray-native-container', false),
+    variantCss(options, 'fray-native-container', {
+      ...nonButtonSelectors, hover: '[data-active]:not([aria-disabled="true"])',
+      pressed: '[aria-selected="true"]:not([data-active])',
+    }),
+  ].join('\n');
 }
 
 /**
@@ -623,7 +643,7 @@ export function dropdownVariantCss(variants: readonly ButtonVariant[], preview =
 
 /**
  * Generates scoped Autocomplete styles for inputs and interactive previews.
- * The input owns editable list variables copied into its portal.
+ * The input owns its appearance; shared Container variants style its portal.
  * This addresses Autocomplete style cards; see {@link builtInAutocompleteVariants}.
  * @param variants Autocomplete variants.
  * @param preview Whether to target interactive previews.
@@ -696,6 +716,18 @@ export function variantDeclarationValue(declarations: string, property: string):
   const style = document.createElement('span').style;
   style.cssText = declarations;
   return style.getPropertyValue(property);
+}
+
+/**
+ * Identifies Container variants using the packaged arrival flash.
+ * Copies retain the same animation without relying on a built-in variant ID.
+ * This recognizes the animation on the style card; see {@link containerVariantCss}.
+ * @param variant Container variant.
+ * @returns Whether its default state uses the arrival animation.
+ */
+export function hasContainerArrivalFlash(variant: ButtonVariant): boolean {
+  return variantDeclarationValue(variant.styles.default, 'animation-name').split(',')
+    .some((name) => name.trim() === 'fray-container-arrival');
 }
 
 /**

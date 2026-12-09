@@ -18,6 +18,11 @@ html.fray-native-vibrancy,
   outline-offset: 2px;
 }
 
+html.fray-escape-focus :focus-visible:not([aria-invalid="true"]),
+html.fray-escape-focus .fray-native-checkbox input:focus-visible + .fray-native-checkbox-mark {
+  outline: none !important;
+}
+
 .title-bar {
   display: flex;
   align-items: center;

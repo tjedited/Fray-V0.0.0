@@ -4,7 +4,8 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { dropdownVariantHub } from './component_variant_hub';
+import { containerVariantHub, dropdownVariantHub } from './component_variant_hub';
+import { NativeContainer } from './native_container';
 import * as log from './log_manager';
 
 /** One selectable dropdown option. */
@@ -52,14 +53,15 @@ const listProperties = [
 
 /**
  * Renders a controlled single- or multi-select combobox and an independently styled option list.
- * A portaled list avoids clipping inside panels while retaining the trigger's variant properties.
- * Keyboard navigation moves a highlight like a native select; see {@link dropdownVariantHub} for styles.
+ * A portaled list avoids clipping while shared Container variants style its options.
+ * Keyboard navigation moves a highlight like a native select; see {@link containerVariantHub}.
  * @param props Current value, choices, callbacks, and variant.
  * @returns A dropdown trigger and, when open, its list.
  */
 export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
   const { label, value, options, disabled = false, placeholder, iconOnly = false, variant = 'fray-dropdown-default', className, previewState } = props;
   const snapshot = React.useSyncExternalStore(dropdownVariantHub.subscribe, dropdownVariantHub.current);
+  const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   React.useEffect(() => {
     if (snapshot.ready && !found) log.electronError(`Unknown dropdown variant: ${variant}. Using Fray Dropdown Menu Default.`);
@@ -83,16 +85,23 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
 
   React.useLayoutEffect(() => {
     if (!visible) return;
-    /** Positions the list within the viewport and copies its trigger's editable properties. */
+    /** Positions the list and preserves any legacy trigger-specific list overrides. */
     function position(): void {
       const button = trigger.current;
       const menu = list.current;
-      if (!button || !menu) return;
+      if (!button || !menu || !menu.parentElement) return;
       if (!button.isConnected || !button.getClientRects().length) { setOpen(false); return; }
       const bounds = button.getBoundingClientRect();
       const style = getComputedStyle(button);
       for (const property of listProperties) menu.style.setProperty(property, style.getPropertyValue(property));
-      menu.style.font = style.font;
+      menu.parentElement.style.font = style.font;
+      for (const [property, legacy] of [
+        ['background', '--fray-dropdown-list-background'], ['color', '--fray-dropdown-list-color'],
+        ['border-color', '--fray-dropdown-list-border'], ['border-radius', '--fray-dropdown-list-radius'],
+        ['padding', '--fray-dropdown-list-padding'], ['box-shadow', '--fray-dropdown-list-shadow'],
+      ]) menu.style.setProperty(property, style.getPropertyValue(legacy));
+      for (const suffix of ['padding', 'color', 'highlight', 'selected', 'disabled-opacity'])
+        menu.toggleAttribute(`data-legacy-option-${suffix}`, !!style.getPropertyValue(`--fray-dropdown-option-${suffix}`).trim());
       const below = Math.max(0, window.innerHeight - bounds.bottom - 8);
       const above = Math.max(0, bounds.top - 8);
       const topSide = below < Math.min(menu.scrollHeight, 160) && above > below;
@@ -109,7 +118,7 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
     const observer = new ResizeObserver(position);
     if (trigger.current) observer.observe(trigger.current);
     return () => { observer.disconnect(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
-  }, [visible, snapshot, previewState, options]);
+  }, [visible, snapshot, containers, previewState, options]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -194,13 +203,15 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       {!iconOnly && <>{props.multiple ? selected.join(', ') || 'Select' : selected[0] || placeholder || props.value} </>}
       <span aria-hidden="true">&#9662;</span>
     </button>
-    {visible && createPortal(<div ref={list} id={`${id}-list`} className="fray-native-dropdown-list" role="listbox" aria-label={label}
+    {visible && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
+      id={`${id}-list`} className="fray-native-dropdown-list" role="listbox" aria-label={label}
       aria-multiselectable={props.multiple || undefined}>
-      {options.map((option, index) => <div key={option.value} id={`${id}-option-${index}`}
+      {options.map((option, index) => <NativeContainer key={option.value} variant="fray-container-autocomplete-option"
+        id={`${id}-option-${index}`}
         role="option" data-value={option.value} aria-selected={selectedValues.includes(option.value)} aria-disabled={option.disabled || undefined}
         data-active={index === activeIndex ? '' : undefined} className="fray-native-dropdown-option"
         onPointerMove={() => { if (!option.disabled) setActive(option.value); }}
-        onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option.label}</div>)}
-    </div>, document.body)}
+        onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option.label}</NativeContainer>)}
+    </NativeContainer></div>, document.body)}
   </>;
 }

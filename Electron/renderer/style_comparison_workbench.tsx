@@ -455,7 +455,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
           }} />}
         {missingVariants ? <p role="status">Select available variants in all columns to show properties.</p> :
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
-            setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub}
+            setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
             ready={enabled && activeCatalog.hub.current().ready} comparison />}
       </div>
     </div>

@@ -64,6 +64,7 @@ const lengths: ScrubbingRules = {
     'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'q', 'in', 'pc', 'pt'],
   min: 0, step: 1, decimals: 2,
 };
+const blurLengths: ScrubbingRules = { ...lengths, units: lengths.units.filter((unit) => unit !== '%') };
 const margins: ScrubbingRules = { ...lengths, min: undefined };
 const numbers: ScrubbingRules = { units: [''], step: 0.1, decimals: 3, strictUnits: true };
 const integers: ScrubbingRules = { ...numbers, step: 1, decimals: 0 };
@@ -194,6 +195,7 @@ const keywordOptions = new Map<string, readonly DropdownOption[]>();
 
 /**
  * Builds stable dropdown choices for one property using the current browser's CSS support.
+ * Filter properties also offer a starting blur value for the adjustable control.
  * The catalog avoids suggesting unsupported values, like a menu filtered to available dishes.
  * See {@link getStylePropertyKeywords} for the property-specific keyword lists.
  * @param property CSS property name.
@@ -206,6 +208,8 @@ function propertyKeywordOptions(property: string): readonly DropdownOption[] {
       value, label: property === 'box-sizing' && value === 'content-box' ? 'Content box' :
         property === 'box-sizing' && value === 'border-box' ? 'Border box' : value,
     }));
+    if ((property === 'filter' || property === 'backdrop-filter') && CSS.supports(property, 'blur(4px)'))
+      options = [...options, { value: 'blur(4px)', label: 'Blur' }];
     keywordOptions.set(property, options);
   }
   return options;
@@ -312,6 +316,29 @@ function cssFontFamily(family: string): string {
 }
 
 /**
+ * Displays one quoted CSS font family as its readable name without changing the saved value.
+ * Font stacks and unfinished CSS must remain intact, so only a complete single string is decoded.
+ * This removes the wrapping from one label, not a list of labels; see {@link cssFontFamily}.
+ * @param value Valid or unfinished font-family CSS.
+ * @returns A readable single family or the unchanged CSS value.
+ */
+function displayFontFamily(value: string): string {
+  const text = value.trim();
+  if (!CSS.supports('font-family', text) || !/^(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')$/.test(text))
+    return value;
+  return text.slice(1, -1).replace(
+    /\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\n\r\f])|([^\n\r\f]))/gi,
+    (_escape, hex: string | undefined, newline: string | undefined, character: string | undefined) => {
+      if (hex) {
+        const code = Number.parseInt(hex, 16);
+        return String.fromCodePoint(!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code);
+      }
+      return newline ? '' : character ?? '';
+    },
+  );
+}
+
+/**
  * Renders categorized controls without replacing the state CSS escape hatch.
  * CSS shorthand, priority, and duplicate declarations must remain intact when a property is edited.
  * The controls add targeted overrides like notes on a style card; see {@link updateVariantDeclaration}.
@@ -347,7 +374,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
     active: variant.id === previewId, onPreview: () => onPreviewVariant(variant.id),
   }));
   return <NativeComparisonProperties columns={columns} hasAnyDraft={hasAnyDraft}
-    drafts={drafts} setDrafts={setDrafts} resetSignal={resetSignal} component={component} hub={hub} ready={ready} />;
+    drafts={drafts} setDrafts={setDrafts} resetSignal={resetSignal} component={component} hub={hub} builtins={builtins} ready={ready} />;
 }
 
 /**
@@ -362,11 +389,12 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.resetSignal Built-in variant whose drafts should be discarded.
  * @param props.component Component for custom-property management.
  * @param props.hub Registry for custom-property management.
+ * @param props.builtins Packaged variants for custom-property management.
  * @param props.ready Whether custom-property management is available.
  * @param props.comparison Whether the columns belong to the comparison workbench.
  * @returns Shared property catalog and column values.
  */
-export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, ready, comparison = false }: {
+export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, builtins, ready, comparison = false }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
@@ -374,6 +402,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   resetSignal: { id: string; revision: number } | null;
   component: ComponentKind;
   hub: typeof buttonVariantHub;
+  builtins: readonly ButtonVariant[];
   ready: boolean;
   comparison?: boolean;
 }): React.JSX.Element {
@@ -393,6 +422,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     { kind: 'cell'; pointerId: number; anchor: string; target: string } |
     { kind: 'row'; pointerId: number; anchor: string; target: string; baseline: ReadonlySet<string> } | null>(null);
   const suppressRowClick = useRef(false);
+  const propertyPointerEvents = useRef(new WeakSet<PointerEvent>());
   const propertiesRef = useRef<HTMLElement>(null);
   const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string> } | null>(null);
   const menuAction = useRef<(id: string, action: 'paste' | 'select-all', text: string) => void>(() => {});
@@ -413,6 +443,31 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     scrubStart.current = null;
   }
   useEffect(() => {
+    let pendingOutside: number | undefined;
+    /**
+     * Clears the property selection without disturbing an active editing gesture.
+     * Outside presses should dismiss selection like clicking an empty part of a canvas; see {@link clearOutsideSelection}.
+     */
+    function clearSelection(): void {
+      setSelected((previous) => previous.size ? new Set() : previous);
+      selectionAnchor.current = undefined;
+      selectionDrag.current = null;
+    }
+    /** Clears selection when a primary press is outside the property rows and their portaled controls. @param event Pointer press. */
+    function clearOutsideSelection(event: PointerEvent): void {
+      if (event.button !== 0) return;
+      if (pendingOutside !== undefined) window.clearTimeout(pendingOutside);
+      if (event.target instanceof Element && propertiesRef.current?.contains(event.target)) {
+        if (event.target.closest('.style-editor-property-row')) return;
+        clearSelection();
+        return;
+      }
+      pendingOutside = window.setTimeout(() => {
+        pendingOutside = undefined;
+        if (propertyPointerEvents.current.has(event)) return;
+        clearSelection();
+      }, 0);
+    }
     /** Ends a property gesture released outside the property list. @param event Pointer release or cancellation. */
     function endDrag(event: PointerEvent): void {
       if (selectionDrag.current?.pointerId === event.pointerId) selectionDrag.current = null;
@@ -420,11 +475,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     }
     /** Cancels a selection gesture when the window loses focus. */
     function cancelDrag(): void { selectionDrag.current = null; finishScrub(); }
+    document.addEventListener('pointerdown', clearOutsideSelection, true);
     window.addEventListener('pointerup', endDrag, true);
     window.addEventListener('pointercancel', endDrag, true);
     window.addEventListener('blur', cancelDrag);
     return () => {
       finishScrub();
+      if (pendingOutside !== undefined) window.clearTimeout(pendingOutside);
+      document.removeEventListener('pointerdown', clearOutsideSelection, true);
       window.removeEventListener('pointerup', endDrag, true);
       window.removeEventListener('pointercancel', endDrag, true);
       window.removeEventListener('blur', cancelDrag);
@@ -487,6 +545,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     'Rendering and performance': rendering,
     'Specialized layout properties': specialized,
   };
+  const packagedCustomProperties = new Set(customProperties(builtins));
   const properties: readonly Property[] = category === 'Custom'
     ? [...new Set([...customProperties(hub.current().variants),
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
@@ -540,7 +599,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
-   * Selects all displayed values in the property rows crossed by a drag.
+   * Selects all displayed values between two property rows.
    * Whole-property gestures must not leave only part of a row selected.
    * This spans the rows like a selection ruler; see {@link propertyRange}.
    * @param from Starting property name.
@@ -579,34 +638,50 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    * This moves a selection marker on the grid; see {@link clickSelection}.
    * @param key Cell identity.
    * @param event Pointer or keyboard modifiers.
+   * @returns Whether the target cell remains selected.
    */
-  function selectCell(key: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): void {
+  function selectCell(key: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean {
     if (event.shiftKey && selectionAnchor.current !== undefined) {
-      setSelected(propertyRange(selectionAnchor.current, key));
-      return;
+      const range = propertyRange(selectionAnchor.current, key);
+      setSelected(range);
+      return range.has(key);
     }
     const result = clickSelection(visibleTargets, selected, selectionAnchor.current, key,
       { shift: event.shiftKey, toggle: event.metaKey || event.ctrlKey });
     selectionAnchor.current = result.anchor;
     setSelected(result.selected);
+    return result.selected.has(key);
   }
 
   /**
-   * Toggles all columns for a property without disturbing other selected properties.
-   * The property surface selects its visible values like one group; see {@link selectCell}.
+   * Selects or toggles a property's values, replacing unrelated selections on a plain click.
+   * Shift selects a row range; Command or Control toggles the property without changing other rows.
+   * The property surface selects its values like one group; see {@link selectCell}.
    * @param property CSS property name.
+   * @param event Pointer or keyboard modifiers.
+   * @returns Whether the target property remains selected.
    */
-  function toggleRow(property: string): void {
+  function selectRow(property: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean {
     const visible = displayedKeys();
-    const keys = columns.map((column) => propertyKey(column, property)).filter((key) => visible.has(key));
-    if (!keys.length) return;
-    const remove = keys.every((key) => selected.has(key));
+    const allKeys = columns.map((column) => propertyKey(column, property));
+    const keys = allKeys.filter((key) => visible.has(key));
+    if (!keys.length) return false;
+    const anchor = properties.find((candidate) =>
+      columns.some((column) => propertyKey(column, candidate.name) === selectionAnchor.current));
+    if (event.shiftKey && anchor) {
+      setSelected(propertyRowRange(anchor.name, property));
+      return true;
+    }
+    const toggle = event.metaKey || event.ctrlKey;
+    const remove = toggle && allKeys.some((key) => selected.has(key));
     setSelected((previous) => {
-      const next = new Set(previous);
-      for (const key of keys) remove ? next.delete(key) : next.add(key);
+      const next = toggle ? new Set(previous) : new Set<string>();
+      if (remove) for (const key of allKeys) next.delete(key);
+      else for (const key of keys) next.add(key);
       return next;
     });
     selectionAnchor.current = keys[0];
+    return !remove;
   }
 
   /**
@@ -736,9 +811,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
-   * Confirms removal of a custom property throughout the selected component registry.
+   * Confirms removal of user declarations for a custom property in the selected component registry.
    * Unfinished drafts must be resolved first so they cannot restore removed declarations later.
-   * This removes the label from the whole notebook; see {@link buttonVariantHub.removeProperty}.
+   * Packaged defaults remain like printed text beneath erased notes; see {@link buttonVariantHub.removeProperty}.
    * @param property Custom property name.
    */
   function confirmRemoveCustom(property: string): void {
@@ -747,8 +822,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       return;
     }
     showPrompt({
-      title: 'Remove custom property?',
-      description: `Remove ${property} from every ${component} variant and state? CSS references to it will remain.`,
+      title: 'Remove user values?',
+      description: `Remove user declarations for ${property} from every ${component} variant and state? Built-in defaults, other components, and CSS references will remain.`,
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Remove', value: 'remove' }],
       onResponse: (response) => {
         if (response !== 'remove') return;
@@ -818,7 +893,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
-          setSelected(new Set());
+          setSelected((previous) => previous.size ? new Set() : previous);
           selectionAnchor.current = undefined;
         }
       }}
@@ -925,7 +1000,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       </div>
       {category === 'Custom' && (
         <form className="style-editor-custom-property" onSubmit={addCustom}>
-          <NativeText>Custom property removal applies to {component} variants.</NativeText>
+          <NativeText>Remove user values from {component} variants. Built-in defaults are part of the application and cannot be removed; other components are unchanged.</NativeText>
           <label><NativeText>Custom property name</NativeText>
             <input aria-label="Custom property name" value={customName} onChange={(event) => setCustomName(event.target.value)} />
           </label>
@@ -940,18 +1015,28 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       {error && <p className="style-editor-error" role="alert">{error}</p>}
       {properties.map((property) => (
         <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
+          onPointerDownCapture={(event) => {
+            propertyPointerEvents.current.add(event.nativeEvent);
+            if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey ||
+                columns.some((column) => selected.has(propertyKey(column, property.name)))) return;
+            setSelected((previous) => previous.size ? new Set() : previous);
+            selectionAnchor.current = undefined;
+          }}
           onPointerDown={(event) => {
-            if (event.button !== 0 || !(event.target instanceof Element) ||
+            if (event.button !== 0 || !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
                 event.target.closest('[data-property-key], input, textarea, [role="combobox"]')) return;
             const button = event.target.closest('button');
             if (button && !button.classList.contains('style-editor-property-name')) return;
             event.preventDefault();
             suppressRowClick.current = !!button;
-            const baseline = new Set(selected);
-            toggleRow(property.name);
+            const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+            const preserve = additive || columns.some((column) => selected.has(propertyKey(column, property.name)));
+            const baseline = preserve ? new Set(selected) : new Set<string>();
+            const remainsSelected = selectRow(property.name, event);
             selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
               { kind: 'row', pointerId: event.pointerId, anchor: property.name, target: property.name, baseline };
-            event.currentTarget.querySelector<HTMLElement>('.style-editor-property-name')?.focus({ preventScroll: true });
+            (remainsSelected ? event.currentTarget.querySelector<HTMLElement>('.style-editor-property-name') :
+              propertiesRef.current)?.focus({ preventScroll: true });
           }}
           onFocusCapture={() => setActiveProperties((previous) =>
             previous[category] === property.name ? previous : { ...previous, [category]: property.name })}>
@@ -966,7 +1051,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 onClick={(event) => {
                   const suppressed = event.detail > 0 && suppressRowClick.current;
                   suppressRowClick.current = false;
-                  if (!suppressed) toggleRow(property.name);
+                  if (!suppressed) selectRow(property.name, event);
                 }}><NativeText>{property.label}</NativeText></button>
               <button type="button" className="style-editor-property-link"
                 aria-label={`${linked.has(property.name) ? 'Unlink' : 'Link'} ${property.label} values`}
@@ -991,23 +1076,27 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 ? value.replace(/^\s*([+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*1(?:\.0*)?\s*$/, '$1')
                 : value;
               const numeric = property.rules && CSS.supports(property.name, value) && parseScrubbingText(numericValue, property.rules, true);
-              const isColorProperty = property.name === 'background-color' || property.name === 'background' ||
-                property.name === 'background-image';
-              const emptyBackground = !value || (property.name !== 'background-color' && ['none', 'initial', 'unset'].includes(value));
+              const isSolidColorProperty = ['background-color', 'color', 'border-color'].includes(property.name);
+              const isColorProperty = isSolidColorProperty || property.name === 'background' || property.name === 'background-image';
+              const emptyBackground = !value || (!isSolidColorProperty && ['none', 'initial', 'unset'].includes(value));
               const color = isColorProperty && (
                 emptyBackground ||
                 (CSS.supports(property.name, value) &&
                   ((property.name !== 'background-image' && parseColor(value) !== null) ||
-                    (property.name !== 'background-color' && parseGradient(value) !== null)))
+                    (!isSolidColorProperty && parseGradient(value) !== null)))
               );
               const choices = propertyKeywordOptions(property.name);
               const keyword = choices.some((option) => option.value === value);
+              const blur = (property.name === 'filter' || property.name === 'backdrop-filter') && !drafts.has(key) &&
+                CSS.supports(property.name, value) ? value.match(/^\s*blur\(\s*([^()]*)\s*\)\s*$/i)?.[1]?.trim() : undefined;
+              const blurRadius = blur && parseScrubbingText(blur, blurLengths, true) ? blur : undefined;
               const mode = modes.get(key);
               const graphical = mode !== 'css';
+              const fontDisplay = property.name === 'font-family' ? displayFontFamily(value) : value;
               const emptyNumeric = !!property.rules && !value;
               const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && (keyword || implicit)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
-              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={keyword ? value : ''}
+              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={blurRadius ? 'blur(4px)' : keyword ? value : ''}
                 options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled} notifyOnReselect={implicit}
                 onChange={(next) => {
                   if (applyLinked(column, property.name, next))
@@ -1027,8 +1116,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       event.preventDefault();
                       event.stopPropagation();
                       selectionDrag.current = null;
-                      selectCell(key, event);
-                      event.currentTarget.focus();
+                      const remainsSelected = selectCell(key, event);
+                      (remainsSelected ? event.currentTarget : propertiesRef.current)?.focus({ preventScroll: true });
                       return;
                     }
                     if (event.metaKey || event.ctrlKey || event.shiftKey ||
@@ -1049,14 +1138,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     if (scrubStart.current?.pointerId === event.pointerId) finishScrub();
                   }}
                   onPointerDown={(event) => {
-                    if (event.button !== 0 || !(event.target instanceof Element)) return;
+                    if (event.button !== 0 || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
                     const control = event.target.closest('button, input, textarea, [role="combobox"]');
                     if (control && !event.metaKey && !event.ctrlKey && !event.shiftKey) return;
                     event.preventDefault();
-                    selectCell(key, event);
+                    const remainsSelected = selectCell(key, event);
                     selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
                       { kind: 'cell', pointerId: event.pointerId, anchor: key, target: key };
-                    event.currentTarget.focus();
+                    (remainsSelected ? event.currentTarget : propertiesRef.current)?.focus({ preventScroll: true });
                   }}
                   onClickCapture={(event) => {
                     if ((event.metaKey || event.ctrlKey || event.shiftKey) &&
@@ -1072,11 +1161,33 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     }
                   }}>
                     <div className="style-editor-property-input">
-                      {graphical && property.name === 'font-family' ? (
-                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label} value={value} options={fonts} disabled={disabled}
+                      {graphical && blurRadius ? (
+                        <span className="style-editor-keyword-control">
+                          <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                            variant="value" aria-label={`${label} blur radius`} value={blurRadius} rules={blurLengths} disabled={disabled}
+                            validate={(next) => CSS.supports(property.name, `blur(${next})`)}
+                            onUncommittedDraft={(draft) => {
+                              const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
+                              const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
+                              if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key))
+                                setDrafts((previous) => new Map(previous).set(key, `blur(${normalizeScrubbingText(draft, blurLengths)})`));
+                            }}
+                            onValueChange={(next) => { applyLinked(column, property.name, `blur(${next})`); }} />
+                          {keywordMenu}
+                        </span>
+                      ) : graphical && property.name === 'font-family' ? (
+                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label}
+                          value={drafts.has(key) ? value : fontDisplay} options={fonts} disabled={disabled}
                           className="style-editor-property-font-input"
                           invalid={invalid} placeholder="No value shown"
-                          onChange={(next) => editText(key, column, property.name, next, false)}
+                          onChange={(next) => {
+                            if (!drafts.has(key) && value !== fontDisplay && next && !/^\s*['"]/.test(next) &&
+                                (!next.includes(',') || fontDisplay.includes(',')) &&
+                                !choices.some((option) => option.value === next.trim())) {
+                              if (applyLinked(column, property.name, cssFontFamily(next)))
+                                setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
+                            } else editText(key, column, property.name, next, false);
+                          }}
                           onSelect={(family) => {
                             if (applyLinked(column, property.name, cssFontFamily(family)))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
@@ -1102,7 +1213,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           onValueChange={(next) => { applyLinked(column, property.name, next); }} />
                       ) : graphical && canVisualize && color ? (
                         <span className="style-editor-keyword-control"><NativeColorField label={label} value={emptyBackground ? '' : value}
-                          modes={property.name === 'background-color' ? ['solid'] :
+                          modes={isSolidColorProperty ? ['solid'] :
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
                           onChange={(next) => { applyLinked(column, property.name, next); }} />{keywordMenu}</span>
@@ -1154,8 +1265,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             })}
           </div>
           </div>
-          {category === 'Custom' && <button type="button" className="style-editor-property-remove" disabled={!ready}
-            aria-label={`Remove custom property ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove</button>}
+          {category === 'Custom' && <>
+            <button type="button" className="style-editor-property-remove" disabled={!ready}
+              aria-label={`Remove user values for ${property.name}`} onClick={() => confirmRemoveCustom(property.name)}>Remove user values</button>
+            {packagedCustomProperties.has(property.name) && <NativeText> Built-in default (cannot be removed)</NativeText>}
+          </>}
         </div>
       ))}
     </section>

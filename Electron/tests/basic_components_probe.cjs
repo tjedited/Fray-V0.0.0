@@ -358,8 +358,8 @@ app.whenReady().then(async () => {
                     [...document.querySelectorAll('#property-selection-probe .style-editor-property-value')]
                         .map((cell) => {
                             const style = getComputedStyle(cell);
-                            return { animation: style.animationName, fill: style.getPropertyValue('--command-fill').trim() };
-                        }).filter((style) => style.animation !== 'none' || style.fill !== '0%'))()`);
+                            return { animation: style.animationName, overlay: getComputedStyle(cell, '::before').display };
+                        }).filter((style) => style.animation !== 'none' || style.overlay !== 'none'))()`);
                 if (flashing.length) throw new Error(`Property containers flashed: ${JSON.stringify(flashing[0])}`);
             }
             await checkPropertyFlash();
@@ -528,10 +528,11 @@ app.whenReady().then(async () => {
             async function clickPropertyElement(selector) {
                 const coordinates = await window.webContents.executeJavaScript(`(() => {
                     const element = document.querySelector(${JSON.stringify(selector)});
-                    if (!element) throw new Error('Property probe control is missing.');
+                    if (!element) return null;
                     const rect = element.getBoundingClientRect();
                     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
                 })()`);
+                if (!coordinates) throw new Error(`Property probe control is missing: ${selector}`);
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...coordinates });
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...coordinates });
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...coordinates });
@@ -576,11 +577,8 @@ app.whenReady().then(async () => {
             })()`);
             for (const rowPoint of rowPoints) {
                 await clickGrid(rowPoint);
-                let selected = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')}).dataset.rowSelected`);
-                if (selected !== 'false') throw new Error(`Clicking property background did not deselect the row: ${JSON.stringify(rowPoint)}`);
-                await clickGrid(rowPoint);
-                selected = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')}).dataset.rowSelected`);
-                if (selected !== 'true') throw new Error(`Clicking property background did not select the row: ${JSON.stringify(rowPoint)}`);
+                const selected = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')}).dataset.rowSelected`);
+                if (selected !== 'true') throw new Error(`Clicking a selected property background deselected it: ${JSON.stringify(rowPoint)}`);
             }
             /** Clears the selection through the real keyboard handler. */
             async function escapeSelection() {
@@ -599,11 +597,136 @@ app.whenReady().then(async () => {
                         background: { x: title.left + 3, y: title.top + title.height / 2 } };
                 }))()`);
             await escapeSelection();
+            await clickGrid(rowDragPoints[0].name);
+            await clickGrid(rowDragPoints[2].background, 8);
+            let rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Shift-click did not select the intervening properties: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[1].name);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['false', 'false'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`Clicking a selected property did not isolate it: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[0].background, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`Shift-click did not use the isolated property as the anchor: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[0].background);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'false'], ['false', 'false']]))
+                throw new Error(`Clicking a selected property background did not isolate it: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[2].name, 8);
+            await clickGrid(gridPoints[1][0], 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'true'], ['true', 'true']]))
+                throw new Error(`Command-click did not remove only the chosen value: ${JSON.stringify(rows)}`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const partialAppearance = await window.webContents.executeJavaScript(`(() => {
+                const line = document.querySelectorAll('#property-selection-probe .style-editor-property-line')[1];
+                const cells = [...line.querySelectorAll('.style-editor-property-value')];
+                return { row: line.dataset.rowSelected, focused: cells[0].matches(':focus-visible'),
+                    borders: cells.map((cell) => getComputedStyle(cell).borderColor) };
+            })()`);
+            if (partialAppearance.row !== 'false' || partialAppearance.borders[0] === 'rgb(255, 255, 255)' ||
+                partialAppearance.borders[1] !== 'rgb(255, 255, 255)')
+                throw new Error(`Partial property selection is not visually distinct: ${JSON.stringify(partialAppearance)}`);
+            await clickGrid(rowDragPoints[1].name);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['false', 'false'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`Clicking a partially selected property did not isolate the whole property: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[0].name);
+            await clickGrid(rowDragPoints[2].name, 8);
+            await clickGrid(gridPoints[1][0], 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'true'], ['true', 'true']]))
+                throw new Error(`Command-click did not deselect the chosen value: ${JSON.stringify(rows)}`);
+            await clickGrid(gridPoints[1][0], 4);
+            const middleScrub = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[1];
+                const rect = row.querySelector('.style-editor-property-value .fray-scrubbing-value').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await clickGrid(middleScrub, 4);
+            rows = await propertySelection();
+            const openedMiddleEditor = await window.webContents.executeJavaScript(`!!document.querySelectorAll(
+                '#property-selection-probe .style-editor-property-row')[1].querySelector('.fray-scrubbing-value-input')`);
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'true'], ['true', 'true']]) || openedMiddleEditor)
+                throw new Error(`Command-click on a value control did not just toggle selection: ${JSON.stringify(rows)}`);
+            await clickGrid(middleScrub, 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Command-click on a value control did not reselect it: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[1].background, 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'false'], ['true', 'true']]))
+                throw new Error(`Command-click did not deselect the whole property: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[1].name, 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Command-click did not reselect the whole property: ${JSON.stringify(rows)}`);
+            await clickGrid(gridPoints[1][0], 4);
+            await clickGrid(rowDragPoints[1].name, 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['false', 'false'], ['true', 'true']]))
+                throw new Error(`Command-click did not clear a partially selected property: ${JSON.stringify(rows)}`);
+            const clearedNameOutline = await window.webContents.executeJavaScript(`(() => {
+                const name = document.querySelectorAll('#property-selection-probe .style-editor-property-name')[1];
+                return { focused: name === document.activeElement, outline: getComputedStyle(name).outlineStyle };
+            })()`);
+            if (clearedNameOutline.focused || clearedNameOutline.outline !== 'none')
+                throw new Error(`Command-deselect left a property-name focus box: ${JSON.stringify(clearedNameOutline)}`);
+            await clickGrid(rowDragPoints[0].name);
+            await clickGrid(rowDragPoints[1].name, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`A subsequent Shift-click did not shrink the property range: ${JSON.stringify(rows)}`);
             await clickGrid(rowDragPoints[2].name);
+            await clickGrid(rowDragPoints[0].name, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Reverse Shift-click did not select the intervening properties: ${JSON.stringify(rows)}`);
+            await clickGrid(gridPoints[1][1]);
+            await clickGrid(rowDragPoints[2].name, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['false', 'false'], ['true', 'true'], ['true', 'true']]))
+                throw new Error(`Shift-clicking a property did not use the value-cell anchor: ${JSON.stringify(rows)}`);
+            const selectedText = await window.webContents.executeJavaScript('window.getSelection().toString()');
+            if (selectedText) throw new Error(`Shift-clicking property rows selected text: ${JSON.stringify(selectedText)}`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[1].name, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['false', 'false'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`Shift-click without an anchor did not select the property: ${JSON.stringify(rows)}`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[0].name);
+            await clickGrid(rowDragPoints[0].name);
+            rows = await propertySelection();
+            if (JSON.stringify(rows[0]) !== JSON.stringify(['true', 'true']))
+                throw new Error(`Clicking a selected property name deselected it: ${JSON.stringify(rows)}`);
+            await clickGrid(rowDragPoints[1].name);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['false', 'false'], ['true', 'true'], ['false', 'false']]))
+                throw new Error(`Clicking another property did not replace the selection: ${JSON.stringify(rows)}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const button = document.createElement('button');
+                button.id = 'property-outside-probe';
+                button.textContent = 'Outside';
+                button.style.cssText = 'position:fixed;left:0;top:0;z-index:10000';
+                button.addEventListener('pointerdown', (event) => event.stopPropagation());
+                document.body.appendChild(button);
+            })()`);
+            await clickPropertyElement('#property-outside-probe');
+            await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            rows = await propertySelection();
+            if (rows.some((row) => row.some((value) => value === 'true')))
+                throw new Error(`Clicking outside the editor did not clear the property selection: ${JSON.stringify(rows)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('#property-outside-probe').remove()`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[2].name);
+            await clickGrid(rowDragPoints[0].name, 4);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].name });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...rowDragPoints[0].name });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[1].name });
-            let rows = await propertySelection();
+            rows = await propertySelection();
             if (JSON.stringify(rows) !== JSON.stringify([['true', 'true'], ['true', 'true'], ['true', 'true']]))
                 throw new Error(`Dragging a property name did not add whole rows: ${JSON.stringify(rows)}`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...rowDragPoints[0].name });
@@ -648,8 +771,20 @@ app.whenReady().then(async () => {
                 const style = getComputedStyle(document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}));
                 return { style: style.outlineStyle, color: style.outlineColor };
             })()`);
-            if (keyboardFocus.style !== 'solid' || keyboardFocus.color !== 'rgb(255, 255, 255)')
-                throw new Error(`Unselected property keyboard focus is not monochrome: ${JSON.stringify(keyboardFocus)}`);
+            if (keyboardFocus.style !== 'none')
+                throw new Error(`Escape left a property-name focus box: ${JSON.stringify(keyboardFocus)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            });
+            const resumedFocus = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}));
+                return { style: style.outlineStyle, color: style.outlineColor };
+            })()`);
+            if (resumedFocus.style !== 'solid' || resumedFocus.color !== 'rgb(255, 255, 255)')
+                throw new Error(`Keyboard navigation did not restore monochrome focus: ${JSON.stringify(resumedFocus)}`);
             await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId: nameNode, forcedPseudoClasses: [] });
             await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}).focus()`);
             await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
@@ -665,6 +800,12 @@ app.whenReady().then(async () => {
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
                 throw new Error(`Keyboard activation did not select the property row: ${JSON.stringify(rows)}`);
+            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value [role="combobox"]');
+            await window.webContents.executeJavaScript(`document.querySelector('.fray-native-dropdown-list').style.zIndex = '10001'`);
+            await clickPropertyElement('.fray-native-dropdown-list [role="option"]');
+            rows = await propertySelection();
+            if (rows[0].some((selected) => selected !== 'true'))
+                throw new Error(`A portaled property dropdown cleared its selection: ${JSON.stringify(rows)}`);
             await escapeSelection();
             await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
                 .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = 'none'; })`);
@@ -676,6 +817,23 @@ app.whenReady().then(async () => {
             rows = await propertySelection();
             if (JSON.stringify(rows) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
                 throw new Error(`Row drag selected hidden property values: ${JSON.stringify(rows)}`);
+            await escapeSelection();
+            await clickGrid(rowDragPoints[0].name);
+            await clickGrid(rowDragPoints[2].name, 8);
+            rows = await propertySelection();
+            if (JSON.stringify(rows) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
+                throw new Error(`Shift-click selected hidden property values: ${JSON.stringify(rows)}`);
+            await escapeSelection();
+            await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
+                .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = ''; })`);
+            await clickGrid(rowDragPoints[1].name);
+            await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
+                .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = 'none'; })`);
+            await clickGrid(rowDragPoints[1].name, 4);
+            rows = await propertySelection();
+            if (JSON.stringify(rows[1]) !== JSON.stringify(['false', 'false']))
+                throw new Error(`Command-click left hidden property values selected: ${JSON.stringify(rows)}`);
+            await escapeSelection();
             await window.webContents.executeJavaScript(`(() => {
                 const host = document.querySelector('#property-selection-probe');
                 for (const id of ['fray-link-default', 'fray-link-notification-description', 'fray-link-notification-console']) {
@@ -684,7 +842,16 @@ app.whenReady().then(async () => {
                     link.dataset.frayVariant = id;
                     host.appendChild(link);
                 }
+                const checkbox = document.createElement('label');
+                checkbox.className = 'fray-native-checkbox';
+                checkbox.innerHTML = '<input type="checkbox"><span class="fray-native-checkbox-mark"></span>';
+                host.appendChild(checkbox);
+                const invalid = document.createElement('span');
+                invalid.className = 'style-editor-property-input';
+                invalid.innerHTML = '<input aria-invalid="true">';
+                host.appendChild(invalid);
             })()`);
+            const linkNodes = [];
             for (const id of ['fray-link-default', 'fray-link-notification-description', 'fray-link-notification-console']) {
                 const selector = `#property-selection-probe .fray-native-link[data-fray-variant="${id}"]`;
                 const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
@@ -693,6 +860,37 @@ app.whenReady().then(async () => {
                 await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
                     nodeId, forcedPseudoClasses: ['focus-visible'],
                 });
+                linkNodes.push({ id, selector });
+                const focus = await window.webContents.executeJavaScript(`(() => {
+                    const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+                    return { style: style.outlineStyle, color: style.outlineColor };
+                })()`);
+                if (focus.style !== 'none')
+                    throw new Error(`${id} retained a focus box after Escape: ${JSON.stringify(focus)}`);
+            }
+            for (const selector of ['#property-selection-probe .fray-native-checkbox input',
+                '#property-selection-probe .style-editor-property-input input[aria-invalid="true"]']) {
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                    nodeId: selectionRoot.nodeId, selector,
+                });
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: ['focus-visible'],
+                });
+            }
+            const escapeStyles = await window.webContents.executeJavaScript(`(() => {
+                const checkbox = getComputedStyle(document.querySelector('#property-selection-probe .fray-native-checkbox-mark'));
+                const invalid = getComputedStyle(document.querySelector('#property-selection-probe .style-editor-property-input input[aria-invalid="true"]'));
+                return { checkbox: checkbox.outlineStyle, invalid: invalid.outlineColor, invalidStyle: invalid.outlineStyle };
+            })()`);
+            if (escapeStyles.checkbox !== 'none' || escapeStyles.invalidStyle !== 'solid' || escapeStyles.invalid !== 'rgb(242, 5, 5)')
+                throw new Error(`Escape focus suppression affected checkbox or error styling: ${JSON.stringify(escapeStyles)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9,
+            });
+            for (const { id, selector } of linkNodes) {
                 const focus = await window.webContents.executeJavaScript(`(() => {
                     const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
                     return { style: style.outlineStyle, color: style.outlineColor };

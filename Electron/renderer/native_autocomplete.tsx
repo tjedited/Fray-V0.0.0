@@ -4,7 +4,8 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { autocompleteVariantHub } from './component_variant_hub';
+import { autocompleteVariantHub, containerVariantHub } from './component_variant_hub';
+import { NativeContainer } from './native_container';
 import * as log from './log_manager';
 
 /** Controlled text and suggestions for an Autocomplete. */
@@ -46,13 +47,15 @@ const overscan = 6;
  * Displays free-form text alongside a filtered, windowed suggestion list.
  * A portal avoids clipped panels and windowing keeps large font lists responsive.
  * Typing edits the text; choosing a suggestion is separate so callers can serialize it.
- * See {@link autocompleteVariantHub} for the independently editable appearance.
+ * The input and shared list Containers have independently editable appearances.
+ * See {@link autocompleteVariantHub} and {@link containerVariantHub}.
  * @param props Text, suggestions, callbacks, and variant.
  * @returns An editable combobox and its suggestion list.
  */
 export function NativeAutocomplete({ label, value, options, onChange, onSelect, onBlur, disabled = false,
   invalid, placeholder, variant = 'fray-autocomplete-default', className, previewState }: NativeAutocompleteProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(autocompleteVariantHub.subscribe, autocompleteVariantHub.current);
+  const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   React.useEffect(() => {
     if (snapshot.ready && !found) log.electronError(`Unknown autocomplete variant: ${variant}. Using Fray Autocomplete Default.`);
@@ -61,35 +64,51 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
   const customized = resolved.startsWith('custom-');
   const input = React.useRef<HTMLInputElement>(null);
   const list = React.useRef<HTMLDivElement>(null);
+  const measure = React.useRef<HTMLDivElement>(null);
   const id = React.useId();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [active, setActive] = React.useState(-1);
-  const [view, setView] = React.useState({ top: 0, height: 240, rowHeight: 28 });
+  const [view, setView] = React.useState({ top: 0, height: 240, rowHeight: 28, paddingTop: 0 });
   const visible = open && !disabled;
   const matches = React.useMemo(() => {
     const needle = query.trim().replace(/^["']/, '').toLocaleLowerCase();
     return needle ? options.filter((option) => option.toLocaleLowerCase().includes(needle)) : options;
   }, [options, query]);
-  const first = Math.max(0, Math.floor(view.top / view.rowHeight) - overscan);
-  const last = Math.min(matches.length, Math.ceil((view.top + view.height) / view.rowHeight) + overscan);
+  const first = Math.max(0, Math.floor((view.top - view.paddingTop) / view.rowHeight) - overscan);
+  const last = Math.max(0, Math.min(matches.length, Math.ceil((view.top - view.paddingTop + view.height) / view.rowHeight) + overscan));
 
   React.useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   React.useLayoutEffect(() => {
     if (!visible) return;
-    /** Positions the popup and copies editable list properties from the input. */
+    /** Positions the popup and preserves legacy input-specific list overrides. */
     function position(): void {
       const field = input.current;
       const menu = list.current;
-      if (!field || !menu) return;
+      const sample = measure.current;
+      if (!field || !menu || !sample || !menu.parentElement) return;
       if (!field.isConnected || !field.getClientRects().length) { setOpen(false); return; }
       const bounds = field.getBoundingClientRect();
       const style = getComputedStyle(field);
       for (const property of listProperties) menu.style.setProperty(property, style.getPropertyValue(property));
-      menu.style.font = style.font;
-      const height = style.getPropertyValue('--fray-autocomplete-row-height').trim();
-      const parsed = /^\d+(?:\.\d+)?px$/.test(height) ? Number.parseFloat(height) : 28;
-      const rowHeight = parsed > 0 ? parsed : 28;
+      menu.parentElement.style.font = style.font;
+      for (const [property, legacy] of [
+        ['background', '--fray-autocomplete-list-background'], ['color', '--fray-autocomplete-list-color'],
+        ['border-color', '--fray-autocomplete-list-border'], ['border-radius', '--fray-autocomplete-list-radius'],
+      ]) menu.style.setProperty(property, style.getPropertyValue(legacy));
+      menu.toggleAttribute('data-legacy-option-padding', !!style.getPropertyValue('--fray-autocomplete-option-padding').trim());
+      menu.toggleAttribute('data-legacy-option-highlight', !!style.getPropertyValue('--fray-autocomplete-option-highlight').trim());
+      const legacyHeight = style.getPropertyValue('--fray-autocomplete-row-height').trim();
+      menu.toggleAttribute('data-legacy-row-height', !!legacyHeight);
+      if (legacyHeight) {
+        const parsed = /^\d+(?:\.\d+)?px$/.test(legacyHeight) ? Number.parseFloat(legacyHeight) : 28;
+        menu.style.setProperty('--fray-autocomplete-row-height', `${parsed > 0 ? parsed : 28}px`);
+      }
+      const sampleStyle = getComputedStyle(sample);
+      const measured = Number.parseFloat(sampleStyle.height) + (sampleStyle.boxSizing === 'border-box' ? 0 :
+        Number.parseFloat(sampleStyle.paddingTop) + Number.parseFloat(sampleStyle.paddingBottom) +
+        Number.parseFloat(sampleStyle.borderTopWidth) + Number.parseFloat(sampleStyle.borderBottomWidth));
+      const rowHeight = measured > 0 ? measured : 28;
       const below = Math.max(0, innerHeight - bounds.bottom - 8);
       const above = Math.max(0, bounds.top - 8);
       const topSide = below < Math.min(matches.length * rowHeight, 160) && above > below;
@@ -98,16 +117,19 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       menu.style.maxWidth = `${Math.max(0, innerWidth - 16)}px`;
       menu.style.left = `${Math.max(8, Math.min(bounds.left, innerWidth - menu.offsetWidth - 8))}px`;
       menu.style.top = `${topSide ? Math.max(8, bounds.top - menu.offsetHeight) : bounds.bottom}px`;
-      setView((old) => old.top === menu.scrollTop && old.height === menu.clientHeight && old.rowHeight === rowHeight ?
-        old : { top: menu.scrollTop, height: menu.clientHeight, rowHeight });
+      const paddingTop = Number.parseFloat(getComputedStyle(menu).paddingTop);
+      setView((old) => old.top === menu.scrollTop && old.height === menu.clientHeight &&
+        old.rowHeight === rowHeight && old.paddingTop === paddingTop ?
+        old : { top: menu.scrollTop, height: menu.clientHeight, rowHeight, paddingTop });
     }
     position();
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     const observer = new ResizeObserver(position);
     if (input.current) observer.observe(input.current);
+    if (measure.current) observer.observe(measure.current);
     return () => { observer.disconnect(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
-  }, [visible, matches.length, snapshot, previewState]);
+  }, [visible, matches.length, snapshot, containers, previewState]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -153,7 +175,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     setActive(next);
     const menu = list.current;
     if (menu) {
-      const top = next * view.rowHeight;
+      const top = view.paddingTop + next * view.rowHeight;
       if (top < menu.scrollTop) menu.scrollTop = top;
       else if (top + view.rowHeight > menu.scrollTop + menu.clientHeight) menu.scrollTop = top + view.rowHeight - menu.clientHeight;
       setView((old) => ({ ...old, top: menu.scrollTop }));
@@ -182,22 +204,27 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       data-preview-pressed={previewState?.pressed ? '' : undefined}
       data-preview-focused={previewState?.focused ? '' : undefined}
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined} />
-    {visible && createPortal(<div ref={list} id={`${id}-list`} className="fray-native-autocomplete-list" role="listbox"
+    {visible && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
+      id={`${id}-list`} className="fray-native-autocomplete-list" role="listbox"
       aria-label={label} onScroll={(event) => {
         const top = event.currentTarget.scrollTop;
         setView((old) => old.top === top ? old : { ...old, top });
       }}>
-      {!matches.length && <div role="presentation" className="fray-native-autocomplete-option">No matches</div>}
+      <NativeContainer ref={measure} variant="fray-container-autocomplete-option" aria-hidden="true"
+        className="fray-native-autocomplete-option fray-native-autocomplete-measure">Sample</NativeContainer>
+      {!matches.length && <NativeContainer variant="fray-container-autocomplete-option" role="presentation"
+        className="fray-native-autocomplete-option">No matches</NativeContainer>}
       <div role="presentation" style={{ height: first * view.rowHeight }} />
       {matches.slice(first, last).map((option, offset) => {
         const index = first + offset;
-        return <div key={`${index}:${option}`} id={`${id}-option-${index}`} role="option"
+        return <NativeContainer key={`${index}:${option}`} variant="fray-container-autocomplete-option"
+          id={`${id}-option-${index}`} role="option"
           aria-selected={index === active} aria-setsize={matches.length} aria-posinset={index + 1}
           data-active={index === active ? '' : undefined} className="fray-native-autocomplete-option"
-          style={{ height: view.rowHeight }} onPointerMove={() => setActive(index)}
-          onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option}</div>;
+          style={{ height: view.rowHeight, boxSizing: 'border-box' }} onPointerMove={() => setActive(index)}
+          onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option}</NativeContainer>;
       })}
       <div role="presentation" style={{ height: (matches.length - last) * view.rowHeight }} />
-    </div>, document.body)}
+    </NativeContainer></div>, document.body)}
   </>;
 }

@@ -4,7 +4,7 @@
  */
 import {
   buttonVariantCss, iconButtonVariantCss, buttonVariantStates, builtInButtonVariants, builtInIconButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants,
-  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration,
+  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration, variantDeclarationValue,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
@@ -101,6 +101,34 @@ let expectedEpoch = 0;
 let propertyGesture: { token: symbol; before: string; epoch: number } | null = null;
 
 /**
+ * Preserves old Container variable overrides without rewriting saved user data.
+ * The old variables supplied severity colors and arrival animation values.
+ * Compatibility declarations translate those notes onto the matching styles; see {@link apply}.
+ * @param override Saved Container override.
+ * @returns Compatibility styles, or undefined when no legacy values need them.
+ */
+function legacyContainerOverride(override: BuiltInButtonOverride): ButtonVariant | undefined {
+  const base = builtInContainerVariants.find((variant) => variant.id === override.id);
+  if (!base || !['fray-container-default', 'fray-container-info', 'fray-container-success', 'fray-container-warning', 'fray-container-error'].includes(base.id))
+    return undefined;
+  const severity = base.id !== 'fray-container-default';
+  const hasColor = severity && buttonVariantStates.some((state) => variantDeclarationValue(override.styles[state], '--fray-container-severity-color'));
+  const hasBorder = severity && buttonVariantStates.some((state) => variantDeclarationValue(override.styles[state], '--fray-container-severity-border'));
+  const hasAnimation = buttonVariantStates.some((state) => /--command-(?:fill|opacity)\b/.test(override.styles[state]));
+  if (!hasColor && !hasBorder && !hasAnimation) return undefined;
+  const color = variantDeclarationValue(base.styles.default, 'color');
+  const border = variantDeclarationValue(base.styles.hover, 'border-color');
+  return { id: base.id, name: base.name, styles: {
+    default: [
+      hasColor ? `color: var(--fray-container-severity-color, ${color})` : '',
+      hasAnimation ? `background: color-mix(in srgb, color-mix(in srgb, ${severity ? 'currentColor' : '#fff'} 55%, #111) var(--command-fill), transparent); animation: console-command-flash 3s ease-out; filter: opacity(var(--command-opacity))` : '',
+    ].filter(Boolean).join(';\n'),
+    hover: hasBorder ? `border-color: var(--fray-container-severity-border, ${border})` : '',
+    enabled: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+  } };
+}
+
+/**
  * Publishes component catalogs together so a save cannot lose another component's changes.
  * Each built-in is assembled from current packaged defaults and only its saved overrides.
  * Built-in overrides are emitted separately so unchanged packaged declarations cannot override
@@ -114,15 +142,19 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
   for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider'] as const) {
     const { variants, overrides } = catalogs[kind];
+    const compatibility = kind === 'container'
+      ? overrides.flatMap((override) => { const legacy = legacyContainerOverride(override); return legacy ? [legacy] : []; })
+      : [];
     const builtins = packaged[kind].map((variant) => {
       const override = overrides.find((item) => item.id === variant.id);
       if (!override) return variant;
+      const legacy = compatibility.find((item) => item.id === variant.id);
       const styles = { ...variant.styles };
       for (const state of buttonVariantStates)
-        styles[state] = [variant.styles[state], override.styles[state]].filter(Boolean).join(';\n');
+        styles[state] = [variant.styles[state], legacy?.styles[state], override.styles[state]].filter(Boolean).join(';\n');
       return Object.freeze({ ...variant, styles: Object.freeze(styles) });
     });
-    const styled = [...variants, ...overrides.map(({ id, styles }) => ({ id, name: id, styles }))];
+    const styled = [...variants, ...compatibility, ...overrides.map(({ id, styles }) => ({ id, name: id, styles }))];
     if (kind === 'button') buttonStyle.textContent = buttonVariantCss(styled);
     else if (kind === 'icon-button') iconButtonStyle.textContent = iconButtonVariantCss(styled);
     else if (kind === 'text') textStyle.textContent = textVariantCss(styled);
@@ -227,7 +259,7 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
   if (typeof containerContents !== 'string') throw new Error('Invalid Container variant registry.');
   const container = {
     variants: parseButtonVariants(containerContents, builtInContainerVariants),
-    overrides: parseBuiltInButtonOverrides(containerContents, builtInContainerVariants),
+    overrides: parseBuiltInButtonOverrides(containerContents, builtInContainerVariants, ['fray-container-style-editor-header']),
   };
   const panelContents = 'panel' in parsed ? JSON.stringify(parsed.panel) : initialContents;
   if (typeof panelContents !== 'string') throw new Error('Invalid Panel variant registry.');

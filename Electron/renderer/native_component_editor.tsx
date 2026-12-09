@@ -4,7 +4,6 @@
  */
 import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
 import { NativeButton } from './native_button';
-import { NativeContainer } from './native_container';
 import CloseIcon from '@mui/icons-material/Close';
 import { NativeComponentProperties } from './native_component_properties';
 import { NativeText } from './native_text';
@@ -20,7 +19,7 @@ import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
 import { processName } from './console_filter';
 import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
-import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, textVariantCss, type ButtonVariant, type ButtonVariantState } from './component_variants';
+import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, textVariantCss, hasContainerArrivalFlash, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { usePrompts } from './prompts';
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -285,6 +284,9 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                   data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                   data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined} /> :
                 <div className={`fray-native-${component}-preview`} data-fray-variant={variant.id}
+                  data-fray-arrival={component === 'container' && hasContainerArrivalFlash(variant) ? '' : undefined}
+                  data-fray-monochrome={component === 'container' && hasContainerArrivalFlash(variant) &&
+                    (variant.id === 'fray-container-default' || !variantDeclarationValue(variant.styles.default, 'color')) ? '' : undefined}
                   role={component === 'panel' ? 'region' : component === 'status-icon' ? 'img' : undefined}
                   aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
                   aria-disabled={state === 'disabled'}
@@ -484,7 +486,7 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
   return (
     <div className="style-editor style-editor-native">
       <div className="style-editor-native-content">
-      <NativeContainer className="style-editor-native-header" variant="fray-container-style-editor-header">
+      <div className="style-editor-native-header">
       <div className="style-editor-native-toolbar">
       {onComponentChange && <>
         <NativeDropdown label="Style component" value={component}
@@ -562,7 +564,7 @@ export function NativeComponentEditor({ component = 'button', onComponentChange 
       {drafts.size > 0 && <p className="style-editor-error" role="alert">An invalid state CSS draft needs attention. Open State CSS to edit it.</p>}
       {!selected.length && <p role="status">Choose variants in Manage variants to preview and edit.</p>}
       <NativeComponentPreviews component={component} selected={selected} state={state} previewId={previewVariant?.id ?? ''} />
-      </NativeContainer>
+      </div>
       <NativeComponentProperties variants={selected} hub={hub} builtins={builtins} component={component} state={state} ready={snapshot.ready}
         hasDraft={(variantId, selectedState) => drafts.has(`${variantId}:${selectedState}`)}
         hasAnyDraft={drafts.size > 0}

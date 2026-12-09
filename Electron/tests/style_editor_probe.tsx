@@ -5,7 +5,7 @@ import { ColorField } from '@orshot/colorshot/react';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
 import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
-import { builtInButtonVariants, builtInContainerVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
+import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeContainer } from '../renderer/native_container';
@@ -325,6 +325,33 @@ async function testResponsiveWorkbench(): Promise<void> {
   }
   try {
     flushSync(() => root.render(<Probe />));
+    await resize(700, 800);
+    const defaultHeader = host.querySelector<HTMLElement>('.style-editor-comparison-columns');
+    check(defaultHeader, 'Comparison header is missing');
+    const defaultHeaderHeight = defaultHeader.offsetHeight;
+    defaultHeader.style.flexBasis = '0px';
+    const forcedMinimumHeight = defaultHeader.offsetHeight;
+    defaultHeader.style.removeProperty('flex-basis');
+    check(Math.abs(defaultHeaderHeight - forcedMinimumHeight) <= 1,
+      `The header must open at its content-safe minimum: ${defaultHeaderHeight} vs ${forcedMinimumHeight}`);
+    const defaultTop = defaultHeader.querySelector<HTMLElement>('.style-editor-comparison-top');
+    const defaultPreview = defaultHeader.querySelector<HTMLElement>('.style-editor-comparison-preview');
+    const defaultSample = defaultHeader.querySelector<HTMLElement>('.style-editor-native-preview');
+    const defaultButton = defaultHeader.querySelector<HTMLElement>('.fray-native-button-preview');
+    const defaultBottom = defaultHeader.querySelector<HTMLElement>('.style-editor-comparison-bottom');
+    check(defaultTop && defaultPreview && defaultSample && defaultButton && defaultBottom &&
+      defaultTop.getBoundingClientRect().bottom <= defaultPreview.getBoundingClientRect().top + 1 &&
+      defaultPreview.getBoundingClientRect().bottom <= defaultBottom.getBoundingClientRect().top + 1 &&
+      defaultSample.scrollHeight <= defaultSample.clientHeight + 1,
+    'The default header must fit its controls and preview');
+    defaultButton.style.minHeight = '100px';
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    check(defaultHeader.offsetHeight > defaultHeaderHeight && defaultSample.scrollHeight <= defaultSample.clientHeight + 1,
+      'The default header must grow to fit a larger preview');
+    defaultButton.style.minHeight = '';
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    check(Math.abs(defaultHeader.offsetHeight - defaultHeaderHeight) <= 1,
+      'The default header must return to its minimum when the preview shrinks');
     await resize(700, 300);
     const categories = host.querySelectorAll<HTMLButtonElement>('.style-editor-comparison .style-editor-property-categories button');
     check(categories.length > 0 && Array.from(categories).every((button) =>
@@ -395,7 +422,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(getComputedStyle(header).backgroundColor === 'rgba(0, 0, 0, 0)' &&
       selectors[0].getBoundingClientRect().top < selectors[1].getBoundingClientRect().top &&
       close.getBoundingClientRect().left > selectors[0].getBoundingClientRect().left &&
-      plus.getBoundingClientRect().top > top.getBoundingClientRect().bottom &&
+      plus.getBoundingClientRect().top >= top.getBoundingClientRect().bottom - 1 &&
       plus.getBoundingClientRect().bottom <= bottom.getBoundingClientRect().top &&
       preview.getBoundingClientRect().top >= top.getBoundingClientRect().bottom,
     'Comparison header does not match the stacked selectors, centered preview, and bottom controls');
@@ -431,11 +458,11 @@ async function testResponsiveWorkbench(): Promise<void> {
     })));
     check(captured, 'The divider did not capture the pointer');
     flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
-      bubbles: true, isPrimary: true, pointerId: 7, buttons: 1, clientY: 80,
+      bubbles: true, isPrimary: true, pointerId: 7, buttons: 1, clientY: 120,
     })));
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    check(Math.abs(header.offsetHeight - (initialHeight - 20)) <= 1,
-      `Dragging the divider upward must shrink the preview header: ${initialHeight} -> ${header.offsetHeight}`);
+    check(Math.abs(header.offsetHeight - (initialHeight + 20)) <= 1,
+      `Dragging the divider downward must enlarge the preview header: ${initialHeight} -> ${header.offsetHeight}`);
     flushSync(() => divider.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true, isPrimary: true, pointerId: 7, buttons: 1, clientY: 1000,
     })));
@@ -861,7 +888,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     ];
     return <PromptProvider><button type="button" onClick={() =>
       setDrafts((previous) => copyComponentPropertyDrafts(previous, 'first', 'second'))}>Copy drafts</button>
-      <NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub}
+      <NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub} builtins={builtInButtonVariants}
         ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} /></PromptProvider>;
   }
   try {
@@ -946,13 +973,18 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     flushSync(() => groupTitle.dispatchEvent(rowMenu));
     check(rowMenu.defaultPrevented && menuRequests.at(-1)?.text === '15px\n15px\n40px',
       'Right-clicking a selected property name must copy the selected row in display order');
+    flushSync(() => groupTitle.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })));
+    check(widthCells.every((cell) => cell.dataset.selected === 'false'), 'Control-click must deselect the whole property');
+    flushSync(() => groupTitle.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })));
+    check(widthCells.every((cell) => cell.dataset.selected === 'true'), 'Control-click must reselect the whole property');
     flushSync(() => groupTitle.click());
-    check(widthCells.every((cell) => cell.dataset.selected === 'false'), 'Property title must deselect the whole row');
+    check(widthCells.every((cell) => cell.dataset.selected === 'true'), 'Clicking a selected property title must keep the row selected');
+    flushSync(() => groupTitle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     widthCells[1].style.display = 'none';
     flushSync(() => groupTitle.click());
     check(widthCells[0].dataset.selected === 'true' && widthCells[1].dataset.selected === 'false' &&
-      widthCells[2].dataset.selected === 'true', 'Property title must select only shown values');
-    flushSync(() => groupTitle.click());
+      widthCells[2].dataset.selected === 'true', `Property title must select only shown values: ${widthCells.map((cell) => cell.dataset.selected).join(', ')}`);
+    flushSync(() => groupTitle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     widthCells[1].style.display = '';
     const linkWidth = widthCells[0].closest('.style-editor-property-row')?.querySelector<HTMLButtonElement>('[aria-label="Link Width values"]');
     check(linkWidth, 'Property link toggle is missing');
@@ -1122,6 +1154,179 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
   }
 }
 
+/**
+ * Checks removal of user values when the property also has packaged defaults.
+ * The editor must explain why a built-in row survives while still removing user declarations.
+ * This erases the notes without erasing the printed card; see {@link NativeComparisonProperties}.
+ * @param operations Captured registry saves.
+ */
+function testBuiltInCustomPropertyRemoval(operations: ButtonVariantOperation[]): void {
+  const baseline = accordionVariantHub.historyState().contents;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Renders the default Accordion property editor. @returns Isolated property grid. */
+  function Probe(): React.JSX.Element {
+    const snapshot = React.useSyncExternalStore(accordionVariantHub.subscribe, accordionVariantHub.current);
+    const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
+    const variant = snapshot.variants.find((item) => item.id === 'fray-accordion-default');
+    check(variant, 'Default Accordion is unavailable');
+    const columns: ComponentPropertyColumn[] = [{
+      id: 'accordion', component: 'accordion', variant, hub: accordionVariantHub, builtins: builtInAccordionVariants,
+      state: 'default', ready: true, hasDraft: () => false, active: true, onPreview: () => {},
+    }];
+    return <PromptProvider><NativeComparisonProperties columns={columns} component="accordion" hub={accordionVariantHub} builtins={builtInAccordionVariants}
+      ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} /></PromptProvider>;
+  }
+  try {
+    flushSync(() => {
+      accordionVariantHub.updateBuiltInState('fray-accordion-default', 'default', '--fray-accordion-title-color: rgb(1, 2, 3)');
+      root.render(<Probe />);
+    });
+    const category = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Custom');
+    check(category, 'Custom category is unavailable');
+    flushSync(() => category.click());
+    for (const property of ['--fray-accordion-title-color', '--fray-accordion-content-padding']) {
+      const row = host.querySelector<HTMLElement>(`[data-property-name="${property}"]`);
+      check(row?.textContent?.includes('Built-in default (cannot be removed)'),
+        `Packaged property ${property} must be identified as non-removable`);
+    }
+    const remove = host.querySelector<HTMLButtonElement>('[aria-label="Remove user values for --fray-accordion-title-color"]');
+    check(remove, 'Built-in property must offer user value removal');
+    flushSync(() => remove.click());
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .find((button) => button.textContent === 'Remove');
+    check(dialog?.textContent?.includes('Built-in defaults') && confirm,
+      'Removal confirmation must explain that built-in defaults remain');
+    flushSync(() => confirm.click());
+    check(!accordionVariantHub.current().builtInOverrides.some((item) =>
+      item.id === 'fray-accordion-default' && item.styles.default.includes('--fray-accordion-title-color')),
+    'Removal must clear the user override');
+    const accordion = accordionVariantHub.current().variants.find((item) => item.id === 'fray-accordion-default');
+    check(accordion && variantDeclarationValue(accordion.styles.default, '--fray-accordion-title-color') === 'inherit' &&
+      host.querySelector('[data-property-name="--fray-accordion-title-color"]'),
+    'Removal must retain the packaged default and its property row');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    const last = operations.at(-1);
+    if (last) accordionVariantHub.receive({ ...last, error: '' });
+    const captured = accordionVariantHub.historyState();
+    check(accordionVariantHub.restoreHistory(baseline, captured.epoch, captured.edit),
+      'Could not restore registry after built-in property removal probe');
+  }
+}
+
+/**
+ * Exercises the standard severity color controls and their live preview.
+ * The icon, flash, and hover border must remain editable without packaged custom properties.
+ * This edits the style card like a user; see {@link NativeComparisonProperties}.
+ * @param operations Captured registry saves.
+ */
+function testSeverityVariantProperties(operations: ButtonVariantOperation[]): void {
+  const baseline = containerVariantHub.historyState().contents;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Renders the warning variant and editable states. @returns Isolated severity editor. */
+  function Probe(): React.JSX.Element {
+    const snapshot = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
+    const [state, setState] = React.useState<'default' | 'hover'>('default');
+    const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
+    const variant = snapshot.variants.find((item) => item.id === 'fray-container-warning');
+    check(variant, 'Warning Container is unavailable');
+    const columns: ComponentPropertyColumn[] = [{
+      id: 'warning', component: 'container', variant, hub: containerVariantHub, builtins: builtInContainerVariants,
+      state, ready: true, hasDraft: () => false, active: true, onPreview: () => {},
+    }];
+    return <PromptProvider><button type="button" onClick={() => setState('hover')}>Hover state</button>
+      <NativeComponentPreviews component="container" selected={[variant]} state={state} previewId={variant.id} />
+      <NativeComparisonProperties columns={columns} component="container" hub={containerVariantHub} builtins={builtInContainerVariants}
+        ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} /></PromptProvider>;
+  }
+  try {
+    for (const variant of builtInContainerVariants.filter((item) =>
+      ['fray-container-default', 'fray-container-info', 'fray-container-success', 'fray-container-warning', 'fray-container-error'].includes(item.id))) {
+      check(Object.values(variant.styles).every((styles) => !/--fray-container-severity-|--command-(fill|opacity)/.test(styles)),
+        `${variant.name} must not use legacy severity or arrival variables`);
+    }
+    flushSync(() => root.render(<Probe />));
+    /** Opens a property category. @param name Category label. */
+    const category = (name: string) => {
+      const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+        .find((item) => item.textContent === name);
+      check(button, `Missing ${name} category`);
+      flushSync(() => button.click());
+    };
+    category('Text formatting');
+    const colorRow = host.querySelector<HTMLElement>('[data-property-name="color"]');
+    check(colorRow?.querySelector('.fray-native-color-field'), 'Severity color must have a graphical color control');
+    editText(propertyCssInput(host, 'Fray Container Warning color'), 'unset');
+    const graphical = host.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Container Warning color"]');
+    check(graphical, 'Severity color CSS toggle is missing');
+    flushSync(() => graphical.click());
+    const keyword = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Container Warning color"]');
+    check(keyword, 'CSS-wide color keywords must remain available instead of showing an empty color picker');
+    checkDropdownSelection(keyword, 'unset');
+    editText(propertyCssInput(host, 'Fray Container Warning color'), 'rgb(7, 8, 9)');
+    const preview = host.querySelector<HTMLElement>('.fray-native-container-preview');
+    check(preview && getComputedStyle(preview).color === 'rgb(7, 8, 9)', 'Severity color must update the preview');
+    preview.style.transition = 'none';
+    const hover = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === 'Hover state');
+    check(hover, 'Hover state selector is missing');
+    flushSync(() => hover.click());
+    category('Borders');
+    const borderRow = host.querySelector<HTMLElement>('[data-property-name="border-color"]');
+    check(borderRow?.querySelector('.fray-native-color-field'), 'Hover border must have a graphical color control');
+    editText(propertyCssInput(host, 'Fray Container Warning border-color'), 'rgb(10, 11, 12)');
+    const previewStyle = getComputedStyle(preview);
+    check(previewStyle.borderColor === 'rgb(10, 11, 12)' && previewStyle.color === 'rgb(7, 8, 9)',
+      `Hover border edits must not change the severity color: ${previewStyle.borderColor}, ${previewStyle.color}`);
+    flushSync(() => containerVariantHub.resetBuiltIn('fray-container-warning'));
+    const legacy = '--fray-container-severity-color: rgb(21, 22, 23); --fray-container-severity-border: rgb(24, 25, 26); --command-fill: 100%';
+    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default', legacy));
+    const saved = operations.at(-1);
+    check(saved, 'Legacy severity override was not saved');
+    flushSync(() => {
+      containerVariantHub.receive({ ...saved, error: '' });
+      containerVariantHub.receive({ ...saved, save: false, error: '' });
+    });
+    check(containerVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-container-warning')?.styles.default === legacy &&
+      getComputedStyle(preview).color === 'rgb(21, 22, 23)' &&
+      getComputedStyle(preview).borderColor === 'rgb(24, 25, 26)' &&
+      getComputedStyle(preview).animationName === 'console-command-flash' && !preview.hasAttribute('data-fray-arrival'),
+    'Legacy severity and animation overrides must survive reload and retain their appearance');
+    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'hover', 'border-color: rgb(30, 31, 32)'));
+    check(getComputedStyle(preview).borderColor === 'rgb(30, 31, 32)',
+      'A new hover border must override the legacy value');
+    flushSync(() => containerVariantHub.resetBuiltIn('fray-container-warning'));
+    let copyId = '';
+    flushSync(() => { copyId = containerVariantHub.copy('fray-container-warning', 'Severity arrival copy'); });
+    const copyHost = document.createElement('div');
+    document.body.appendChild(copyHost);
+    const copyRoot = createRoot(copyHost);
+    try {
+      flushSync(() => copyRoot.render(<NativeContainer variant={copyId}>Copy</NativeContainer>));
+      const copy = copyHost.querySelector<HTMLElement>('.fray-native-container');
+      check(copy?.hasAttribute('data-fray-arrival') && getComputedStyle(copy, '::before').animationName === 'fray-container-flash',
+        'Copied severity variants must retain the arrival overlay');
+    } finally {
+      flushSync(() => copyRoot.unmount());
+      copyHost.remove();
+    }
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    const last = operations.at(-1);
+    if (last) containerVariantHub.receive({ ...last, error: '' });
+    const captured = containerVariantHub.historyState();
+    check(containerVariantHub.restoreHistory(baseline, captured.epoch, captured.edit),
+      'Could not restore registry after severity property probe');
+  }
+}
+
 let propertySelectionProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 
 /**
@@ -1157,7 +1362,7 @@ async function testPropertyContainerHeights(): Promise<void> {
           status="complete" columnMode="both" metadataWidth={100} sourceWidth={20} timeWidth={60} />
       </div>
       <div className="style-editor style-editor-native" style={{ height: '500px' }}>
-        <NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub}
+        <NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub} builtins={builtInButtonVariants}
           ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} />
       </div>
     </PromptProvider>;
@@ -1187,18 +1392,33 @@ async function testPropertyContainerHeights(): Promise<void> {
       'Console commands must keep the monochrome default Container');
     const warning = host.querySelector<HTMLElement>('[data-entry-uid="severity-warning"]')!;
     const success = host.querySelector<HTMLElement>('[data-entry-uid="severity-success"]')!;
+    const titleColor = getComputedStyle(warning.querySelector<HTMLElement>('.console-command-title')!).color;
+    const processColor = getComputedStyle(warning.querySelector<HTMLElement>('.console-command-source')!).color;
     const previousWarning = containerVariantHub.current().builtInOverrides
       .find((variant) => variant.id === 'fray-container-warning')?.styles.default ?? '';
-    const successColor = getComputedStyle(success).getPropertyValue('--fray-container-severity-color');
+    const successColor = getComputedStyle(success).color;
     try {
       flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default',
         '--fray-container-severity-color: rgb(1, 2, 3); background: rgb(4, 5, 6); border-radius: 17px'));
-      check(getComputedStyle(warning).getPropertyValue('--fray-container-severity-color').trim() === 'rgb(1, 2, 3)' &&
+      check(getComputedStyle(warning).color === 'rgb(1, 2, 3)' &&
         getComputedStyle(warning).backgroundColor === 'rgb(4, 5, 6)' && getComputedStyle(warning).borderRadius === '17px' &&
         getComputedStyle(success).borderRadius === '8px' &&
-        getComputedStyle(success).getPropertyValue('--fray-container-severity-color') === successColor &&
+        getComputedStyle(success).color === successColor &&
         getComputedStyle(warning.querySelector<HTMLElement>('.console-command-type')!).color === 'rgb(1, 2, 3)',
-      'Editing a severity Container must update only matching Console entries');
+      'Saved legacy severity colors must still update only matching Console entries');
+      flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default',
+        '--fray-container-severity-color: rgb(1, 2, 3); color: rgb(7, 8, 9); background: rgb(4, 5, 6)'));
+      check(getComputedStyle(warning).color === 'rgb(7, 8, 9)' &&
+        getComputedStyle(warning.querySelector<HTMLElement>('.console-command-type')!).color === 'rgb(7, 8, 9)' &&
+        getComputedStyle(warning.querySelector<HTMLElement>('.console-command-title')!).color === titleColor &&
+        getComputedStyle(warning.querySelector<HTMLElement>('.console-command-source')!).color === processColor,
+      'An explicit color must override a legacy severity color without recoloring Console text or process indicators');
+      const sample = document.createElement('span');
+      sample.style.background = 'color-mix(in srgb, rgb(7, 8, 9) 55%, #111)';
+      document.body.appendChild(sample);
+      check(getComputedStyle(warning, '::before').backgroundColor === getComputedStyle(sample).backgroundColor,
+        'The arrival flash must use the editable severity color');
+      sample.remove();
     } finally {
       flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default', previousWarning));
     }
@@ -1246,7 +1466,7 @@ export function mountPropertySelectionProbe(): void {
       id, component: 'button', variant, hub: buttonVariantHub, builtins: builtInButtonVariants,
       state: 'default', ready: true, hasDraft: () => false, active: id === 'first', onPreview: () => {},
     }));
-    return <PromptProvider><NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub}
+    return <PromptProvider><NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub} builtins={builtInButtonVariants}
       ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} /></PromptProvider>;
   }
   flushSync(() => root.render(<Probe />));
@@ -1544,11 +1764,233 @@ export function unmountAutocompleteProbe(): void {
 }
 
 /**
+ * Exercises shared Autocomplete list styles, windowing, and old per-input overrides.
+ * The property editor and a long list must agree on each row's actual size.
+ * This edits the shared list cards and then reloads an older card; see {@link NativeAutocomplete}.
+ * @param operations Captured registry operations.
+ * @returns Completion after popup layout updates.
+ */
+async function testAutocompleteListStyles(operations: ButtonVariantOperation[]): Promise<void> {
+  const listId = 'fray-container-autocomplete-list';
+  const optionId = 'fray-container-autocomplete-option';
+  const previousList = containerVariantHub.current().builtInOverrides.find((item) => item.id === listId);
+  const previousOption = containerVariantHub.current().builtInOverrides.find((item) => item.id === optionId);
+  const previousAutocomplete = autocompleteVariantHub.current().builtInOverrides
+    .find((item) => item.id === 'fray-autocomplete-default')?.styles.default ?? '';
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const options = Array.from({ length: 5000 }, (_, index) => `Font ${index}`);
+  let copied = '';
+  /** Renders the list with the same property controls used by the Style Editor. @returns Test fixture. */
+  function Probe(): React.JSX.Element {
+    const snapshot = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
+    const [target, setTarget] = React.useState(listId);
+    const [state, setState] = React.useState<'default' | 'hover'>('default');
+    const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
+    const variant = snapshot.variants.find((item) => item.id === target);
+    check(variant, 'Autocomplete Container variant is missing');
+    const columns: ComponentPropertyColumn[] = [{
+      id: target, component: 'container', variant, hub: containerVariantHub, builtins: builtInContainerVariants,
+      state, ready: true, hasDraft: () => false, active: true, onPreview: () => {},
+    }];
+    return <PromptProvider>
+      <NativeAutocomplete label="Styled autocomplete" value="" options={options} onChange={() => {}} onSelect={() => {}} />
+      <NativeDropdown label="Shared dropdown" value="one" onChange={() => {}} options={[
+        { value: 'one', label: 'One' }, { value: 'two', label: 'Two' },
+        { value: 'disabled', label: 'Disabled', disabled: true },
+        ...Array.from({ length: 50 }, (_, index) => ({ value: `extra-${index}`, label: `Extra ${index}` })),
+      ]} />
+      <button onClick={() => setTarget(optionId)}>Option</button>
+      <button onClick={() => setState('hover')}>Hover</button>
+      <NativeComparisonProperties columns={columns} component="container" hub={containerVariantHub} builtins={builtInContainerVariants}
+        ready hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts} resetSignal={null} />
+    </PromptProvider>;
+  }
+  /** Opens a property category. @param name Category label. */
+  function category(name: string): void {
+    const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((item) => item.textContent === name);
+    check(button, `Missing ${name} category`);
+    flushSync(() => button.click());
+  }
+  /** Waits for popup measurement and windowing to settle. @returns Completion after layout. */
+  async function settle(): Promise<void> {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+  try {
+    check(Object.values(builtInAutocompleteVariants[0].styles).every((styles) => !styles.includes('--fray-autocomplete-')),
+      'Packaged Autocomplete styles must not declare list custom properties');
+    flushSync(() => root.render(<Probe />));
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Styled autocomplete"]');
+    const dropdown = host.querySelector<HTMLButtonElement>('[aria-label="Shared dropdown"]');
+    check(input && dropdown, 'Shared menu controls are missing');
+    flushSync(() => { input.click(); dropdown.click(); });
+    await settle();
+    const list = document.getElementById(input.getAttribute('aria-controls') ?? '');
+    const dropdownList = document.getElementById(dropdown.getAttribute('aria-controls') ?? '');
+    check(list?.dataset.frayVariant === listId, 'Suggestions must use the shared list Container');
+    check(dropdownList?.dataset.frayVariant === listId &&
+      dropdownList.querySelector<HTMLElement>('[data-value="two"]')?.dataset.frayVariant === optionId,
+    'Dropdowns must use the same list and option Containers as Autocomplete');
+    let option = list.querySelector<HTMLElement>('[role="option"]');
+    check(option?.dataset.frayVariant === optionId && option.offsetHeight === 28 &&
+      getComputedStyle(list).backgroundColor === 'rgb(34, 34, 34)' &&
+      getComputedStyle(list).color === 'rgb(238, 238, 238)' &&
+      getComputedStyle(list).padding === '0px' && getComputedStyle(dropdownList).padding === '0px' &&
+      getComputedStyle(list).scrollbarWidth === 'none' && getComputedStyle(dropdownList).scrollbarWidth === 'none',
+    'Default menus must retain their colors without list padding or visible scrollbars');
+    dropdownList.scrollTop = 100;
+    check(dropdownList.scrollTop > 0, 'Dropdown options must remain scrollable without a visible scrollbar');
+    dropdownList.scrollTop = 0;
+    list.scrollTop = 100;
+    check(list.scrollTop > 0, 'Autocomplete options must remain scrollable without a visible scrollbar');
+    list.scrollTop = 0;
+    category('Overflow and scrolling');
+    editText(propertyCssInput(host, 'Fray Container Menu List scrollbar-width'), 'auto');
+    check(getComputedStyle(list).scrollbarWidth === 'auto' && getComputedStyle(dropdownList).scrollbarWidth === 'auto',
+      'Menu scrollbar visibility must be editable for both controls');
+    const resetScrollbar = host.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Container Menu List scrollbar-width declarations"]');
+    check(resetScrollbar, 'Menu scrollbar override reset is missing');
+    flushSync(() => resetScrollbar.click());
+    check(getComputedStyle(list).scrollbarWidth === 'none' && getComputedStyle(dropdownList).scrollbarWidth === 'none',
+      'Resetting the scrollbar override must restore the shared default');
+    category('Background');
+    editText(propertyCssInput(host, 'Fray Container Menu List background'), 'rgb(11, 12, 13)');
+    check(getComputedStyle(list).backgroundColor === 'rgb(11, 12, 13)' &&
+      getComputedStyle(dropdownList).backgroundColor === 'rgb(11, 12, 13)',
+    'List property edits must reach both open popups');
+    category('Padding and margin');
+    editText(propertyCssInput(host, 'Fray Container Menu List padding-top'), '120px');
+    const optionButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Option');
+    check(optionButton, 'Option style selector is missing');
+    flushSync(() => optionButton.click());
+    category('Background');
+    editText(propertyCssInput(host, 'Fray Container Menu Option background'), 'rgb(14, 15, 16)');
+    check(getComputedStyle(list.querySelector<HTMLElement>('[role="option"]')!).backgroundColor === 'rgb(14, 15, 16)' &&
+      getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="two"]')!).backgroundColor === 'rgb(14, 15, 16)',
+    'Default option background edits must reach both menus');
+    category('Dimensions');
+    editText(propertyCssInput(host, 'Fray Container Menu Option height'), '42px');
+    await settle();
+    option = list.querySelector<HTMLElement>('[role="option"]');
+    check(option?.offsetHeight === 42 && Math.abs(list.scrollHeight - 5000 * 42) < 42 * 8,
+      `Editable option height must resize virtualized rows: ${option?.offsetHeight}, ${list.scrollHeight}`);
+    check(dropdownList.querySelector<HTMLElement>('[data-value="two"]')?.offsetHeight === 42,
+      'Option height edits must reach Dropdown menus too');
+    category('Transforms');
+    editText(propertyCssInput(host, 'Fray Container Menu Option transform'), 'scale(2)');
+    await settle();
+    option = list.querySelector<HTMLElement>('[role="option"]');
+    check(option?.offsetHeight === 42 && Math.abs(list.scrollHeight - 5000 * 42) < 42 * 8,
+      'A visual transform must not change the virtualized row spacing');
+    editText(propertyCssInput(host, 'Fray Container Menu Option transform'), 'none');
+    await settle();
+    list.scrollTop = 42 * 2500 + 120;
+    list.dispatchEvent(new Event('scroll'));
+    await settle();
+    check(list.querySelector('[role="option"]')?.getAttribute('aria-posinset') === '2495',
+      'Windowing must account for list padding after the option height changes');
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event('scroll'));
+    const hoverButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Hover');
+    check(hoverButton, 'Option hover selector is missing');
+    flushSync(() => hoverButton.click());
+    category('Background');
+    editText(propertyCssInput(host, 'Fray Container Menu Option background'), 'rgb(21, 22, 23)');
+    flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })));
+    await settle();
+    option = list.querySelector<HTMLElement>('[role="option"][data-active]');
+    check(option && getComputedStyle(option).backgroundColor === 'rgb(21, 22, 23)' &&
+      getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="one"]')!).backgroundColor === 'rgb(21, 22, 23)',
+    'Option hover styles must highlight active items in both menus');
+    flushSync(() => {
+      containerVariantHub.updateBuiltInState(optionId, 'pressed', 'background: rgb(24, 25, 26)');
+      containerVariantHub.updateBuiltInState(optionId, 'disabled', 'opacity: 0.3');
+      dropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+    });
+    check(getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="one"]')!).backgroundColor === 'rgb(24, 25, 26)' &&
+      getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="two"]')!).backgroundColor === 'rgb(21, 22, 23)' &&
+      getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="disabled"]')!).opacity === '0.3',
+    'Dropdowns must use the shared pressed, hover, and disabled option states');
+    const legacy = [
+      'color: rgb(7, 8, 9)', '--fray-autocomplete-list-background: rgb(31, 32, 33)',
+      '--fray-autocomplete-list-color: rgb(34, 35, 36)', '--fray-autocomplete-list-border: rgb(37, 38, 39)',
+      '--fray-autocomplete-list-radius: 9px', '--fray-autocomplete-option-highlight: rgb(40, 41, 42)',
+      '--fray-autocomplete-option-padding: 5px 10px', '--fray-autocomplete-row-height: 36px',
+    ].join('; ');
+    flushSync(() => autocompleteVariantHub.updateBuiltInState('fray-autocomplete-default', 'default', legacy));
+    const saved = operations.at(-1);
+    check(saved, 'Legacy Autocomplete overrides were not saved');
+    flushSync(() => {
+      autocompleteVariantHub.receive({ ...saved, error: '' });
+      autocompleteVariantHub.receive({ ...saved, save: false, error: '' });
+    });
+    await settle();
+    option = list.querySelector<HTMLElement>('[role="option"][data-active]');
+    check(autocompleteVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-autocomplete-default')?.styles.default === legacy &&
+      getComputedStyle(list).backgroundColor === 'rgb(31, 32, 33)' && getComputedStyle(list).color === 'rgb(34, 35, 36)' &&
+      getComputedStyle(list).borderColor === 'rgb(37, 38, 39)' && getComputedStyle(list).borderRadius === '9px' &&
+      option && getComputedStyle(option).backgroundColor === 'rgb(40, 41, 42)' &&
+      getComputedStyle(option).padding === '5px 10px' && option.offsetHeight === 36 &&
+      Math.abs(list.scrollHeight - 5000 * 36) < 36 * 8,
+    `Reloaded legacy overrides must retain list and virtualized option styling: ${JSON.stringify({
+      saved: autocompleteVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-autocomplete-default')?.styles.default,
+      background: getComputedStyle(list).backgroundColor, color: getComputedStyle(list).color,
+      border: getComputedStyle(list).borderColor, radius: getComputedStyle(list).borderRadius,
+      optionBackground: option && getComputedStyle(option).backgroundColor,
+      padding: option && getComputedStyle(option).padding, height: option?.offsetHeight, scrollHeight: list.scrollHeight,
+    })}`);
+    flushSync(() => { copied = autocompleteVariantHub.copy('fray-autocomplete-default', 'Legacy autocomplete copy'); });
+    check(autocompleteVariantHub.current().variants.find((item) => item.id === copied)?.styles.default.includes('--fray-autocomplete-row-height: 36px'),
+      'Copied legacy Autocomplete variants must retain their overrides');
+    flushSync(() => autocompleteVariantHub.updateBuiltInState('fray-autocomplete-default', 'default', previousAutocomplete));
+    await settle();
+    option = list.querySelector<HTMLElement>('[role="option"][data-active]');
+    check(getComputedStyle(list).backgroundColor === 'rgb(11, 12, 13)' && option?.offsetHeight === 42 &&
+      getComputedStyle(option).backgroundColor === 'rgb(21, 22, 23)',
+    'Removing legacy overrides must reveal the shared Container styles');
+    const copyHost = document.createElement('div');
+    document.body.appendChild(copyHost);
+    const copyRoot = createRoot(copyHost);
+    try {
+      flushSync(() => copyRoot.render(<NativeAutocomplete label="Legacy autocomplete copy" variant={copied}
+        value="" options={options} onChange={() => {}} onSelect={() => {}} />));
+      const copyInput = copyHost.querySelector<HTMLInputElement>('[aria-label="Legacy autocomplete copy"]');
+      check(copyInput, 'Copied Autocomplete input is missing');
+      flushSync(() => copyInput.click());
+      await settle();
+      const copyList = document.getElementById(copyInput.getAttribute('aria-controls') ?? '');
+      check(copyList && getComputedStyle(copyList).backgroundColor === 'rgb(31, 32, 33)' &&
+        copyList.querySelector<HTMLElement>('[role="option"]')?.offsetHeight === 36 &&
+        getComputedStyle(list).backgroundColor === 'rgb(11, 12, 13)',
+      'A copied legacy variant must retain its own popup overrides independently of the shared styles');
+    } finally {
+      flushSync(() => copyRoot.unmount());
+      copyHost.remove();
+    }
+  } finally {
+    flushSync(() => {
+      if (copied) autocompleteVariantHub.remove(copied);
+      autocompleteVariantHub.updateBuiltInState('fray-autocomplete-default', 'default', previousAutocomplete);
+      containerVariantHub.resetBuiltIn(listId);
+      containerVariantHub.resetBuiltIn(optionId);
+      if (previousList) for (const state of ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const)
+        if (previousList.styles[state]) containerVariantHub.updateBuiltInState(listId, state, previousList.styles[state]);
+      if (previousOption) for (const state of ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const)
+        if (previousOption.styles[state]) containerVariantHub.updateBuiltInState(optionId, state, previousOption.styles[state]);
+      root.unmount();
+    });
+    host.remove();
+  }
+}
+
+/**
  * Exercises installed-font suggestions and editable Autocomplete variants.
  * Font selections and free-form CSS must both update the shared registry.
  * The probe checks the picker and its style card together; see {@link NativeAutocomplete}.
  */
-export function testAutocompleteVariants(): void {
+export async function testAutocompleteVariants(): Promise<void> {
   const operations: ButtonVariantOperation[] = [];
   autocompleteVariantHub.setSender((operation) => operations.push(operation));
   autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), epoch: 1, error: '' });
@@ -1574,9 +2016,22 @@ export function testAutocompleteVariants(): void {
     const choices = list?.querySelectorAll<HTMLElement>('[role="option"]');
     check(choices?.length === 1 && choices[0].textContent === 'Font "Quoted"', `Installed fonts did not filter: ${font.value}, ${font.getAttribute('aria-expanded')}, ${list?.textContent}`);
     flushSync(() => choices[0].click());
-    check(font.value === '"Font \\"Quoted\\""', 'Selected font was not safely quoted as CSS');
+    check(String(font.value) === 'Font "Quoted"', 'Selected font must display without surrounding CSS quotes or escapes');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
       'font-family') === '"Font \\"Quoted\\""', 'Selected font did not reach the registry');
+    editText(font, 'Font "Quoted" Extra');
+    check(String(font.value) === 'Font "Quoted" Extra' && font.getAttribute('aria-invalid') === 'false' &&
+      variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+        'font-family') === '"Font \\"Quoted\\" Extra"', 'Editing a displayed font must retain one safely quoted CSS family');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'font-family: "Font, Special"'));
+    editText(font, 'Font, Special Extra');
+    check(String(font.value) === 'Font, Special Extra' &&
+      variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+        'font-family') === '"Font, Special Extra"', 'Editing a font with a comma must not turn it into a font stack');
+    editText(font, 'serif');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
+      'font-family') === 'serif', 'Typing a generic font keyword must retain its CSS meaning');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'font-family: "Font \\"Quoted\\""'));
     editText(font, 'serif,');
     check(font.getAttribute('aria-invalid') === 'true' &&
       variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
@@ -1584,9 +2039,21 @@ export function testAutocompleteVariants(): void {
     check(!font.closest('.style-editor-property-value')?.querySelector('[role="alert"]') &&
       getComputedStyle(font).outlineStyle === 'solid', 'Invalid graphical font input must show only an outline');
     flushSync(() => font.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
-    check(font.value === '"Font \\"Quoted\\""' && font.getAttribute('aria-invalid') === 'false',
+    check(String(font.value) === 'Font "Quoted"' && font.getAttribute('aria-invalid') === 'false',
       'Blurring an invalid font must restore its last valid value');
-    editText(font, '"Custom Font", serif');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', "font-family: 'Open\\20 Sans'"));
+    check(font.value === 'Open Sans', 'Single-quoted font families must display decoded CSS escapes');
+    const singleFontCss = host.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Fray Button Medium font-family"]');
+    check(singleFontCss, 'Font family CSS toggle is missing');
+    flushSync(() => singleFontCss.click());
+    const rawSingleFont = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
+    check(rawSingleFont?.value === '"Open Sans"' &&
+      buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes("'Open\\20 Sans'"),
+    'CSS mode must expose the parsed CSS without changing the saved declaration');
+    flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Button Medium font-family"]')!.click());
+    const graphicalFont = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
+    check(graphicalFont?.value === 'Open Sans', 'Returning to graphical mode must display the unquoted font');
+    editText(graphicalFont, '"Custom Font", serif');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
       'font-family') === '"Custom Font", serif', 'Free-form font stacks must remain editable');
     const fontCss = host.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Fray Button Medium font-family"]');
@@ -1608,6 +2075,7 @@ export function testAutocompleteVariants(): void {
     check(preview, 'Autocomplete preview is missing');
     flushSync(() => autocompleteVariantHub.updateBuiltInState('fray-autocomplete-default', 'default', 'color: rgb(7, 8, 9)'));
     check(getComputedStyle(preview).color === 'rgb(7, 8, 9)', 'Autocomplete style did not reach the preview');
+    await testAutocompleteListStyles(operations);
     flushSync(() => { copy = autocompleteVariantHub.copy('fray-autocomplete-default', 'Copied autocomplete'); });
     const saved = operations.at(-1);
     check(saved && JSON.parse(saved.contents).autocomplete.variants.some((item: { id: string }) => item.id === copy),
@@ -1699,6 +2167,8 @@ export function testDropdownVariants(): void {
     </PromptProvider>;
   }
   try {
+    check(Object.values(builtInDropdownVariants[0].styles).every((styles) => !styles.includes('--fray-dropdown-')),
+      'Packaged Dropdown styles must not declare list custom properties');
     flushSync(() => root.render(<Probe />));
     const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
@@ -1741,13 +2211,35 @@ export function testDropdownVariants(): void {
     const menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="Live dropdown"]');
     check(menu && getComputedStyle(menu).backgroundColor === 'rgb(20, 40, 60)',
       'Portaled dropdown list did not inherit editable styling');
-    flushSync(() => dropdownVariantHub.updateBuiltInState('fray-dropdown-default', 'default',
-      'min-width: 123px; --fray-dropdown-list-background: rgb(30, 50, 70)'));
-    check(getComputedStyle(menu).backgroundColor === 'rgb(30, 50, 70)',
-      'Open dropdown did not reflect a list style edit');
+    const legacy = [
+      'min-width: 123px', '--fray-dropdown-list-background: rgb(30, 50, 70)',
+      '--fray-dropdown-list-color: rgb(31, 32, 33)', '--fray-dropdown-list-border: rgb(34, 35, 36)',
+      '--fray-dropdown-list-radius: 9px', '--fray-dropdown-list-padding: 7px 8px',
+      '--fray-dropdown-list-shadow: 0 1px 2px rgb(1, 2, 3)', '--fray-dropdown-option-padding: 5px 11px',
+      '--fray-dropdown-option-color: rgb(37, 38, 39)', '--fray-dropdown-option-highlight: rgb(40, 41, 42)',
+      '--fray-dropdown-option-selected: rgb(43, 44, 45)', '--fray-dropdown-option-disabled-opacity: 0.25',
+    ].join('; ');
+    flushSync(() => dropdownVariantHub.updateBuiltInState('fray-dropdown-default', 'default', legacy));
+    const legacySave = operations.at(-1);
+    check(legacySave, 'Legacy Dropdown overrides were not saved');
+    flushSync(() => {
+      dropdownVariantHub.receive({ ...legacySave, error: '' });
+      dropdownVariantHub.receive({ ...legacySave, save: false, error: '' });
+    });
+    const activeOption = menu.querySelector<HTMLElement>('[data-value="one"]');
+    const disabledOption = menu.querySelector<HTMLElement>('[data-value="disabled"]');
+    check(dropdownVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-dropdown-default')?.styles.default === legacy &&
+      getComputedStyle(menu).backgroundColor === 'rgb(30, 50, 70)' && getComputedStyle(menu).color === 'rgb(31, 32, 33)' &&
+      getComputedStyle(menu).borderColor === 'rgb(34, 35, 36)' && getComputedStyle(menu).borderRadius === '9px' &&
+      getComputedStyle(menu).padding === '7px 8px' && getComputedStyle(menu).boxShadow.includes('rgb(1, 2, 3)') &&
+      activeOption && getComputedStyle(activeOption).backgroundColor === 'rgb(40, 41, 42)' &&
+      getComputedStyle(activeOption).color === 'rgb(37, 38, 39)' && getComputedStyle(activeOption).padding === '5px 11px' &&
+      disabledOption && getComputedStyle(disabledOption).opacity === '0.25',
+    'Reloaded legacy Dropdown overrides must retain list and option styling');
     flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    check(document.getElementById(live.getAttribute('aria-activedescendant') ?? '')?.textContent === 'Two',
-      'Arrow navigation did not skip a disabled option');
+    check(document.getElementById(live.getAttribute('aria-activedescendant') ?? '')?.textContent === 'Two' &&
+      getComputedStyle(activeOption).backgroundColor === 'rgb(43, 44, 45)',
+    'Arrow navigation must skip disabled options and retain the legacy selected style');
     flushSync(() => live.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     check(live.textContent?.includes('Two') && live.getAttribute('aria-expanded') === 'false',
       'Keyboard selection did not commit and close');
@@ -1775,6 +2267,26 @@ export function testDropdownVariants(): void {
     check(getComputedStyle(live).minWidth !== '123px' &&
       dropdownVariantHub.current().variants.find((item) => item.id === copy)?.styles.default.includes('123px'),
     'Reset did not preserve the independent dropdown copy');
+    const copyHost = document.createElement('div');
+    document.body.appendChild(copyHost);
+    const copyRoot = createRoot(copyHost);
+    try {
+      flushSync(() => copyRoot.render(<NativeDropdown label="Legacy dropdown copy" variant={copy}
+        value="one" onChange={() => {}} options={[{ value: 'one', label: 'One' }]} />));
+      const copyTrigger = copyHost.querySelector<HTMLButtonElement>('[aria-label="Legacy dropdown copy"]');
+      check(copyTrigger, 'Copied Dropdown trigger is missing');
+      flushSync(() => { live.click(); copyTrigger.click(); });
+      const copyList = document.getElementById(copyTrigger.getAttribute('aria-controls') ?? '');
+      const resetList = document.getElementById(live.getAttribute('aria-controls') ?? '');
+      check(copyList && resetList && getComputedStyle(copyList).backgroundColor === 'rgb(30, 50, 70)' &&
+        getComputedStyle(resetList).backgroundColor === 'rgb(34, 34, 34)' &&
+        getComputedStyle(copyList.querySelector<HTMLElement>('[role="option"]')!).backgroundColor === 'rgb(40, 41, 42)',
+      'Copied legacy Dropdown overrides must remain independent after the built-in is reset');
+      flushSync(() => live.click());
+    } finally {
+      flushSync(() => copyRoot.unmount());
+      copyHost.remove();
+    }
     const reset = operations.at(-1);
     check(reset, 'Dropdown reset was not saved');
     dropdownVariantHub.receive({ ...reset, error: '' });
@@ -2334,6 +2846,39 @@ export async function testStyleEditor(): Promise<void> {
     buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
     const variantLoad = buttonVariantHub.loadOperation();
     buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });
+    const retiredHeader = {
+      id: 'fray-container-style-editor-header',
+      styles: { default: 'background: rgb(1, 2, 3)', enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '' },
+    };
+    const retiredRegistry = JSON.stringify({ version: 1, variants: [],
+      container: { version: 1, variants: [], builtins: [retiredHeader] } });
+    containerVariantHub.receive({ ...variantLoad, contents: retiredRegistry, epoch: 1, error: '' });
+    check(containerVariantHub.current().ready &&
+      !containerVariantHub.current().variants.some((variant) => variant.id === retiredHeader.id) &&
+      containerVariantHub.current().builtInOverrides.some((item) => item.id === retiredHeader.id),
+    'Retired header overrides must load without exposing the removed variant');
+    containerVariantHub.updateBuiltInState('fray-container-notification', 'default', 'background: rgb(4, 5, 6)');
+    const retiredSave = variantOperations[variantOperations.length - 1];
+    const savedRetired = JSON.parse(retiredSave.contents).container.builtins
+      .find((item: { id: string }) => item.id === retiredHeader.id);
+    check(JSON.stringify(savedRetired) === JSON.stringify(retiredHeader), 'Unrelated saves must preserve retired overrides');
+    containerVariantHub.receive({ ...retiredSave, error: '' });
+    containerVariantHub.receive({ ...retiredSave, save: false, error: '' });
+    check(containerVariantHub.current().ready &&
+      containerVariantHub.current().builtInOverrides.some((item) => item.id === retiredHeader.id),
+    'Retired overrides must survive a registry reload');
+    for (const invalid of [
+      { ...retiredHeader, id: 'fray-container-unrecognized' },
+      { ...retiredHeader, styles: { ...retiredHeader.styles, default: 'not-a-css-property: value' } },
+    ]) {
+      const contents = JSON.stringify({ version: 1, variants: [],
+        container: { version: 1, variants: [], builtins: [invalid] } });
+      containerVariantHub.receive({ ...retiredSave, contents, save: false, error: '' });
+      check(!containerVariantHub.current().ready && containerVariantHub.current().error.includes('Invalid'),
+        'Unknown overrides and invalid retired declarations must remain rejected');
+    }
+    containerVariantHub.receive({ ...retiredSave, contents: variantLoad.contents, save: false, error: '' });
+    check(containerVariantHub.current().ready, 'The original registry must reload after compatibility checks');
     const previousButtonOverride = buttonVariantHub.current().builtInOverrides
       .find((item) => item.id === 'fray-button-contained-medium')?.styles.default ?? '';
     const previousTransition = scrollDown.style.transition;
@@ -2348,6 +2893,8 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-contained-medium', 'default', previousButtonOverride));
     scrollDown.style.transition = previousTransition;
     testSparseBuiltInOverrides();
+    testBuiltInCustomPropertyRemoval(variantOperations);
+    testSeverityVariantProperties(variantOperations);
     await testResponsiveWorkbench();
     await testPropertyContainerHeights();
     styleWorkbenchHub.announce({ columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
@@ -2398,9 +2945,8 @@ export async function testStyleEditor(): Promise<void> {
     const nativeContent = native.querySelector<HTMLElement>('.style-editor-native-content');
     const header = native.querySelector<HTMLElement>('.style-editor-native-header');
     const toolbar = native.querySelector<HTMLElement>('.style-editor-native-toolbar');
-    check(nativeContent && header && toolbar && header.contains(toolbar) && header.contains(previewArea) &&
-      header.dataset.frayVariant === 'fray-container-style-editor-header',
-    'Style Editor controls and preview must share a native Container header');
+    check(nativeContent && header && toolbar && header.contains(toolbar) && header.contains(previewArea),
+      'Style Editor controls and preview must share a header');
     const contentBounds = nativeContent.getBoundingClientRect();
     const headerBounds = header.getBoundingClientRect();
     const headerStyle = getComputedStyle(header);
@@ -2415,10 +2961,6 @@ export async function testStyleEditor(): Promise<void> {
       previewArea.getBoundingClientRect().bottom <= header.getBoundingClientRect().bottom,
     'Header controls and preview should remain visible while scrolling through properties');
     nativeContent.scrollTop = 0;
-    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-style-editor-header', 'default', 'background: rgb(1, 2, 3)'));
-    check(getComputedStyle(header).backgroundColor === 'rgb(1, 2, 3)', 'Header Container variant should update live');
-    flushSync(() => containerVariantHub.resetBuiltIn('fray-container-style-editor-header'));
-    check(getComputedStyle(header).backgroundColor === 'rgb(0, 0, 0)', 'Header Container variant should reset');
     const widthOverhead = panelHost.clientWidth - native.clientWidth;
     panelHost.style.width = `${widthOverhead + 561}px`;
     check(native.clientWidth > 560 && previews.every((preview) => preview.getBoundingClientRect().width > 0) &&
@@ -2733,7 +3275,7 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'disabled', '--accent: green; opacity: .8'));
     let hiddenId = '';
     flushSync(() => { hiddenId = buttonVariantHub.copy(created.id, 'Hidden property variant'); });
-    const removeProperty = native.querySelector<HTMLButtonElement>('[aria-label="Remove custom property --accent"]');
+    const removeProperty = native.querySelector<HTMLButtonElement>('[aria-label="Remove user values for --accent"]');
     check(removeProperty, 'Custom property removal is missing');
     flushSync(() => removeProperty.click());
     let propertyDialog = panelHost.querySelector<HTMLElement>('[role="dialog"]');
@@ -2758,7 +3300,7 @@ export async function testStyleEditor(): Promise<void> {
     check(builtInAfterRemoval?.styles.disabled.includes('opacity: .8') && !builtInAfterRemoval.styles.disabled.includes('--accent:'),
       'Removing a custom property must include built-in overrides without deleting other declarations');
     flushSync(() => buttonVariantHub.resetBuiltIn('fray-button-medium'));
-    check(!native.querySelector('[aria-label="Remove custom property --accent"]'), 'Removed property row remained visible');
+    check(!native.querySelector('[aria-label="Remove user values for --accent"]'), 'Removed property row remained visible');
     flushSync(() => buttonVariantHub.remove(hiddenId));
     editText(customName, '--accent');
     flushSync(() => addProperty.click());
@@ -3222,6 +3764,62 @@ export async function testStyleEditor(): Promise<void> {
     }
     check(catalogDefaults >= 40, 'Catalog-wide implicit keyword defaults must be checked');
     check(textCss.value === '', 'Inspecting keyword menus must not save CSS');
+    chooseTextCategory('Animation');
+    const animationMenu = textEditor.querySelector<HTMLButtonElement>('[aria-label="Fray Text Default animation"]');
+    check(animationMenu, 'Animation keyword menu is missing');
+    const animationOptions = dropdownOptions(animationMenu);
+    check(animationOptions.some((option) => option.value === 'alternate') &&
+      !animationOptions.some((option) => ['steps', 'jump-start', 'cubic-bezier'].includes(option.value)),
+    'Referenced grammar keywords must be included without function names or arguments');
+    chooseTextCategory('Shadows and effects');
+    for (const property of ['filter', 'backdrop-filter']) {
+      const label = `Fray Text Default ${property}`;
+      const menu = textEditor.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+      check(menu, `${property} dropdown is missing`);
+      selectDropdown(menu, 'blur(4px)');
+      const radius = textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${label} blur radius"]`);
+      check(radius?.textContent === '4px', `${property} blur must expose its initial radius`);
+      flushSync(() => radius.click());
+      const input = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${label} blur radius"]`);
+      check(input, `${property} blur radius input is missing`);
+      editText(input, '8px');
+      flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
+        property) === 'blur(8px)', `${property} must save an adjusted blur radius`);
+      const adjusted = textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${label} blur radius"]`);
+      check(adjusted, `${property} adjusted radius control is missing`);
+      flushSync(() => adjusted.click());
+      const invalidRadius = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${label} blur radius"]`);
+      check(invalidRadius, `${property} radius input is missing`);
+      editText(invalidRadius, '10%');
+      flushSync(() => invalidRadius.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      check(invalidRadius.getAttribute('aria-invalid') === 'true' &&
+        variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
+          property) === 'blur(8px)', `${property} must reject percentage blur radii`);
+      flushSync(() => invalidRadius.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      const draggable = textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${label} blur radius"]`);
+      check(draggable, `${property} draggable radius is missing`);
+      draggable.setPointerCapture = () => {};
+      flushSync(() => draggable.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 36, clientX: 10 })));
+      flushSync(() => draggable.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 36, buttons: 1, clientX: 13 })));
+      flushSync(() => draggable.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 36, clientX: 13 })));
+      check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
+        property) === 'blur(11px)', `${property} blur radius must be draggable`);
+      const css = propertyCssInput(textEditor, label);
+      check(css.value === 'blur(11px)', `${property} CSS mode must retain the blur value`);
+      editText(css, 'blur(8px) brightness(50%)');
+      flushSync(() => textEditor.querySelector<HTMLButtonElement>(`[aria-label="Use graphical control for ${label}"]`)!.click());
+      check(!textEditor.querySelector(`button[aria-label="${label} blur radius"]`) &&
+        variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
+          property) === 'blur(8px) brightness(50%)',
+      `${property} filter chains must remain intact instead of being simplified`);
+      const keywords = textEditor.querySelector<HTMLButtonElement>(`[aria-label="${label} keywords"]`);
+      check(keywords, `${property} keyword menu is missing for a filter chain`);
+      selectDropdown(keywords, 'none');
+      const reset = textEditor.querySelector<HTMLButtonElement>(`[aria-label="Remove ${label} declarations"]`);
+      check(reset, `${property} reset is missing`);
+      flushSync(() => reset.click());
+    }
     chooseTextCategory('Background');
     const emptyColor = textEditor.querySelector<HTMLButtonElement>('[aria-label^="Fray Text Default background-color:"]');
     check(emptyColor, 'Unset background color must offer a color picker');
@@ -3365,16 +3963,12 @@ export async function testStyleEditor(): Promise<void> {
     const containerPreview = containerEditor.querySelector<HTMLElement>('.fray-native-container-preview');
     check(containerCss && containerPreview, 'Container controls or preview are missing');
     const monochrome = document.createElement('span');
-    monochrome.style.background = 'color-mix(in srgb, color-mix(in srgb, #fff 55%, #111) 100%, transparent)';
+    monochrome.style.background = 'color-mix(in srgb, #fff 55%, #111)';
     document.body.appendChild(monochrome);
-    containerPreview.style.animation = 'none';
-    containerPreview.style.setProperty('--command-fill', '100%');
     containerPreview.style.setProperty('--entry-color', '#f00');
-    check(getComputedStyle(containerPreview).backgroundColor === getComputedStyle(monochrome).backgroundColor,
+    check(getComputedStyle(containerPreview, '::before').backgroundColor === getComputedStyle(monochrome).backgroundColor,
       'The default Container flash must remain monochrome even when an entry color is present');
     monochrome.remove();
-    containerPreview.style.removeProperty('animation');
-    containerPreview.style.removeProperty('--command-fill');
     containerPreview.style.removeProperty('--entry-color');
     editText(containerCss, 'border-radius: 19px');
     check(getComputedStyle(containerPreview).borderRadius === '19px', 'Container preview did not apply the override');
@@ -4158,8 +4752,8 @@ export async function testStyleEditor(): Promise<void> {
       check(descriptionClicks === 1, 'Notification description action did not fire');
       flushSync(() => {
         containerVariantHub.updateBuiltInState('fray-container-notification', 'default', 'background: rgb(1, 2, 3)');
-        textVariantHub.updateBuiltInState('fray-text-notification-title', 'default', 'font-size: 19px');
-        textVariantHub.updateBuiltInState('fray-text-notification-description', 'default', 'font-size: 17px');
+        textVariantHub.updateBuiltInState('fray-text-notification-title', 'default', 'font-size: 19px; color: rgb(7, 8, 9)');
+        textVariantHub.updateBuiltInState('fray-text-notification-description', 'default', 'font-size: 17px; color: rgb(10, 11, 12)');
         linkVariantHub.updateBuiltInState('fray-link-notification-description', 'default', 'color: rgb(4, 5, 6)');
         linkVariantHub.updateBuiltInState('fray-link-notification-console', 'default', 'opacity: .3');
         statusIconVariantHub.updateBuiltInState('fray-status-icon-notification', 'default', 'width: 12px');
@@ -4167,9 +4761,10 @@ export async function testStyleEditor(): Promise<void> {
       });
       await new Promise<void>((resolve) => setTimeout(resolve, 150));
       const updated = [getComputedStyle(card).backgroundColor, getComputedStyle(title).fontSize,
-        getComputedStyle(description).fontSize, getComputedStyle(descriptionLink).color, getComputedStyle(consoleLink).opacity,
+        getComputedStyle(title).color, getComputedStyle(description).fontSize, getComputedStyle(description).color,
+        getComputedStyle(descriptionLink).color, getComputedStyle(consoleLink).opacity,
         getComputedStyle(statusIcon).width, getComputedStyle(statusMenu).height];
-      check(updated.join('|') === 'rgb(1, 2, 3)|19px|17px|rgb(4, 5, 6)|0.3|12px|30px',
+      check(updated.join('|') === 'rgb(1, 2, 3)|19px|rgb(7, 8, 9)|17px|rgb(10, 11, 12)|rgb(4, 5, 6)|0.3|12px|30px',
         `Notification variant edits must update live elements: ${updated.join('|')}`);
       const notificationSave = variantOperations[variantOperations.length - 1];
       const saved = JSON.parse(notificationSave.contents);

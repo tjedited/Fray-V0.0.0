@@ -8,13 +8,6 @@
   border-radius: 4px;
   padding: 4px 6px;
   font: inherit;
-  --fray-autocomplete-list-background: #222;
-  --fray-autocomplete-list-color: #eee;
-  --fray-autocomplete-list-border: #555;
-  --fray-autocomplete-list-radius: 4px;
-  --fray-autocomplete-option-highlight: #444;
-  --fray-autocomplete-option-padding: 4px 8px;
-  --fray-autocomplete-row-height: 28px;
 }
 
 .fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:disabled {
@@ -24,23 +17,31 @@
 .fray-native-autocomplete-list {
   position: fixed;
   z-index: 1000;
-  box-sizing: border-box;
   overflow: auto;
-  background: var(--fray-autocomplete-list-background, #222);
-  color: var(--fray-autocomplete-list-color, #eee);
-  border: 1px solid var(--fray-autocomplete-list-border, #555);
-  border-radius: var(--fray-autocomplete-list-radius, 4px);
 }
 
 .fray-native-autocomplete-option {
-  box-sizing: border-box;
-  padding: var(--fray-autocomplete-option-padding, 4px 8px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.fray-native-autocomplete-option[data-active] {
-  background: var(--fray-autocomplete-option-highlight, #444);
+.fray-native-autocomplete-list[data-legacy-option-padding] .fray-native-autocomplete-option {
+  padding: var(--fray-autocomplete-option-padding);
+}
+
+.fray-native-autocomplete-list[data-legacy-option-highlight] .fray-native-autocomplete-option[data-fray-variant][data-active] {
+  background: var(--fray-autocomplete-option-highlight);
+}
+
+.fray-native-autocomplete-list[data-legacy-row-height] .fray-native-autocomplete-measure {
+  height: var(--fray-autocomplete-row-height);
+}
+
+.fray-native-autocomplete-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: 100%;
 }

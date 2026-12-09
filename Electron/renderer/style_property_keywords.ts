@@ -2,8 +2,50 @@
  * Supplies single-keyword CSS values for the component property catalog.
  * @module
  */
+import cssProperties from 'mdn-data/css/properties.json';
+import cssSyntaxes from 'mdn-data/css/syntaxes.json';
 
 const cssWideKeywords = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'] as const;
+const properties: Readonly<Record<string, { syntax: string }>> = cssProperties;
+const syntaxes: Readonly<Record<string, { syntax: string }>> = cssSyntaxes;
+const syntaxKeywords = new Map<string, readonly string[]>();
+
+/**
+ * Collects literal keywords from a property's MDN grammar and its referenced grammars.
+ * Shared grammar definitions prevent individual property lists from drifting out of date.
+ * This follows a recipe's cross-references while skipping function arguments; see {@link getStylePropertyKeywords}.
+ * @param property CSS property name.
+ * @returns Candidate keywords before runtime support filtering.
+ */
+function grammarKeywords(property: string): readonly string[] {
+  const cached = syntaxKeywords.get(property);
+  if (cached) return cached;
+  const result = new Set<string>();
+  const visited = new Set<string>();
+  /**
+   * Walks one syntax and its named references without revisiting cycles.
+   * @param syntax CSS value definition grammar.
+   */
+  function collect(syntax: string): void {
+     const withoutFunctions = syntax.replace(/[a-z][a-z0-9-]*\s*\((?:[^()]|\([^()]*\))*\)/gi, ' ');
+     const literals = withoutFunctions.replace(/<([^>]+)>/g, (_match, reference: string) => {
+      const name = reference.trim().match(/^(?:'([^']+)'|([a-z][a-z0-9-]*)(?:\s+[^()]*)?)$/i);
+      const key = name?.[1] ?? name?.[2];
+      const identity = `${name?.[1] ? 'property' : 'syntax'}:${key}`;
+      if (key && !visited.has(identity)) {
+        visited.add(identity);
+        const definition = name?.[1] ? properties[key]?.syntax : syntaxes[key]?.syntax ?? properties[key]?.syntax;
+        if (definition) collect(definition);
+      }
+      return ' ';
+    });
+    for (const token of literals.match(/[a-z][a-z0-9-]*/gi) ?? []) result.add(token.toLowerCase());
+  }
+  if (properties[property]?.syntax) collect(properties[property].syntax);
+  const values = [...result];
+  syntaxKeywords.set(property, values);
+  return values;
+}
 
 const colorKeywords = `
   transparent currentcolor
@@ -188,8 +230,8 @@ for (const property of [
 /**
  * Returns single-value keyword choices for a CSS property in the active Chromium runtime.
  * The five CSS-wide keywords are always returned, including for custom and unknown properties.
- * Other choices are curated per property and filtered with `CSS.supports`; arbitrary
- * custom identifiers, combinations, functions, and numeric values are never suggested.
+ * Other choices come from MDN value grammars and curated supplements, filtered with `CSS.supports`;
+ * arbitrary custom identifiers, combinations, functions, and numeric values are never suggested.
  * If CSS.supports is unavailable, only the CSS-wide keywords are returned.
  * @param property CSS property name, including a custom property beginning with `--`.
  * @returns A readonly list of keyword strings, with CSS-wide keywords first.
@@ -200,7 +242,8 @@ export function getStylePropertyKeywords(property: string): readonly string[] {
   if (!name || name.startsWith('--') || typeof CSS === 'undefined' || typeof CSS.supports !== 'function')
     return result;
 
-  for (const value of keywords.get(name.toLowerCase()) ?? []) {
+  const normalized = name.toLowerCase();
+  for (const value of [...(keywords.get(normalized) ?? []), ...grammarKeywords(normalized)]) {
     if (!result.includes(value) && CSS.supports(name, value)) result.push(value);
   }
   return result;

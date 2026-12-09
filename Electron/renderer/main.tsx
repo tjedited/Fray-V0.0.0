@@ -23,6 +23,19 @@ import { PromptMessagesContext, type PromptMessages } from './prompt_messages';
 if (window.platform === 'darwin') document.documentElement.classList.add('fray-native-vibrancy');
 
 /**
+ * Prevents Escape from creating focus outlines until keyboard navigation resumes.
+ * Escape dismisses or deselects rather than navigating, so its focus restoration should stay visually quiet.
+ * This keeps the focus markers in reserve like a navigation mode; see {@link RendererMessaging}.
+ * @param event Key pressed in the renderer.
+ */
+function updateEscapeFocus(event: KeyboardEvent): void {
+  if (event.key === 'Escape') document.documentElement.classList.add('fray-escape-focus');
+  else if (event.key === 'Tab' || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End')
+    document.documentElement.classList.remove('fray-escape-focus');
+}
+document.addEventListener('keydown', updateEscapeFocus, true);
+
+/**
  * Connects renderer IPC, prompt requests, layout and log hubs to the bridge; binds project actions and cleans up on unmount.
  * @param children Descendants that can request prompt messages.
  * @returns The prompt messaging provider around its children.

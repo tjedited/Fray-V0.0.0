@@ -4,6 +4,7 @@
  */
 import React from 'react';
 import { containerVariantHub } from './component_variant_hub';
+import { hasContainerArrivalFlash, variantDeclarationValue } from './component_variants';
 import * as log from './log_manager';
 
 /** Native element attributes and the complete Container style to apply. */
@@ -13,7 +14,8 @@ export type NativeContainerProps = (
 ) & {
   /** Registered built-in or custom variant. */
   variant?: 'fray-container-default' | 'fray-container-info' | 'fray-container-success' | 'fray-container-warning' |
-    'fray-container-error' | 'fray-container-notification' | 'fray-container-prompt' | 'fray-container-style-editor-header' | (string & {});
+    'fray-container-error' | 'fray-container-notification' | 'fray-container-prompt' |
+    'fray-container-autocomplete-list' | 'fray-container-autocomplete-option' | (string & {});
 };
 
 /**
@@ -33,10 +35,14 @@ export function NativeContainer(props: NativeContainerProps): React.JSX.Element 
   }, [found, snapshot.ready, variant]);
   const resolved = found?.id ?? 'fray-container-default';
   const customized = resolved.startsWith('custom-');
+  const arrival = found && hasContainerArrivalFlash(found);
   const attributes = {
     className: className ? `fray-native-container ${className}` : 'fray-native-container',
     'data-fray-custom': customized ? '' : undefined,
     'data-fray-variant': resolved,
+    'data-fray-arrival': arrival ? '' : undefined,
+    'data-fray-monochrome': arrival && (resolved === 'fray-container-default' ||
+      !variantDeclarationValue(found.styles.default, 'color')) ? '' : undefined,
   };
   if (props.as === 'article') {
     const { as: _as, variant: _variant, ...rest } = props;
