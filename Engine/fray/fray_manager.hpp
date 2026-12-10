@@ -2324,7 +2324,8 @@ namespace fray
             /**
              * @brief Runs an application history transaction under the manager lock.
              * Ordinary callers must serialize their database work with application-state switches.
-             * This locks the manager before filing the transaction; see fray::FrayManager::applicationHistoryTransactionLocked.
+             * This locks the manager before filing the transaction.
+             * See fray::FrayManager::applicationHistoryTransactionLocked for the transaction itself.
              * @tparam Function Callable receiving the open state and its history manager.
              * @param function Transaction body.
              * @return NONE on commit, otherwise the operation or transaction error.
@@ -2340,7 +2341,8 @@ namespace fray
             /**
              * @brief Reads the optional Style Editor scratchpad without treating a new database as an error.
              * A scratchpad may not exist until the first draft is saved.
-             * This checks the drawer before reading it; see fray::FrayManager::readApplicationStyleWorkbench.
+             * This checks the drawer before reading it.
+             * See fray::FrayManager::readApplicationStyleWorkbench for its caller.
              * @param state Open application state.
              * @param drafts Receives the serialized scratchpad, or empty when absent.
              * @return NONE on success, otherwise a state error.
