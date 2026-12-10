@@ -132,7 +132,16 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testDropdownVariants())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testDropdownSizing())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuMotion())`,
+        );
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAutocompleteVariants())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuGeometry())`,
         );
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAccordionVariants())`,
@@ -224,6 +233,7 @@ app.whenReady().then(async () => {
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
             };
             await click(point);
+            await new Promise((resolve) => setTimeout(resolve, 550));
             const option = await window.webContents.executeJavaScript(`(() => {
                 const trigger = document.querySelector('[aria-label="Dropdown probe"]');
                 const list = document.querySelector('[role="listbox"][aria-label="Dropdown probe"]');
@@ -271,6 +281,7 @@ app.whenReady().then(async () => {
             if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').value`) !== 'Roboto')
                 throw new Error('Autocomplete keyboard selection failed');
             await click(point);
+            await new Promise((resolve) => setTimeout(resolve, 550));
             const option = await window.webContents.executeJavaScript(`(() => {
                 const input = document.querySelector('[aria-label="Autocomplete probe"]');
                 const list = document.getElementById(input.getAttribute('aria-controls'));
@@ -538,7 +549,7 @@ app.whenReady().then(async () => {
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...coordinates });
             }
             const firstRow = '#property-selection-probe .style-editor-property-row[data-current="true"]';
-            await clickPropertyElement(`${firstRow} .style-editor-property-value:nth-child(2) .fray-scrubbing-value`);
+            await clickPropertyElement(`${firstRow} .style-editor-short-wide-row:nth-child(2) .fray-scrubbing-value`);
             await window.webContents.executeJavaScript(`(() => {
                 const cells = document.querySelectorAll(${JSON.stringify(firstRow + ' .style-editor-property-value')});
                 if (cells[0].dataset.selected !== 'true' || cells[1].dataset.selected !== 'false')
@@ -800,13 +811,16 @@ app.whenReady().then(async () => {
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
                 throw new Error(`Keyboard activation did not select the property row: ${JSON.stringify(rows)}`);
-            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value [role="combobox"]');
-            await window.webContents.executeJavaScript(`document.querySelector('.fray-native-dropdown-list').style.zIndex = '10001'`);
-            await clickPropertyElement('.fray-native-dropdown-list [role="option"]');
+            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value button.fray-scrubbing-value');
+            await window.webContents.executeJavaScript(`document.querySelector('.fray-native-autocomplete-list').style.zIndex = '10001'`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            await clickPropertyElement('.fray-native-autocomplete-list [role="option"]');
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
-                throw new Error(`A portaled property dropdown cleared its selection: ${JSON.stringify(rows)}`);
+                throw new Error(`A portaled property autocomplete cleared its selection: ${JSON.stringify(rows)}`);
             await escapeSelection();
+            if ((await propertySelection()).some((row) => row.some((value) => value === 'true')))
+                throw new Error(`Escape failed after autocomplete selection; focus: ${await window.webContents.executeJavaScript('document.activeElement?.outerHTML')}`);
             await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
                 .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = 'none'; })`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].name });

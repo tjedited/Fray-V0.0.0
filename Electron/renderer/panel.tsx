@@ -32,6 +32,9 @@ export const PanelHeaderContext = createContext<{
   setHeaderOpen: React.Dispatch<React.SetStateAction<boolean>>;
 } | null>(null);
 
+/** Reports a panel content minimum without changing the saved workspace constraints. */
+export const PanelMinimumHeightContext = createContext<((minimum: number | null) => void) | null>(null);
+
 /**
  * Renders a flippable workspace panel with persistent front and back content.
  * Panels need independently editable surfaces without losing their controls or layout behavior.

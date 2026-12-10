@@ -201,28 +201,35 @@ export function moveCanvasPanel(canvas: CanvasLayout, panelId: string, x: number
   return updatePanel(canvas, panelId, (panel) => ({ ...panel, x, y }));
 }
 
-/** Resizes a canvas panel by moving the selected edge or corner while fixing its opposite edges. @param canvas Current canvas. @param panelId Panel to resize. @param handle Edges being dragged. @param dx Horizontal pointer delta in canvas units. @param dy Vertical pointer delta in canvas units. @returns Updated canvas with dimensions clamped to panel limits. */
+/** Resizes a canvas panel by moving the selected edge or corner while fixing its opposite edges. @param canvas Current canvas. @param panelId Panel to resize. @param handle Edges being dragged. @param dx Horizontal pointer delta in canvas units. @param dy Vertical pointer delta in canvas units. @param minimumHeight Transient content minimum, not saved in the panel. @param displayedHeight Height at gesture start when content expanded the panel. @returns Updated canvas with dimensions clamped to panel limits. */
 export function resizeCanvasPanel(
   canvas: CanvasLayout,
   panelId: string,
   handle: ResizeHandle,
   dx: number,
   dy: number,
+  minimumHeight = 0,
+  displayedHeight?: number,
 ): CanvasLayout {
   finite(dx, 'Resize dx');
   finite(dy, 'Resize dy');
   return updatePanel(canvas, panelId, (panel) => {
+    const minHeight = Math.max(panel.minHeight, minimumHeight);
+    if (!Number.isFinite(minHeight) || minHeight > (panel.maxHeight ?? Infinity))
+      throw new Error(`Panel "${panel.id}" has incompatible content height constraints.`);
+    if (displayedHeight !== undefined) finite(displayedHeight, 'Displayed height');
+    const startHeight = Math.max(panel.height, minHeight, displayedHeight ?? 0);
     const west = handle.includes('w');
     const north = handle.includes('n');
     const size = fitSize(
-      panel,
+      { ...panel, minHeight },
       panel.width + (west ? -dx : handle.includes('e') ? dx : 0),
-      panel.height + (north ? -dy : handle.includes('s') ? dy : 0),
+      startHeight + (north ? -dy : handle.includes('s') ? dy : 0),
     );
     return {
       ...panel, ...size,
       x: west ? panel.x + panel.width - size.width : panel.x,
-      y: north ? panel.y + panel.height - size.height : panel.y,
+      y: north ? panel.y + startHeight - size.height : panel.y,
     };
   });
 }

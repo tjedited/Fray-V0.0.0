@@ -5,12 +5,40 @@
   color: inherit;
   background: #161616;
   border: 1px solid #555;
-  border-radius: 4px;
-  padding: 4px 6px;
+  border-radius: 8px;
+  padding: 4px 6px 4px 24px;
   font: inherit;
 }
 
+.fray-native-autocomplete-control {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fray-native-autocomplete-control[data-width-mode="options"] > input {
+  field-sizing: content;
+}
+
+.fray-native-autocomplete-control[data-width-mode="fill"],
+.fray-native-autocomplete-control[data-width-mode="fill"] > input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.fray-native-autocomplete-control > .fray-native-menu-indicator {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  margin-top: -3px;
+}
+
 .fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:disabled {
+  opacity: .5;
+}
+
+.fray-native-autocomplete:disabled + .fray-native-menu-indicator {
   opacity: .5;
 }
 

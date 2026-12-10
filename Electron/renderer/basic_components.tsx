@@ -29,7 +29,7 @@ export interface FrayScrubbingSliderProps {
   placeholder?: string;
   /** Additional validation for formatted values. */
   validate?: (value: string) => boolean;
-  /** Optional keyword choices alongside the numeric value. */
+  /** Optional keyword suggestions when editing the numeric value. */
   keywords?: readonly DropdownOption[];
   /** Whether the shown value comes from the cascade rather than an authored declaration. */
   implicit?: boolean;

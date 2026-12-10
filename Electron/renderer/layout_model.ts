@@ -122,16 +122,19 @@ function nonnegativeNumber(value: number, label: string): void {
     throw new Error(`${label} must be a non-negative finite number.`);
 }
 
-/** Computes feasible dimensions for a subtree, including divider gaps. @param node Subtree to inspect. @param gap Gap between adjacent panes in CSS pixels. @returns Combined minimum and maximum dimensions; throws for incompatible constraints. */
-function bounds(node: LayoutNode, gap: number): Bounds {
+/** Computes feasible dimensions for a subtree, including transient content limits. @param node Subtree to inspect. @param gap Gap between adjacent panes in CSS pixels. @param minimumHeights Runtime minimum heights keyed by panel id. @returns Combined minimum and maximum dimensions; throws for incompatible constraints. */
+function bounds(node: LayoutNode, gap: number, minimumHeights?: ReadonlyMap<string, number>): Bounds {
   if (node.kind === 'panel') {
+    const minHeight = Math.max(node.minHeight, minimumHeights?.get(node.id) ?? 0);
+    if (!Number.isFinite(minHeight) || minHeight > (node.maxHeight ?? Infinity))
+      throw new Error(`Panel "${node.id}" has incompatible content height constraints.`);
     return {
-      minWidth: node.minWidth, minHeight: node.minHeight,
+      minWidth: node.minWidth, minHeight,
       maxWidth: node.maxWidth ?? Infinity, maxHeight: node.maxHeight ?? Infinity,
     };
   }
-  const first = bounds(node.first, gap);
-  const second = bounds(node.second, gap);
+  const first = bounds(node.first, gap, minimumHeights);
+  const second = bounds(node.second, gap, minimumHeights);
   const combined = node.direction === 'horizontal'
     ? {
       minWidth: first.minWidth + second.minWidth + gap,
@@ -467,15 +470,16 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** Measures panel and split rectangles subject to each panel's limits. @param layout Tree to measure. @param viewportWidth Available width in CSS pixels. @param viewportHeight Available height in CSS pixels. @param gap Space between adjacent panes in CSS pixels. @returns Clamped workspace dimensions and rectangles in renderer coordinates. */
-export function measureLayout(layout: Layout, viewportWidth: number, viewportHeight: number, gap: number): LayoutGeometry {
+/** Measures panel and split rectangles subject to saved and transient limits. @param layout Tree to measure. @param viewportWidth Available width in CSS pixels. @param viewportHeight Available height in CSS pixels. @param gap Space between adjacent panes in CSS pixels. @param minimumHeights Runtime panel minimums, not saved in the layout. @returns Clamped workspace dimensions and rectangles in renderer coordinates. */
+export function measureLayout(layout: Layout, viewportWidth: number, viewportHeight: number, gap: number,
+  minimumHeights?: ReadonlyMap<string, number>): LayoutGeometry {
   nonnegativeNumber(viewportWidth, 'Viewport width');
   nonnegativeNumber(viewportHeight, 'Viewport height');
   nonnegativeNumber(gap, 'Gap');
   const current = parseLayout(layout);
   const geometry: LayoutGeometry = { width: viewportWidth, height: viewportHeight, panels: [], splits: [] };
   if (!current.root) return geometry;
-  const rootBounds = bounds(current.root, gap);
+  const rootBounds = bounds(current.root, gap, minimumHeights);
   geometry.width = clamp(viewportWidth, rootBounds.minWidth, rootBounds.maxWidth);
   geometry.height = clamp(viewportHeight, rootBounds.minHeight, rootBounds.maxHeight);
 /** Recursively records node rectangles and allocates each split's available dimension. @param node Current subtree. @param x Left coordinate in CSS pixels. @param y Top coordinate in CSS pixels. @param width Allocated width in CSS pixels. @param height Allocated height in CSS pixels. */
@@ -486,8 +490,8 @@ export function measureLayout(layout: Layout, viewportWidth: number, viewportHei
       return;
     }
     geometry.splits.push(rect);
-    const firstBounds = bounds(node.first, gap);
-    const secondBounds = bounds(node.second, gap);
+    const firstBounds = bounds(node.first, gap, minimumHeights);
+    const secondBounds = bounds(node.second, gap, minimumHeights);
     const horizontal = node.direction === 'horizontal';
     const available = (horizontal ? width : height) - gap;
     const firstMin = horizontal ? firstBounds.minWidth : firstBounds.minHeight;
@@ -526,13 +530,13 @@ function normalizeNode(node: LayoutNode, rects: Map<string, LayoutRect>,
   return { ...node, first, second, ratio: available === 0 ? node.ratio : firstSize / available };
 }
 
-/** Preserves measured pane sizes across a viewport change by rebasing affected split ratios. @param layout Current tree. @param previous Previous viewport dimensions in CSS pixels. @param next New viewport dimensions in CSS pixels. @param gap Divider gap in CSS pixels. @returns A layout with ratios normalized on changed axes; inputs are not mutated. */
+/** Preserves measured pane sizes across a viewport change by rebasing affected split ratios. @param layout Current tree. @param previous Previous viewport dimensions in CSS pixels. @param next New viewport dimensions in CSS pixels. @param gap Divider gap in CSS pixels. @param minimumHeights Runtime panel minimums. @returns A layout with ratios normalized on changed axes; inputs are not mutated. */
 export function rebaseViewport(layout: Layout, previous: { width: number; height: number },
-  next: { width: number; height: number }, gap: number): Layout {
+  next: { width: number; height: number }, gap: number, minimumHeights?: ReadonlyMap<string, number>): Layout {
   nonnegativeNumber(next.width, 'Viewport width');
   nonnegativeNumber(next.height, 'Viewport height');
   const current = parseLayout(layout);
-  const geometry = measureLayout(current, previous.width, previous.height, gap);
+  const geometry = measureLayout(current, previous.width, previous.height, gap, minimumHeights);
   const directions = new Set<LayoutSplit['direction']>();
   if (previous.width !== next.width) directions.add('horizontal');
   if (previous.height !== next.height) directions.add('vertical');
@@ -541,12 +545,13 @@ export function rebaseViewport(layout: Layout, previous: { width: number; height
   return { ...current, root: normalizeNode(current.root, rects, directions) };
 }
 
-/** Resizes a divider and redistributes space across aligned neighboring panes. @param layout Current tree. @param splitId Divider to resize. @param firstSize Requested first-child size in CSS pixels. @param viewportWidth Workspace width in CSS pixels. @param viewportHeight Workspace height in CSS pixels. @param gap Divider gap in CSS pixels. @param adjacentOnly If true, restricts redistribution to the divider's immediate branches. @returns A new validated layout with adjusted ratios. @throws If the divider is missing or has no measurable space. */
+/** Resizes a divider and redistributes space across aligned neighboring panes. @param layout Current tree. @param splitId Divider to resize. @param firstSize Requested first-child size in CSS pixels. @param viewportWidth Workspace width in CSS pixels. @param viewportHeight Workspace height in CSS pixels. @param gap Divider gap in CSS pixels. @param adjacentOnly If true, restricts redistribution to the divider's immediate branches. @param minimumHeights Runtime panel minimums. @returns A new validated layout with adjusted ratios. @throws If the divider is missing or has no measurable space. */
 export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
-  viewportWidth: number, viewportHeight: number, gap: number, adjacentOnly = false): Layout {
+  viewportWidth: number, viewportHeight: number, gap: number, adjacentOnly = false,
+  minimumHeights?: ReadonlyMap<string, number>): Layout {
   if (!Number.isFinite(firstSize)) throw new Error('Requested split size must be finite.');
   const current = parseLayout(layout);
-  const geometry = measureLayout(current, viewportWidth, viewportHeight, gap);
+  const geometry = measureLayout(current, viewportWidth, viewportHeight, gap, minimumHeights);
 /** Builds the root-to-target split path used for resizing. @param node Current subtree. @returns Ancestor splits through the target, or null if absent. */
   const path = (node: LayoutNode): LayoutSplit[] | null => {
     if (node.kind === 'panel') return null;
@@ -594,7 +599,7 @@ export function resizeSplit(layout: Layout, splitId: string, firstSize: number,
   for (const node of segments) {
     const rect = rects.get(node.id);
     if (!rect) throw new Error(`Missing geometry for layout node "${node.id}".`);
-    const constraint = bounds(node, gap);
+    const constraint = bounds(node, gap, minimumHeights);
     sizes.set(node.id, horizontal ? rect.width : rect.height);
     limits.set(node.id, horizontal
       ? { min: constraint.minWidth, max: constraint.maxWidth }

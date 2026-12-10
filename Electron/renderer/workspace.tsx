@@ -2,11 +2,11 @@
  * Renders and manages the fixed and canvas workspace, including panel and layout interactions.
  * @module
  */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { setConsoleRevealer } from './notification_bridge';
 import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
-import Panel from './panel';
+import Panel, { PanelMinimumHeightContext } from './panel';
 import { panelKindOf } from './panel_kinds';
 import { applicationPreferencesPanelType, projectPreferencesPanelType, styleEditorPanelType } from './panel_types';
 import { entryStartRects, movedPanel, squeezeToward, sameArrangement, insertPanelAtEdge, layoutPanelIds, measureLayout, movePanel, movePanelToDivider, movePanelToEdge,
@@ -117,6 +117,8 @@ interface CanvasGesture {
   handle: ResizeHandle | null;
   /** Whether the gesture crossed its movement threshold. */
   moved: boolean;
+  /** Rendered height before resizing, including any transient content minimum. */
+  displayedHeight: number;
 }
 
 /** State for a captured canvas camera pan. */
@@ -275,14 +277,79 @@ export default function Workspace(): React.JSX.Element {
   const resize = useRef<Resize | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const notify = useNotifications();
-  const geometry = useMemo(() => measureLayout(layout, viewport.width, viewport.height, gap), [layout, viewport]);
+  const [contentMinimums, setContentMinimums] = useState<ReadonlyMap<string, number>>(new Map());
+  const minimumsRef = useRef(contentMinimums);
+  const [relaxContentMinimums, setRelaxContentMinimums] = useState(false);
+  /** Receives a panel's transient minimum without changing its saved workspace. @param id Panel identity. @param minimum Current content minimum, or null when unavailable. */
+  const reportMinimum = useCallback((id: string, minimum: number | null): void => {
+    setContentMinimums((previous) => {
+      if ((previous.get(id) ?? null) === minimum) return previous;
+      const next = new Map(previous);
+      if (minimum === null) next.delete(id);
+      else next.set(id, minimum);
+      return next;
+    });
+  }, []);
+  const appliedMinimums = useMemo(() => {
+    if (!relaxContentMinimums) return contentMinimums;
+    const next = new Map(contentMinimums);
+    const targetPanels = mode === 'canvas' && canvas
+      ? canvas.panels : measureLayout(layout, viewport.width, viewport.height, gap).panels;
+    for (const [id] of next) {
+      const panelElement = panelRefs.current.get(id);
+      const element = panelElement?.querySelector<HTMLElement>('.style-editor-comparison');
+      const target = targetPanels.find((panel) => panel.id === id);
+      if (panelElement && element && target &&
+          element.clientWidth + target.width - panelElement.offsetWidth <= 560) next.delete(id);
+    }
+    return next;
+  }, [contentMinimums, relaxContentMinimums, mode, canvas, layout, viewport]);
+  const measured = useMemo(() => {
+    try {
+      return { geometry: measureLayout(layout, viewport.width, viewport.height, gap,
+        mode === 'fixed' ? appliedMinimums : undefined), error: '' };
+    } catch (problem) {
+      return { geometry: measureLayout(layout, viewport.width, viewport.height, gap),
+        error: problem instanceof Error ? problem.message : String(problem) };
+    }
+  }, [layout, viewport, appliedMinimums, mode]);
+  const geometry = measured.geometry;
+  useEffect(() => {
+    if (measured.error) notify({ type: 'error', title: 'Unable to apply panel content minimum', description: measured.error });
+  }, [measured.error, notify]);
+  const usableMinimums = measured.error ? undefined : appliedMinimums;
+  minimumsRef.current = mode === 'fixed' ? usableMinimums ?? new Map() : new Map();
+  const canvasLimitError = mode === 'canvas' && canvas
+    ? canvas.panels.find((item) => item.maxHeight !== null && (usableMinimums?.get(item.id) ?? 0) > item.maxHeight)
+    : undefined;
+  useEffect(() => {
+    if (canvasLimitError)
+      notify({ type: 'error', title: 'Unable to apply panel content minimum',
+        description: `Panel "${canvasLimitError.id}" has incompatible content height constraints.` });
+  }, [canvasLimitError?.id, notify]);
+  /** Restores preview minimums after resizing, except where the final geometry reaches the compact layout. */
+  const finishContentResize = (): void => {
+    const targetRects = modeRef.current === 'canvas' && boardRef.current
+      ? boardRef.current.panels
+      : measureLayout(layoutRef.current, viewport.width, viewport.height, gap, usableMinimums).panels;
+    for (const [id] of contentMinimums) {
+      const panelElement = panelRefs.current.get(id);
+      const element = panelElement?.querySelector<HTMLElement>('.style-editor-comparison');
+      const target = targetRects.find((rect) => rect.id === id);
+      if (panelElement && element && target &&
+          element.clientWidth + target.width - panelElement.offsetWidth <= 560 &&
+          element.clientHeight + target.height - panelElement.offsetHeight <= 240) reportMinimum(id, null);
+    }
+    setRelaxContentMinimums(false);
+  };
   const splitNodes = useMemo(() => splits(layout.root), [layout]);
   const rects = useMemo(() => new Map([...geometry.panels, ...geometry.splits].map((rect) => [rect.id, rect])),
     [geometry]);
   // Each mode supplies its own panel rects; the panels themselves stay mounted across a mode change.
   const panelRects = useMemo((): LayoutRect[] => mode === 'canvas' && canvas
-    ? canvasPaintOrder(canvas).map(({ id, x, y, width, height }) => ({ id, x, y, width, height }))
-    : geometry.panels, [mode, canvas, geometry]);
+    ? canvasPaintOrder(canvas).map(({ id, x, y, width, height, maxHeight }) => ({ id, x, y, width,
+      height: Math.max(height, Math.min(maxHeight ?? Infinity, usableMinimums?.get(id) ?? 0)) }))
+    : geometry.panels, [mode, canvas, geometry, usableMinimums]);
   const panelTypes = useMemo(() => new Map([...(layout.root ? layoutPanels(layout.root) : []), ...(canvas?.panels ?? [])]
     .map((item) => [item.id, item.panelType])), [layout, canvas]);
   const slots = useMemo(() => new Map(panelRects.map((rect) => [rect.id, rect])), [panelRects]);
@@ -302,7 +369,7 @@ export default function Workspace(): React.JSX.Element {
       if (previous && previous.width === next.width && previous.height === next.height) return;
       if (previous) {
         try {
-          const rebased = rebaseViewport(layoutRef.current, previous, next, gap);
+          const rebased = rebaseViewport(layoutRef.current, previous, next, gap, minimumsRef.current);
           layoutRef.current = rebased;
           setLayout(rebased);
         } catch (error) {
@@ -1092,11 +1159,13 @@ export default function Workspace(): React.JSX.Element {
     if (resize.current) {
       const active = resize.current;
       resize.current = null;
+      finishContentResize();
       releaseCapture(active.capture, active.pointerId);
     }
     if (canvasGesture.current) {
       const active = canvasGesture.current;
       canvasGesture.current = null;
+      if (active.handle) finishContentResize();
       releaseCapture(active.capture, active.pointerId);
     }
     modeTransition.current++;
@@ -1350,6 +1419,7 @@ export default function Workspace(): React.JSX.Element {
     if (resize.current) {
       const active = resize.current;
       resize.current = null;
+      finishContentResize();
       releaseCapture(active.capture, active.pointerId);
       if (restoreResize) commit(active.original);
       // A resize that ends without a pointerup (lost capture, blur) keeps its size, so it is still one gesture.
@@ -1391,9 +1461,12 @@ export default function Workspace(): React.JSX.Element {
     const board = boardRef.current;
     if (event.button !== 0 || !event.isPrimary || !board || settling.current || canvasGesture.current || spaceDown.current ||
         fullscreenRef.current) return;
+    const displayedHeight = panelRects.find((rect) => rect.id === panelId)?.height;
+    if (displayedHeight === undefined) throw new Error(`Missing geometry for panel "${panelId}".`);
     event.currentTarget.setPointerCapture(event.pointerId);
+    if (handle) setRelaxContentMinimums(true);
     canvasGesture.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
-      original: board, capture: event.currentTarget, panelId, handle, moved: false };
+      original: board, capture: event.currentTarget, panelId, handle, moved: false, displayedHeight };
     if (handle) event.preventDefault();
   };
 
@@ -1412,7 +1485,14 @@ export default function Workspace(): React.JSX.Element {
     try {
       const start = active.original.panels.find((item) => item.id === active.panelId);
       if (!start) throw new Error(`Missing canvas panel "${active.panelId}".`);
-      const next = active.handle ? resizeCanvasPanel(active.original, active.panelId, active.handle, dx, dy)
+      const panelElement = panelRefs.current.get(active.panelId);
+      const editor = panelElement?.querySelector<HTMLElement>('.style-editor-comparison');
+      const width = Math.min(start.maxWidth ?? Infinity, Math.max(start.minWidth,
+        start.width + (active.handle?.includes('w') ? -dx : active.handle?.includes('e') ? dx : 0)));
+      const narrow = panelElement && editor && editor.clientWidth + width - panelElement.offsetWidth <= 560;
+      const minimum = narrow ? 0 : contentMinimums.get(active.panelId) ?? 0;
+      const next = active.handle ? resizeCanvasPanel(active.original, active.panelId, active.handle, dx, dy,
+        Math.min(start.maxHeight ?? Infinity, minimum), active.displayedHeight)
         : moveCanvasPanel(active.original, active.panelId, start.x + dx, start.y + dy);
       boardRef.current = next;
       setCanvas(next);
@@ -1428,6 +1508,7 @@ export default function Workspace(): React.JSX.Element {
     const active = canvasGesture.current;
     if (!active) return;
     canvasGesture.current = null;
+    if (active.handle) finishContentResize();
     releaseCapture(active.capture, active.pointerId);
     if (boardRef.current && !sameCanvas(active.original, boardRef.current)) publish();
   };
@@ -1696,6 +1777,7 @@ export default function Workspace(): React.JSX.Element {
     if (event.button !== 0 || !event.isPrimary || drag.current || resize.current || fullscreenRef.current) return;
     const first = rects.get(split.first.id);
     if (!first) throw new Error(`Missing geometry for split "${split.id}".`);
+    setRelaxContentMinimums(true);
     event.currentTarget.setPointerCapture(event.pointerId);
     resize.current = { pointerId: event.pointerId, splitId: split.id, direction: split.direction,
       firstId: split.first.id,
@@ -1714,13 +1796,13 @@ export default function Workspace(): React.JSX.Element {
     if (!active || active.pointerId !== event.pointerId) return;
     const coordinate = active.direction === 'horizontal' ? event.clientX : event.clientY;
     try {
-      const current = measureLayout(layoutRef.current, viewport.width, viewport.height, gap);
+      const current = measureLayout(layoutRef.current, viewport.width, viewport.height, gap, usableMinimums);
       const first = [...current.panels, ...current.splits].find((rect) => rect.id === active.firstId);
       if (!first) throw new Error(`Missing geometry for split "${active.splitId}".`);
       const firstStart = active.direction === 'horizontal' ? first.x : first.y;
       const requestedSize = active.dividerStart + coordinate - active.start - firstStart;
       commit(resizeSplit(layoutRef.current, active.splitId, requestedSize,
-        viewport.width, viewport.height, gap, event.altKey));
+        viewport.width, viewport.height, gap, event.altKey, usableMinimums));
     } catch (error) {
       endInteractions(true);
       reportError(error);
@@ -1735,6 +1817,7 @@ export default function Workspace(): React.JSX.Element {
     const active = resize.current;
     if (!active || active.pointerId !== event.pointerId) return;
     resize.current = null;
+    finishContentResize();
     releaseCapture(active.capture, active.pointerId);
     publish(active.original);
   };
@@ -1759,11 +1842,17 @@ export default function Workspace(): React.JSX.Element {
       : event.key === (horizontal ? 'ArrowRight' : 'ArrowDown') ? 10 : 0;
     if (!delta) return;
     event.preventDefault();
+    setRelaxContentMinimums(true);
     const first = rects.get(split.first.id);
     if (!first) throw new Error(`Missing geometry for split "${split.id}".`);
     try {
+      const minimums = new Map(usableMinimums);
+      for (const [id] of minimums) {
+        const editor = panelRefs.current.get(id)?.querySelector<HTMLElement>('.style-editor-comparison');
+        if (editor && editor.clientWidth <= 560) minimums.delete(id);
+      }
       commit(resizeSplit(layoutRef.current, split.id, (horizontal ? first.width : first.height) + delta,
-        viewport.width, viewport.height, gap, event.altKey));
+        viewport.width, viewport.height, gap, event.altKey, minimums));
       publish();
     } catch (error) {
       reportError(error);
@@ -1779,11 +1868,13 @@ export default function Workspace(): React.JSX.Element {
             <div key={rect.id} className={`workspace-panel${draggedId === rect.id ? ' workspace-panel-dragging' : ''}`} data-panel-id={rect.id}
               onPointerDownCapture={() => raisePanel(rect.id)}
               ref={(element) => { if (element) panelRefs.current.set(rect.id, element); else panelRefs.current.delete(rect.id); }}>
+              <PanelMinimumHeightContext.Provider value={(minimum) => reportMinimum(rect.id, minimum)}>
               <Panel title={panelKindOf(panelTypes.get(rect.id)).title(rect.id)}
                 front={panelKindOf(panelTypes.get(rect.id)).front} back={panelKindOf(panelTypes.get(rect.id)).back} flipLabels={panelKindOf(panelTypes.get(rect.id)).flipLabels} flipIcons={panelKindOf(panelTypes.get(rect.id)).flipIcons} showMenu={panelKindOf(panelTypes.get(rect.id)).showMenu} canFlip={mode !== 'canvas' && panelKindOf(panelTypes.get(rect.id)).canFlip !== false} canFullscreen={mode === 'canvas' || panelRects.length > 1} fullscreen={fullscreenId === rect.id}
                 onToggleFullscreen={() => toggleFullscreen(rect.id)} onHandlePointerDown={(event) => startDrag(rect.id, event)}
                 onHandlePointerMove={moveDrag} onHandlePointerUp={endDrag}
                 onHandlePointerCancel={cancelDrag} onHandleLostPointerCapture={cancelDrag} />
+              </PanelMinimumHeightContext.Provider>
               {mode === 'canvas' && resizeHandles.map((handle) => (
                 <div key={handle} className={`canvas-resize canvas-resize-${handle}`} data-resize-handle={handle}
                   onPointerDown={(event) => startCanvasGesture(rect.id, handle, event)}
@@ -1799,7 +1890,7 @@ export default function Workspace(): React.JSX.Element {
               aria-valuenow={Math.round(split.ratio * 100)} aria-valuemin={0} aria-valuemax={100} tabIndex={0}
               onPointerDown={(event) => startResize(split, event)} onPointerMove={moveResize}
               onPointerUp={endResize} onPointerCancel={cancelResize} onLostPointerCapture={cancelResize}
-              onKeyDown={(event) => resizeWithKey(split, event)} />
+              onKeyDown={(event) => resizeWithKey(split, event)} onBlur={finishContentResize} />
           ))}
         </div>
       </div>

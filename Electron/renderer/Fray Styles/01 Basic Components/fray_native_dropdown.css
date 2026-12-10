@@ -4,11 +4,97 @@
   max-width: 100%;
   color: inherit;
   background: transparent;
-  border: 0;
-  border-radius: 0;
+  border: 1px solid #555;
+  border-radius: 8px;
   padding: 4px 6px;
   font: inherit;
   cursor: pointer;
+}
+
+.fray-native-dropdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fray-native-dropdown[data-fray-variant][data-width-mode="fill"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fray-native-dropdown-content {
+  display: grid;
+  min-width: 0;
+}
+
+.fray-native-dropdown-value {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.fray-native-dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.fray-native-menu-indicator {
+  box-sizing: border-box;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  pointer-events: none;
+}
+
+.fray-native-dropdown[aria-expanded="true"] .fray-native-menu-indicator,
+.fray-native-autocomplete[aria-expanded="true"] + .fray-native-menu-indicator {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.fray-native-dropdown[data-fray-variant][data-menu-side="below"]:is([data-menu-join="left"], [data-menu-join="both"]),
+.fray-native-autocomplete[data-fray-variant][data-menu-side="below"]:is([data-menu-join="left"], [data-menu-join="both"]) {
+  border-bottom-left-radius: 0;
+}
+
+.fray-native-dropdown[data-fray-variant][data-menu-side="below"]:is([data-menu-join="right"], [data-menu-join="both"]),
+.fray-native-autocomplete[data-fray-variant][data-menu-side="below"]:is([data-menu-join="right"], [data-menu-join="both"]) {
+  border-bottom-right-radius: 0;
+}
+
+.fray-native-dropdown[data-fray-variant][data-menu-side="above"]:is([data-menu-join="left"], [data-menu-join="both"]),
+.fray-native-autocomplete[data-fray-variant][data-menu-side="above"]:is([data-menu-join="left"], [data-menu-join="both"]) {
+  border-top-left-radius: 0;
+}
+
+.fray-native-dropdown[data-fray-variant][data-menu-side="above"]:is([data-menu-join="right"], [data-menu-join="both"]),
+.fray-native-autocomplete[data-fray-variant][data-menu-side="above"]:is([data-menu-join="right"], [data-menu-join="both"]) {
+  border-top-right-radius: 0;
+}
+
+.fray-native-dropdown-list[data-fray-variant][data-menu-side="below"]:is([data-menu-join="left"], [data-menu-join="both"]):not([data-legacy-radius]),
+.fray-native-autocomplete-list[data-fray-variant][data-menu-side="below"]:is([data-menu-join="left"], [data-menu-join="both"]):not([data-legacy-radius]) {
+  border-top-left-radius: 0;
+}
+
+.fray-native-dropdown-list[data-fray-variant][data-menu-side="below"]:is([data-menu-join="right"], [data-menu-join="both"]):not([data-legacy-radius]),
+.fray-native-autocomplete-list[data-fray-variant][data-menu-side="below"]:is([data-menu-join="right"], [data-menu-join="both"]):not([data-legacy-radius]) {
+  border-top-right-radius: 0;
+}
+
+.fray-native-dropdown-list[data-fray-variant][data-menu-side="above"]:is([data-menu-join="left"], [data-menu-join="both"]):not([data-legacy-radius]),
+.fray-native-autocomplete-list[data-fray-variant][data-menu-side="above"]:is([data-menu-join="left"], [data-menu-join="both"]):not([data-legacy-radius]) {
+  border-bottom-left-radius: 0;
+}
+
+.fray-native-dropdown-list[data-fray-variant][data-menu-side="above"]:is([data-menu-join="right"], [data-menu-join="both"]):not([data-legacy-radius]),
+.fray-native-autocomplete-list[data-fray-variant][data-menu-side="above"]:is([data-menu-join="right"], [data-menu-join="both"]):not([data-legacy-radius]) {
+  border-bottom-right-radius: 0;
 }
 
 .fray-native-dropdown:where(:not([data-fray-custom]))[data-fray-variant="fray-dropdown-default"]:disabled {
@@ -19,11 +105,15 @@
 .fray-native-dropdown-list {
   position: fixed;
   z-index: 1000;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .fray-native-dropdown-option {
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fray-native-dropdown-list[aria-multiselectable="true"] .fray-native-dropdown-option[aria-selected="true"]::after {

@@ -5,7 +5,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { scrollableTextVariantHub } from './component_variant_hub';
 import { NativeTextField } from './native_text_field';
-import { NativeDropdown, type DropdownOption } from './native_dropdown';
+import { NativeAutocomplete } from './native_autocomplete';
+import type { DropdownOption } from './native_dropdown';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
 import * as log from './log_manager';
 
@@ -25,7 +26,7 @@ export interface NativeScrollableTextProps {
   placeholder?: string;
   /** Additional validation for the formatted value. */
   validate?: (value: string) => boolean;
-  /** Optional nonnumeric choices displayed beside the scrubbable value. */
+  /** Optional nonnumeric choices suggested when editing the scrubbable value. */
   keywords?: readonly DropdownOption[];
   /** Whether the displayed value comes from the Default state or CSS defaults. */
   implicit?: boolean;
@@ -47,8 +48,8 @@ export interface NativeScrollableTextProps {
 /**
  * Displays a numeric value that can be dragged or clicked to type.
  * Numeric properties need compact editing without sacrificing units or range limits.
- * The value acts like a draggable dial and switches to a Text Field for direct entry.
- * See {@link NativeTextField} for the independently editable input appearance.
+ * The value acts like a draggable dial and switches to an input for direct entry.
+ * Keyword-enabled values use {@link NativeAutocomplete}; others use {@link NativeTextField}.
  * @param props Value, rules, appearance, and change handler.
  * @returns The interactive numeric value.
  */
@@ -65,6 +66,14 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [invalid, setInvalid] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!editing && restoreFocus.current) {
+      restoreFocus.current = false;
+      buttonRef.current?.focus();
+    }
+  }, [editing]);
   const pendingDraft = useRef<{ text: string; valid: boolean } | null>(null);
   const draftHandler = useRef(onUncommittedDraft);
   draftHandler.current = onUncommittedDraft;
@@ -83,6 +92,8 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
    * @returns Formatted value, or null if invalid.
    */
   function acceptedDraft(text: string): string | null {
+    const choice = keywords?.find((option) => !option.disabled && (option.label === text || option.value === text));
+    if (choice && (!validate || validate(choice.value))) return choice.value;
     const raw = splitScrubbingText(text);
     const parts = parseScrubbingText(text, rules);
     if (!raw || !parts) return null;
@@ -101,6 +112,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
     if (!commit) {
       pendingDraft.current = null;
       setInvalid(false);
+      restoreFocus.current = true;
       setEditing(false);
       return;
     }
@@ -120,6 +132,35 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   }
 
   if (editing) {
+    if (keywords?.length) return <NativeAutocomplete label={aria['aria-label'] ?? 'Value'} autoFocus widthMode="fill"
+      className={`${hook} fray-scrubbing-value-input`} value={draft} disabled={disabled}
+      invalid={invalid} placeholder={placeholder}
+      options={keywords.filter((option) => !option.disabled).map((option) => option.label)}
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && !event.defaultPrevented) finish(true);
+        if (event.key === 'Escape') finish(false);
+      }}
+      onChange={(text) => {
+        const valid = acceptedDraft(text) !== null;
+        pendingDraft.current = { text, valid };
+        setDraft(text);
+        setInvalid(!!validate && !valid);
+      }}
+      onSelect={(label) => {
+        const choice = keywords.find((option) => !option.disabled && option.label === label);
+        if (!choice) throw new Error(`Unknown scrollable text keyword: ${label}`);
+        if (validate && !validate(choice.value)) {
+          setInvalid(true);
+          return;
+        }
+        pendingDraft.current = null;
+        setInvalid(false);
+        restoreFocus.current = true;
+        setEditing(false);
+        onChange(choice.value);
+      }}
+      onBlur={() => finish(true, true)} />;
     return (
       <NativeTextField variant="fray-text-field-scrollable-text" autoFocus disabled={disabled}
           className={`${hook} fray-scrubbing-value-input`} value={draft} {...aria}
@@ -142,7 +183,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
 
   const keyword = !!keywords?.some((option) => option.value === value);
   const button = (
-    <button type="button" className={hook} disabled={disabled} {...aria}
+    <button ref={buttonRef} type="button" className={hook} disabled={disabled} {...aria}
       data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined}
       data-preview-hover={previewState?.hover ? '' : undefined}
       data-preview-pressed={previewState?.pressed ? '' : undefined}
@@ -187,10 +228,5 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
       {value || placeholder}
     </button>
   );
-  if (!keywords?.length) return button;
-  return <span className="fray-scrubbing-with-keywords">{button}
-    <NativeDropdown label={`${aria['aria-label'] ?? 'Value'} keywords`} value={keyword ? value : ''}
-      options={keywords} disabled={disabled} iconOnly className="fray-scrubbing-keywords" notifyOnReselect={implicit}
-      onChange={onChange} />
-  </span>;
+  return button;
 }

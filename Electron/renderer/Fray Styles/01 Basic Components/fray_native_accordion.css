@@ -10,7 +10,7 @@
   --fray-accordion-title-background: transparent;
   --fray-accordion-icon-color: rgb(255 255 255 / 55%);
   --fray-accordion-icon-size: 16px;
-  --fray-accordion-content-padding: 0;
+  --fray-accordion-content-padding: 0 0 0 calc(5px + var(--fray-accordion-icon-size, 16px));
 }
 
 .fray-native-accordion-title {

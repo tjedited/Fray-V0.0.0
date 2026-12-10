@@ -11,6 +11,7 @@ import { FraySlider } from './basic_components';
 import { NativeColorField } from './native_color_field';
 import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeAutocomplete } from './native_autocomplete';
+import { NativeAccordion } from './native_accordion';
 import { NativeIconButton } from './native_icon_button';
 import { NativeStatusIconMenu } from './native_status_icon_menu';
 import CssIcon from '@mui/icons-material/Css';
@@ -92,22 +93,29 @@ const numericProperties: Readonly<Record<string, ScrubbingRules>> = {
   'flex-grow': nonnegativeNumbers, 'flex-shrink': nonnegativeNumbers, order: integers,
   'column-count': { ...integers, min: 1 }, 'column-width': lengths,
 };
-const dimensions: Property[] = [
-  { name: 'width', label: 'Width', rules: lengths },
-  { name: 'height', label: 'Height', rules: lengths },
-  { name: 'min-width', label: 'Minimum width', rules: lengths },
-  { name: 'max-width', label: 'Maximum width', rules: lengths },
-  { name: 'min-height', label: 'Minimum height', rules: lengths },
-  { name: 'max-height', label: 'Maximum height', rules: lengths },
-  { name: 'aspect-ratio', label: 'Width-to-height ratio', rules: { units: [''], min: 0, step: 0.01, decimals: 3, strictUnits: true } },
-  { name: 'box-sizing', label: 'Dimension calculation method' },
-  { name: 'inline-size', label: 'Logical width', rules: lengths },
-  { name: 'block-size', label: 'Logical height', rules: lengths },
-  { name: 'min-inline-size', label: 'Minimum logical width', rules: lengths },
-  { name: 'max-inline-size', label: 'Maximum logical width', rules: lengths },
-  { name: 'min-block-size', label: 'Minimum logical height', rules: lengths },
-  { name: 'max-block-size', label: 'Maximum logical height', rules: lengths },
-];
+const dimensionGroups = [
+  { title: 'Size', properties: [
+    { name: 'width', label: 'Width', rules: lengths },
+    { name: 'height', label: 'Height', rules: lengths },
+    { name: 'aspect-ratio', label: 'Width-to-height ratio', rules: { units: [''], min: 0, step: 0.01, decimals: 3, strictUnits: true } },
+    { name: 'box-sizing', label: 'Dimension calculation method' },
+  ] },
+  { title: 'Size limits', properties: [
+    { name: 'min-width', label: 'Minimum width', rules: lengths },
+    { name: 'max-width', label: 'Maximum width', rules: lengths },
+    { name: 'min-height', label: 'Minimum height', rules: lengths },
+    { name: 'max-height', label: 'Maximum height', rules: lengths },
+  ] },
+  { title: 'Logical dimensions', properties: [
+    { name: 'inline-size', label: 'Logical width', rules: lengths },
+    { name: 'block-size', label: 'Logical height', rules: lengths },
+    { name: 'min-inline-size', label: 'Minimum logical width', rules: lengths },
+    { name: 'max-inline-size', label: 'Maximum logical width', rules: lengths },
+    { name: 'min-block-size', label: 'Minimum logical height', rules: lengths },
+    { name: 'max-block-size', label: 'Maximum logical height', rules: lengths },
+  ] },
+] satisfies readonly { title: string; properties: readonly Property[] }[];
+const dimensions: readonly Property[] = dimensionGroups.flatMap((group) => group.properties);
 const sides = ['', '-top', '-right', '-bottom', '-left', '-inline', '-inline-start', '-inline-end',
   '-block', '-block-start', '-block-end'];
 const spacing: Property[] = ['padding', 'margin'].flatMap((base) =>
@@ -230,11 +238,11 @@ export interface ComponentPropertyColumn {
   ready: boolean;
   /** Whether raw CSS has an unfinished draft for this variant and state. */
   hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
-  /** Whether this column is the active compact preview. */
+  /** Whether this column is active. */
   active: boolean;
-  /** Whether the comparison column fits in the wide layout. */
+  /** Whether the comparison column fits in the available width. */
   visible?: boolean;
-  /** Selects this column for compact previews. */
+  /** Selects this column for previews and compact properties. */
   onPreview: () => void;
 }
 
@@ -392,9 +400,11 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.builtins Packaged variants for custom-property management.
  * @param props.ready Whether custom-property management is available.
  * @param props.comparison Whether the columns belong to the comparison workbench.
+ * @param props.shortWide Whether to show the short-wide scrolling catalog.
  * @returns Shared property catalog and column values.
  */
-export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, builtins, ready, comparison = false }: {
+export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, builtins, ready,
+  comparison = false, shortWide = false }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
@@ -405,6 +415,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   builtins: readonly ButtonVariant[];
   ready: boolean;
   comparison?: boolean;
+  shortWide?: boolean;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
@@ -417,6 +428,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
+  const [dimensionExpanded, setDimensionExpanded] = useState<ReadonlySet<string>>(new Set(['Size']));
+  const [shortLayout, setShortLayout] = useState(false);
   const selectionAnchor = useRef<string | undefined>(undefined);
   const selectionDrag = useRef<
     { kind: 'cell'; pointerId: number; anchor: string; target: string } |
@@ -508,19 +521,26 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const complete = new Set<string>();
     for (const row of rows) {
       const cells = Array.from(row.querySelectorAll<HTMLElement>('[data-property-key]'))
-        .filter((cell) => cell.getClientRects().length > 0);
+        .filter((cell) => cell.getClientRects().length > 0 && !cell.closest('[inert]'));
       if (cells.length && cells.every((cell) => cell.dataset.selected === 'true') && row.dataset.propertyName)
         complete.add(row.dataset.propertyName);
     }
     setSelectedRows((previous) => previous.size === complete.size && [...previous].every((name) => complete.has(name))
       ? previous : complete);
   }
-  useLayoutEffect(() => { reconcileRows(); }, [selected, columns, category, activeProperties]);
-  useEffect(() => {
+  useLayoutEffect(() => { reconcileRows(); }, [selected, columns, category, activeProperties, dimensionExpanded, shortLayout]);
+  useLayoutEffect(() => {
     const list = propertiesRef.current;
     if (!list) return;
-    const observer = new ResizeObserver(reconcileRows);
-    observer.observe(list.closest('.style-editor-comparison, .style-editor-native') ?? list);
+    const container = list.closest<HTMLElement>('.style-editor-comparison, .style-editor-native');
+    /** Tracks compact layout and the selection presentation when the editor resizes. */
+    const measure = (): void => {
+      setShortLayout(!!container && container.clientHeight <= 240);
+      reconcileRows();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container ?? list);
     return () => observer.disconnect();
   }, []);
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
@@ -568,7 +588,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    */
   function displayedKeys(): Set<string> {
     return new Set(Array.from(propertiesRef.current?.querySelectorAll<HTMLElement>('[data-property-key]') ?? [])
-      .filter((cell) => cell.getClientRects().length > 0)
+      .filter((cell) => cell.getClientRects().length > 0 && !cell.closest('[inert]'))
       .flatMap((cell) => cell.dataset.propertyKey ? [cell.dataset.propertyKey] : []));
   }
 
@@ -718,7 +738,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
-   * Applies an edit to its cell and any linked or selected peers.
+   * Applies an edit to its cell and any displayed linked or selected peers.
    * Numeric peers keep their proportions; other compatible values match the edit.
    * Like linked dials, changing one moves the rest; see {@link applyBatch}.
    * @param column Edited column.
@@ -730,7 +750,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const key = propertyKey(column, property);
     const source = targets.find((target) => target.key === key);
     if (!source) return apply(column, property, value);
-    const peers = targets.filter((target) => target.key !== key &&
+    const displayed = displayedKeys();
+    const peers = targets.filter((target) => target.key !== key && displayed.has(target.key) &&
       ((selected.has(key) && selected.has(target.key)) || (linked.has(property) && target.property.name === property)));
     const gesture = scrubStart.current?.key === key ? scrubStart.current.token : undefined;
     if (!peers.length && !gesture) return apply(column, property, value);
@@ -862,14 +883,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
-   * Assigns pasted values through the same validation and batch path as keyboard paste.
-   * Invalid values are skipped without propagating through row links.
+   * Assigns pasted values to displayed cells through the same validation and batch path as keyboard paste.
+   * Hidden cells and invalid values are skipped without propagating through row links.
    * This deals values in display order; see {@link pasteAssignments}.
    * @param text Clipboard contents.
    * @param keys Destination selection.
    */
   function pasteProperties(text: string, keys: ReadonlySet<string>): void {
-    const chosen = targets.filter((target) => keys.has(target.key));
+    const displayed = displayedKeys();
+    const chosen = targets.filter((target) => keys.has(target.key) && displayed.has(target.key));
     const assignments = pasteAssignments(chosen.map((target) => ({
       name: target.key, accepts: (value: string) => CSS.supports(target.property.name, value),
     })), clipboardValues(text));
@@ -888,8 +910,21 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     else pasteProperties(text, menu.keys);
   };
 
+  /**
+   * Toggles linked edits for a property across displayed comparison values.
+   * Both layouts share the same link state; see {@link applyLinked}.
+   * @param name Property to link or unlink.
+   */
+  function togglePropertyLink(name: string): void {
+    setLinked((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+  }
+
   return (
-    <section ref={propertiesRef} className="style-editor-native-properties" tabIndex={-1}
+    <section ref={propertiesRef} className="style-editor-native-properties" data-short-wide={shortWide || undefined} tabIndex={-1}
       aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -928,7 +963,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       onCopy={(event) => {
         if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !selected.size) return;
         try {
-          const chosen = targets.filter((target) => selected.has(target.key));
+          const displayed = displayedKeys();
+          const chosen = targets.filter((target) => selected.has(target.key) && displayed.has(target.key));
           if (!chosen.length) return;
           event.clipboardData.setData('text/plain', chosen.map(targetValue).join('\n'));
           event.preventDefault();
@@ -955,7 +991,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             selectionAnchor.current = key;
           }
           (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
-          const values = targets.filter((target) => chosen.has(target.key));
+          const values = targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
           const id = crypto.randomUUID();
           propertyMenu.current = { id, keys: new Set(chosen) };
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
@@ -989,14 +1025,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               [{ value: '', label: 'No properties' }]}
             onChange={(value) => setActiveProperties((previous) => ({ ...previous, [category]: value }))} />
         </label>
+        {(!comparison || columns.filter((column) => column.visible !== false).length > 1) &&
         <label className="style-editor-compact-variant"><NativeText>Variant</NativeText>
           <NativeDropdown label="Compact variant" value={columns.find((column) => column.active)?.id ?? ''} disabled={!columns.length}
-            options={columns.length ? columns.map((column, index) => ({
+            options={columns.length ? columns.flatMap((column, index) => !comparison || column.visible !== false ? [{
               value: column.id, label: comparison ? `${index + 1}: ${column.variant.name}` : column.variant.name,
-            })) :
+            }] : []) :
               [{ value: '', label: 'No variants' }]}
             onChange={(value) => columns.find((column) => column.id === value)?.onPreview()} />
-        </label>
+        </label>}
       </div>
       {category === 'Custom' && (
         <form className="style-editor-custom-property" onSubmit={addCustom}>
@@ -1013,7 +1050,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         The rendered result can vary with inheritance, other declarations, and active states.
       </p>
       {error && <p className="style-editor-error" role="alert">{error}</p>}
-      {properties.map((property) => (
+      {(category === 'Dimensions' ? dimensionGroups : [{ title: '', properties }]).map((group) => {
+        const rows = group.properties.map((property) => (
         <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
           onPointerDownCapture={(event) => {
             propertyPointerEvents.current.add(event.nativeEvent);
@@ -1038,8 +1076,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             (remainsSelected ? event.currentTarget.querySelector<HTMLElement>('.style-editor-property-name') :
               propertiesRef.current)?.focus({ preventScroll: true });
           }}
-          onFocusCapture={() => setActiveProperties((previous) =>
-            previous[category] === property.name ? previous : { ...previous, [category]: property.name })}>
+          onFocusCapture={(event) => {
+            setActiveProperties((previous) =>
+              previous[category] === property.name ? previous : { ...previous, [category]: property.name });
+          }}>
           <div className="style-editor-property-line"
             data-row-selected={selectedRows.has(property.name)}
             data-has-selection={columns.some((column) => selected.has(propertyKey(column, property.name)))}
@@ -1053,13 +1093,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   suppressRowClick.current = false;
                   if (!suppressed) selectRow(property.name, event);
                 }}><NativeText>{property.label}</NativeText></button>
-              <button type="button" className="style-editor-property-link"
+              {columns.filter((column) => column.visible !== false).length > 1 && <button type="button" className="style-editor-property-link"
                 aria-label={`${linked.has(property.name) ? 'Unlink' : 'Link'} ${property.label} values`}
-                aria-pressed={linked.has(property.name)} onClick={() => setLinked((previous) => {
-                  const next = new Set(previous);
-                  if (!next.delete(property.name)) next.add(property.name);
-                  return next;
-                })}>{linked.has(property.name) ? <LinkIcon /> : <LinkOffIcon />}</button>
+                aria-pressed={linked.has(property.name)} onClick={() => togglePropertyLink(property.name)}>
+                {linked.has(property.name) ? <LinkIcon /> : <LinkOffIcon />}</button>}
             </div>
           <div className="style-editor-property-values"
             style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.filter((column) => column.visible !== false).length)}, minmax(0, 1fr))` }}>
@@ -1096,15 +1133,19 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const emptyNumeric = !!property.rules && !value;
               const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && (keyword || implicit)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
+              const fullDropdown = graphical && !blurRadius && property.name !== 'font-family' &&
+                !(canVisualize && property.rules) && !(canVisualize && color) &&
+                !drafts.has(key) && (keyword || implicit || !value);
               const keywordMenu = <NativeDropdown label={`${label} keywords`} value={blurRadius ? 'blur(4px)' : keyword ? value : ''}
                 options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled} notifyOnReselect={implicit}
                 onChange={(next) => {
                   if (applyLinked(column, property.name, next))
                     setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
                 }} />;
-              return (
+              const cell = (
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
+                  data-dropdown-fill={fullDropdown ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-draft={drafts.has(key)} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
                   onFocusCapture={column.onPreview} title={implicit ? defaultValue ? 'Value from Default state' : 'CSS default' : undefined}
@@ -1120,13 +1161,18 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       (remainsSelected ? event.currentTarget : propertiesRef.current)?.focus({ preventScroll: true });
                       return;
                     }
+                    if (fullDropdown && event.target.closest('.fray-native-dropdown[data-width-mode="fill"]')) {
+                      if (!selected.has(key)) selectCell(key, event);
+                      return;
+                    }
                     if (event.metaKey || event.ctrlKey || event.shiftKey ||
                         !event.target.closest('button.fray-scrubbing-value')) return;
                     finishScrub();
                     try {
-                      const peers = targets.filter((target) => target.key === key ||
+                      const displayed = displayedKeys();
+                      const peers = targets.filter((target) => displayed.has(target.key) && (target.key === key ||
                         (selected.has(key) && selected.has(target.key)) ||
-                        (linked.has(property.name) && target.property.name === property.name));
+                        (linked.has(property.name) && target.property.name === property.name)));
                       scrubStart.current = { key, values: new Map(peers.map((target) => [target.key, targetValue(target)])),
                         token: Symbol(), pointerId: event.pointerId };
                     } catch (problem) {
@@ -1176,7 +1222,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           {keywordMenu}
                         </span>
                       ) : graphical && property.name === 'font-family' ? (
-                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label}
+                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label} widthMode="fill"
                           value={drafts.has(key) ? value : fontDisplay} options={fonts} disabled={disabled}
                           className="style-editor-property-font-input"
                           invalid={invalid} placeholder="No value shown"
@@ -1217,9 +1263,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
                           onChange={(next) => { applyLinked(column, property.name, next); }} />{keywordMenu}</span>
-                      ) : graphical && !drafts.has(key) && (keyword || implicit || !value) ? (
+                      ) : fullDropdown ? (
                         <NativeDropdown label={label} value={implicit && !keyword ? '' : value} disabled={disabled}
-                          notifyOnReselect={implicit}
+                          notifyOnReselect={implicit} widthMode="fill"
                           placeholder={implicit && value ? choices.find((option) => option.value === value)?.label ?? value : 'Not available'}
                           options={choices} onChange={(next) => {
                             if (applyLinked(column, property.name, next))
@@ -1237,7 +1283,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }} />
                       )}
-                      <NativeStatusIconMenu className="style-editor-property-mode" presentation="replace"
+                      {!fullDropdown && <NativeStatusIconMenu className="style-editor-property-mode" presentation="replace"
                         active={!graphical} dismissOnAction={!graphical}>
                         <NativeIconButton variant="fray-icon-button-panel" className="style-editor-property-mode-button"
                           aria-label={`${graphical ? 'Edit CSS for' : 'Use graphical control for'} ${label}`}
@@ -1248,8 +1294,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           }}>
                           {graphical ? <CssOutlinedIcon /> : <CssIcon />}
                         </NativeIconButton>
-                      </NativeStatusIconMenu>
-                      {hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
+                      </NativeStatusIconMenu>}
+                      {!fullDropdown && hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
                         hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
                         <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
                           onClick={() => {
@@ -1262,6 +1308,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     </div>
                 </NativeContainer>
               );
+              return <div className="style-editor-short-wide-row" key={column.id} data-comparison-visible={column.visible}
+                data-column-id={column.id}>
+                {cell}
+              </div>;
             })}
           </div>
           </div>
@@ -1271,7 +1321,16 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             {packagedCustomProperties.has(property.name) && <NativeText> Built-in default (cannot be removed)</NativeText>}
           </>}
         </div>
-      ))}
+        ));
+        return group.title ? <NativeAccordion key={group.title} className="style-editor-property-group" title={group.title}
+          expanded={(shortLayout && !shortWide) || dimensionExpanded.has(group.title)}
+          onExpandedChange={(expanded) => setDimensionExpanded((previous) => {
+            const next = new Set(previous);
+            if (expanded) next.add(group.title);
+            else next.delete(group.title);
+            return next;
+          })}>{rows}</NativeAccordion> : rows;
+      })}
     </section>
   );
 }

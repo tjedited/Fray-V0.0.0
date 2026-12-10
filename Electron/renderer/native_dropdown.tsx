@@ -6,6 +6,8 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { containerVariantHub, dropdownVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
+import { positionNativeMenu } from './native_menu_placement';
+import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
 
 /** One selectable dropdown option. */
@@ -30,6 +32,8 @@ export type NativeDropdownProps = {
   placeholder?: string;
   /** Show only the dropdown indicator while retaining the accessible label. */
   iconOnly?: boolean;
+  /** Size to the selected option when closed or fill the available parent width. */
+  widthMode?: 'options' | 'fill';
   /** Registered built-in or custom variant. */
   variant?: 'fray-dropdown-default' | (string & {});
   /** Additional class on the trigger. */
@@ -53,13 +57,15 @@ const listProperties = [
 
 /**
  * Renders a controlled single- or multi-select combobox and an independently styled option list.
- * A portaled list avoids clipping while shared Container variants style its options.
+ * The trigger fits its selection when closed or fills its parent, while a portaled list avoids clipping.
+ * Shared Container variants style its options.
  * Keyboard navigation moves a highlight like a native select; see {@link containerVariantHub}.
  * @param props Current value, choices, callbacks, and variant.
  * @returns A dropdown trigger and, when open, its list.
  */
 export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
-  const { label, value, options, disabled = false, placeholder, iconOnly = false, variant = 'fray-dropdown-default', className, previewState } = props;
+  const { label, value, options, disabled = false, placeholder, iconOnly = false, widthMode = 'options',
+    variant = 'fray-dropdown-default', className, previewState } = props;
   const snapshot = React.useSyncExternalStore(dropdownVariantHub.subscribe, dropdownVariantHub.current);
   const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
@@ -78,20 +84,23 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
   const selected = selectedValues.map((item) => options.find((option) => option.value === item)?.label ?? item);
   const activeIndex = options.findIndex((option) => option.value === active && !option.disabled);
   const visible = open && !disabled;
+  const displayed = props.multiple ? selected.join(', ') || 'Select' : selected[0] || placeholder || props.value;
+  const labels = React.useMemo(() => options.map((option) => option.label), [options]);
+  const shown = useNativeMenuMotion(trigger, list, visible, iconOnly ? 'fill' : widthMode,
+    labels, displayed, Infinity, !iconOnly);
 
   React.useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
 
   React.useLayoutEffect(() => {
-    if (!visible) return;
+    if (!shown) return;
     /** Positions the list and preserves any legacy trigger-specific list overrides. */
     function position(): void {
       const button = trigger.current;
       const menu = list.current;
       if (!button || !menu || !menu.parentElement) return;
       if (!button.isConnected || !button.getClientRects().length) { setOpen(false); return; }
-      const bounds = button.getBoundingClientRect();
       const style = getComputedStyle(button);
       for (const property of listProperties) menu.style.setProperty(property, style.getPropertyValue(property));
       menu.parentElement.style.font = style.font;
@@ -102,23 +111,25 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       ]) menu.style.setProperty(property, style.getPropertyValue(legacy));
       for (const suffix of ['padding', 'color', 'highlight', 'selected', 'disabled-opacity'])
         menu.toggleAttribute(`data-legacy-option-${suffix}`, !!style.getPropertyValue(`--fray-dropdown-option-${suffix}`).trim());
-      const below = Math.max(0, window.innerHeight - bounds.bottom - 8);
-      const above = Math.max(0, bounds.top - 8);
-      const topSide = below < Math.min(menu.scrollHeight, 160) && above > below;
-      const available = topSide ? above : below;
-      menu.style.maxHeight = `${available}px`;
-      menu.style.minWidth = `${Math.min(bounds.width, window.innerWidth - 16)}px`;
-      menu.style.maxWidth = `${Math.max(0, window.innerWidth - 16)}px`;
-      menu.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-      menu.style.top = `${topSide ? Math.max(8, bounds.top - menu.offsetHeight) : bounds.bottom}px`;
+      menu.toggleAttribute('data-legacy-radius', !!style.getPropertyValue('--fray-dropdown-list-radius').trim());
+      positionNativeMenu(button, menu, menu.scrollHeight, Infinity, !iconOnly);
     }
     position();
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     const observer = new ResizeObserver(position);
     if (trigger.current) observer.observe(trigger.current);
-    return () => { observer.disconnect(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
-  }, [visible, snapshot, containers, previewState, options]);
+    const button = trigger.current;
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      if (button) {
+        delete button.dataset.menuSide;
+        delete button.dataset.menuJoin;
+      }
+    };
+  }, [shown, snapshot, containers, previewState, options, iconOnly]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -195,23 +206,30 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       onClick={() => { if (visible) setOpen(false); else show(); }}
       onBlur={(event) => { if (!list.current?.contains(event.relatedTarget)) setOpen(false); }}
       className={className ? `fray-native-dropdown ${className}` : 'fray-native-dropdown'}
+      data-width-mode={widthMode}
       data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined}
       data-preview-hover={previewState?.hover ? '' : undefined}
       data-preview-pressed={previewState?.pressed ? '' : undefined}
       data-preview-focused={previewState?.focused ? '' : undefined}
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined}>
-      {!iconOnly && <>{props.multiple ? selected.join(', ') || 'Select' : selected[0] || placeholder || props.value} </>}
-      <span aria-hidden="true">&#9662;</span>
+      <span className="fray-native-menu-indicator" aria-hidden="true" />
+      {!iconOnly && <span className="fray-native-dropdown-content">
+        <span className="fray-native-dropdown-value">
+          {displayed}
+        </span>
+      </span>}
     </button>
-    {visible && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
+    {shown && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
       id={`${id}-list`} className="fray-native-dropdown-list" role="listbox" aria-label={label}
-      aria-multiselectable={props.multiple || undefined}>
+      aria-hidden={!visible || undefined} aria-multiselectable={props.multiple || undefined}>
+      <div className="fray-native-menu-content">
       {options.map((option, index) => <NativeContainer key={option.value} variant="fray-container-autocomplete-option"
         id={`${id}-option-${index}`}
         role="option" data-value={option.value} aria-selected={selectedValues.includes(option.value)} aria-disabled={option.disabled || undefined}
         data-active={index === activeIndex ? '' : undefined} className="fray-native-dropdown-option"
         onPointerMove={() => { if (!option.disabled) setActive(option.value); }}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option.label}</NativeContainer>)}
+      </div>
     </NativeContainer></div>, document.body)}
   </>;
 }

@@ -883,6 +883,32 @@ test('canvas panels move freely, resize within their limits, and keep the opposi
     assert.throws(() => moveCanvasPanel(canvas, 'a', NaN, 0), /finite/);
 });
 
+test('transient content minimums constrain fixed and canvas resizing without changing saved limits', () => {
+    const layout = {
+        version: 1,
+        root: { kind: 'split', id: 'vertical', direction: 'vertical', ratio: 0.5,
+            first: panel('a'), second: panel('b') },
+    };
+    const original = JSON.stringify(layout);
+    const limits = new Map([['a', 180]]);
+    const resized = resizeSplit(layout, 'vertical', 10, 500, 400, 8, false, limits);
+    const geometry = measureLayout(resized, 500, 400, 8, limits);
+    assert.equal(geometry.panels.find((item) => item.id === 'a').height, 180);
+    assert.equal(resized.root.first.minHeight, layout.root.first.minHeight);
+    assert.equal(JSON.stringify(layout), original);
+    assert.equal(measureLayout(resized, 500, 400, 8).panels.find((item) => item.id === 'a').height, 180);
+    const canvas = seedCanvas(layout, 500, 400, 8);
+    const before = canvas.panels.find((item) => item.id === 'a');
+    const smaller = resizeCanvasPanel(canvas, 'a', 'n', 0, 1000, 180).panels.find((item) => item.id === 'a');
+    assert.equal(smaller.height, 180);
+    assert.equal(smaller.y + smaller.height, before.y + before.height);
+    assert.equal(smaller.minHeight, before.minHeight);
+    const temporarilyRelaxed = resizeCanvasPanel(canvas, 'a', 's', 0, -20, 0, 300).panels.find((item) => item.id === 'a');
+    assert.equal(temporarilyRelaxed.height, 280);
+    const constrained = { ...layout, root: { ...layout.root, first: { ...layout.root.first, maxHeight: 100 } } };
+    assert.throws(() => measureLayout(constrained, 500, 400, 8, limits), /incompatible content height/);
+});
+
 test('raising puts a panel in front without changing the arrangement', () => {
     const canvas = seedCanvas(nestedLayout(), 600, 300, 10);
     const raised = raiseCanvasPanel(canvas, 'a');
