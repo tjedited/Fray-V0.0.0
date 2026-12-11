@@ -45,6 +45,8 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Watch project files for additions, removals, renames and modifications', done: true },
     { title: 'Automatically create state objects when plug-ins load', done: false },
     { title: 'Support grouped state transactions', done: false },
+    { title: 'Optionally package the current theme and its assets with project files and reopen it with the project', done: false },
+    { title: 'List recently opened projects in the File menu', done: false },
   ] },
   { title: 'History and layouts', features: [
     { title: 'Record per-domain history nodes with persistent heads and branches', done: true },
@@ -66,6 +68,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Replace temporary sample panels with plug-in-provided panels', done: false },
     { title: 'Enable panel flipping in canvas mode', done: false },
     { title: 'Remember an application fullscreen preference', done: false },
+    { title: 'Scroll the focused panel in canvas mode', done: false },
   ] },
   { title: 'Styles and components', features: [
     { title: 'Wrap selected MUI components with Fray component classes', done: true },
@@ -74,10 +77,27 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Edit raw button CSS in fixed workspace mode', done: true },
     { title: 'Persist validated application button styles next to the Engine', done: true },
     { title: 'Keep invalid CSS drafts while retaining the last valid stylesheet', done: true },
-    { title: 'Browse and persist local images for applicable Style Editor properties', done: false },
     { title: 'Add Style Editor tooltips defining CSS properties and keywords', done: false },
     { title: 'Add Style Editor pages for the remaining component and panel styles', done: false },
     { title: 'Support plug-in panel styles and project-specific style overrides', done: false },
+    { title: 'Autocomplete style values with a dropdown', done: false },
+    { title: 'Remove the property status circle and move Reset and CSS toggle to the right-click menu', done: false },
+    { title: 'Finish styling the remaining basic components', done: false },
+    { title: 'Add a component option for the Electron window itself', done: false },
+    { title: 'Save, save as, open and reopen recent themes', done: false },
+    { title: 'Support external assets such as background images and icons saved to the theme assets folder', done: false },
+    { title: 'Add simple and advanced Style Editor modes, with simple mode limited to the most impactful properties', done: false },
+  ] },
+  { title: 'Component architecture', features: [
+    { title: 'Standardize how components expose variations and properties to the Style Editor', done: false },
+    { title: 'Register independently styleable component instances', done: false },
+    { title: 'Provide a component template or universal wrapper for user-made and imported components', done: false },
+    { title: 'Add a Style Editor API for the Engine to manage themes, properties and animations', done: false },
+    { title: 'Offer Edit Style in the component right-click menu, opening the Style Editor on that component variation', done: false },
+  ] },
+  { title: 'Style Editor IDE', features: [
+    { title: 'Use the current theme folder as the IDE workspace', done: false },
+    { title: 'Edit CSS in a syntax-highlighted text editor', done: false },
   ] },
   { title: 'Console, logs and notifications', features: [
     { title: 'Persist application and project logs in separate session databases', done: true },
@@ -89,12 +109,25 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Select, copy and filter Console entries', done: true },
     { title: 'Reconstruct historical multicast recipient counts', done: false },
     { title: 'Add Console command input', done: false },
+    { title: 'Hide the command input footer at the Console minimum height', done: false },
+    { title: 'Show system stats on the back of the Console panel', done: false },
+    { title: 'Add an API dictionary to the Console', done: false },
+    { title: 'Integrate a local AI model into the Console', done: false },
   ] },
-  { title: 'Prompts and extensions', features: [
+  { title: 'Prompts', features: [
     { title: 'Request prompts asynchronously from Engine, Main and Renderer', done: true },
     { title: 'Queue draggable prompts and return choices or dismissal', done: true },
+  ] },
+  { title: 'UI and Engine plug-ins', features: [
     { title: 'Support native and Renderer plug-in loading and dispatch', done: false },
     { title: 'Monitor individual plug-in process health', done: false },
+    { title: 'Add a plug-in registry', done: false },
+    { title: 'Provide a plug-in boilerplate template', done: false },
+    { title: 'Compile plug-ins automatically', done: false },
+    { title: 'Register plug-in APIs so the Console and scripts can run their commands', done: false },
+  ] },
+  { title: 'Platform support', features: [
+    { title: 'Support Windows', done: false },
   ] },
   { title: 'Documentation', features: [
     { title: 'Rewrite the Engine, Main and Renderer process narratives (user-written)', done: false },
