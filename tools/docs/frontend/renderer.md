@@ -46,6 +46,8 @@ Individual commands and session boundaries are rendered by [renderer/console_com
 
 [renderer/style_comparison_workbench](ref:renderer/style_comparison_workbench) presents responsive preview and property columns. [renderer/style_workbench_hub](ref:renderer/style_workbench_hub) exchanges comparison documents with the Engine, while [renderer/style_workbench_state](ref:renderer/style_workbench_state) reconciles local edits and independent results. [renderer/style_property_defaults](ref:renderer/style_property_defaults) supplies implicit CSS defaults, and [renderer/style_property_keywords](ref:renderer/style_property_keywords) derives property value choices from CSS metadata.
 
+[renderer/native_menu_motion](ref:renderer/native_menu_motion) coordinates the joined field and menu animation for dropdowns and autocomplete, while [renderer/native_menu_placement](ref:renderer/native_menu_placement) positions their portaled menus within the viewport.
+
 [renderer/style_clipboard](ref:renderer/style_clipboard) turns clipboard text into assignments. [renderer/scrubbing_value](ref:renderer/scrubbing_value) parses and constrains numeric values and units, and [renderer/system_fonts_hub](ref:renderer/system_fonts_hub) publishes font families reported by the Engine. Style changes pass through their hubs to messaging; later Engine updates or errors arrive separately.
 
 ## Stopping the Renderer
