@@ -1982,7 +1982,8 @@ namespace fray
             /**
              * @brief Loads normal window dimensions independently of style history.
              * Window sizes must survive restarts without making resize events undoable.
-             * The separate Engine-owned file acts like a current measurement card; see saveWindowSizes.
+             * The separate Engine-owned file acts like a current measurement card.
+             * See fray::FrayManager::saveWindowSizes for updates.
              * @param contents Receives the saved size document, or an empty object before the first resize.
              * @return NONE on success, otherwise a file error.
              */
@@ -1996,7 +1997,8 @@ namespace fray
             /**
              * @brief Saves checked normal window dimensions without recording application history.
              * Resize observations need their own durable current values rather than a stream of undo steps.
-             * The atomic file writer replaces the measurement card; see fray::style::saveStyleFile.
+             * The atomic file writer replaces the measurement card.
+             * See fray::style::saveStyleFile for the file operation.
              * @param sizes Dimensions received from Main.
              * @return NONE on success, otherwise a validation or file error.
              */

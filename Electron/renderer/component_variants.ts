@@ -774,7 +774,7 @@ export function updateVariantDeclaration(declarations: string, property: string,
       if (node.type !== 'decl' || !node.important) return false;
       if (node.prop.toLowerCase() === 'all') return !property.startsWith('--');
       const style = document.createElement('span').style;
-      style.setProperty(node.prop, node.value, 'important');
+      style.setProperty(node.prop, 'initial', 'important');
       return style.getPropertyValue(property) !== '';
     });
     const last = rule.nodes.at(-1);

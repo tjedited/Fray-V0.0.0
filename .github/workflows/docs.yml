@@ -4,6 +4,8 @@ name: Documentation
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +14,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'deploy' }}
   cancel-in-progress: true
 
 jobs:
@@ -56,6 +58,7 @@ jobs:
           node --test tools/docs/frontend/guide_body_test.js
 
       - name: Commit the refreshed README test index
+        if: github.event_name != 'pull_request'
         run: |
           if ! git diff --quiet README.md; then
             git config user.name "github-actions[bot]"
@@ -66,12 +69,15 @@ jobs:
           fi
 
       - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: docs-build
 
       - name: Upload Cloudflare documentation artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: cloudflare-docs
@@ -80,6 +86,7 @@ jobs:
           retention-days: 1
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -90,6 +97,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
   deploy-cloudflare:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:

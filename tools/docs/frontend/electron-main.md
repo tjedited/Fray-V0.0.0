@@ -22,6 +22,8 @@ The router forwards unstamped tracked messages to the Engine for identification 
 
 The Engine sends window commands; Main creates the loading and application windows hidden and responds to show or close commands. Main tracks renderer readiness and the application window's first frame separately, so a show command and rendering can arrive in either order. Startup failures and renderer process loss are reported rather than treated as readiness.
 
+[main/window_settings](ref:main/window_settings) translates validated window settings into native creation options and live changes. Main reports normal window dimensions to the Engine for persistence independently of style history.
+
 [main/preload](ref:main/preload) installs the context-isolated bridge in each window. It validates the window ID and exposes specific operations for frame transport, lifecycle reports, menus and native UI actions. The Renderer uses that bridge instead of receiving direct access to Electron or Node APIs.
 
 ## Requests and responses

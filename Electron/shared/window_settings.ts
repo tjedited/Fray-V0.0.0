@@ -80,12 +80,15 @@ export const vibrancyMaterials = [
   'titlebar', 'selection', 'menu', 'popover', 'sidebar', 'header', 'sheet',
   'window', 'hud', 'fullscreen-ui', 'tooltip', 'content', 'under-window', 'under-page',
 ] as const;
+/** A supported macOS vibrancy material. */
 export type VibrancyMaterial = typeof vibrancyMaterials[number];
 /** macOS material activity policies accepted at window creation. */
 export const visualEffectStates = ['followWindow', 'active', 'inactive'] as const;
+/** A supported macOS material activity policy. */
 export type VisualEffectState = typeof visualEffectStates[number];
 /** Windows system materials supported by Electron. */
 export const backgroundMaterials = ['auto', 'none', 'mica', 'acrylic', 'tabbed'] as const;
+/** A supported Windows system background material. */
 export type BackgroundMaterial = typeof backgroundMaterials[number];
 
 /** Defaults preserve the existing appearance while allowing both windows to be resized. */

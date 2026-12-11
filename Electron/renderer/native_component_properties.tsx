@@ -6,6 +6,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NativeButton } from './native_button';
 import { NativeContainer } from './native_container';
 import postcss from 'postcss';
+import cssProperties from 'mdn-data/css/properties.json';
 import { parseColor, parseGradient } from '@orshot/colorshot';
 import { FraySlider } from './basic_components';
 import { NativeColorField } from './native_color_field';
@@ -40,6 +41,7 @@ interface PropertyTarget {
   key: string;
   column: ComponentPropertyColumn;
   property: Property;
+  parent?: Property;
 }
 
 /**
@@ -68,6 +70,130 @@ const integers: ScrubbingRules = { ...numbers, step: 1, decimals: 0 };
 const nonnegativeNumbers: ScrubbingRules = { ...numbers, min: 0 };
 const times: ScrubbingRules = { units: ['s', 'ms'], min: 0, step: 0.1, decimals: 3 };
 const gridTracks: ScrubbingRules = { ...lengths, units: [...lengths.units, 'fr'] };
+const shorthandComponents: Readonly<Record<string, readonly string[]>> = {
+  padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+  margin: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
+  inset: ['top', 'right', 'bottom', 'left'],
+  overflow: ['overflow-x', 'overflow-y'],
+  'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'],
+  'text-wrap': ['text-wrap-mode', 'text-wrap-style'],
+  'white-space': ['white-space-collapse', 'text-wrap-mode', 'white-space-trim'],
+};
+const compactShorthands = new Set(['padding', 'margin', 'inset', 'padding-inline', 'padding-block', 'margin-inline',
+  'margin-block', 'gap', 'overflow', 'overscroll-behavior']);
+const cssPropertyMetadata: Readonly<Record<string, { initial: string | string[] }>> = cssProperties;
+const shorthandPartsCache = new Map<string, readonly string[]>();
+
+/**
+ * Finds the browser-supported constituent properties for a shorthand.
+ * The browser exposes its shorthand expansion; metadata supplies additional supported relationships.
+ * Explicit ordering keeps physical sides clockwise.
+ * See {@link ShorthandControls} for presentation.
+ * @param property CSS shorthand name.
+ * @returns Supported constituent names, or an empty list for a longhand.
+ */
+function shorthandParts(property: string): readonly string[] {
+  const cached = shorthandPartsCache.get(property);
+  if (cached) return cached;
+  const seen = new Set<string>();
+  const result = new Set<string>();
+  /**
+   * Walks nested shorthand metadata until each editable leaf is reached.
+   * Browser checks prevent unsupported or unrelated metadata from becoming controls.
+   * The visited set stops cycles like a marked route on a map; see {@link shorthandParts}.
+   * @param name Property to expand.
+   */
+  function visit(name: string): void {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const style = document.createElement('span').style;
+    style.setProperty(name, 'initial');
+    const initial = cssPropertyMetadata[name]?.initial;
+    const candidates = shorthandComponents[name] ?? (style.length > 1
+      ? Array.from(style) : Array.isArray(initial) ? initial : []);
+    const parts = candidates.filter((part) => part !== name && CSS.supports(part, 'initial') && style.getPropertyValue(part) !== '');
+    if (!parts.length) {
+      if (name !== property) result.add(name);
+      return;
+    }
+    for (const part of parts) visit(part);
+  }
+  visit(property);
+  const parts = [...result];
+  shorthandPartsCache.set(property, parts);
+  return parts;
+}
+
+/**
+ * Chooses the numeric dial rules for an individual shorthand component.
+ * The same unit and range rules as the standalone rows keep the two views consistent.
+ * Unknown components remain editable as CSS; see {@link ShorthandControls}.
+ * @param name Component property name.
+ * @returns Numeric rules when the component supports a dial.
+ */
+function shorthandRules(name: string): ScrubbingRules | undefined {
+  if (name.startsWith('margin') || ['top', 'right', 'bottom', 'left'].includes(name)) return margins;
+  if (name.startsWith('padding') || /^(?:border.*(?:width|radius)|row-gap|column-gap)$/.test(name)) return lengths;
+  if (/^grid-(?:row|column)-(?:start|end)$/.test(name)) return integers;
+  return numericProperties[name];
+}
+
+/**
+ * Detects a component whose winning declaration contains an unresolved substitution.
+ * CSSOM omits pending shorthand substitutions, especially after a partial longhand override.
+ * Tracking applicable declarations and priority recovers that missing label without resolving variables.
+ * See {@link ShorthandControls} for the resulting editable placeholder.
+ * @param declarations Authored state declarations.
+ * @param property Component longhand.
+ * @returns Whether a declaration applies and whether its value is unresolved.
+ */
+function componentDeclarationState(declarations: string, property: string): { declared: boolean; unresolved: boolean } {
+  let declared = false;
+  let unresolved = false;
+  let important = false;
+  const root = postcss.parse(`x {${declarations}}`);
+  root.walkDecls((declaration) => {
+    if (important && !declaration.important) return;
+    const style = document.createElement('span').style;
+    style.setProperty(declaration.prop, 'initial');
+    if (declaration.prop.toLowerCase() !== 'all' && !style.getPropertyValue(property)) return;
+    declared = true;
+    important = !!declaration.important;
+    unresolved = /\b(?:var|env)\(/i.test(declaration.value);
+  });
+  return { declared, unresolved };
+}
+
+/**
+ * Addresses a component draft within its parent property cell.
+ * The existing five-field draft key format also supports copied comparison columns.
+ * The separator keeps the child note distinct from its parent; see {@link copyComponentPropertyDrafts}.
+ * @param key Serialized parent cell key.
+ * @param part Component property name.
+ * @returns Serialized component draft key.
+ */
+function componentDraftKey(key: string, part: string): string {
+  const fields: string[] = JSON.parse(key);
+  fields[4] = `${fields[4]}\u0000${part}`;
+  return JSON.stringify(fields);
+}
+
+/**
+ * Finds pending component drafts belonging to a shorthand cell.
+ * Component notes must block unrelated linked edits and be cleared by a parent reset.
+ * This checks the cell's children like separate notes in one folder; see {@link componentDraftKey}.
+ * @param drafts Current property drafts.
+ * @param key Parent cell key.
+ * @returns Matching draft keys.
+ */
+function componentDraftKeys(drafts: ReadonlyMap<string, string>, key: string): string[] {
+  const fields: string[] = JSON.parse(key);
+  return [...drafts.keys()].filter((candidate) => {
+    const parts: string[] = JSON.parse(candidate);
+    return parts.length === 5 && parts.slice(0, 4).every((part, index) => part === fields[index]) &&
+      parts[4].startsWith(`${fields[4]}\u0000`);
+  });
+}
 const numericProperties: Readonly<Record<string, ScrubbingRules>> = {
   'background-position': margins, 'background-position-x': margins, 'background-position-y': margins,
   'background-size': lengths, 'border-width': lengths, 'outline-width': lengths, 'outline-offset': margins,
@@ -196,6 +322,187 @@ const categories = [
 ] as const;
 type Category = typeof categories[number];
 const keywordOptions = new Map<string, readonly DropdownOption[]>();
+
+/**
+ * Presents the components of a shorthand without replacing its authored declaration.
+ * Each control writes its own longhand, allowing unknown variables and other components to survive edits.
+ * Each component is its own selectable value container, wrapping when space is limited.
+ * See {@link shorthandParts} for the supported component list.
+ * @param props.label Accessible shorthand label.
+ * @param props.property Shorthand property name.
+ * @param props.parts Supported component property names.
+ * @param props.variant Selected variant.
+ * @param props.state Selected interaction state.
+ * @param props.disabled Whether editing is unavailable.
+ * @param props.active Whether this comparison column is active.
+ * @param props.visible Whether the comparison column fits.
+ * @param props.showNames Whether to display component names.
+ * @param props.cellKey Parent property identity.
+ * @param props.savedDrafts Persisted unfinished property drafts.
+ * @param props.setSavedDrafts Updates persisted drafts.
+ * @param props.preserveDraft Retains an unfinished numeric draft when its control unmounts.
+ * @param props.selected Selected property cells.
+ * @param props.modes Per-cell graphical and CSS modes.
+ * @param props.controlResets Per-cell reset revisions.
+ * @param props.onSelect Selects a component with pointer or keyboard modifiers.
+ * @param props.onSelectionDrag Begins a component selection drag.
+ * @param props.onPreview Activates the comparison preview.
+ * @param props.onChange Saves an individual component.
+ * @returns Linked shorthand component controls.
+ */
+function ShorthandControls({ label, property, parts, variant, state, disabled, active, visible, showNames, cellKey, savedDrafts, setSavedDrafts, preserveDraft,
+  selected, modes, controlResets, onSelect, onSelectionDrag, onPreview, onChange }: {
+  label: string;
+  property: string;
+  parts: readonly string[];
+  variant: ButtonVariant;
+  state: ButtonVariantState;
+  disabled: boolean;
+  active: boolean;
+  visible?: boolean;
+  showNames: boolean;
+  cellKey: string;
+  savedDrafts: ReadonlyMap<string, string>;
+  setSavedDrafts: React.Dispatch<React.SetStateAction<ReadonlyMap<string, string>>>;
+  preserveDraft: (part: string, value: string) => void;
+  selected: ReadonlySet<string>;
+  modes: ReadonlyMap<string, 'css' | 'graphical'>;
+  controlResets: ReadonlyMap<string, number>;
+  onSelect: (key: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => boolean;
+  onSelectionDrag: (key: string, pointerId: number) => void;
+  onPreview: () => void;
+  onChange: (name: string, value: string, gesture?: symbol) => boolean;
+}): React.JSX.Element {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const gesture = useRef<symbol | null>(null);
+  const previousResets = useRef(controlResets);
+  useEffect(() => {
+    const changed = parts.filter((name) =>
+      previousResets.current.get(componentDraftKey(cellKey, name)) !== controlResets.get(componentDraftKey(cellKey, name)));
+    previousResets.current = controlResets;
+    if (changed.length) setDrafts((previous) => {
+      const next = { ...previous };
+      for (const name of changed) delete next[name];
+      return next;
+    });
+  }, [cellKey, controlResets, parts]);
+  /**
+   * Completes the current component scrub as one history revision.
+   * The token groups pointer movements like one dial turn; see {@link onChange}.
+   */
+  const finish = (): void => {
+    if (gesture.current) finishComponentPropertyGesture(gesture.current);
+    gesture.current = null;
+  };
+  useEffect(() => () => finish(), []);
+  const controls = <div className="style-editor-shorthand-components">
+    {parts.map((name) => {
+      const current = variantDeclarationValue(variant.styles[state], name);
+      const fallback = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, name);
+      const currentState = componentDeclarationState(variant.styles[state], name);
+      const fallbackState = state === 'default' || currentState.declared
+        ? currentState : componentDeclarationState(variant.styles.default, name);
+      const unresolved = fallbackState.unresolved;
+      const value = unresolved ? '' : current || (currentState.declared ? '' : fallback) || stylePropertyDefault(name);
+      const rules = shorthandRules(name);
+      const choices = [...propertyKeywordOptions(name)];
+      for (const option of propertyKeywordOptions(property)) {
+        if (CSS.supports(name, option.value) && !choices.some((existing) => existing.value === option.value))
+          choices.push(option);
+      }
+      if (value && CSS.supports(name, value) && !choices.some((option) => option.value === value) &&
+          /^[a-z][a-z-]*$/i.test(value)) choices.push({ value, label: value });
+      const numeric = !!rules && !!value && (!!parseScrubbingText(value, rules, true) ||
+        choices.some((option) => option.value === value));
+      const color = !unresolved && (name === 'color' || name.endsWith('-color')) && !!value && parseColor(value) !== null;
+      const gradient = !unresolved && name === 'background-image' &&
+        (value === 'none' || parseGradient(value) !== null);
+      const keyword = choices.some((option) => option.value === value);
+      const componentLabel = `${label} ${name}`;
+      const draftKey = componentDraftKey(cellKey, name);
+      const draft = drafts[name] ?? savedDrafts.get(draftKey);
+      const cssMode = modes.get(draftKey) === 'css';
+      return <NativeContainer className={`style-editor-property-value style-editor-shorthand-component${!currentState.declared && draft === undefined ? ' is-inherited' : ''}`}
+        key={`${name}:${controlResets.get(draftKey) ?? 0}`}
+        data-active={active} data-comparison-visible={visible}
+        data-shorthand-part-named={showNames ? '' : undefined}
+        data-property-key={draftKey} data-selected={selected.has(draftKey)} data-property-mode={cssMode ? 'css' : 'graphical'}
+        data-property-draft={savedDrafts.has(draftKey)} data-autocomplete-fill={!showNames && !cssMode && numeric && draft === undefined ? '' : undefined}
+        data-dropdown-fill={!showNames && !cssMode && !numeric && !color && !gradient && keyword && draft === undefined ? '' : undefined}
+        role="group" tabIndex={0} aria-label={`${componentLabel} property${selected.has(draftKey) ? ', selected' : ''}`}
+        onFocusCapture={onPreview} onMouseEnter={onPreview}
+        onPointerDownCapture={(event) => {
+          gesture.current = Symbol('shorthand-component');
+          if (event.button !== 0 || !(event.target instanceof Element)) return;
+          if ((event.metaKey || event.ctrlKey || event.shiftKey) && event.target.closest('button, input, textarea, [role="combobox"]')) {
+            event.preventDefault();
+            event.stopPropagation();
+            const remainsSelected = onSelect(draftKey, event);
+            if (remainsSelected) event.currentTarget.focus({ preventScroll: true });
+          } else if (event.target.closest('.fray-native-dropdown[data-width-mode="fill"]') && !selected.has(draftKey)) {
+            onSelect(draftKey, event);
+          }
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !(event.target instanceof Element)) return;
+          if (event.target.closest('button, input, textarea, [role="combobox"]') &&
+              !event.metaKey && !event.ctrlKey && !event.shiftKey) return;
+          event.preventDefault();
+          const remainsSelected = onSelect(draftKey, event);
+          if (!event.shiftKey && !event.metaKey && !event.ctrlKey) onSelectionDrag(draftKey, event.pointerId);
+          if (remainsSelected) event.currentTarget.focus({ preventScroll: true });
+        }}
+        onClickCapture={(event) => {
+          if ((event.metaKey || event.ctrlKey || event.shiftKey) && event.target instanceof Element &&
+              event.target.closest('button, input, textarea, [role="combobox"]')) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            onSelect(draftKey, event);
+          }
+        }}
+        onPointerUpCapture={finish} onPointerCancelCapture={finish} onLostPointerCapture={finish}>
+        {showNames && <NativeText className="style-editor-shorthand-component-name">{name}</NativeText>}
+        <div className="style-editor-property-input">
+        {!cssMode && (color || gradient) && draft === undefined ? <NativeColorField label={componentLabel}
+          value={value === 'none' ? '' : value} modes={gradient ? ['linear', 'radial', 'conic'] : ['solid']} disabled={disabled}
+          onChange={(next) => { onChange(name, next); }} /> :
+        !cssMode && numeric && rules && draft === undefined ? <FraySlider variant="value" aria-label={componentLabel}
+          value={value} rules={rules} disabled={disabled}
+          keywords={choices} widthMode="fill"
+          validate={(next) => CSS.supports(name, next)}
+          onUncommittedDraft={(next) => preserveDraft(name, next)}
+          onValueChange={(next) => {
+            if (onChange(name, next, gesture.current ?? undefined))
+              setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
+          }} /> :
+          !cssMode && keyword && draft === undefined ? <NativeDropdown label={componentLabel} value={value}
+            options={choices} widthMode="fill" disabled={disabled}
+            onChange={(next) => { onChange(name, next); }} /> :
+          <input className="style-editor-property-css-input" aria-label={componentLabel}
+            value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
+            aria-invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setDrafts((previous) => ({ ...previous, [name]: next }));
+              if (next && CSS.supports(name, next) && onChange(name, next)) {
+                setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
+              } else setSavedDrafts((previous) => new Map(previous).set(draftKey, next));
+            }}
+            onBlur={() => {
+              setDrafts((previous) => { const updated = { ...previous }; delete updated[name]; return updated; });
+              setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
+            }} />}
+        </div>
+      </NativeContainer>;
+    })}
+  </div>;
+  return controls;
+}
 
 /**
  * Builds stable dropdown choices for one property using the current browser's CSS support.
@@ -439,6 +746,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   useEffect(() => window.frayBridge?.onStylePropertyMenuAction((id, action, text) =>
     menuAction.current(id, action, text)), []);
   const scrubStart = useRef<{ key: string; values: ReadonlyMap<string, string>; token: symbol; pointerId: number } | null>(null);
+  const shorthandScrub = useRef<{ token: symbol; values: ReadonlyMap<string, string> } | null>(null);
   const [controlResets, setControlResets] = useState<ReadonlyMap<string, number>>(new Map());
   const controlResetsRef = useRef(controlResets);
   controlResetsRef.current = controlResets;
@@ -574,8 +882,19 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
       .sort().map((name) => ({ name, label: name }))];
   const targets: PropertyTarget[] = allProperties.flatMap((property) =>
-    columns.map((column) => ({ property, column, key: propertyKey(column, property.name) })));
-  const visibleTargets = properties.flatMap((property) => columns.map((column) => propertyKey(column, property.name)));
+    columns.flatMap((column) => {
+      const key = propertyKey(column, property.name);
+      return [{ property, column, key }, ...shorthandParts(property.name).map((part) => ({
+        parent: property, column, key: componentDraftKey(key, part),
+        property: { name: part, label: part, rules: shorthandRules(part) },
+      }))];
+    }));
+  const visibleTargets = properties.flatMap((property) => columns.flatMap((column) => {
+    const key = propertyKey(column, property.name);
+    const parts = shorthandParts(property.name);
+    return parts.length && modes.get(key) !== 'css' && !drafts.has(key)
+      ? parts.map((part) => componentDraftKey(key, part)) : [key];
+  }));
 
   /**
    * Lists property cells currently displayed by this grid.
@@ -598,20 +917,30 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    * @returns Visible cell keys inside the rectangle.
    */
   function propertyRange(from: string, to: string): Set<string> {
-    const start = visibleTargets.indexOf(from);
-    const end = visibleTargets.indexOf(to);
-    if (end < 0 || !columns.length) return new Set();
+    const elements = Array.from(propertiesRef.current?.querySelectorAll<HTMLElement>('[data-property-key]') ?? [])
+      .filter((cell) => cell.getClientRects().length > 0 && !cell.closest('[inert]'));
+    const start = elements.find((cell) => cell.dataset.propertyKey === from);
+    const end = elements.find((cell) => cell.dataset.propertyKey === to);
     const visible = displayedKeys();
-    if (start < 0 || !visible.has(from)) return new Set([to]);
-    const startRow = Math.floor(start / columns.length);
-    const endRow = Math.floor(end / columns.length);
-    const startColumn = start % columns.length;
-    const endColumn = end % columns.length;
-    return new Set(visibleTargets.filter((key, index) => {
-      const row = Math.floor(index / columns.length);
-      const column = index % columns.length;
+    if (!end || !visible.has(to)) return new Set();
+    if (!start || !visible.has(from)) return new Set([to]);
+    const rows = Array.from(propertiesRef.current?.querySelectorAll<HTMLElement>('.style-editor-property-row[data-property-name]') ?? []);
+    const startRow = rows.indexOf(start.closest<HTMLElement>('.style-editor-property-row')!);
+    const endRow = rows.indexOf(end.closest<HTMLElement>('.style-editor-property-row')!);
+    const a = start.getBoundingClientRect();
+    const b = end.getBoundingClientRect();
+    const left = Math.min(a.left, b.left);
+    const right = Math.max(a.right, b.right);
+    const top = Math.min(a.top, b.top);
+    const bottom = Math.max(a.bottom, b.bottom);
+    return new Set(elements.flatMap((cell) => {
+      const row = rows.indexOf(cell.closest<HTMLElement>('.style-editor-property-row')!);
+      const rect = cell.getBoundingClientRect();
+      const center = (rect.left + rect.right) / 2;
+      const verticalCenter = (rect.top + rect.bottom) / 2;
       return row >= Math.min(startRow, endRow) && row <= Math.max(startRow, endRow) &&
-        column >= Math.min(startColumn, endColumn) && column <= Math.max(startColumn, endColumn) && visible.has(key);
+        center >= left && center <= right && verticalCenter >= top && verticalCenter <= bottom && cell.dataset.propertyKey
+        ? [cell.dataset.propertyKey] : [];
     }));
   }
 
@@ -628,9 +957,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const end = properties.findIndex((property) => property.name === to);
     if (start < 0 || end < 0) return new Set();
     const visible = displayedKeys();
-    return new Set(properties.slice(Math.min(start, end), Math.max(start, end) + 1)
-      .flatMap((property) => columns.map((column) => propertyKey(column, property.name)))
-      .filter((key) => visible.has(key)));
+    const names = new Set(properties.slice(Math.min(start, end), Math.max(start, end) + 1).map((property) => property.name));
+    return new Set(targets.filter((target) => names.has(target.parent?.name ?? target.property.name) && visible.has(target.key))
+      .map((target) => target.key));
   }
 
   /**
@@ -680,11 +1009,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    */
   function selectRow(property: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean {
     const visible = displayedKeys();
-    const allKeys = columns.map((column) => propertyKey(column, property));
+    const allKeys = targets.filter((target) => (target.parent?.name ?? target.property.name) === property).map((target) => target.key);
     const keys = allKeys.filter((key) => visible.has(key));
     if (!keys.length) return false;
-    const anchor = properties.find((candidate) =>
-      columns.some((column) => propertyKey(column, candidate.name) === selectionAnchor.current));
+    const anchorTarget = targets.find((target) => target.key === selectionAnchor.current);
+    const anchor = properties.find((candidate) => candidate.name === (anchorTarget?.parent?.name ?? anchorTarget?.property.name));
     if (event.shiftKey && anchor) {
       setSelected(propertyRowRange(anchor.name, property));
       return true;
@@ -717,7 +1046,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       for (const { target, value } of assignments) {
         const { column, property } = target;
         if (!column.ready || column.hasDraft(column.variant.id, column.state) ||
-            (drafts.has(target.key) && target.key !== sourceDraft))
+            ((drafts.has(target.key) || componentDraftKeys(drafts, target.key).length > 0) && target.key !== sourceDraft))
           throw new Error('Finish or discard drafts before editing selected properties.');
         if (!CSS.supports(property.name, value)) throw new Error(`Invalid value for ${property.name}: ${value}`);
         const identity = JSON.stringify([column.component, column.variant.id, column.state, property.name]);
@@ -749,7 +1078,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     if (!source) return apply(column, property, value);
     const displayed = displayedKeys();
     const peers = targets.filter((target) => target.key !== key && displayed.has(target.key) &&
-      ((selected.has(key) && selected.has(target.key)) || (linked.has(property) && target.property.name === property)));
+      ((selected.has(key) && selected.has(target.key)) ||
+        (linked.has(property) && !target.parent && target.property.name === property)));
     const gesture = scrubStart.current?.key === key ? scrubStart.current.token : undefined;
     if (!peers.length && !gesture) return apply(column, property, value);
     try {
@@ -765,6 +1095,53 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         if (beforeParts && afterParts && parts && beforeParts.number !== 0 && beforeParts.unit === afterParts.unit) {
           const number = parts.number * afterParts.number / beforeParts.number;
           next = formatScrubbingParts({ number: target.property.rules ? constrainScrubbingNumber(number, target.property.rules) : number, unit: parts.unit });
+        }
+
+        if (CSS.supports(target.property.name, next)) assignments.push({ target, value: next });
+      }
+      return applyBatch(assignments, key, gesture);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+      return false;
+    }
+  }
+  /**
+   * Saves a shorthand component in the edited column and its linked comparison peers.
+   * Individual longhand updates preserve the authored shorthand and share the existing history batch.
+   * Linked columns behave like matching dials; see {@link applyBatch}.
+   * @param column Edited comparison column.
+   * @param property Edited shorthand.
+   * @param part Component longhand.
+   * @param value New component value.
+   * @param gesture Optional scrub history token.
+   * @returns Whether the batch was accepted.
+   */
+  function applyShorthandPart(column: ComponentPropertyColumn, property: Property, part: string, value: string, gesture?: symbol): boolean {
+    const key = componentDraftKey(propertyKey(column, property.name), part);
+    const displayed = displayedKeys();
+    const matching = targets.filter((target) => target.key === key || (displayed.has(target.key) &&
+      ((selected.has(key) && selected.has(target.key)) ||
+        (linked.has(property.name) && target.parent?.name === property.name && target.property.name === part))));
+    try {
+      const source = matching.find((target) => target.key === key);
+      if (!source) throw new Error('The selected property is no longer available.');
+      if (gesture && shorthandScrub.current?.token !== gesture) {
+        shorthandScrub.current = { token: gesture, values: new Map(matching.map((target) => [target.key, targetValue(target)])) };
+      }
+      const baseline = gesture && shorthandScrub.current?.token === gesture ? shorthandScrub.current.values : undefined;
+      const before = baseline?.get(key) ?? targetValue(source);
+      const beforeParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(before, source.property.rules) : before);
+      const afterParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(value, source.property.rules) : value);
+      const assignments = [{ target: source, value }];
+      for (const target of matching) {
+        if (target.key === key) continue;
+        const beforePeer = baseline?.get(target.key) ?? targetValue(target);
+        const rules = target.property.rules;
+        const peerParts = splitScrubbingText(rules ? normalizeScrubbingText(beforePeer, rules) : beforePeer);
+        let next = value;
+        if (beforeParts && afterParts && peerParts && beforeParts.number !== 0 && beforeParts.unit === afterParts.unit) {
+          const number = peerParts.number * afterParts.number / beforeParts.number;
+          next = formatScrubbingParts({ number: rules ? constrainScrubbingNumber(number, rules) : number, unit: peerParts.unit });
         }
         if (CSS.supports(target.property.name, next)) assignments.push({ target, value: next });
       }
@@ -934,7 +1311,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       });
       setDrafts((previous) => {
         const next = new Map(previous);
-        for (const { key } of chosen) next.delete(key);
+        for (const { key } of chosen) {
+          next.delete(key);
+          for (const child of componentDraftKeys(previous, key)) next.delete(child);
+        }
         return next;
       });
       setError('');
@@ -953,11 +1333,27 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       if (menu.canReset) resetProperties(menu.targets);
       else setError('The selected properties cannot be reset.');
     }
-    else if (action === 'toggle-css') setModes((previous) => {
-      const next = new Map(previous);
-      for (const key of menu.keys) next.set(key, menu.mode);
-      return next;
-    });
+    else if (action === 'toggle-css') {
+      setModes((previous) => {
+        const next = new Map(previous);
+        for (const key of menu.keys) next.set(key, menu.mode);
+        return next;
+      });
+      setSelected((previous) => {
+        const next = new Set(previous);
+        for (const target of menu.targets) {
+          if (target.parent || !shorthandParts(target.property.name).length) continue;
+          const children = shorthandParts(target.property.name).map((part) => componentDraftKey(target.key, part));
+          if (menu.mode === 'css') {
+            for (const child of children) next.delete(child);
+            next.add(target.key);
+          } else if (next.delete(target.key)) {
+            for (const child of children) next.add(child);
+          }
+        }
+        return next;
+      });
+    }
   };
 
   /**
@@ -1029,7 +1425,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         const title = row?.querySelector<HTMLElement>('.style-editor-property-title');
         const property = row?.dataset.propertyName;
         const visible = displayedKeys();
-        const rowKeys = property ? columns.map((column) => propertyKey(column, property)).filter((key) => visible.has(key)) : [];
+        const rowKeys = property ? targets.filter((target) =>
+          (target.parent?.name ?? target.property.name) === property && visible.has(target.key)).map((target) => target.key) : [];
         const key = cell?.dataset.propertyKey ?? rowKeys[0];
         if (!key || (cell ? !event.currentTarget.contains(cell) : !row || !event.currentTarget.contains(row))) return;
         event.preventDefault();
@@ -1043,7 +1440,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           }
           if (!textEditing)
             (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
-          const values = targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
+          const wholeShorthand = !cell && property && shorthandParts(property).length > 0;
+          const values = wholeShorthand
+            ? targets.filter((target) => !target.parent && target.property.name === property &&
+              rowKeys.some((rowKey) => {
+                const child = targets.find((candidate) => candidate.key === rowKey);
+                return child?.column.id === target.column.id;
+              }))
+            : targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
           const id = crypto.randomUUID();
           const editCss = values.some((target) => modes.get(target.key) !== 'css');
           const canReset = values.length > 0 && values.every(({ column }) =>
@@ -1053,12 +1457,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const css = column.variant.id.startsWith('custom-')
                 ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
                 : snapshot.builtInOverrides.find((item) => item.id === column.variant.id)?.styles[column.state] ?? '';
-              return drafts.has(key) || hasExactDeclaration(css, property.name);
+              return drafts.has(key) || componentDraftKeys(drafts, key).length > 0 || hasExactDeclaration(css, property.name);
             });
           propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), targets: values,
             canReset, mode: editCss ? 'css' : 'graphical' };
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
-            values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) && !drafts.has(key)),
+            values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) &&
+              !drafts.has(key) && componentDraftKeys(drafts, key).length === 0),
           editCss, textEditing, canReset);
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
@@ -1116,7 +1521,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           onPointerDownCapture={(event) => {
             propertyPointerEvents.current.add(event.nativeEvent);
             if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey ||
-                columns.some((column) => selected.has(propertyKey(column, property.name)))) return;
+                targets.some((target) => (target.parent?.name ?? target.property.name) === property.name && selected.has(target.key))) return;
             setSelected((previous) => previous.size ? new Set() : previous);
             selectionAnchor.current = undefined;
           }}
@@ -1128,7 +1533,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             event.preventDefault();
             suppressRowClick.current = !!button;
             const additive = event.shiftKey || event.metaKey || event.ctrlKey;
-            const preserve = additive || columns.some((column) => selected.has(propertyKey(column, property.name)));
+            const preserve = additive || targets.some((target) =>
+              (target.parent?.name ?? target.property.name) === property.name && selected.has(target.key));
             const baseline = preserve ? new Set(selected) : new Set<string>();
             const remainsSelected = selectRow(property.name, event);
             selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
@@ -1142,7 +1548,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           }}>
           <div className="style-editor-property-line"
             data-row-selected={selectedRows.has(property.name)}
-            data-has-selection={columns.some((column) => selected.has(propertyKey(column, property.name)))}
+            data-has-selection={targets.some((target) =>
+              (target.parent?.name ?? target.property.name) === property.name && selected.has(target.key))}
             style={{ gridTemplateColumns: `minmax(0, 1fr) minmax(0, ${Math.max(1, columns.filter((column) => column.visible !== false).length)}fr)` }}>
             <div className="style-editor-property-title">
               <button type="button" className="style-editor-property-name"
@@ -1189,6 +1596,32 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const blurRadius = blur && parseScrubbingText(blur, blurLengths, true) ? blur : undefined;
               const mode = modes.get(key);
               const graphical = mode !== 'css';
+              const parts = shorthandParts(property.name);
+              const shorthandControl = graphical && !drafts.has(key) && parts.length > 0;
+              if (shorthandControl) {
+                return <div className="style-editor-short-wide-row" key={column.id} data-comparison-visible={column.visible}
+                  data-column-id={column.id}>
+                  <div className="style-editor-shorthand-group" data-shorthand data-active={column.active} data-comparison-visible={column.visible}
+                    role="group" aria-label={`${variant.name} ${property.name} property`}>
+                    <ShorthandControls key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                      label={`${variant.name} ${property.name}`} property={property.name} parts={parts} variant={variant} state={state} disabled={disabled}
+                      active={column.active} visible={column.visible} showNames={!compactShorthands.has(property.name)}
+                      cellKey={key} savedDrafts={drafts} setSavedDrafts={setDrafts} selected={selected} modes={modes} controlResets={controlResets}
+                      onPreview={column.onPreview} onSelect={selectCell}
+                      onSelectionDrag={(cellKey, pointerId) => {
+                        selectionDrag.current = { kind: 'cell', pointerId, anchor: cellKey, target: cellKey };
+                      }}
+                      preserveDraft={(part, next) => {
+                        const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
+                        const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
+                        if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key) &&
+                            controlResetsRef.current.get(componentDraftKey(key, part)) === controlResets.get(componentDraftKey(key, part)))
+                          setDrafts((previous) => new Map(previous).set(componentDraftKey(key, part), next));
+                      }}
+                      onChange={(part, next, gesture) => applyShorthandPart(column, property, part, next, gesture)} />
+                  </div>
+                </div>;
+              }
               const fontDisplay = property.name === 'font-family' ? displayFontFamily(value) : value;
               const emptyNumeric = !!property.rules && !value;
               const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && (keyword || implicit)) || emptyNumeric);
@@ -1206,10 +1639,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const cell = (
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
-                  data-dropdown-fill={fullDropdown ? '' : undefined}
-                  data-autocomplete-fill={numericAutocomplete ? '' : undefined}
+                  data-dropdown-fill={fullDropdown && !shorthandControl ? '' : undefined}
+                  data-autocomplete-fill={numericAutocomplete && !shorthandControl ? '' : undefined}
+                  data-shorthand={shorthandControl ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
-                  data-property-draft={drafts.has(key)} role="group" tabIndex={0}
+                  data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
                   onFocusCapture={column.onPreview}
                   onPointerDownCapture={(event) => {
@@ -1228,14 +1662,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       if (!selected.has(key)) selectCell(key, event);
                       return;
                     }
-                    if (event.metaKey || event.ctrlKey || event.shiftKey ||
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.target.closest('.style-editor-shorthand-components') ||
                         !event.target.closest('button.fray-scrubbing-value')) return;
                     finishScrub();
                     try {
                       const displayed = displayedKeys();
                       const peers = targets.filter((target) => displayed.has(target.key) && (target.key === key ||
                         (selected.has(key) && selected.has(target.key)) ||
-                        (linked.has(property.name) && target.property.name === property.name)));
+                        (linked.has(property.name) && !target.parent && target.property.name === property.name)));
                       scrubStart.current = { key, values: new Map(peers.map((target) => [target.key, targetValue(target)])),
                         token: Symbol(), pointerId: event.pointerId };
                     } catch (problem) {

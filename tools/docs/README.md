@@ -36,6 +36,8 @@ The Architecture page is maintained in `frontend/architecture.md`; its level-two
 
 The process narratives are maintained in `frontend/engine.md`, `frontend/electron-main.md` and `frontend/renderer.md`. Their `ref:` links resolve by exact reference title during generation. Each Engine file and class, and each Main and Renderer module and class, should have a narrative link. Sidebar files and modules follow their first narrative reference, then any remaining entries alphabetically. The process narratives are drafts pending the user's rewrite, tracked in Project State.
 
+Pull requests targeting `main` build and verify the generated portal without publishing it or committing the README. Add narrative links and related-code suggestions when introducing documented modules or manager methods; running tests against stale generated data can miss these changes.
+
 Core Features describes implemented capabilities. Its five guides are maintained in `frontend/application-management.md`, `frontend/project-management.md`, `frontend/panel-layout-system.md`, `frontend/console.md`, and `frontend/style-theme-editor.md`; level-two headings become sections.
 
 This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.

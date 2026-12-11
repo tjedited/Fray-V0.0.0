@@ -120,7 +120,7 @@
 }
 
 .style-editor .style-editor-comparison-column[data-visible="false"],
-:where(.style-editor-comparison) .style-editor-property-value[data-comparison-visible="false"] {
+:where(.style-editor-comparison) :is(.style-editor-property-value, .style-editor-shorthand-group)[data-comparison-visible="false"] {
   display: none;
 }
 
@@ -666,6 +666,46 @@
   transition: border-color .1s ease;
 }
 
+.style-editor-shorthand-group,
+.style-editor-shorthand-components {
+  min-width: 0;
+  width: 100%;
+}
+
+.style-editor-shorthand-components {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.style-editor .fray-native-container.style-editor-shorthand-component {
+  flex: 1 1 55px;
+  min-width: 0;
+}
+
+.style-editor .fray-native-container.style-editor-shorthand-component[data-shorthand-part-named] {
+  flex-basis: 130px;
+  height: auto;
+  min-height: var(--fray-container-row-height);
+  padding: 4px 6px;
+}
+
+.style-editor-shorthand-component-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.style-editor-property-line[data-row-selected="true"] .style-editor-shorthand-component :is(button, input:not([aria-invalid="true"])) {
+  border-color: transparent;
+  outline-color: transparent;
+}
+
+.style-editor-shorthand-component[data-shorthand-part-named] .style-editor-property-input {
+  min-height: var(--fray-container-row-height);
+}
+
 .style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]) {
   position: relative;
   padding: 0;
@@ -791,6 +831,10 @@
   height: 100%;
 }
 
+.style-editor-property-value[data-shorthand-part-named] .style-editor-property-input {
+  height: auto;
+}
+
 .style-editor-property-input input,
 .style-editor-property-input .fray-native-dropdown {
   box-sizing: border-box;
@@ -842,7 +886,7 @@
 }
 
 @container native-editor (max-width: 560px) and (max-height: 240px) {
-  :where(.style-editor-comparison) .style-editor-property-value[data-comparison-visible="false"] {
+  :where(.style-editor-comparison) :is(.style-editor-property-value, .style-editor-shorthand-group)[data-comparison-visible="false"] {
     display: block;
   }
 
@@ -1075,7 +1119,7 @@
     display: none;
   }
 
-  .style-editor-property-value[data-active="false"] {
+  :is(.style-editor-property-value, .style-editor-shorthand-group)[data-active="false"] {
     display: none;
   }
 
