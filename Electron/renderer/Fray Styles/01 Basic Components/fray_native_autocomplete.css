@@ -3,11 +3,16 @@
   min-width: 0;
   max-width: 100%;
   color: inherit;
-  background: #161616;
+  background: transparent;
   border: 1px solid #555;
   border-radius: 8px;
-  padding: 4px 6px 4px 24px;
+  outline: none;
+  padding: 4px 6px 4px 19px;
   font: inherit;
+}
+
+.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:focus {
+  border-color: #fff;
 }
 
 .fray-native-autocomplete-control {

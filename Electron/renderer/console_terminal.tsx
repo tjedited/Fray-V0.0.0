@@ -610,7 +610,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
       </>, controls)}
       {closingProjects.length > 0 && <section className="console-closing" aria-label="Projects closing">
         <strong>Projects closing</strong>
-        {closingProjects.map((project) => <div key={project.id} title={project.path}>{project.name} — closing</div>)}
+        {closingProjects.map((project) => <div key={project.id}>{project.name} — closing</div>)}
       </section>}
       <div className="console-list" tabIndex={-1} onKeyDown={onListKeyDown}>
       <div className="console-entries" ref={listRef} role="log" aria-label="Console entries" style={columnStyle} onPointerDown={onListPointerDown}

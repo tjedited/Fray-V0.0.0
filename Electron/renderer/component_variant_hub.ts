@@ -600,7 +600,7 @@ function createVariantHub(kind: ComponentKind) {
     },
     /**
      * Registers an independent copy of a built-in or custom variant.
-     * Copies do not inherit later source changes, preserving the user's chosen snapshot.
+     * Copies retain preview identity and do not inherit later source changes.
      * This makes another style card; see {@link update}.
      * @param sourceId Variant to copy.
      * @param name Unique display name.
@@ -616,7 +616,7 @@ function createVariantHub(kind: ComponentKind) {
       const id = `custom-${crypto.randomUUID()}`;
       save(kind, {
         variants: [...snapshot.variants.filter((variant) => variant.id.startsWith('custom-')),
-          { id, name: name.trim(), styles: { ...source.styles } }],
+          { ...source, id, name: name.trim(), styles: { ...source.styles } }],
         overrides: snapshot.builtInOverrides,
       });
       return id;
@@ -639,7 +639,7 @@ function createVariantHub(kind: ComponentKind) {
           snapshot.variants.some((variant) => variant.id !== id && variant.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase()))
         throw new Error(`A ${kind} variant named "${name.trim()}" already exists.`);
       save(kind, {
-        variants: variants.map((variant) => variant.id === id ? { id, name: name.trim(), styles } : variant),
+        variants: variants.map((variant) => variant.id === id ? { ...variant, name: name.trim(), styles } : variant),
         overrides: snapshot.builtInOverrides,
       });
     },

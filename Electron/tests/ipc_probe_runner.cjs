@@ -61,6 +61,23 @@ async function openPropertyCss(selector, index = 0) {
     throw new Error('Native property menu did not switch to CSS mode.');
 }
 
+/** Opens the native property menu and chooses Reset. @param selector Property cell selector. */
+async function resetProperty(selector) {
+    propertyMenu = undefined;
+    await contents.executeJavaScript(`(() => {
+        const cell = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.getClientRects().length);
+        if (!cell) throw new Error('Visible property cell was not found.');
+        cell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+        cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+    })()`);
+    const deadline = Date.now() + 5000;
+    while (!propertyMenu && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    const item = propertyMenu?.items.find((entry) => entry.label === 'Reset');
+    if (!item || !item.enabled) throw new Error('Native property Reset is missing or disabled.');
+    item.click();
+    propertyMenu.closePopup();
+}
+
 app.on('browser-window-created', (_event, win) => {
     if (win.getSize()[0] === 576) {
         const setVibrancy = win.setVibrancy.bind(win);
@@ -652,13 +669,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             redo.click();
             await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(dropdown)})`,
                 'Redo did not restore the dropdown edit.');
-            await contents.executeJavaScript(`(() => {
-                const reset = [...document.querySelectorAll('button[aria-label="Remove Fray Button Medium width declarations"]')]
-                    .find((element) => element.getClientRects().length);
-                if (!reset) throw new Error('Width reset was not found.');
-                reset.focus();
-                reset.click();
-            })()`);
+            await resetProperty('.style-editor-property-value[aria-label^="Fray Button Medium width property"]');
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents !== ${JSON.stringify(dropdown)})`,
+                'Property reset did not change the registry.');
             await until(idle, 'Property reset did not synchronize.');
             const reset = await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
             if (reset === dropdown) throw new Error('Property reset did not change the registry.');

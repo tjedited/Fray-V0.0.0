@@ -82,7 +82,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Support plug-in panel styles and project-specific style overrides', done: false },
     { title: 'Autocomplete style values with a dropdown', done: false },
     { title: 'Remove the property status circle and move the CSS toggle to the right-click menu', done: true },
-    { title: 'Move property Reset to the right-click menu', done: false },
+    { title: 'Move property Reset to the right-click menu', done: true },
     { title: 'Finish styling the remaining basic components', done: false },
     { title: 'Add a component option for the Electron window itself', done: false },
     { title: 'Save, save as, open and reopen recent themes', done: false },

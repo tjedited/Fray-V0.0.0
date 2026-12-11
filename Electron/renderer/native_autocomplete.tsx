@@ -56,7 +56,8 @@ const overscan = 6;
 /**
  * Displays free-form text alongside a filtered, windowed suggestion list.
  * A portal avoids clipped panels and windowing keeps large font lists responsive.
- * Typing edits the text; choosing a suggestion is separate so callers can serialize it.
+ * Clicking toggles suggestions while native text selection and typing remain available.
+ * Choosing a suggestion is separate so callers can serialize it.
  * The input and shared list Containers have independently editable appearances.
  * See {@link autocompleteVariantHub} and {@link containerVariantHub}.
  * @param props Text, suggestions, callbacks, and variant.
@@ -75,6 +76,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
   const input = React.useRef<HTMLInputElement>(null);
   const list = React.useRef<HTMLDivElement>(null);
   const measure = React.useRef<HTMLDivElement>(null);
+  const pointerStart = React.useRef<{ x: number; y: number } | null>(null);
   const id = React.useId();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
@@ -202,7 +204,14 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       aria-controls={visible ? `${id}-list` : undefined}
       aria-activedescendant={visible && active >= first && active < last ? `${id}-option-${active}` : undefined}
       aria-invalid={invalid} value={value} disabled={disabled} placeholder={placeholder} autoComplete="off" autoFocus={autoFocus}
-      onFocus={(event) => { show(); onFocus?.(event); }} onClick={() => { if (!visible) show(); }}
+      onFocus={(event) => { if (autoFocus) show(); onFocus?.(event); }}
+      onPointerDown={(event) => { pointerStart.current = { x: event.clientX, y: event.clientY }; }}
+      onClick={(event) => {
+        const start = pointerStart.current;
+        pointerStart.current = null;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+        if (visible) setOpen(false); else show();
+      }}
       onChange={(event) => {
         const next = event.target.value;
         onChange(next);

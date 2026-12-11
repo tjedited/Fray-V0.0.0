@@ -4,10 +4,11 @@
  */
 import React from 'react';
 import { processIndicatorVariantHub } from './component_variant_hub';
+import { processIndicatorPresets } from './component_variants';
 import * as log from './log_manager';
 
 /** Process kinds in their fixed visual order, matching the Console. */
-export const PROCESS_INDICATOR_PROCESSES = [2, 1, 3, 4, 5] as const;
+export const PROCESS_INDICATOR_PROCESSES = processIndicatorPresets.map(({ process }) => process);
 
 /** Native element attributes, selected process, and registered indicator appearance. */
 export type NativeProcessIndicatorProps = Omit<React.ComponentPropsWithRef<'div'>, 'children'> & {
@@ -17,26 +18,29 @@ export type NativeProcessIndicatorProps = Omit<React.ComponentPropsWithRef<'div'
   label: string;
   /** Additional class for each bar. */
   barClassName?: string;
-  /** Registered built-in or custom variant. */
-  variant?: 'fray-process-indicator-default' | (string & {});
+  /** Registered variant; omitted to select the preset for the process. */
+  variant?: typeof processIndicatorPresets[number]['id'] | (string & {});
 };
 
 /**
  * Renders five bars with at most one highlighted process.
- * Process identities need a compact, editable display that also exposes a readable label.
- * The selected kind lights one bar like a marker on a map; unknown kinds leave the map unmarked.
+ * Process identities need independently editable appearances and a readable label.
+ * By default the kind selects its preset and lights one bar like a marker on a map;
+ * unknown kinds use the Engine appearance and leave the map unmarked.
  * See {@link processIndicatorVariantHub} for the independently persisted catalog.
  * @param props Process selection, accessible label, native attributes, and appearance.
  * @returns A styled native process indicator.
  */
-export function NativeProcessIndicator({ selectedProcess, label, variant = 'fray-process-indicator-default',
+export function NativeProcessIndicator({ selectedProcess, label, variant,
   className, barClassName, ...rest }: NativeProcessIndicatorProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(processIndicatorVariantHub.subscribe, processIndicatorVariantHub.current);
-  const found = snapshot.variants.find((candidate) => candidate.id === variant);
+  const requested = variant ?? processIndicatorPresets.find((preset) => preset.process === selectedProcess)?.id ??
+    'fray-process-indicator-engine';
+  const found = snapshot.variants.find((candidate) => candidate.id === requested);
   React.useEffect(() => {
-    if (snapshot.ready && !found) log.electronError(`Unknown process indicator variant: ${variant}. Using Fray Process Indicator Default.`);
-  }, [found, snapshot.ready, variant]);
-  const resolved = found?.id ?? 'fray-process-indicator-default';
+    if (snapshot.ready && !found) log.electronError(`Unknown process indicator variant: ${requested}. Using Fray Process Indicator Engine.`);
+  }, [found, snapshot.ready, requested]);
+  const resolved = found?.id ?? 'fray-process-indicator-engine';
   const customized = resolved.startsWith('custom-');
   return <div {...rest} className={className ? `fray-native-process-indicator ${className}` : 'fray-native-process-indicator'}
     data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined} role="img" aria-label={label}>

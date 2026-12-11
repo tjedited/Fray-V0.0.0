@@ -513,7 +513,7 @@ ipcMain.on('fray:entry-menu', (event, text: unknown) => {
 });
 
 /**
- * Shows native clipboard and CSS mode actions for one Style Editor property selection.
+ * Shows native clipboard, CSS mode, and reset actions for one Style Editor property selection.
  * Menu identities route independent actions back to the originating grid, not a pending request callback.
  * Like a labeled work order, the action names its destination; see the preload's showStylePropertyMenu.
  * @param event IPC sender.
@@ -522,8 +522,9 @@ ipcMain.on('fray:entry-menu', (event, text: unknown) => {
  * @param canPaste Whether the selection can receive values.
  * @param editCss Whether the mode action switches to CSS.
  * @param textEditing Whether the menu targets editable text.
+ * @param canReset Whether selected values can be reset.
  */
-ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown, editCss: unknown, textEditing: unknown) => {
+ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown, editCss: unknown, textEditing: unknown, canReset: unknown) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
     log.electronError('Rejected property menu request from an unknown renderer.');
@@ -531,7 +532,7 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
   }
   if (typeof id !== 'string' || !id || id.length > 128 ||
       typeof text !== 'string' || text.length > maxEntryMenuText || typeof canPaste !== 'boolean' ||
-      typeof editCss !== 'boolean' || typeof textEditing !== 'boolean') {
+      typeof editCss !== 'boolean' || typeof textEditing !== 'boolean' || typeof canReset !== 'boolean') {
     log.electronError('Rejected property menu request: invalid identity, values, or menu state.');
     return;
   }
@@ -555,6 +556,9 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
     { type: 'separator' },
     { label: editCss ? 'Edit CSS' : 'Use Graphical Control', click: () => {
       if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'toggle-css', '');
+    } },
+    { label: 'Reset', enabled: canReset, click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'reset', '');
     } },
   ]).popup({ window: owner });
 });

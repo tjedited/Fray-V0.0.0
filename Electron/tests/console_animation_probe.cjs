@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
             textVariantHub.receive({ ...textVariantHub.loadOperation(), epoch: 1, error: '' });
             for (let i = 1; i <= 5; i++) consoleHub.apply({
                 uid: i.toString(16).padStart(32, '0'), timestampUs: Date.now() * 1000 + i,
-                sender: 1, destination: 3, project: '',
+                sender: i === 2 ? 3 : 1, destination: 3, project: '',
                 title: i === 3 ? 'A moderately long entry title to challenge the layout' : `Example command ${i}`,
                 detail: i === 3 ? 'This description wraps over several lines as the panel gets narrower. ' +
                     'It is long enough to exercise the animation while the Console resizes.' : 'A short description.',
@@ -71,6 +71,15 @@ app.whenReady().then(async () => {
         });
         await wait(1600);
 
+        const shortGap = await page(() => {
+            const list = document.querySelector('.console-entries');
+            const last = list.lastElementChild;
+            return { gap: list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
+                overflow: list.scrollHeight - list.clientHeight };
+        });
+        assert.ok(shortGap.overflow <= 1 && Math.abs(shortGap.gap - 8) < 1,
+            `A short Console list must leave 8px above the footer: ${JSON.stringify(shortGap)}`);
+
         const indicatorBefore = await page((selector) => {
             const entry = document.querySelector(selector);
             const source = entry.querySelector('.console-command-source');
@@ -78,7 +87,7 @@ app.whenReady().then(async () => {
         }, shortEntry);
         await page(async () => {
             const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
-            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-default', 'default',
+            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-engine', 'default',
                 'width: 64px; height: 20px; --fray-process-indicator-bar-color: rgb(7, 8, 9); --fray-process-indicator-inactive-opacity: .4');
         });
         await wait(450);
@@ -95,25 +104,31 @@ app.whenReady().then(async () => {
                 bars: [...source.children].map((bar) => ({ active: bar.dataset.active,
                     color: getComputedStyle(bar).backgroundColor, opacity: getComputedStyle(bar).opacity })) };
         }, shortEntry);
-        assert.equal(styledIndicator.variant, 'fray-process-indicator-default');
+        assert.equal(styledIndicator.variant, 'fray-process-indicator-engine');
         assert.equal(styledIndicator.width, 64);
         assert.equal(styledIndicator.height, 20);
         assert.ok(styledIndicator.reserve >= indicatorBefore.reserve + 39,
             `Indicator width changes must update the shared metadata reserve: ${JSON.stringify({ indicatorBefore, styledIndicator })}`);
         assert.ok(Math.abs(styledIndicator.centerOffset) < 1, 'Edited indicator height must remain centered on the entry title');
         assert.equal(styledIndicator.label, 'Fray Engine');
-        assert.equal(styledIndicator.tooltip, 'Fray Engine');
+        assert.equal(styledIndicator.tooltip, '');
+        const mainIndicator = await page((selector) => {
+            const source = document.querySelector(selector).querySelector('.console-command-source');
+            return { variant: source.dataset.frayVariant, width: source.getBoundingClientRect().width };
+        }, '[data-entry-uid="00000000000000000000000000000002"]');
+        assert.deepEqual(mainIndicator, { variant: 'fray-process-indicator-main', width: 24 },
+            'Editing the Engine indicator must not change Main entries');
         assert.ok(styledIndicator.bars.every((bar, index) => bar.color === 'rgb(7, 8, 9)' &&
             bar.active === String(index === 1) && bar.opacity === (index === 1 ? '1' : '0.4')),
         'Console indicator bars must retain process selection while following variant edits');
         await page(async () => {
             const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
-            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-default');
+            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-engine');
         });
         await wait(450);
         await page(async () => {
             const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
-            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-default', 'hover', 'width: 50px');
+            processIndicatorVariantHub.updateBuiltInState('fray-process-indicator-engine', 'hover', 'width: 50px');
         });
         await moveTo(`${shortEntry} .console-command-source`);
         await wait(450);
@@ -128,7 +143,7 @@ app.whenReady().then(async () => {
         contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
         await page(async () => {
             const { processIndicatorVariantHub } = await import('/component_variant_hub.ts');
-            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-default');
+            processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-engine');
         });
         await wait(450);
 
@@ -522,7 +537,7 @@ app.whenReady().then(async () => {
             return processes.map((sender) => {
                 const source = document.querySelector(`[data-entry-uid="${sender.toString(16).padStart(32, 'f')}"] .console-command-source`);
                 const rect = source.getBoundingClientRect();
-                return { label: source.getAttribute('aria-label'), width: rect.width, height: rect.height,
+                return { label: source.getAttribute('aria-label'), variant: source.dataset.frayVariant, width: rect.width, height: rect.height,
                     bars: [...source.children].map((bar) => {
                         const bounds = bar.getBoundingClientRect();
                         return { active: bar.dataset.active, opacity: getComputedStyle(bar).opacity, left: bounds.left, right: bounds.right };
@@ -530,8 +545,10 @@ app.whenReady().then(async () => {
             });
         });
         const labels = ['Engine Plug-in', 'Fray Engine', 'Fray Main', 'Fray Render', 'UI Plug-in', 'Process 99'];
+        const variants = ['engine-plugin', 'engine', 'main', 'renderer', 'ui-plugin', 'engine'];
         indicators.forEach((indicator, index) => {
             assert.equal(indicator.label, labels[index]);
+            assert.equal(indicator.variant, `fray-process-indicator-${variants[index]}`);
             assert.ok(Math.abs(indicator.width - indicator.height * 2) < 0.1);
             assert.equal(indicator.bars.length, 5);
             indicator.bars.forEach((bar, barIndex) => {
@@ -661,6 +678,20 @@ app.whenReady().then(async () => {
         assert.ok(work.offscreenMeasurements < 150,
             `Far-offscreen entries were measured ${work.offscreenMeasurements} times during resize`);
         console.log(`CONSOLE_RESIZE:${JSON.stringify(work)}`);
+
+        const longGap = await page(async () => {
+            const list = document.querySelector('.console-entries');
+            list.scrollTop = list.scrollHeight;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const { consoleHub } = await import('/console_hub.ts');
+            consoleHub.apply({ uid: 'ac'.repeat(16), timestampUs: Date.now() * 1000 + 1000,
+                sender: 1, destination: 3, project: '', title: 'Newest entry', detail: '', status: 'pending', revision: 1n });
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            return { gap: list.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom,
+                remaining: list.scrollHeight - list.clientHeight - list.scrollTop };
+        });
+        assert.ok(Math.abs(longGap.gap - 8) < 1 && Math.abs(longGap.remaining) < 1,
+            `Following new Console entries must preserve the 8px gap: ${JSON.stringify(longGap)}`);
 
         // A row that was off-screen during resize must adopt the right layout when scrolled into view.
         const reentered = await page(async (selector) => {

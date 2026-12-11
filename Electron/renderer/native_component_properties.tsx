@@ -433,8 +433,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const suppressRowClick = useRef(false);
   const propertyPointerEvents = useRef(new WeakSet<PointerEvent>());
   const propertiesRef = useRef<HTMLElement>(null);
-  const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string>; mode: 'css' | 'graphical' } | null>(null);
-  const menuAction = useRef<(id: string, action: 'paste' | 'select-all' | 'toggle-css', text: string) => void>(() => {});
+  const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string>; targets: readonly PropertyTarget[];
+    canReset: boolean; mode: 'css' | 'graphical' } | null>(null);
+  const menuAction = useRef<(id: string, action: 'paste' | 'select-all' | 'toggle-css' | 'reset', text: string) => void>(() => {});
   useEffect(() => window.frayBridge?.onStylePropertyMenuAction((id, action, text) =>
     menuAction.current(id, action, text)), []);
   const scrubStart = useRef<{ key: string; values: ReadonlyMap<string, string>; token: symbol; pointerId: number } | null>(null);
@@ -898,12 +899,60 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     if (changes.length) applyBatch(changes);
   }
 
+  /**
+   * Resets the original menu selection in one registry revision, discarding its property drafts.
+   * Rechecking each current column prevents stale menus or raw CSS drafts from overwriting edits.
+   * This erases the selected notes together; see {@link updateComponentProperties}.
+   * @param original Property targets captured when the menu opened.
+   */
+  function resetProperties(original: readonly PropertyTarget[]): void {
+    try {
+      const keys = new Set(original.map((target) => target.key));
+      const chosen = targets.filter((target) => keys.has(target.key));
+      if (!chosen.length || chosen.length !== keys.size) throw new Error('The selected properties are no longer available.');
+      for (const target of chosen) {
+        const prior = original.find((item) => item.key === target.key);
+        if (!prior || prior.column.component !== target.column.component || prior.column.variant.id !== target.column.variant.id ||
+            prior.column.state !== target.column.state || prior.property.name !== target.property.name)
+          throw new Error('The selected properties changed while the menu was open.');
+      }
+      const updates: ComponentPropertyUpdate[] = [];
+      const seen = new Set<string>();
+      for (const { column, property } of chosen) {
+        if (!column.ready || column.hasDraft(column.variant.id, column.state))
+          throw new Error('Finish or discard raw CSS drafts before resetting selected properties.');
+        const identity = JSON.stringify([column.component, column.variant.id, column.state, property.name]);
+        if (seen.has(identity)) continue;
+        seen.add(identity);
+        updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: property.name, value: '' });
+      }
+      updateComponentProperties(updates);
+      setControlResets((previous) => {
+        const next = new Map(previous);
+        for (const { key } of chosen) next.set(key, (next.get(key) ?? 0) + 1);
+        return next;
+      });
+      setDrafts((previous) => {
+        const next = new Map(previous);
+        for (const { key } of chosen) next.delete(key);
+        return next;
+      });
+      setError('');
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }
+
   menuAction.current = (id, action, text) => {
     const menu = propertyMenu.current;
     if (!menu || menu.id !== id) return;
     propertyMenu.current = null;
     if (action === 'select-all') setSelected(displayedKeys());
     else if (action === 'paste') pasteProperties(text, menu.keys);
+    else if (action === 'reset') {
+      if (menu.canReset) resetProperties(menu.targets);
+      else setError('The selected properties cannot be reset.');
+    }
     else if (action === 'toggle-css') setModes((previous) => {
       const next = new Map(previous);
       for (const key of menu.keys) next.set(key, menu.mode);
@@ -997,10 +1046,20 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           const values = targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
           const id = crypto.randomUUID();
           const editCss = values.some((target) => modes.get(target.key) !== 'css');
-          propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), mode: editCss ? 'css' : 'graphical' };
+          const canReset = values.length > 0 && values.every(({ column }) =>
+            column.ready && !column.hasDraft(column.variant.id, column.state)) &&
+            values.some(({ column, property, key }) => {
+              const snapshot = column.hub.current();
+              const css = column.variant.id.startsWith('custom-')
+                ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
+                : snapshot.builtInOverrides.find((item) => item.id === column.variant.id)?.styles[column.state] ?? '';
+              return drafts.has(key) || hasExactDeclaration(css, property.name);
+            });
+          propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), targets: values,
+            canReset, mode: editCss ? 'css' : 'graphical' };
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
             values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) && !drafts.has(key)),
-          editCss, textEditing);
+          editCss, textEditing, canReset);
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
       onPaste={(event) => {
@@ -1050,10 +1109,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           {nameError && <span className="style-editor-error" role="alert">{nameError}</span>}
         </form>
       )}
-      <p className="style-editor-native-hint">
-        Explicit values come from the selected state. Dimmed values come from the Default state or CSS defaults.
-        The rendered result can vary with inheritance, other declarations, and active states.
-      </p>
       {error && <p className="style-editor-error" role="alert">{error}</p>}
       {(category === 'Dimensions' ? dimensionGroups : [{ title: '', properties }]).map((group) => {
         const rows = group.properties.map((property) => (
@@ -1089,7 +1144,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             data-row-selected={selectedRows.has(property.name)}
             data-has-selection={columns.some((column) => selected.has(propertyKey(column, property.name)))}
             style={{ gridTemplateColumns: `minmax(0, 1fr) minmax(0, ${Math.max(1, columns.filter((column) => column.visible !== false).length)}fr)` }}>
-            <div className="style-editor-property-title" title={property.name}>
+            <div className="style-editor-property-title">
               <button type="button" className="style-editor-property-name"
                 aria-label={`Select all ${property.label} properties`}
                 aria-pressed={selectedRows.has(property.name)}
@@ -1141,6 +1196,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const fullDropdown = graphical && !blurRadius && property.name !== 'font-family' &&
                 !(canVisualize && property.rules) && !(canVisualize && color) &&
                 !drafts.has(key) && (keyword || implicit || !value);
+              const numericAutocomplete = graphical && !blurRadius && canVisualize && !!property.rules && choices.length > 0;
               const keywordMenu = <NativeDropdown label={`${label} keywords`} value={blurRadius ? 'blur(4px)' : keyword ? value : ''}
                 options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled} notifyOnReselect={implicit}
                 onChange={(next) => {
@@ -1151,10 +1207,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-dropdown-fill={fullDropdown ? '' : undefined}
+                  data-autocomplete-fill={numericAutocomplete ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key)} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
-                  onFocusCapture={column.onPreview} title={implicit ? defaultValue ? 'Value from Default state' : 'CSS default' : undefined}
+                  onFocusCapture={column.onPreview}
                   onPointerDownCapture={(event) => {
                     if (event.button !== 0 || !(event.target instanceof Element)) return;
                     if ((event.metaKey || event.ctrlKey || event.shiftKey) &&
@@ -1255,7 +1312,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
                           placeholder={emptyNumeric ? 'Not available' : undefined}
                           validate={(next) => CSS.supports(property.name, next)}
-                          keywords={choices} implicit={implicit}
+                          keywords={choices} widthMode="fill" implicit={implicit}
                           onUncommittedDraft={(draft) => {
                             const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
                             const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
@@ -1288,16 +1345,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                             if (drafts.get(key) === '' && apply(column, property.name, ''))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }} />
-                      )}
-                      {!fullDropdown && hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
-                        hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
-                        <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}
-                          onClick={() => {
-                            if (apply(column, property.name, '')) {
-                              setControlResets((previous) => new Map(previous).set(key, (previous.get(key) ?? 0) + 1));
-                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                            }
-                          }}>Reset</button>
                       )}
                     </div>
                 </NativeContainer>

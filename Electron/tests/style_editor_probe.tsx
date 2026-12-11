@@ -5,8 +5,8 @@ import { ColorField } from '@orshot/colorshot/react';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
-import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
+import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, processIndicatorPresets, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeContainer } from '../renderer/native_container';
@@ -34,7 +34,7 @@ import { styleWorkbenchHub, type StyleWorkbenchEdit } from '../renderer/style_wo
 import { initialStyleWorkbenchColumns } from '../renderer/style_workbench_state';
 import Panel, { PanelHeaderContext, PanelMinimumHeightContext } from '../renderer/panel';
 import { panelKindOf } from '../renderer/panel_kinds';
-import { styleEditorPanelType } from '../renderer/panel_types';
+import { applicationPreferencesPanelType, projectPreferencesPanelType, styleEditorPanelType } from '../renderer/panel_types';
 import Workspace from '../renderer/workspace';
 import { workspaceHub } from '../renderer/workspace_hub';
 
@@ -100,8 +100,8 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
-type PropertyMenuAction = 'paste' | 'select-all' | 'toggle-css';
-const menuRequests: { id: string; text: string; canPaste: boolean; editCss: boolean; textEditing: boolean }[] = [];
+type PropertyMenuAction = 'paste' | 'select-all' | 'toggle-css' | 'reset';
+const menuRequests: { id: string; text: string; canPaste: boolean; editCss: boolean; textEditing: boolean; canReset: boolean }[] = [];
 const menuListeners = new Set<(id: string, action: PropertyMenuAction, text: string) => void>();
 
 /**
@@ -112,8 +112,8 @@ const menuListeners = new Set<(id: string, action: PropertyMenuAction, text: str
 function installPropertyMenuProbe(): () => void {
   const descriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
   const bridge: Pick<FrayBridge, 'showStylePropertyMenu' | 'onStylePropertyMenuAction'> = {
-    showStylePropertyMenu: (id, text, canPaste, editCss, textEditing) =>
-      { menuRequests.push({ id, text, canPaste, editCss, textEditing }); },
+    showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset) =>
+      { menuRequests.push({ id, text, canPaste, editCss, textEditing, canReset }); },
     onStylePropertyMenuAction: (listener) => {
       menuListeners.add(listener);
       return () => { menuListeners.delete(listener); };
@@ -159,6 +159,24 @@ function togglePropertyMode(host: HTMLElement, label: string, index = 0): void {
   const menu = menuRequests.at(-1);
   check(menu && menuRequests.length > previous, `CSS menu missing for ${label}`);
   flushSync(() => { for (const listener of menuListeners) listener(menu.id, 'toggle-css', ''); });
+}
+
+/**
+ * Resets a property through the simulated native menu.
+ * Menu actions retain the selected cells rather than acting as request callbacks.
+ * This exercises the same route as {@link togglePropertyMode}.
+ * @param host Editor fixture.
+ * @param label Property label.
+ * @param index Matching column index.
+ */
+function resetProperty(host: HTMLElement, label: string, index = 0): void {
+  const cell = propertyCell(host, label, index);
+  const previous = menuRequests.length;
+  flushSync(() => cell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+  flushSync(() => cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+  const menu = menuRequests.at(-1);
+  check(menu && menuRequests.length > previous && menu.canReset, `Reset menu missing or disabled for ${label}`);
+  flushSync(() => { for (const listener of menuListeners) listener(menu.id, 'reset', ''); });
 }
 
 /**
@@ -403,7 +421,8 @@ async function testResponsiveWorkbench(): Promise<void> {
   async function resize(width: number, height: number): Promise<void> {
     host.style.width = `${width}px`;
     host.style.height = `${height}px`;
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
     check(host.querySelector<HTMLElement>('.style-editor-comparison')?.getClientRects().length,
       `Comparison workbench is missing at ${width} × ${height}`);
   }
@@ -431,6 +450,8 @@ async function testResponsiveWorkbench(): Promise<void> {
     const defaultBottom = defaultHeader.querySelector<HTMLElement>('.style-editor-comparison-bottom');
     check(!host.querySelector('[aria-label="Reset variant for column 1"]'),
       'An unchanged built-in variant must not show Reset');
+    check(!host.querySelector('[aria-label="Remove comparison column 1"]'),
+      'A single comparison must not show a disabled remove button');
     check(defaultTop && defaultPreview && defaultSample && defaultButton && defaultBottom &&
       defaultTop.getBoundingClientRect().bottom <= defaultPreview.getBoundingClientRect().top + 1 &&
       defaultPreview.getBoundingClientRect().bottom <= defaultBottom.getBoundingClientRect().top + 1 &&
@@ -469,6 +490,11 @@ async function testResponsiveWorkbench(): Promise<void> {
     const background = Array.from(categories).find((button) => button.textContent === 'Background');
     check(dimensions && background, 'Category controls are missing');
     const dimensionGroups = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-group'));
+    const categoryBar = host.querySelector<HTMLElement>('.style-editor-property-categories');
+    check(categoryBar && dimensionGroups[0] &&
+      Math.abs(dimensionGroups[0].getBoundingClientRect().top - categoryBar.getBoundingClientRect().bottom - 16) < 1 &&
+      !host.querySelector('.style-editor-native-properties > .style-editor-native-hint'),
+    'Property categories must have a 16px gap above the properties without the old state hint');
     const expectedGroups: readonly [string, readonly string[], boolean][] = [
       ['Size', ['width', 'height', 'aspect-ratio', 'box-sizing'], true],
       ['Size limits', ['min-width', 'max-width', 'min-height', 'max-height'], false],
@@ -482,6 +508,21 @@ async function testResponsiveWorkbench(): Promise<void> {
       check(heading?.textContent === name && heading.getAttribute('aria-expanded') === String(expanded) &&
         JSON.stringify(actual) === JSON.stringify(properties),
       `Dimensions group ${name} has incorrect properties or initial expansion`);
+      if (expanded) {
+        const label = group.querySelector<HTMLElement>('.style-editor-property-name');
+        check(heading && label && heading.lastChild, 'Dimension group label is missing');
+        const title = document.createRange();
+        title.selectNodeContents(heading.lastChild);
+        const line = label.closest<HTMLElement>('.style-editor-property-line');
+        check(line && Math.abs(title.getBoundingClientRect().left - label.getBoundingClientRect().left) < 1 &&
+          Math.abs(label.getBoundingClientRect().left - line.getBoundingClientRect().left - 8) < 1 &&
+          getComputedStyle(label.parentElement!).paddingRight === '8px',
+        'Property names must align with their group heading while retaining their row padding');
+        group.style.setProperty('--fray-accordion-icon-size', '24px');
+        check(Math.abs(title.getBoundingClientRect().left - label.getBoundingClientRect().left) < 1,
+          'Property names must remain aligned when the group icon size changes');
+        group.style.removeProperty('--fray-accordion-icon-size');
+      }
     }
     const boxCell = host.querySelector<HTMLElement>('.style-editor-property-row[data-property-name="box-sizing"] .style-editor-property-value');
     const boxDropdown = boxCell?.querySelector<HTMLButtonElement>('[role="combobox"]');
@@ -497,6 +538,25 @@ async function testResponsiveWorkbench(): Promise<void> {
       getComputedStyle(boxDropdown).borderTopColor === 'rgba(0, 0, 0, 0)' &&
       getComputedStyle(widthCell.querySelector<HTMLElement>('.style-editor-property-input')!).opacity === '0.55',
     'Dropdown values must use a single Default Container border, without a second dropdown border');
+    const widthScrubber = widthCell.querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
+    const widthArrow = widthScrubber?.querySelector<HTMLElement>('.fray-native-menu-indicator');
+    const widthLabel = widthScrubber?.querySelector<HTMLElement>('.fray-native-dropdown-value');
+    check(widthScrubber && widthArrow && widthLabel && widthCell.hasAttribute('data-autocomplete-fill') &&
+      Math.abs(widthScrubber.getBoundingClientRect().width - boxDropdown.getBoundingClientRect().width) < 1 &&
+      Math.abs(widthArrow.getBoundingClientRect().left - boxDropdown.querySelector<HTMLElement>('.fray-native-menu-indicator')!.getBoundingClientRect().left) < 1 &&
+      getComputedStyle(widthScrubber).textDecorationLine === 'none' &&
+      getComputedStyle(widthScrubber).borderTopColor === 'rgba(0, 0, 0, 0)',
+    'Numeric autocomplete values must match the full-width dropdown appearance without a second border');
+    flushSync(() => widthArrow.click());
+    const widthInput = widthCell.querySelector<HTMLInputElement>('input.fray-native-autocomplete');
+    const widthList = document.getElementById(widthInput?.getAttribute('aria-controls') ?? '');
+    check(widthInput && widthList && getComputedStyle(widthInput).borderTopColor === 'rgba(0, 0, 0, 0)' &&
+      Math.abs(widthInput.getBoundingClientRect().width - boxDropdown.getBoundingClientRect().width) < 1 &&
+      Math.abs(widthInput.getBoundingClientRect().left - widthCell.getBoundingClientRect().left) < 1 &&
+      Math.abs(widthInput.getBoundingClientRect().height - widthCell.getBoundingClientRect().height) < 1 &&
+      Math.abs(widthList.getBoundingClientRect().width - widthInput.getBoundingClientRect().width) < 1,
+    'The numeric autocomplete must use the value box as its only border and fill it like a dropdown');
+    flushSync(() => widthInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     const previousContainer = containerVariantHub.current().builtInOverrides
       .find((item) => item.id === 'fray-container-default')?.styles.default ?? '';
     try {
@@ -614,7 +674,17 @@ async function testResponsiveWorkbench(): Promise<void> {
     let widths = host.querySelectorAll<HTMLInputElement>('.style-editor-comparison [aria-label="Fray Button Medium width"]');
     check(widths.length === 2 && widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
       'Copied column did not receive an independent property draft');
+    await resize(818, 300);
     const headers = host.querySelectorAll<HTMLElement>('.style-editor-comparison-column');
+    check(host.querySelectorAll('[aria-label^="Remove comparison column"]').length === 2,
+      'Multiple comparisons must offer a remove button for each column');
+    const firstColumnBounds = headers[0].getBoundingClientRect();
+    const secondColumnBounds = headers[1].getBoundingClientRect();
+    const columnLine = getComputedStyle(headers[0], '::after');
+    const columnLineLeft = firstColumnBounds.left + parseFloat(columnLine.left);
+    check(Math.abs(columnLineLeft - firstColumnBounds.right - 16) < 0.1 &&
+      Math.abs(secondColumnBounds.left - columnLineLeft - parseFloat(columnLine.width) - 16) < 0.1,
+    'Preview columns must have 16px of space on both sides of their divider');
     const valueColumns = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-property-row')
       ?.querySelectorAll<HTMLElement>('.style-editor-property-value');
     const propertyRow = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-property-row')!;
@@ -641,8 +711,32 @@ async function testResponsiveWorkbench(): Promise<void> {
     const propertyScroll = host.querySelector<HTMLElement>('.style-editor-comparison .style-editor-native-properties');
     check(header && top && preview && bottom && close && plus && selectors.length === 2 && propertyScroll,
       'Comparison header controls are missing');
+    const previewItem = preview.querySelector<HTMLElement>('.style-editor-native-preview-item');
+    const previewButton = previewItem?.querySelector<HTMLElement>('.fray-native-button-preview');
+    check(previewItem && previewButton &&
+      Math.abs(previewButton.getBoundingClientRect().top - previewItem.getBoundingClientRect().top - 16) < 1 &&
+      Math.abs(previewItem.getBoundingClientRect().bottom - previewButton.getBoundingClientRect().bottom - 16) < 1 &&
+      previewButton.getBoundingClientRect().left - previewItem.getBoundingClientRect().left >= 15.5 &&
+      previewItem.getBoundingClientRect().right - previewButton.getBoundingClientRect().right >= 15.5,
+    'Preview components must have at least 16px of space on every side');
+    const resetControl = bottom.querySelector<HTMLButtonElement>('[aria-label="Reset variant for column 1"]');
+    check(resetControl && getComputedStyle(resetControl).padding === '0px' && getComputedStyle(resetControl).borderTopWidth === '0px',
+      'The preview Reset button must not add invisible padding or borders');
+    for (const button of [close, plus]) {
+      const icon = button.querySelector<SVGElement>('svg');
+      const bounds = button.getBoundingClientRect();
+      const iconBounds = icon?.getBoundingClientRect();
+      check(icon && iconBounds && getComputedStyle(button).padding === '0px' &&
+        Math.abs(bounds.width - iconBounds.width) < 0.1 && Math.abs(bounds.height - iconBounds.height) < 0.1 &&
+        Math.abs(bounds.right - resetControl.getBoundingClientRect().right) < 0.1 &&
+        icon.getAttribute('viewBox') === '5 5 14 14' &&
+        icon.querySelector('path')?.getBBox().x === 5 && icon.querySelector('path')?.getBBox().width === 14,
+      'Preview icons and Reset must align at their visible right edges without invisible padding');
+    }
     check(getComputedStyle(header).backgroundColor === 'rgba(0, 0, 0, 0)' &&
       Math.abs(selectors[0].getBoundingClientRect().top - selectors[1].getBoundingClientRect().top) < 1 &&
+      Math.abs((close.getBoundingClientRect().top + close.getBoundingClientRect().bottom) / 2 -
+        (selectors[0].getBoundingClientRect().top + selectors[0].getBoundingClientRect().bottom) / 2) < 0.1 &&
       selectors[0].getBoundingClientRect().right <= selectors[1].getBoundingClientRect().left + 1 &&
       selectors[1].getBoundingClientRect().right <= close.getBoundingClientRect().left &&
       close.getBoundingClientRect().left > selectors[0].getBoundingClientRect().left &&
@@ -790,20 +884,19 @@ async function testResponsiveWorkbench(): Promise<void> {
     selectors[0].style.paddingBlock = '';
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     flushSync(() => divider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })));
-    await resize(779, 300);
-    check(copy.disabled, 'A third column must not fit one pixel below the width threshold');
-    const editsAtLimit = edits.length;
-    flushSync(() => copy.click());
-    check(edits.length === editsAtLimit && host.querySelectorAll('.style-editor-comparison-column').length === 2,
-      'A disabled copy button must not add a column');
-    await resize(780, 300);
-    check(!copy.disabled, 'A third column must fit at the exact width threshold');
+    await resize(817, 300);
+    check(!host.querySelector('[aria-label^="Copy comparison column"]'),
+      'Copy buttons must be hidden one pixel below the width threshold');
+    await resize(818, 300);
+    check(host.querySelector('[aria-label="Copy comparison column 1"]'),
+      'Copy buttons must return at the exact width threshold');
     const copySecond = host.querySelector<HTMLButtonElement>('[aria-label="Copy comparison column 2"]');
     check(copySecond && !copySecond.disabled, 'Second column copy control is unavailable');
     flushSync(() => copySecond.click());
     acknowledge();
-    check(host.querySelectorAll('.style-editor-comparison-column').length === 3 && copy.disabled,
-      'Copying to capacity must disable further additions');
+    check(host.querySelectorAll('.style-editor-comparison-column').length === 3 &&
+      !host.querySelector('[aria-label^="Copy comparison column"]'),
+    'Copying to capacity must hide further additions');
     const firstVariant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 1"]');
     const thirdVariant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 3"]');
     check(firstVariant && thirdVariant, 'Comparison variant selectors are missing');
@@ -828,20 +921,21 @@ async function testResponsiveWorkbench(): Promise<void> {
     await resize(600, 300);
     check(!host.querySelector<HTMLElement>('[aria-label="Comparison column 1"]')?.getClientRects().length,
       `The first column should be hidden at two-column capacity: ${Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column'))
-        .map((column) => `${column.getAttribute('aria-label')}:${column.dataset.active}:${column.dataset.visible}`).join(', ')}`);
+        .map((column) => `${column.getAttribute('aria-label')}:${column.dataset.active}:${column.dataset.visible}`).join(', ')}, ` +
+        `host=${host.clientWidth}, scroll=${host.querySelector<HTMLElement>('.style-editor-comparison-scroll')?.clientWidth}`);
     editText(mediumHeight, '40px');
     acknowledge();
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-small')!.styles.default, 'height') === '10px' &&
       variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-large')!.styles.default, 'height') === '60px',
     'Linked edits after resize must affect visible peers but not hidden columns');
     flushSync(() => mediumHeight.focus());
-    await resize(527, 300);
+    await resize(544, 300);
     check(!host.querySelector('[aria-label="Unlink Height values"]'), 'The link toggle must disappear for one fitting column');
     editText(mediumHeight, '80px');
     acknowledge();
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-large')!.styles.default, 'height') === '60px',
       'A retained link must not edit another column while only one fits');
-    await resize(780, 300);
+    await resize(818, 300);
     const restoredLink = host.querySelector<HTMLButtonElement>('[aria-label="Unlink Height values"]');
     check(restoredLink?.getAttribute('aria-pressed') === 'true', 'The link state must return when columns fit again');
     editText(mediumHeight, '160px');
@@ -864,14 +958,14 @@ async function testResponsiveWorkbench(): Promise<void> {
     nestedResizeObserver = new ResizeObserver(() => {});
     for (const element of host.querySelectorAll('.style-editor-comparison-column, .style-editor-comparison-columns'))
       nestedResizeObserver.observe(element);
-    for (const panelWidth of [779, 780, 700, 560, 561, 780, 779, 780])
+    for (const panelWidth of [817, 818, 700, 560, 561, 818, 817, 818])
       await resize(panelWidth, 300);
     check(resizeErrors.length === 0, `Resizing the workbench caused observer errors: ${resizeErrors.join(', ')}`);
     check(synchronousResizeChanges === 0, 'ResizeObserver callbacks must not synchronously change the observed layout');
     const savedThreeColumns = styleWorkbenchHub.current().columns;
     const savedThreeDrafts = styleWorkbenchHub.current().drafts;
     const editsBeforeResize = edits.length;
-    for (const panelWidth of [779, 700, 600]) {
+    for (const panelWidth of [817, 700, 600]) {
       await resize(panelWidth, 300);
       const visibleHeaders = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column'))
         .filter((element) => element.getClientRects().length);
@@ -890,7 +984,7 @@ async function testResponsiveWorkbench(): Promise<void> {
       check(styleWorkbenchHub.current().columns === savedThreeColumns && styleWorkbenchHub.current().drafts === savedThreeDrafts,
         'Resizing must not remove comparison columns or drafts');
     }
-    for (const [panelWidth, expected] of [[561, 2], [560, 2], [528, 2], [527, 1], [230, 1]]) {
+    for (const [panelWidth, expected] of [[561, 2], [560, 2], [545, 2], [544, 1], [230, 1]]) {
       await resize(panelWidth, panelWidth > 560 ? 291 : 241);
       const fittingHeaders = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column'))
         .filter((element) => element.getClientRects().length);
@@ -935,7 +1029,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(compactLimit?.getClientRects().length && !compactLimit.closest('[inert]'),
       'A collapsed group property must remain editable in the short layout');
     selectDropdown(compactProperty, 'width');
-    await resize(527, 240);
+    await resize(544, 240);
     check(!host.querySelector('[aria-label="Compact variant"]'),
       'The compact selector must disappear when only one column fits');
     await resize(600, 320);
@@ -951,7 +1045,7 @@ async function testResponsiveWorkbench(): Promise<void> {
         const before = responsiveProperties.getBoundingClientRect();
         const originBefore = responsiveEditor.getBoundingClientRect();
         const position = { x: before.left - originBefore.left, y: before.top - originBefore.top, width: before.width };
-        if (height === 290) check(divider.getClientRects().length && getComputedStyle(responsiveProperties).paddingLeft === '12px',
+        if (height === 290) check(divider.getClientRects().length && getComputedStyle(responsiveProperties).paddingLeft === '13px',
           'The short-wide divider and catalog must switch before the resize observer updates React state');
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         const after = responsiveProperties.getBoundingClientRect();
@@ -961,6 +1055,18 @@ async function testResponsiveWorkbench(): Promise<void> {
         `The property catalog must not shift after the ${height}px layout switch with preview visible: ${previewVisible}`);
       }
     }
+    const responsiveScroll = host.querySelector<HTMLElement>('.style-editor-comparison-scroll');
+    check(responsiveScroll, 'Responsive scrollport is missing');
+    const horizontalLine = getComputedStyle(divider, '::after');
+    const horizontalBounds = divider.getBoundingClientRect();
+    const editorBounds = responsiveEditor.getBoundingClientRect();
+    check(Math.abs(horizontalBounds.left + parseFloat(horizontalLine.left) - editorBounds.left - 16) < 1 &&
+      Math.abs(editorBounds.right - horizontalBounds.right + parseFloat(horizontalLine.right) - 16) < 1,
+    'The horizontal divider must be inset 16px from each panel edge');
+    responsiveProperties.scrollTop = responsiveProperties.scrollHeight;
+    check(responsiveProperties.scrollTop > 0 && parseFloat(getComputedStyle(responsiveScroll).paddingBottom) === 0 &&
+      Math.abs(responsiveProperties.getBoundingClientRect().bottom - editorBounds.bottom) < 1,
+    'Regular properties must scroll to the bottom without an outer padding gap');
     await resize(600, 240);
     const shortProperties = host.querySelector<HTMLElement>('.style-editor-native-properties');
     const shortCategories = shortProperties?.querySelector<HTMLElement>('.style-editor-property-categories');
@@ -970,21 +1076,45 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(shortProperties && shortCategories && shortHeader && visiblePreviews().length === 1 &&
       visiblePreviews()[0].querySelector<HTMLElement>('.style-editor-native-preview')?.getClientRects().length,
     'Short-wide must show one active preview beside the property catalog');
+    shortProperties.scrollTop = shortProperties.scrollHeight;
+    check(shortProperties.scrollTop > 0 && parseFloat(getComputedStyle(responsiveScroll).paddingBottom) === 0 &&
+      Math.abs(shortProperties.getBoundingClientRect().bottom - responsiveEditor.getBoundingClientRect().bottom) < 1,
+    'Short-wide properties must scroll to the bottom without an outer padding gap');
+    shortProperties.scrollTop = 0;
     const shortSelector = visiblePreviews()[0].querySelector<HTMLElement>('.style-editor-comparison-selectors .fray-native-dropdown');
+    const shortClose = visiblePreviews()[0].querySelector<HTMLElement>('[aria-label^="Remove comparison column"]');
     const firstCategory = shortCategories.querySelector<HTMLElement>('button');
+    const firstShortGroup = shortProperties.querySelector<HTMLElement>('.style-editor-property-group');
     check(shortSelector && firstCategory &&
       Math.abs(shortSelector.getBoundingClientRect().top - firstCategory.getBoundingClientRect().top) < 1,
     `Short-wide category chips must align with the preview controls: ${shortSelector?.getBoundingClientRect().top}, ${firstCategory?.getBoundingClientRect().top}`);
+    check(shortClose &&
+      Math.abs((shortClose.getBoundingClientRect().top + shortClose.getBoundingClientRect().bottom) / 2 -
+        (shortSelector.getBoundingClientRect().top + shortSelector.getBoundingClientRect().bottom) / 2) < 0.1,
+    'Short-wide remove button must be centered on the first dropdown');
+    check(firstShortGroup &&
+      Math.abs(firstShortGroup.getBoundingClientRect().top - shortCategories.getBoundingClientRect().bottom - 16) < 1,
+    'Short-wide categories must have a 16px gap above the properties');
     const previewWidth = shortHeader.getBoundingClientRect().width;
     await resize(800, 240);
     check(Math.abs(shortHeader.getBoundingClientRect().width - previewWidth) < 1,
       'The short-wide preview must size to its contents rather than a percentage of the panel');
     const verticalDivider = host.querySelector<HTMLElement>('[aria-label="Resize preview width"]');
+    const previewColumnStyle = getComputedStyle(visiblePreviews()[0]);
     check(verticalDivider?.getClientRects().length && verticalDivider.getAttribute('aria-orientation') === 'vertical' &&
       getComputedStyle(verticalDivider).cursor === 'col-resize' &&
-      parseFloat(getComputedStyle(verticalDivider, '::after').top) > 0 &&
-      parseFloat(getComputedStyle(verticalDivider, '::after').bottom) > 0,
-    'Short-wide must show an inset vertical preview divider');
+      parseFloat(getComputedStyle(verticalDivider, '::after').top) === parseFloat(previewColumnStyle.paddingTop) &&
+      parseFloat(getComputedStyle(verticalDivider, '::after').bottom) === parseFloat(previewColumnStyle.paddingBottom) &&
+      Math.abs(verticalDivider.getBoundingClientRect().top + parseFloat(getComputedStyle(verticalDivider, '::after').top) -
+        responsiveEditor.getBoundingClientRect().top - 16) < 1 &&
+      Math.abs(responsiveEditor.getBoundingClientRect().bottom - verticalDivider.getBoundingClientRect().bottom +
+        parseFloat(getComputedStyle(verticalDivider, '::after').bottom) - 16) < 1,
+    'Short-wide divider must meet the preview column padding at both ends');
+    const verticalLine = getComputedStyle(verticalDivider, '::after');
+    let verticalLineLeft = verticalDivider.getBoundingClientRect().left + parseFloat(verticalLine.left);
+    check(Math.abs(verticalLineLeft - visiblePreviews()[0].getBoundingClientRect().right - 16) < 0.1 &&
+      Math.abs(firstCategory.getBoundingClientRect().left - verticalLineLeft - parseFloat(verticalLine.width) - 16) < 0.1,
+    'Short-wide preview and properties must each have 16px of space beside the visible divider line');
     verticalDivider.setPointerCapture = () => {};
     const beforeWidthResize = edits.length;
     flushSync(() => verticalDivider.dispatchEvent(new PointerEvent('pointerdown', {
@@ -997,6 +1127,10 @@ async function testResponsiveWorkbench(): Promise<void> {
     flushSync(() => verticalDivider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 21 })));
     check(Math.abs(shortHeader.offsetWidth - (previewWidth + 60)) <= 1,
       'Dragging the vertical divider must widen the preview');
+    verticalLineLeft = verticalDivider.getBoundingClientRect().left + parseFloat(getComputedStyle(verticalDivider, '::after').left);
+    check(Math.abs(verticalLineLeft - visiblePreviews()[0].getBoundingClientRect().right - 16) < 0.1 &&
+      Math.abs(firstCategory.getBoundingClientRect().left - verticalLineLeft - parseFloat(verticalLine.width) - 16) < 0.1,
+    'Resizing must preserve 16px of space on both sides of the short-wide divider');
     const widened = shortHeader.offsetWidth;
     flushSync(() => verticalDivider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' })));
     check(Math.abs(shortHeader.offsetWidth - (widened - 10)) <= 1,
@@ -1055,6 +1189,14 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(shortSize?.getClientRects().length && shortSize.getAttribute('aria-expanded') === 'true' &&
       shortLimits?.getClientRects().length && shortLimits.getAttribute('aria-expanded') === 'false',
     'Short-wide must retain the independent Dimension accordion groups');
+    const shortName = heightRow?.querySelector<HTMLElement>('.style-editor-property-name');
+    check(shortSize.lastChild && shortName, 'Short-wide Dimension heading or property name is missing');
+    const shortTitle = document.createRange();
+    shortTitle.selectNodeContents(shortSize.lastChild);
+    const shortLine = shortName.closest<HTMLElement>('.style-editor-property-line');
+    check(shortLine && Math.abs(shortTitle.getBoundingClientRect().left - shortName.getBoundingClientRect().left) < 1 &&
+      Math.abs(shortName.getBoundingClientRect().left - shortLine.getBoundingClientRect().left - 8) < 1,
+    'Short-wide property names must align with their group heading and retain row padding');
     flushSync(() => shortLimits.click());
     check(shortLimits.getAttribute('aria-expanded') === 'true' && shortSize.getAttribute('aria-expanded') === 'true',
       'Expanding one short-wide group must not change another');
@@ -1129,7 +1271,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(host.querySelector<HTMLElement>('[aria-label="Comparison column 2"]')?.getClientRects().length &&
       host.querySelector<HTMLElement>('[aria-label="Comparison column 3"]')?.getClientRects().length,
     'The fitting group must survive widening');
-    await resize(780, 300);
+    await resize(818, 300);
     check(Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column')).every((element) => element.getClientRects().length) &&
       !host.querySelector('[aria-label="Visible comparison column"]'),
     'Growing to the exact threshold must restore all columns');
@@ -1141,7 +1283,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     await resize(600, 300);
     check(selectionLine.getAttribute('data-row-selected') === 'true',
       'Hiding the unselected column must promote the remaining selected values to a whole row');
-    await resize(780, 300);
+    await resize(818, 300);
     check(selectionLine.getAttribute('data-row-selected') === 'false',
       'Showing an unselected column must return the property to individual value selection');
     flushSync(() => selectable[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
@@ -1149,7 +1291,8 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(removeThird, 'Third column remove control is missing');
     flushSync(() => removeThird.click());
     acknowledge();
-    check(!copy.disabled && host.querySelectorAll('.style-editor-comparison-column').length === 2,
+    check(host.querySelector('[aria-label="Copy comparison column 1"]') &&
+      host.querySelectorAll('.style-editor-comparison-column').length === 2,
       'Removing a column must restore capacity');
     const secondComponent = headers[1].querySelector<HTMLButtonElement>('[aria-label="Component for column 2"]');
     check(secondComponent, 'Second component selector is missing');
@@ -1157,10 +1300,9 @@ async function testResponsiveWorkbench(): Promise<void> {
     await resize(560, 241);
     check(headers[0].getClientRects().length > 0 && headers[1].getClientRects().length > 0,
       'Narrow and tall must show both comparison headers when they fit');
-    const narrowCopy = headers[1].querySelector<HTMLElement>('[aria-label="Copy comparison column 2"]');
     const narrowRemove = headers[1].querySelector<HTMLElement>('[aria-label="Remove comparison column 2"]');
-    check(narrowCopy?.getClientRects().length && narrowRemove?.getClientRects().length,
-      'Tall layouts must retain copy and remove controls');
+    check(!headers[1].querySelector('[aria-label="Copy comparison column 2"]') && narrowRemove?.getClientRects().length,
+      'Tall layouts must retain remove controls while hiding unavailable copy controls');
     check(toggle.getClientRects().length > 0 && toggle.getAttribute('aria-expanded') === 'true',
       'Narrow preview toggle is missing');
     flushSync(() => toggle.click());
@@ -1194,8 +1336,11 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(headers[0].getClientRects().length && headers[1].getClientRects().length &&
       widths[0].value === 'invalid-value' && widths[1].value === 'invalid-value',
     'Wide and tall must restore both columns and their drafts');
-    check(plus.getClientRects().length && narrowCopy.getClientRects().length,
-      'Copy buttons must return when the editor becomes wide');
+    check(!host.querySelector('[aria-label^="Copy comparison column"]'),
+      'Copy buttons must remain hidden while another column would not fit');
+    await resize(818, 300);
+    check(host.querySelectorAll('[aria-label^="Copy comparison column"]').length === 2,
+      'Copy buttons must return when another column fits');
     await resize(700, 300);
     editText(widths[1], 'different-invalid');
     acknowledge();
@@ -1328,9 +1473,9 @@ async function testResponsiveWorkbench(): Promise<void> {
 }
 
 /**
- * Verifies the always-visible header icon moves with the panel's unfurling controls.
- * The icon must stay separate from the animated menu and match its controls.
- * This checks the real panel frame; see {@link Panel}.
+ * Verifies panel edge spacing and the Style Editor's unfurling header controls.
+ * The icon and content must fit the shared panel frame without changing its layout.
+ * This checks real panel frames; see {@link Panel}.
  */
 async function testStyleEditorHeaderControl(): Promise<void> {
   const host = document.createElement('div');
@@ -1349,6 +1494,10 @@ async function testStyleEditorHeaderControl(): Promise<void> {
     const controls = host.querySelector<HTMLElement>('.panel-controls');
     const title = host.querySelector<HTMLElement>('.panel-title');
     check(toggle && handle && controls && title, 'Style Editor panel header controls are missing');
+    const titleStyle = getComputedStyle(title);
+    check(titleStyle.paddingTop === '16px' && titleStyle.paddingLeft === '16px' &&
+      getComputedStyle(host.querySelector<HTMLElement>('.style-editor-comparison-scroll')!).paddingLeft === '16px',
+    'The Style Editor title and content must use 16px panel-edge spacing');
     const closed = toggle.getBoundingClientRect();
     const handleBounds = handle.getBoundingClientRect();
     check(closed.width === handleBounds.width && closed.height === handleBounds.height &&
@@ -1388,6 +1537,28 @@ async function testStyleEditorHeaderControl(): Promise<void> {
     host.style.height = '260px';
     await new Promise<void>((resolve) => setTimeout(resolve, 80));
     check(minimum === null, 'The hidden short-narrow preview must release its content minimum');
+    flushSync(() => root.render(<NotificationProvider>
+      {[applicationPreferencesPanelType, projectPreferencesPanelType].map((type) => {
+        const kind = panelKindOf(type);
+        return <Panel key={type} title={kind.title(type)} front={kind.front} canFlip={false} showMenu={false}
+          onHandlePointerDown={() => {}} onHandlePointerMove={() => {}}
+          onHandlePointerUp={() => {}} onHandlePointerCancel={() => {}} onHandleLostPointerCapture={() => {}} />;
+      })}
+    </NotificationProvider>));
+    const preferencePanels = host.querySelectorAll<HTMLElement>('.panel');
+    check(preferencePanels.length === 2, 'Both preferences panels must be rendered');
+    for (const panel of preferencePanels) {
+      const panelTitle = panel.querySelector<HTMLElement>('.panel-title');
+      const content = panel.querySelector<HTMLElement>('.preferences-panel');
+      check(panelTitle && content && getComputedStyle(panelTitle).paddingTop === '16px' &&
+        getComputedStyle(panelTitle).paddingLeft === '16px' &&
+        getComputedStyle(content).paddingTop === '16px' && getComputedStyle(content).paddingLeft === '16px' &&
+        getComputedStyle(content).paddingRight === '16px' && getComputedStyle(content).paddingBottom === '0px',
+      'Preferences titles and content must have 16px edge spacing and no scroll-end padding');
+      const lastSection = content.querySelector<HTMLElement>('section:last-child');
+      check(!lastSection || getComputedStyle(lastSection).marginBottom === '0px',
+        'The last preferences section must not leave a scroll-end gap');
+    }
   } finally {
     flushSync(() => root.unmount());
     host.remove();
@@ -1538,6 +1709,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
   }
   try {
     flushSync(() => root.render(<Probe switched={false} />));
+    check(!host.querySelector('[title]'), 'Style Editor properties must not expose native tooltips');
     const textBefore = textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!;
     const originalDefault = textBefore.styles.default;
     const originalHover = textBefore.styles.hover;
@@ -1546,7 +1718,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       textVariantHub.updateBuiltInState('fray-text-default', 'hover', '');
     });
     const inheritedBox = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Text Default box-sizing"]');
-    check(inheritedBox?.closest('.style-editor-property-value')?.getAttribute('title') === 'Value from Default state',
+    check(inheritedBox && inheritedBox.closest('.style-editor-property-value')?.classList.contains('is-inherited'),
       'Hover property must inherit the Default-state declaration');
     checkDropdownSelection(inheritedBox, 'border-box');
     selectDropdown(inheritedBox, 'border-box');
@@ -1600,6 +1772,16 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!.styles.default, 'width') === '12px' &&
       variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.hover, 'width') === '24px' &&
       operations.length === beforeMenuPaste + 1, 'Menu paste must use the shared validated batch edit');
+    flushSync(() => widthCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    const resetMenu = menuRequests.at(-1)!;
+    check(resetMenu.canReset, 'Selected authored values must enable Reset');
+    const beforeReset = operations.length;
+    flushSync(() => { for (const listener of menuListeners) listener('stale-menu', 'reset', ''); });
+    check(operations.length === beforeReset, 'A stale menu must not reset selected values');
+    flushSync(() => { for (const listener of menuListeners) listener(resetMenu.id, 'reset', ''); });
+    check(!buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('width:') &&
+      !textVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-text-default')?.styles.hover.includes('width:') &&
+      operations.length === beforeReset + 1, 'Reset must remove selected values across catalogs as one edit');
     flushSync(() => {
       buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'width: 10px');
       textVariantHub.updateBuiltInState('fray-text-default', 'hover', 'width: 20px');
@@ -1794,8 +1976,22 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const restored = host.querySelectorAll<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]');
     check(restored.length === 2 && restored[0].value === 'invalid-first' && restored[1].value === 'invalid-second',
       'Changing a column selection discarded its draft');
+    const staleCell = restored[0].closest<HTMLElement>('.style-editor-property-value')!;
+    flushSync(() => staleCell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    flushSync(() => staleCell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    const staleReset = menuRequests.at(-1)!;
+    check(staleReset.canReset, 'An unfinished property draft must enable Reset');
+    flushSync(() => root.render(<Probe switched />));
+    const beforeStaleReset = operations.length;
+    flushSync(() => { for (const listener of menuListeners) listener(staleReset.id, 'reset', ''); });
+    check(operations.length === beforeStaleReset, 'A menu opened for another variant must not reset its replacement');
+    flushSync(() => root.render(<Probe switched={false} />));
     flushSync(() => root.render(<Probe switched={false} locked />));
-    check(restored[0].disabled, 'Synchronization must disable editing');
+    const lockedInput = host.querySelector<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]');
+    check(lockedInput?.disabled, 'Synchronization must disable editing');
+    const lockedCell = lockedInput.closest<HTMLElement>('.style-editor-property-value')!;
+    flushSync(() => lockedCell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    check(menuRequests.at(-1)?.canReset === false, 'Reset must be disabled when a selected column is locked');
     togglePropertyMode(host, 'Fray Button Medium max-width', 0);
     check(host.querySelectorAll('[aria-label="No graphical control available for Fray Button Medium max-width"]').length === 1 &&
       host.querySelector<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]')?.value === 'invalid-second',
@@ -1812,6 +2008,9 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const draftCell = restoredAfterRemoval[0].closest<HTMLElement>('.style-editor-property-value')!;
     flushSync(() => draftCell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
     check(menuRequests.at(-1)?.canPaste === false, 'Menu paste must be disabled when it would overwrite an unfinished property draft');
+    resetProperty(host, 'Fray Button Medium max-width');
+    check(restoredAfterRemoval[0].value !== 'invalid-first' && restoredAfterRemoval[1].value === 'invalid-second',
+      'Reset must discard only selected property drafts');
     const allCells = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'));
     const hiddenCell = allCells[1];
     hiddenCell.style.display = 'none';
@@ -2537,6 +2736,9 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
     const input = host.querySelector<HTMLInputElement>('[aria-label="Styled autocomplete"]');
     const dropdown = host.querySelector<HTMLButtonElement>('[aria-label="Shared dropdown"]');
     check(input && dropdown, 'Shared menu controls are missing');
+    check(getComputedStyle(input).backgroundColor === getComputedStyle(dropdown).backgroundColor &&
+      getComputedStyle(input).borderColor === getComputedStyle(dropdown).borderColor,
+    'The idle Autocomplete must match the Dropdown trigger appearance');
     flushSync(() => { input.click(); dropdown.click(); });
     await new Promise<void>((resolve) => setTimeout(resolve, 600));
     await settle();
@@ -2883,9 +3085,9 @@ export function unmountDropdownProbe(): void {
 }
 
 /**
- * Verifies intrinsic dropdown sizing as options and available space change.
- * The closed trigger fits its selection without overflowing a narrow parent.
- * This compares it with a measured label like a tailor checking a garment; see {@link NativeDropdown}.
+ * Verifies dropdown and numeric autocomplete sizing as options and available space change.
+ * Closed controls fit their values or fill their parent without overflowing it.
+ * This compares them with measured labels like a tailor checking a garment; see {@link NativeDropdown}.
  */
 export function testDropdownSizing(): void {
   const host = document.createElement('div');
@@ -2948,6 +3150,37 @@ export function testDropdownSizing(): void {
       render('short');
       check(Math.abs(dropdown.getBoundingClientRect().width - width) < 1,
         'Updated options must not change the closed selected-label width');
+      /** Renders a keyword-enabled numeric control. @param widthMode Control sizing. */
+      function renderNumeric(widthMode: 'options' | 'fill'): void {
+        flushSync(() => root.render(<NativeScrollableText key={widthMode} aria-label="Sizing numeric autocomplete"
+          value="2px" rules={{ units: ['px'], step: 1 }} keywords={[{ value: 'auto', label: 'auto' }]}
+          widthMode={widthMode} onChange={() => {}} />));
+      }
+      renderNumeric('options');
+      const numeric = host.querySelector<HTMLButtonElement>('[aria-label="Sizing numeric autocomplete"]');
+      check(numeric && numeric.dataset.widthMode === 'options', 'Content-sized numeric autocomplete is missing');
+      const numericStyle = getComputedStyle(numeric);
+      const numericLabel = numeric.querySelector<HTMLElement>('.fray-native-dropdown-value');
+      check(numericLabel && Math.abs(numeric.getBoundingClientRect().width -
+        (numericLabel.getBoundingClientRect().width + 7 + Number.parseFloat(numericStyle.columnGap) +
+          Number.parseFloat(numericStyle.paddingLeft) + Number.parseFloat(numericStyle.paddingRight) +
+          Number.parseFloat(numericStyle.borderLeftWidth) + Number.parseFloat(numericStyle.borderRightWidth))) < 2,
+      'Content-sized numeric autocomplete must fit its value');
+      flushSync(() => numeric.click());
+      let numericInput = host.querySelector<HTMLInputElement>('input[aria-label="Sizing numeric autocomplete"]');
+      check(numericInput?.parentElement?.dataset.widthMode === 'options' &&
+        numericInput.getBoundingClientRect().width < host.getBoundingClientRect().width,
+      'Editing must retain content sizing for numeric autocomplete');
+      renderNumeric('fill');
+      const fillNumeric = host.querySelector<HTMLButtonElement>('[aria-label="Sizing numeric autocomplete"]');
+      check(fillNumeric?.dataset.widthMode === 'fill' &&
+        Math.abs(fillNumeric.getBoundingClientRect().width - host.getBoundingClientRect().width) < 1,
+      'Fill-width numeric autocomplete must occupy its parent');
+      flushSync(() => fillNumeric.click());
+      numericInput = host.querySelector<HTMLInputElement>('input[aria-label="Sizing numeric autocomplete"]');
+      check(numericInput?.parentElement?.dataset.widthMode === 'fill' &&
+        Math.abs(numericInput.getBoundingClientRect().width - host.getBoundingClientRect().width) < 1,
+      'Editing must retain fill sizing for numeric autocomplete');
     } finally {
       label.remove();
     }
@@ -3729,7 +3962,7 @@ export function unmountStatusIconPreviewProbe(): void {
  */
 export function mountProcessIndicatorPreviewProbe(): void {
   processIndicatorVariantHub.setSender(() => {});
-  const id = processIndicatorVariantHub.copy('fray-process-indicator-default', `Process preview ${crypto.randomUUID()}`);
+  const id = processIndicatorVariantHub.copy('fray-process-indicator-engine', `Process preview ${crypto.randomUUID()}`);
   const variant = processIndicatorVariantHub.current().variants.find((item) => item.id === id);
   check(variant, 'Process preview variant is missing');
   processIndicatorVariantHub.update(id, variant.name, {
@@ -3884,6 +4117,17 @@ export async function testStyleEditor(): Promise<void> {
     const older = document.querySelector<HTMLElement>('.console-older:not(.console-scroll-down)');
     const scrollDown = document.querySelector<HTMLElement>('.console-scroll-down');
     check(consoleSearch && older && scrollDown, 'Console controls are missing');
+    const consolePanel = consoleSearch.closest<HTMLElement>('.panel');
+    const consoleEntries = consolePanel?.querySelector<HTMLElement>('.console-entries');
+    const consoleFooter = consolePanel?.querySelector<HTMLElement>('.console-footer');
+    const consoleTitle = consolePanel?.querySelector<HTMLElement>('.panel-title');
+    check(consoleEntries && consoleFooter && consoleTitle &&
+      getComputedStyle(consoleTitle).paddingTop === '16px' && getComputedStyle(consoleTitle).paddingLeft === '16px' &&
+      getComputedStyle(consoleEntries).paddingLeft === '16px' && getComputedStyle(consoleEntries).paddingRight === '16px' &&
+      getComputedStyle(consoleEntries).paddingBottom === '8px' &&
+      getComputedStyle(consoleFooter).paddingLeft === '16px' && getComputedStyle(consoleFooter).paddingRight === '16px' &&
+      getComputedStyle(consoleFooter).paddingBottom === '16px',
+    'Console title and content must have 16px edge spacing and 8px below the entries');
     check(older.classList.contains('fray-native-button') && scrollDown.classList.contains('fray-native-button'),
       'Console controls must use native buttons');
     check(older.dataset.frayVariant === 'fray-button-contained-medium' &&
@@ -3963,8 +4207,8 @@ export async function testStyleEditor(): Promise<void> {
       statusIconMenuVariantHub.current().variants.some((variant) => variant.id === 'fray-status-icon-menu-default'),
     'Older registries without Status Icon Menu data must load the packaged default');
     check(processIndicatorVariantHub.current().ready &&
-      processIndicatorVariantHub.current().variants.some((variant) => variant.id === 'fray-process-indicator-default'),
-    'Older registries without Process Indicator data must load the packaged default');
+      processIndicatorVariantHub.current().variants.length === 5,
+    'Process Indicator registry must load its five packaged variants');
     check(linkVariantHub.current().ready &&
       linkVariantHub.current().variants.some((variant) => variant.id === 'fray-link-default'),
     'Older registries without Link data must load the packaged default');
@@ -3989,6 +4233,12 @@ export async function testStyleEditor(): Promise<void> {
     check(previews.every((preview) => preview.getBoundingClientRect().width > 0) &&
       Math.abs(previews[0].getBoundingClientRect().top - previews[1].getBoundingClientRect().top) < 1,
     'Wide, tall panels should show previews side by side');
+    const previewLabel = previews[0].querySelector<HTMLElement>(':scope > .fray-native-text');
+    const labeledPreview = previews[0].querySelector<HTMLElement>('.fray-native-button-preview');
+    check(previewLabel && labeledPreview &&
+      Math.abs(labeledPreview.getBoundingClientRect().top - previewLabel.getBoundingClientRect().bottom - 16) < 1 &&
+      previews[0].getBoundingClientRect().bottom - labeledPreview.getBoundingClientRect().bottom >= 15.5,
+    'Labeled previews must retain at least 16px above and below the component');
     const widthValues = Array.from(widthRow.querySelectorAll<HTMLElement>('.style-editor-property-value'));
     check(widthValues.every((value) => value.getBoundingClientRect().width > 0) &&
       Math.abs(widthValues[0].getBoundingClientRect().top - widthValues[1].getBoundingClientRect().top) < 1,
@@ -4107,9 +4357,7 @@ export async function testStyleEditor(): Promise<void> {
     editText(builtInWidth, '101px');
     check(buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('101px'),
       'Built-in property edit was not saved as an override');
-    const resetWidth = native.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Button Medium width declarations"]');
-    check(resetWidth, 'Built-in property reset is missing');
-    flushSync(() => resetWidth.click());
+    resetProperty(native, 'Fray Button Medium width');
     check(!buttonVariantHub.current().builtInOverrides.some((item) => item.id === 'fray-button-medium'),
       'Resetting a built-in property did not remove its override');
     editText(builtInWidth, '102px');
@@ -4122,6 +4370,10 @@ export async function testStyleEditor(): Promise<void> {
     check(builtInCss.getAttribute('aria-invalid') === 'true' &&
       buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes('102px'),
       'Invalid built-in CSS must remain a draft without replacing valid overrides');
+    const blockedCell = propertyCell(native, 'Fray Button Medium width');
+    flushSync(() => blockedCell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    flushSync(() => blockedCell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    check(menuRequests.at(-1)?.canReset === false, 'Unfinished raw CSS must disable property Reset');
     const resetVariant = Array.from(native.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === 'Reset to defaults');
     check(resetVariant, 'Built-in variant reset is missing');
@@ -4455,8 +4707,7 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => resettableOutline.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     const resetDraft = native.querySelector<HTMLInputElement>('input[aria-label="Test variant outline-width"]')!;
     editText(resetDraft, 'bad-unit');
-    const resetOutline = native.querySelector<HTMLButtonElement>('[aria-label="Remove Test variant outline-width declarations"]')!;
-    flushSync(() => resetOutline.click());
+    resetProperty(native, 'Test variant outline-width');
     const resetOutlineValue = propertyCssInput(native, 'Test variant outline-width').value;
     check(resetOutlineValue === variantDeclarationValue(
       buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default, 'outline-width'),
@@ -4565,7 +4816,7 @@ export async function testStyleEditor(): Promise<void> {
     editText(width, '100px');
     selectDropdown(state, 'hover');
     const inheritedWidth = native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value');
-    check(inheritedWidth?.classList.contains('is-inherited') && inheritedWidth.getAttribute('title') === 'Value from Default state',
+    check(inheritedWidth?.classList.contains('is-inherited') && !inheritedWidth.hasAttribute('title'),
       'An absent state value should show the dimmed Default-state declaration');
     const hoverWidth = propertyCssInput(native, 'Test variant width');
     check(hoverWidth.value === '100px', 'Default width was not shown in the hover state');
@@ -4652,9 +4903,7 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => autoOption.click());
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
       'width') === 'auto', 'Selecting the displayed implicit value must create an explicit declaration');
-    const resetTextWidth = textEditor.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Text Default width declarations"]');
-    check(resetTextWidth, 'Default width reset is missing');
-    flushSync(() => resetTextWidth.click());
+    resetProperty(textEditor, 'Fray Text Default width');
     let textBox = textEditor.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Text Default box-sizing"]');
     check(textBox && textCss.value === '', 'Unset box sizing must not create an override');
     const boxCss = propertyCssInput(textEditor, 'Fray Text Default box-sizing');
@@ -4673,8 +4922,7 @@ export async function testStyleEditor(): Promise<void> {
     check(!textEditor.querySelector('[aria-label="Remove Fray Text Default box-sizing declarations"]') &&
       !textEditor.querySelector('[aria-label="Edit CSS for Fray Text Default box-sizing"]'),
     'Dropdown property controls should not show the reset or mode buttons');
-    const textOverride = textVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-text-default')?.styles.default ?? '';
-    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'default', updateVariantDeclaration(textOverride, 'box-sizing', '')));
+    resetProperty(textEditor, 'Fray Text Default box-sizing');
     const unsetNumeric: Record<string, string[]> = {
       'Padding and margin': ['padding-top', 'margin-left'],
       Background: ['background-position', 'background-position-x', 'background-position-y', 'background-size'],
@@ -4736,7 +4984,7 @@ export async function testStyleEditor(): Promise<void> {
         options.every((option) => CSS.supports(property, option.value)),
       `Keyword menu for ${property} must include valid property and CSS-wide choices`);
       const defaultValue = stylePropertyDefault(property);
-      if (menu.closest('.style-editor-property-value')?.getAttribute('title') === 'CSS default' &&
+      if (menu.closest('.style-editor-property-value')?.classList.contains('is-inherited') &&
           options.some((option) => option.value === defaultValue)) {
         if (menu.classList.contains('fray-scrubbing-value'))
           check(menu.textContent === defaultValue, `Implicit ${property} must show ${defaultValue}`);
@@ -4749,8 +4997,8 @@ export async function testStyleEditor(): Promise<void> {
     const missingDefaults: string[] = [];
     for (const category of Array.from(textCategories.querySelectorAll<HTMLButtonElement>('button'), (button) => button.textContent ?? '')) {
       chooseTextCategory(category);
-      for (const cell of textEditor.querySelectorAll<HTMLElement>('.style-editor-property-value[title="CSS default"]')) {
-        const property = cell.closest('.style-editor-property-row')?.querySelector<HTMLElement>('.style-editor-property-title')?.title;
+      for (const cell of textEditor.querySelectorAll<HTMLElement>('.style-editor-property-value.is-inherited')) {
+        const property = cell.closest<HTMLElement>('.style-editor-property-row')?.dataset.propertyName;
         if (!property) continue;
         const label = `Fray Text Default ${property}`;
         if (!cell.getAttribute('aria-label')?.startsWith(`${label} property`)) continue;
@@ -4855,7 +5103,9 @@ export async function testStyleEditor(): Promise<void> {
     check(keywordZ.textContent === 'auto' &&
       keywordZ.classList.contains('fray-scrubbing-value'), 'Selected keywords must use the scrollable value appearance');
     keywordZ.setPointerCapture = () => {};
-    flushSync(() => keywordZ.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 35, clientX: 10 })));
+    const keywordArrow = keywordZ.querySelector<HTMLElement>('.fray-native-menu-indicator');
+    check(keywordArrow, 'Numeric autocomplete must show a dropdown indicator');
+    flushSync(() => keywordArrow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 35, clientX: 10 })));
     flushSync(() => keywordZ.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 35, buttons: 1, clientX: 14 })));
     flushSync(() => keywordZ.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 35, clientX: 14 })));
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
@@ -4943,9 +5193,7 @@ export async function testStyleEditor(): Promise<void> {
       .find((button) => button.textContent === 'Typography');
     check(textTypography, 'Text typography category is missing');
     flushSync(() => textTypography.click());
-    const resetTextSize = textEditor.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Text Default font-size declarations"]');
-    check(resetTextSize, 'Text property reset is missing');
-    flushSync(() => resetTextSize.click());
+    resetProperty(textEditor, 'Fray Text Default font-size');
     check(getComputedStyle(textPreview).fontSize === '12px', 'Text property reset did not restore the packaged font size');
     const textName = textEditor.querySelector<HTMLInputElement>('[aria-label="New variant name"]');
     const textCreate = Array.from(textEditor.querySelectorAll<HTMLButtonElement>('button'))
@@ -5291,47 +5539,57 @@ export async function testStyleEditor(): Promise<void> {
     check(menuPicker, 'Status Icon Menu component selector is missing');
     selectDropdown(menuPicker, 'process-indicator');
     const processEditor = panel.querySelector<HTMLElement>('[data-component-editor="process-indicator"]');
-    const processCss = processEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Default Default CSS"]');
+    const processCss = processEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Engine Default CSS"]');
     const processPreview = processEditor?.querySelector<HTMLElement>('.fray-native-process-indicator-preview');
     const processSelect = processEditor?.querySelector<HTMLButtonElement>('[aria-label="Process Indicator preview process"]');
-    check(processEditor && !processEditor.hidden && menuEditor.hidden && processCss && processPreview && processSelect,
-      'Process Indicator editor, selector, or preview is missing');
+    check(processEditor && !processEditor.hidden && menuEditor.hidden && processCss && processPreview && !processSelect,
+      'Process Indicator editor must show the Engine variant without a process selector');
     const previewBars = Array.from(processPreview.querySelectorAll<HTMLElement>('.fray-native-process-indicator-bar'));
     check(previewBars.length === 5 && previewBars.map((bar) => bar.dataset.active).join(',') === 'false,true,false,false,false' &&
       getComputedStyle(processPreview).width === '24px' && getComputedStyle(processPreview).height === '12px',
     'Process Indicator preview must match the existing Engine indicator');
-    for (const [index, process] of ['2', '1', '3', '4', '5'].entries()) {
-      selectDropdown(processSelect, process);
-      check(previewBars.every((bar, barIndex) => bar.dataset.active === String(index === barIndex)),
-        `Process preview did not select the correct bar for ${process}`);
-    }
     const processHost = document.createElement('div');
     document.body.appendChild(processHost);
     const processRoot = createRoot(processHost);
     try {
-      flushSync(() => processRoot.render(<NativeProcessIndicator selectedProcess={99} label="Process 99" />));
+      const presetVariants = processIndicatorPresets.map(({ id }) =>
+        processIndicatorVariantHub.current().variants.find((variant) => variant.id === id)!);
+      flushSync(() => processRoot.render(<NativeComponentPreviews component="process-indicator" selected={presetVariants}
+        state="default" previewId={presetVariants[0].id} />));
+      const presetPreviews = processHost.querySelectorAll<HTMLElement>('.fray-native-process-indicator-preview');
+      check(presetPreviews.length === 5 && !processHost.querySelector('[aria-label="Process Indicator preview process"]'),
+        'Each process must have its own preview without a process selector');
+      presetPreviews.forEach((preview, index) => {
+        const bars = Array.from(preview.querySelectorAll<HTMLElement>('.fray-native-process-indicator-bar'));
+        check(bars.every((bar, barIndex) => bar.dataset.active === String(index === barIndex)),
+          `Process variant ${processIndicatorPresets[index].id} must highlight its own bar`);
+      });
+      flushSync(() => processRoot.render(<NativeProcessIndicator selectedProcess={1} label="Fray Engine" />));
       const indicator = processHost.querySelector<HTMLElement>('.fray-native-process-indicator');
-      check(indicator && indicator.getAttribute('role') === 'img' && indicator.getAttribute('aria-label') === 'Process 99' &&
-        !indicator.querySelector('[data-active="true"]'), 'Unknown processes must remain labeled with no selected bar');
+      check(indicator && indicator.dataset.frayVariant === 'fray-process-indicator-engine' &&
+        indicator.getAttribute('role') === 'img' && indicator.getAttribute('aria-label') === 'Fray Engine',
+      'Known processes must select their own variant and retain their accessible label');
       editText(processCss, 'width: 48px; --fray-process-indicator-bar-color: rgb(7, 8, 9); --fray-process-indicator-inactive-opacity: .4');
       check(getComputedStyle(indicator).width === '48px' && getComputedStyle(processPreview).width === '48px' &&
         getComputedStyle(previewBars[0]).backgroundColor === 'rgb(7, 8, 9)' &&
-        getComputedStyle(previewBars[0]).opacity === '0.4' && getComputedStyle(previewBars[4]).opacity === '1',
+        getComputedStyle(previewBars[0]).opacity === '0.4' && getComputedStyle(previewBars[1]).opacity === '1',
       'Indicator edits must reach real indicators, preview bars, and selected states');
       const processState = processEditor.querySelector<HTMLButtonElement>('[aria-label="Process Indicator variant state"]');
       check(processState, 'Process Indicator state selector is missing');
       selectDropdown(processState, 'hover');
-      const processHover = processEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Default Hover CSS"]');
+      const processHover = processEditor.querySelector<HTMLTextAreaElement>('[aria-label="Fray Process Indicator Engine Hover CSS"]');
       check(processHover, 'Process Indicator hover editor is missing');
       editText(processHover, 'width: 55px');
       check(getComputedStyle(processPreview).width === '55px', 'Process Indicator preview must show its selected state');
       let copiedProcess = '';
+      let copiedMain = '';
       let retainedMenu = '';
       flushSync(() => {
         retainedMenu = statusIconMenuVariantHub.copy('fray-status-icon-menu-default', 'Process test menu');
-        copiedProcess = processIndicatorVariantHub.copy('fray-process-indicator-default', 'Custom process indicator');
+        copiedProcess = processIndicatorVariantHub.copy('fray-process-indicator-engine', 'Custom process indicator');
+        copiedMain = processIndicatorVariantHub.copy('fray-process-indicator-main', 'Custom Main indicator');
       });
-      const operation = variantOperations[variantOperations.length - 1];
+      let operation = variantOperations[variantOperations.length - 1];
       const saved = JSON.parse(operation.contents);
       check(saved.processIndicator.variants.some((item: { id: string }) => item.id === copiedProcess) &&
         saved.statusIconMenu.variants.some((item: { id: string }) => item.id === retainedMenu) &&
@@ -5342,13 +5600,38 @@ export async function testStyleEditor(): Promise<void> {
       processIndicatorVariantHub.receive({ ...operation, save: false, error: '' });
       check(processIndicatorVariantHub.current().variants.some((item) => item.id === copiedProcess),
         'Process Indicator copy must survive a registry reload');
+      check(processIndicatorVariantHub.current().variants.find((item) => item.id === copiedMain)?.previewProcess === 3,
+        'A copied process variant must retain its preview process after reload');
+      const mainCopy = processIndicatorVariantHub.current().variants.find((item) => item.id === copiedMain)!;
+      flushSync(() => processIndicatorVariantHub.update(copiedMain, mainCopy.name, mainCopy.styles));
+      flushSync(() => updateComponentProperties([{ component: 'process-indicator', variantId: copiedMain,
+        state: 'default', property: 'width', value: '31px' }]));
+      operation = variantOperations[variantOperations.length - 1];
+      processIndicatorVariantHub.receive({ ...operation, error: '' });
+      processIndicatorVariantHub.receive({ ...operation, save: false, error: '' });
+      check(processIndicatorVariantHub.current().variants.find((item) => item.id === copiedMain)?.previewProcess === 3,
+        'Editing a copied variant must retain its preview process');
+      const copyHost = document.createElement('div');
+      document.body.appendChild(copyHost);
+      const copyRoot = createRoot(copyHost);
+      try {
+        const updatedMain = processIndicatorVariantHub.current().variants.find((item) => item.id === copiedMain)!;
+        flushSync(() => copyRoot.render(<NativeComponentPreviews component="process-indicator" selected={[updatedMain]}
+          state="default" previewId={copiedMain} />));
+        const bars = copyHost.querySelectorAll<HTMLElement>('.fray-native-process-indicator-bar');
+        check(bars.length === 5 && bars[2].dataset.active === 'true',
+          'Copied Main indicator preview must highlight Main');
+      } finally {
+        flushSync(() => copyRoot.unmount());
+        copyHost.remove();
+      }
       const invalid = JSON.parse(operation.contents);
       invalid.processIndicator.variants = [{}];
       processIndicatorVariantHub.receive({ ...operation, save: false, contents: JSON.stringify(invalid), error: '' });
       check(!processIndicatorVariantHub.current().ready && processIndicatorVariantHub.current().error.includes('Invalid saved component variants'),
         'Malformed Process Indicator data must be reported');
       processIndicatorVariantHub.receive({ ...operation, save: false, error: '' });
-      flushSync(() => processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-default'));
+      flushSync(() => processIndicatorVariantHub.resetBuiltIn('fray-process-indicator-engine'));
       check(getComputedStyle(indicator).width === '24px' &&
         processIndicatorVariantHub.current().variants.find((item) => item.id === copiedProcess)?.styles.default.includes('48px'),
       'Reset must restore the indicator without altering copies');
@@ -5363,13 +5646,18 @@ export async function testStyleEditor(): Promise<void> {
           if (args.some((arg) => String(arg).includes(`Unknown process indicator variant: ${copiedProcess}`))) missingReported = true;
         };
         flushSync(() => processIndicatorVariantHub.remove(copiedProcess));
-        check(indicator.dataset.frayVariant === 'fray-process-indicator-default' && missingReported &&
+        check(String(indicator.dataset.frayVariant) === 'fray-process-indicator-engine' && missingReported &&
           indicator.getAttribute('aria-label') === 'Fray Main' && indicator.querySelectorAll('[data-active="true"]').length === 1,
         'Missing Process Indicator variants must report and fall back without losing selection');
       } finally {
         console.error = previousError;
       }
       flushSync(() => statusIconMenuVariantHub.remove(retainedMenu));
+      flushSync(() => processIndicatorVariantHub.remove(copiedMain));
+      flushSync(() => processRoot.render(<NativeProcessIndicator selectedProcess={99} label="Process 99" />));
+      check(String(indicator.dataset.frayVariant) === 'fray-process-indicator-engine' &&
+        indicator.getAttribute('aria-label') === 'Process 99' && !indicator.querySelector('[data-active="true"]'),
+      'Unknown processes must use the Engine appearance without a selected bar');
     } finally {
       flushSync(() => processRoot.unmount());
       processHost.remove();
@@ -5424,7 +5712,7 @@ export async function testStyleEditor(): Promise<void> {
       let copiedLink = '';
       let retainedProcess = '';
       flushSync(() => {
-        retainedProcess = processIndicatorVariantHub.copy('fray-process-indicator-default', 'Link test indicator');
+        retainedProcess = processIndicatorVariantHub.copy('fray-process-indicator-engine', 'Link test indicator');
         copiedLink = linkVariantHub.copy('fray-link-default', 'Custom link');
       });
       const operation = variantOperations[variantOperations.length - 1];

@@ -1,4 +1,4 @@
-.fray-native-process-indicator:where(:not([data-fray-custom]))[data-fray-variant="fray-process-indicator-default"] {
+.fray-native-process-indicator:where(:not([data-fray-custom]))[data-fray-variant] {
   display: flex;
   flex-direction: row;
   width: 24px;

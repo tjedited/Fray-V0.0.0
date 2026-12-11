@@ -1494,9 +1494,9 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
         message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
         await waitUntil(() => win, 'Property menu window');
         const event = { sender: win.webContents };
-        ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true, true, false);
+        ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true, true, false, true);
         assert.equal(popupOwner, win);
-        assert.deepEqual(nativeMenu.map((item) => item.label), ['Copy', 'Paste', 'Select All', undefined, 'Edit CSS']);
+        assert.deepEqual(nativeMenu.map((item) => item.label), ['Copy', 'Paste', 'Select All', undefined, 'Edit CSS', 'Reset']);
         assert.equal(nativeMenu[0].enabled, true);
         assert.equal(nativeMenu[1].enabled, true);
         nativeMenu[0].click();
@@ -1510,26 +1510,31 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
         assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'select-all', '']);
         nativeMenu[4].click();
         assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'toggle-css', '']);
-        ipcMain.emit('fray:style-property-menu', event, 'text-menu', '', false, false, true);
+        assert.equal(nativeMenu[5].enabled, true);
+        nativeMenu[5].click();
+        assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'reset', '']);
+        ipcMain.emit('fray:style-property-menu', event, 'text-menu', '', false, false, true, false);
         assert.deepEqual(nativeMenu.slice(0, 7).map((item) => item.role || item.type),
             ['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectAll']);
-        assert.equal(nativeMenu.at(-1).label, 'Use Graphical Control');
-        nativeMenu.at(-1).click();
+        assert.equal(nativeMenu.at(-2).label, 'Use Graphical Control');
+        nativeMenu.at(-2).click();
         assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'text-menu', 'toggle-css', '']);
-        ipcMain.emit('fray:style-property-menu', event, 'locked-menu', '', false, true, false);
+        ipcMain.emit('fray:style-property-menu', event, 'locked-menu', '', false, true, false, false);
         assert.equal(nativeMenu[0].enabled, false);
         assert.equal(nativeMenu[1].enabled, false);
+        assert.equal(nativeMenu.at(-1).enabled, false);
         const previousMenu = nativeMenu;
         const previousLog = log.electronError;
         const errors = [];
         log.electronError = (text) => errors.push(text);
         try {
-            ipcMain.emit('fray:style-property-menu', { sender: {} }, 'untrusted', 'text', true, true, false);
-            ipcMain.emit('fray:style-property-menu', event, '', 'text', true, true, false);
-            ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true, true, false);
-            ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, 'yes', false);
+            ipcMain.emit('fray:style-property-menu', { sender: {} }, 'untrusted', 'text', true, true, false, true);
+            ipcMain.emit('fray:style-property-menu', event, '', 'text', true, true, false, true);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true, true, false, true);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, 'yes', false, true);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, true, false, 'yes');
             assert.equal(nativeMenu, previousMenu);
-            assert.equal(errors.length, 4);
+            assert.equal(errors.length, 5);
         } finally { log.electronError = previousLog; }
     } finally {
         delete require.cache[mainPath];

@@ -440,8 +440,8 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       onMouseEnter={() => revealDetail(true)} onMouseLeave={() => revealDetail(false)} className={notification ? 'console-command console-notification' : 'console-command'}
       style={{ '--console-meta-width': `${metadataWidth}px` } as React.CSSProperties}
       data-entry-uid={uid} data-selected={selected} data-severity={notification ?? 'command'}>
-      <div className="console-command-type" role="img" aria-label={notification ? NOTIFICATION_LABELS[notification] : 'Command'}
-        title={notification ? NOTIFICATION_LABELS[notification] : 'Command'}><Icon className="console-command-icon" /></div>
+      <div className="console-command-type" role="img" aria-label={notification ? NOTIFICATION_LABELS[notification] : 'Command'}>
+        <Icon className="console-command-icon" /></div>
       <div className="console-command-body" ref={bodyRef}>
         <NativeText as="div" className="console-command-title">{name}</NativeText>
         {description && <div className="console-command-detail" ref={detailRef}><NativeText as="div" ref={detailContentRef}>{description}</NativeText></div>}
@@ -449,7 +449,7 @@ export function ConsoleCommandEntry({ uid, name, description, time, sender, stat
       <div className="console-command-meta" ref={metaRef} data-display={columnMode}>
         <div className="console-command-clock" ref={clockRef}>
           <NativeProcessIndicator className="console-command-source" ref={sourceRef} selectedProcess={sender}
-            label={processName(sender)} title={processName(sender)} barClassName="console-command-source-bar" />
+            label={processName(sender)} barClassName="console-command-source-bar" />
           <div className="console-command-time-mask" ref={maskRef}><NativeText as="time" ref={timeRef}>{time}</NativeText></div>
         </div>
       </div>

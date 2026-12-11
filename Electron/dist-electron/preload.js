@@ -160,8 +160,8 @@ const frayBridge = {
    * @returns Nothing; Main shows the menu and copies on its own.
    */
   showEntryMenu: (text) => electron.ipcRenderer.send("fray:entry-menu", text),
-  /** Opens the native property selection menu. @param id Menu identity. @param text Values to copy. @param canPaste Whether values can be pasted. @param editCss Whether the mode action switches to CSS. @param textEditing Whether to show text-editing actions. */
-  showStylePropertyMenu: (id, text, canPaste, editCss, textEditing) => electron.ipcRenderer.send("fray:style-property-menu", id, text, canPaste, editCss, textEditing),
+  /** Opens the native property selection menu. @param id Menu identity. @param text Values to copy. @param canPaste Whether values can be pasted. @param editCss Whether the mode action switches to CSS. @param textEditing Whether to show text-editing actions. @param canReset Whether selected values can be reset. */
+  showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset) => electron.ipcRenderer.send("fray:style-property-menu", id, text, canPaste, editCss, textEditing, canReset),
   /** Receives independent property menu actions. @param handler Action listener. @returns Listener cleanup. */
   onStylePropertyMenuAction: (handler) => {
     const listener = (_event, id, action, text) => handler(id, action, text);

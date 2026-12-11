@@ -9,7 +9,7 @@ import { NativeComponentProperties } from './native_component_properties';
 import { NativeText } from './native_text';
 import { NativeContainer } from './native_container';
 import { NativeStatusIconMenu } from './native_status_icon_menu';
-import { NativeProcessIndicator, PROCESS_INDICATOR_PROCESSES } from './native_process_indicator';
+import { NativeProcessIndicator } from './native_process_indicator';
 import { NativeLink } from './native_link';
 import { NativeLabeledTextField, NativeTextField } from './native_text_field';
 import { NativeColorField } from './native_color_field';
@@ -47,8 +47,8 @@ export const nativeComponentCatalog = {
     fallbackName: 'Fray Status Icon Default', label: 'Status Icon', visible: ['fray-status-icon-default'] },
   'status-icon-menu': { hub: statusIconMenuVariantHub, builtins: builtInStatusIconMenuVariants, fallback: 'fray-status-icon-menu-default',
     fallbackName: 'Fray Status Icon Menu Default', label: 'Status Icon Menu', visible: ['fray-status-icon-menu-default'] },
-  'process-indicator': { hub: processIndicatorVariantHub, builtins: builtInProcessIndicatorVariants, fallback: 'fray-process-indicator-default',
-    fallbackName: 'Fray Process Indicator Default', label: 'Process Indicator', visible: ['fray-process-indicator-default'] },
+  'process-indicator': { hub: processIndicatorVariantHub, builtins: builtInProcessIndicatorVariants, fallback: 'fray-process-indicator-engine',
+    fallbackName: 'Fray Process Indicator Engine', label: 'Process Indicator', visible: ['fray-process-indicator-engine'] },
   link: { hub: linkVariantHub, builtins: builtInLinkVariants, fallback: 'fray-link-default',
     fallbackName: 'Fray Link Default', label: 'Link', visible: ['fray-link-default'] },
   'text-field': { hub: textFieldVariantHub, builtins: builtInTextFieldVariants, fallback: 'fray-text-field-default',
@@ -107,7 +107,6 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
   const [showPreview, setShowPreview] = useState(true);
   const [menuPresentation, setMenuPresentation] = useState<'beside' | 'replace'>('beside');
   const [menuActivation, setMenuActivation] = useState<'hover-focus' | 'click'>('hover-focus');
-  const [previewProcess, setPreviewProcess] = useState<number>(1);
   const [previewText, setPreviewText] = useState<Record<string, string>>({});
   const [previewSlider, setPreviewSlider] = useState<Record<string, number>>({});
   const [previewStrip, setPreviewStrip] = useState(true);
@@ -151,15 +150,6 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
               }} />
           </label>
         </div>}
-        {component === 'process-indicator' && <label><NativeText>Process</NativeText>
-          <NativeDropdown label="Process Indicator preview process" value={String(previewProcess)}
-            options={PROCESS_INDICATOR_PROCESSES.map((process) => ({ value: String(process), label: processName(process) }))}
-            onChange={(value) => {
-              const next = PROCESS_INDICATOR_PROCESSES.find((process) => String(process) === value);
-              if (next === undefined) throw new Error('Unknown process indicator selection.');
-              setPreviewProcess(next);
-            }} />
-        </label>}
         {component === 'slider' && <label><input type="checkbox" checked={previewStrip}
           onChange={(event) => setPreviewStrip(event.target.checked)} /> <NativeText>Highlighted strip</NativeText></label>}
         <div className="style-editor-native-preview-items">
@@ -294,7 +284,8 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                   data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}>Link</NativeLink> :
                 component === 'process-indicator' ?
                 <NativeProcessIndicator className="fray-native-process-indicator-preview" variant={variant.id}
-                  selectedProcess={previewProcess} label={`${variant.name}, ${stateLabels[state]} preview, ${processName(previewProcess)}`}
+                  selectedProcess={variant.previewProcess ?? 1}
+                  label={`${variant.name}, ${stateLabels[state]} preview, ${processName(variant.previewProcess ?? 1)}`}
                   tabIndex={state === 'disabled' ? -1 : 0} aria-disabled={state === 'disabled'}
                   data-preview-enabled={state === 'enabled' ? '' : undefined}
                   data-preview-disabled={state === 'disabled' ? '' : undefined}

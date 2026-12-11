@@ -44,7 +44,7 @@ const stateLabels: Record<ButtonVariantState, string> = {
   keyboardFocus: 'Keyboard focus', disabled: 'Disabled', enabled: 'Enabled',
 };
 const columnMinWidth = 240;
-const columnGap = 12;
+const columnGap = 33;
 
 /**
  * Measures the scrollport's usable, unscaled content width.
@@ -428,7 +428,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
     {panelHeader?.active && panelHeader.header && createPortal(
       <div className="style-editor-header-controls">
         <NativeIconButton variant="fray-icon-button-panel" aria-label="Toggle Style Editor header"
-          title="Toggle Style Editor header" style={{ display: shortLayout || shortWide ? 'none' : undefined }}
+          style={{ display: shortLayout || shortWide ? 'none' : undefined }}
           aria-controls={headerId} aria-expanded={previewShown}
           onClick={() => setPreviewShown((shown) => !shown)}>
           <ViewAgendaIcon />
@@ -467,8 +467,8 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                   {componentSelector(column, index)}
                   {variantSelector(column, index)}
                 </div>
-                <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon"
-                  disabled={!enabled || columns.length === 1}
+                {columns.length > 1 && <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon"
+                  disabled={!enabled}
                   aria-label={`Remove comparison column ${index + 1}`} onClick={() => {
                     try {
                       const current = styleWorkbenchHub.current();
@@ -480,12 +480,12 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                     } catch (problem) {
                       setError(problem instanceof Error ? problem.message : String(problem));
                     }
-                  }}><CloseIcon /></NativeIconButton>
+                  }}><CloseIcon viewBox="5 5 14 14" /></NativeIconButton>}
               </div>
               <div className="style-editor-comparison-preview">
                 {!variant ? <p className="style-editor-error" role="alert">Select an available variant to edit this column.</p> :
                   <NativeComponentPreviews component={column.component} selected={[variant]} state={column.state} previewId={variant.id} />}
-                <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon style-editor-comparison-copy" disabled={!canCopy}
+                {canCopy && <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon style-editor-comparison-copy"
                   aria-label={`Copy comparison column ${index + 1}`} onClick={() => {
                     try {
                       const current = styleWorkbenchHub.current();
@@ -503,11 +503,11 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                     } catch (problem) {
                       setError(problem instanceof Error ? problem.message : String(problem));
                     }
-                  }}><AddIcon /></NativeIconButton>
+                  }}><AddIcon viewBox="5 5 14 14" /></NativeIconButton>}
               </div>
               <div className="style-editor-comparison-bottom">
                 {stateSelector(column, index)}
-              {resettable && <NativeButton type="button" variant="fray-button-text-small"
+              {resettable && <NativeButton type="button" variant="fray-button-text-small" className="style-editor-comparison-reset"
                 disabled={!enabled || !snapshot.ready}
                 aria-label={`Reset variant for column ${index + 1}`} onClick={() => {
                   if (!variant) return;

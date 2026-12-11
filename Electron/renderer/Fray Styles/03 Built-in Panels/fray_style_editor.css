@@ -3,7 +3,7 @@
   height: 100%;
   overflow: auto;
   scrollbar-width: none;
-  padding: 8px 18px 24px;
+  padding: 16px 16px 0;
   color: rgb(255 255 255 / 85%);
   font: 12px/1.35 system-ui, sans-serif;
 }
@@ -17,9 +17,9 @@
   margin-top: 20px;
 }
 
-/* Start content after the title's 14px top padding and 18px line. */
+/* Start content after the title's 16px top padding and 18px line. */
 .panel-side:has(> .style-editor-host) {
-  inset-block-start: 32px;
+  inset-block-start: 34px;
 }
 
 .style-editor-host {
@@ -30,7 +30,7 @@
 }
 
 .style-editor-workbench-error {
-  padding: 8px 12px;
+  padding: 8px 16px;
 }
 
 .style-editor-native input:not([type="checkbox"]):not(.fray-native-text-field):not(.fray-native-slider):not(.fray-native-autocomplete) {
@@ -63,6 +63,8 @@
 }
 
 .style-editor-comparison {
+  --style-editor-inline-padding: 16px;
+  --style-editor-divider-inset: 16px;
   container: native-editor / size;
   flex: 1;
   min-height: 0;
@@ -74,7 +76,7 @@
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 0 18px 24px;
+  padding: 0 var(--style-editor-inline-padding);
   box-sizing: border-box;
 }
 
@@ -115,7 +117,7 @@
 .style-editor-comparison-divider::after {
   position: absolute;
   top: 50%;
-  inset-inline: 0;
+  inset-inline: calc(var(--style-editor-divider-inset) - var(--style-editor-inline-padding));
   height: 1px;
   background: rgb(255 255 255 / 28%);
   content: "";
@@ -132,14 +134,14 @@
   flex-direction: column;
   min-width: 0;
   margin: 0;
-  padding: 8px 0;
+  padding: 16px 0;
 }
 
 .style-editor-comparison-column:has(~ .style-editor-comparison-column[data-visible="true"])::after {
   position: absolute;
-  top: 8px;
-  right: -6px;
-  bottom: 8px;
+  top: 16px;
+  left: calc(100% + (var(--comparison-column-gap) - 1px) / 2);
+  bottom: 16px;
   width: 1px;
   background: rgb(255 255 255 / 28%);
   content: "";
@@ -154,7 +156,7 @@
 }
 
 .style-editor-comparison-top {
-  align-items: flex-start;
+  align-items: center;
 }
 
 .style-editor-comparison-selectors {
@@ -179,9 +181,22 @@
   align-items: center;
 }
 
-.style-editor-comparison-icon.fray-native-icon-button {
+.style-editor-comparison .style-editor-comparison-icon.fray-native-icon-button {
   flex: none;
+  width: calc(1em * 14 / 24);
+  height: calc(1em * 14 / 24);
+  padding: 0;
   color: inherit;
+}
+
+.style-editor-comparison-icon.fray-native-icon-button > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.style-editor-comparison-reset.fray-native-button {
+  padding: 0;
+  border: 0;
 }
 
 .style-editor-comparison-icon.fray-native-icon-button:disabled {
@@ -221,7 +236,7 @@
   height: 100%;
   overflow: auto;
   scrollbar-width: none;
-  padding: 0 18px 24px;
+  padding: 0 16px;
 }
 
 .style-editor-native-header {
@@ -229,13 +244,13 @@
   top: 0;
   z-index: 1;
   box-sizing: border-box;
-  padding: 8px 18px;
+  padding: 16px;
   border-bottom: 1px solid rgb(255 255 255 / 28%);
   background: #000;
   max-height: 65cqh;
   overflow: auto;
   scrollbar-width: none;
-  margin: 0 -18px 8px;
+  margin: 0 -16px 8px;
 }
 
 .style-editor-native-toolbar {
@@ -274,11 +289,13 @@
 }
 
 .style-editor-native-preview-item {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 16px;
   min-width: 0;
+  padding: 16px;
   overflow: auto;
 }
 
@@ -397,6 +414,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  margin-bottom: 16px;
 }
 
 .style-editor-property-compact {
@@ -464,6 +482,15 @@
   overflow: hidden;
   white-space: nowrap;
   color: rgb(255 255 255 / 45%);
+}
+
+.style-editor-property-group .style-editor-property-line {
+  margin-left: -8px;
+  padding-left: 8px;
+}
+
+.style-editor-property-group .style-editor-property-title {
+  margin-left: -8px;
 }
 
 .style-editor-property-line[data-has-selection="true"] .style-editor-property-title {
@@ -612,9 +639,56 @@
   transition: border-color .1s ease;
 }
 
-.style-editor .fray-native-container.style-editor-property-value[data-dropdown-fill] {
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]) {
   position: relative;
   padding: 0;
+}
+
+.style-editor-property-value[data-autocomplete-fill] .style-editor-property-input > button[data-has-keywords] {
+  position: absolute;
+  inset: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: calc(100% + 2px);
+  max-width: none;
+  height: calc(100% + 2px);
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  pointer-events: none;
+}
+
+.style-editor-property-value[data-autocomplete-fill] button[data-has-keywords] :is(.fray-native-dropdown-content, .fray-native-menu-indicator) {
+  pointer-events: auto;
+}
+
+.style-editor-property-value[data-autocomplete-fill] button[data-has-keywords] .fray-native-dropdown-content {
+  position: relative;
+}
+
+.style-editor-property-value[data-autocomplete-fill] button[data-has-keywords] .fray-native-dropdown-content::before {
+  position: absolute;
+  inset: -6px 0 -6px -16px;
+  content: "";
+}
+
+.style-editor-property-value[data-autocomplete-fill] .style-editor-property-input > .fray-native-autocomplete-control {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  max-width: none;
+  height: calc(100% + 2px);
+}
+
+.style-editor-property-value[data-autocomplete-fill] .fray-native-autocomplete-control > .fray-native-autocomplete:not([aria-invalid="true"]) {
+  border-color: transparent;
+  background-clip: padding-box;
 }
 
 .style-editor-property-value[data-dropdown-fill] .style-editor-property-input > .fray-native-dropdown[data-width-mode="fill"] {
@@ -799,6 +873,15 @@
     padding: 0;
   }
 
+  .style-editor-property-group .style-editor-property-line {
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .style-editor-property-group .style-editor-property-title {
+    margin-left: 0;
+  }
+
   .style-editor-comparison-columns,
   .style-editor-comparison-divider {
     display: none;
@@ -810,7 +893,6 @@
 
   .style-editor-native-preview,
   .style-editor-property-categories,
-  .style-editor-native-properties > .style-editor-native-hint,
   .style-editor-property-row[data-current="false"] {
     display: none;
   }
@@ -841,17 +923,9 @@
 }
 
 @container native-editor (min-width: 561px) and (max-height: 290px) {
-  .style-editor-comparison .style-editor-comparison-scroll {
-    padding-bottom: 0;
-  }
-
   .style-editor-comparison-content {
     flex-direction: row;
     min-width: 0;
-  }
-
-  .style-editor-comparison .style-editor-native-properties > .style-editor-native-hint {
-    display: none;
   }
 
   .style-editor-comparison .style-editor-comparison-divider,
@@ -861,8 +935,8 @@
   }
 
   .style-editor-comparison .style-editor-comparison-divider::after {
-    top: 18px;
-    bottom: 18px;
+    top: var(--style-editor-divider-inset);
+    bottom: var(--style-editor-divider-inset);
     left: 50%;
     right: auto;
     width: 1px;
@@ -893,9 +967,26 @@
     display: none;
   }
 
+  .style-editor-comparison-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 6px 8px;
+    align-items: start;
+  }
+
   .style-editor-comparison-selectors {
-    flex-direction: column;
-    align-items: flex-start;
+    display: grid;
+    grid-column: 1;
+    grid-row: 1 / 3;
+    grid-template-rows: subgrid;
+    justify-items: start;
+  }
+
+  .style-editor-comparison-top > .style-editor-comparison-icon {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
   }
 
   .style-editor-comparison .style-editor-native-preview {
@@ -907,8 +998,9 @@
     min-width: 0;
     min-height: 0;
     margin: 0;
-    padding-top: 8px;
-    padding-left: 12px;
+    padding-top: 16px;
+    /* The divider's hit area contributes 3px beyond its visible line. */
+    padding-left: 13px;
   }
 
   .style-editor-comparison .style-editor-native-properties > .style-editor-property-categories {
@@ -935,6 +1027,15 @@
 
   .style-editor-comparison .style-editor-native-properties .style-editor-property-group .fray-native-accordion-content {
     padding: var(--fray-accordion-content-padding, 0);
+  }
+
+  .style-editor-comparison .style-editor-native-properties .style-editor-property-group .style-editor-property-line {
+    margin-left: -8px;
+    padding-left: 8px;
+  }
+
+  .style-editor-comparison .style-editor-native-properties .style-editor-property-group .style-editor-property-title {
+    margin-left: -8px;
   }
 }
 

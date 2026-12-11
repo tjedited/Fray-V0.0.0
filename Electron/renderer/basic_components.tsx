@@ -31,6 +31,8 @@ export interface FrayScrubbingSliderProps {
   validate?: (value: string) => boolean;
   /** Optional keyword suggestions when editing the numeric value. */
   keywords?: readonly DropdownOption[];
+  /** Size the keyword-enabled value to its content or fill its parent. */
+  widthMode?: 'options' | 'fill';
   /** Whether the shown value comes from the cascade rather than an authored declaration. */
   implicit?: boolean;
   /** Preserves unfinished valid text when the value control is removed. */
@@ -51,10 +53,10 @@ export interface FrayScrubbingSliderProps {
  * @returns The slider.
  */
 export function FraySlider(props: FrayScrubbingSliderProps): React.JSX.Element {
-  const { variant, value, rules, onValueChange, strip = true, adornment, disabled, placeholder, validate, keywords, implicit, onUncommittedDraft, className, 'aria-label': label } = props;
+  const { variant, value, rules, onValueChange, strip = true, adornment, disabled, placeholder, validate, keywords, widthMode, implicit, onUncommittedDraft, className, 'aria-label': label } = props;
   if (variant === 'value') {
     return <NativeScrollableText value={value} rules={rules} onChange={onValueChange} disabled={disabled}
-      placeholder={placeholder} validate={validate} keywords={keywords} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
+      placeholder={placeholder} validate={validate} keywords={keywords} widthMode={widthMode} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
       className={classes('fray-slider-value', className)} aria-label={label} />;
   }
   const shown = normalizeScrubbingText(value, rules);
@@ -68,7 +70,7 @@ export function FraySlider(props: FrayScrubbingSliderProps): React.JSX.Element {
         }} />
       {adornment}
       <NativeScrollableText value={value} rules={rules} onChange={onValueChange} disabled={disabled}
-        placeholder={placeholder} validate={validate} keywords={keywords} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
+        placeholder={placeholder} validate={validate} keywords={keywords} widthMode={widthMode} implicit={implicit} onUncommittedDraft={onUncommittedDraft}
         className="fray-slider-value" aria-label={label ? `${label} value` : undefined} />
     </span>
   );

@@ -25,6 +25,26 @@
   cursor: default;
 }
 
+.fray-scrubbing-value[data-has-keywords][data-width-mode] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #555;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+.fray-scrubbing-value[data-has-keywords][data-width-mode="fill"] {
+  width: 100%;
+}
+
 .fray-scrubbing-value-input.fray-native-text-field,
 .fray-scrubbing-value-input.fray-native-autocomplete {
   text-decoration: none;

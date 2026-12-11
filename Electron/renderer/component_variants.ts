@@ -32,6 +32,8 @@ export interface ButtonVariant {
   readonly id: string;
   /** Name shown in the Style Editor. */
   readonly name: string;
+  /** Process shown in a Process Indicator preview, when this variant represents one. */
+  readonly previewProcess?: number;
   /** CSS declarations for each state. */
   readonly styles: ButtonVariantStyles;
 }
@@ -225,14 +227,24 @@ export const builtInStatusIconMenuVariants: readonly ButtonVariant[] = Object.fr
   }),
 })));
 
-/** Packaged Process Indicator appearance, matching the Console's five bars. */
-export const builtInProcessIndicatorVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
-  id: 'fray-process-indicator-default', name: 'Fray Process Indicator Default',
-  styles: Object.freeze({
-    default: builtInDeclarations('.fray-native-process-indicator:where(:not([data-fray-custom]))[data-fray-variant="fray-process-indicator-default"]', processIndicatorCss),
-    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
-  }),
-})]);
+/** Process-specific indicator presets in the same order as the Console's bars. */
+export const processIndicatorPresets = [
+  { process: 2, id: 'fray-process-indicator-engine-plugin', name: 'Fray Process Indicator Engine Plug-in' },
+  { process: 1, id: 'fray-process-indicator-engine', name: 'Fray Process Indicator Engine' },
+  { process: 3, id: 'fray-process-indicator-main', name: 'Fray Process Indicator Main' },
+  { process: 4, id: 'fray-process-indicator-renderer', name: 'Fray Process Indicator Render' },
+  { process: 5, id: 'fray-process-indicator-ui-plugin', name: 'Fray Process Indicator UI Plug-in' },
+] as const;
+
+/** Packaged Process Indicator appearances for each process. */
+export const builtInProcessIndicatorVariants: readonly ButtonVariant[] = Object.freeze(
+  processIndicatorPresets.map(({ id, name, process }) => Object.freeze({
+    id, name, previewProcess: process,
+    styles: Object.freeze({
+      default: builtInDeclarations('.fray-native-process-indicator:where(:not([data-fray-custom]))[data-fray-variant]', processIndicatorCss),
+      enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+    }),
+  })));
 
 /** Packaged Link appearance, matching the existing preference path actions. */
 export const builtInLinkVariants: readonly ButtonVariant[] = Object.freeze([
@@ -291,7 +303,8 @@ export const builtInAutocompleteVariants: readonly ButtonVariant[] = Object.free
   styles: Object.freeze({
     default: builtInDeclarations('.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]', autocompleteCss),
     disabled: builtInDeclarations('.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:disabled', autocompleteCss),
-    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '',
+    focused: builtInDeclarations('.fray-native-autocomplete:where(:not([data-fray-custom]))[data-fray-variant="fray-autocomplete-default"]:focus', autocompleteCss),
+    enabled: '', hover: '', pressed: '', keyboardFocus: '',
   }),
 })]);
 
@@ -374,6 +387,9 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
       throw new Error('Invalid or duplicate component variant.');
     if (names.has(item.name.toLocaleLowerCase()))
       throw new Error(`Duplicate component variant name: ${item.name}.`);
+    if ('previewProcess' in item && (typeof item.previewProcess !== 'number' ||
+        !processIndicatorPresets.some((preset) => preset.process === item.previewProcess)))
+      throw new Error(`Invalid preview process for component variant ${item.name}.`);
     const styles = {} as Record<ButtonVariantState, string>;
     if (Object.keys(item.styles).length !== buttonVariantStates.length)
       throw new Error(`Invalid states for component variant ${item.name}.`);
@@ -386,7 +402,8 @@ export function parseButtonVariants(contents: string, builtins: readonly ButtonV
     }
     ids.add(item.id);
     names.add(item.name.toLocaleLowerCase());
-    return Object.freeze({ id: item.id, name: item.name, styles: Object.freeze(styles) });
+    return Object.freeze({ id: item.id, name: item.name, styles: Object.freeze(styles),
+      ...('previewProcess' in item && typeof item.previewProcess === 'number' ? { previewProcess: item.previewProcess } : {}) });
   });
 }
 

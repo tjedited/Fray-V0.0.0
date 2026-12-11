@@ -77,6 +77,33 @@ app.whenReady().then(async () => {
                         await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
                 }
             }
+            await window.webContents.executeJavaScript(`(() => {
+                for (const direction of ['horizontal', 'vertical']) {
+                    const divider = document.createElement('div');
+                    divider.id = 'divider-spacing-' + direction;
+                    divider.className = 'workspace-divider workspace-divider-' + direction;
+                    divider.style.cssText = 'width: 14px; height: 14px;';
+                    document.body.appendChild(divider);
+                }
+            })()`);
+            for (const direction of ['horizontal', 'vertical']) {
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                    nodeId: root.nodeId, selector: `#divider-spacing-${direction}`,
+                });
+                if (!nodeId) throw new Error(`Missing ${direction} workspace divider fixture`);
+                for (const state of ['hover', 'focus-visible']) {
+                    await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [state] });
+                    const center = await window.webContents.executeJavaScript(`(() => {
+                        const line = getComputedStyle(document.getElementById('divider-spacing-${direction}'), '::after');
+                        const matrix = new DOMMatrixReadOnly(line.transform);
+                        return ${direction === 'horizontal' ? 'parseFloat(line.left) + matrix.m41 + parseFloat(line.width) / 2' :
+                            'parseFloat(line.top) + matrix.m42 + parseFloat(line.height) / 2'};
+                    })()`);
+                    if (Math.abs(center - 7) >= 0.01) throw new Error(`${direction} ${state} divider is not centered: ${center}`);
+                }
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+            }
+            await window.webContents.executeJavaScript(`document.querySelectorAll('[id^="divider-spacing-"]').forEach((item) => item.remove())`);
         } finally {
             window.webContents.debugger.detach();
             await window.webContents.executeJavaScript(
@@ -273,6 +300,12 @@ app.whenReady().then(async () => {
                 await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position });
             };
             await click(point);
+            const focusStyle = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector('[aria-label="Autocomplete probe"]'));
+                return { outline: style.outlineStyle, border: style.borderColor };
+            })()`);
+            if (focusStyle.outline !== 'none' || focusStyle.border !== 'rgb(255, 255, 255)')
+                throw new Error(`Autocomplete editing must use the simple Text Field focus style: ${JSON.stringify(focusStyle)}`);
             await window.webContents.debugger.sendCommand('Input.insertText', { text: 'rob' });
             for (const [key, code, windowsVirtualKeyCode] of [['ArrowDown', 'ArrowDown', 40], ['Enter', 'Enter', 13]]) {
                 await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode });
@@ -296,7 +329,40 @@ app.whenReady().then(async () => {
             await click(option);
             if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').value`) !== 'Verdana')
                 throw new Error('Autocomplete pointer selection failed');
-            await click(point);
+            const controlPoint = async (arrow) => window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Autocomplete probe"]').getBoundingClientRect();
+                return { x: ${arrow ? 'rect.left + 10' : 'rect.right - 8'}, y: rect.y + rect.height / 2 };
+            })()`);
+            const expanded = async () => window.webContents.executeJavaScript(
+                `document.querySelector('[aria-label="Autocomplete probe"]').getAttribute('aria-expanded')`,
+            );
+            for (const arrow of [true, false]) {
+                await click(await controlPoint(arrow));
+                if (await expanded() !== 'true') throw new Error(`Autocomplete ${arrow ? 'arrow' : 'text'} did not open the list`);
+                await click(await controlPoint(arrow));
+                if (await expanded() !== 'false') throw new Error(`Autocomplete ${arrow ? 'arrow' : 'text'} did not close the list`);
+            }
+            await click(await controlPoint(false));
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const drag = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Autocomplete probe"]').getBoundingClientRect();
+                return { start: { x: rect.right - 8, y: rect.y + rect.height / 2 },
+                    end: { x: rect.left + 20, y: rect.y + rect.height / 2 } };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...drag.start });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...drag.start });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...drag.end });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...drag.end });
+            const selection = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Autocomplete probe"]');
+                return { value: input.value, start: input.selectionStart, end: input.selectionEnd, open: input.getAttribute('aria-expanded') };
+            })()`);
+            if (selection.start === selection.end || selection.open !== 'true')
+                throw new Error(`Dragging must select text without toggling suggestions: ${JSON.stringify(selection)}`);
+            await window.webContents.debugger.sendCommand('Input.insertText', { text: 'Test' });
+            const edited = await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').value`);
+            if (edited !== selection.value.slice(0, selection.start) + 'Test' + selection.value.slice(selection.end))
+                throw new Error('Autocomplete did not edit the selected text');
             await click({ x: 1, y: 1 });
             if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Autocomplete probe"]').getAttribute('aria-expanded')`) !== 'false')
                 throw new Error('Outside pointer did not close autocomplete');
@@ -391,8 +457,10 @@ app.whenReady().then(async () => {
             const point = await window.webContents.executeJavaScript(`(() => {
                 const cell = document.querySelector('#property-selection-probe .style-editor-property-value');
                 const rect = cell.getBoundingClientRect();
-                const x = rect.left + 4, y = rect.top + rect.height / 2;
-                if (document.elementFromPoint(x, y) !== cell) throw new Error('Property value blank area is obscured.');
+                const x = rect.right - 4, y = rect.top + rect.height / 2;
+                const target = document.elementFromPoint(x, y);
+                if (!target || !cell.contains(target) || target.closest('button, input'))
+                    throw new Error('Property value blank area is obscured.');
                 return { x, y };
             })()`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -448,7 +516,7 @@ app.whenReady().then(async () => {
                 const cell = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[0]
                     .querySelectorAll('.style-editor-property-value')[1];
                 const rect = cell.getBoundingClientRect();
-                return { x: rect.left + 4, y: rect.top + rect.height / 2 };
+                return { x: rect.right - 4, y: rect.top + rect.height / 2 };
             })()`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...secondPoint });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, modifiers: 8, ...secondPoint });
@@ -469,7 +537,7 @@ app.whenReady().then(async () => {
                 [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3).map((row) =>
                     [...row.querySelectorAll('.style-editor-property-value')].map((cell) => {
                         const rect = cell.getBoundingClientRect();
-                        return { x: rect.left + 4, y: rect.top + rect.height / 2 };
+                        return { x: rect.right - 4, y: rect.top + rect.height / 2 };
                     })))()`);
             /** Reads the first three rows of property selection. @returns {Promise<string[][]>} Selected flags. */
             async function propertySelection() {
@@ -499,7 +567,8 @@ app.whenReady().then(async () => {
             await clickGrid(gridPoints[0][0]);
             const scrubPoint = await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[2];
-                const rect = row.querySelector('.style-editor-property-value .fray-scrubbing-value').getBoundingClientRect();
+                const button = row.querySelector('.style-editor-property-value .fray-scrubbing-value');
+                const rect = (button.querySelector('.fray-native-dropdown-value') || button).getBoundingClientRect();
                 return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
             })()`);
             await clickGrid(scrubPoint, 8);
@@ -540,7 +609,9 @@ app.whenReady().then(async () => {
                 const coordinates = await window.webContents.executeJavaScript(`(() => {
                     const element = document.querySelector(${JSON.stringify(selector)});
                     if (!element) return null;
-                    const rect = element.getBoundingClientRect();
+                    const target = element.matches('button[data-has-keywords]')
+                        ? element.querySelector('.fray-native-dropdown-value') : element;
+                    const rect = target.getBoundingClientRect();
                     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
                 })()`);
                 if (!coordinates) throw new Error(`Property probe control is missing: ${selector}`);
@@ -653,7 +724,8 @@ app.whenReady().then(async () => {
             await clickGrid(gridPoints[1][0], 4);
             const middleScrub = await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[1];
-                const rect = row.querySelector('.style-editor-property-value .fray-scrubbing-value').getBoundingClientRect();
+                const button = row.querySelector('.style-editor-property-value .fray-scrubbing-value');
+                const rect = (button.querySelector('.fray-native-dropdown-value') || button).getBoundingClientRect();
                 return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
             })()`);
             await clickGrid(middleScrub, 4);
@@ -811,7 +883,7 @@ app.whenReady().then(async () => {
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
                 throw new Error(`Keyboard activation did not select the property row: ${JSON.stringify(rows)}`);
-            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value button.fray-scrubbing-value');
+            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value button.fray-scrubbing-value .fray-native-menu-indicator');
             await window.webContents.executeJavaScript(`document.querySelector('.fray-native-autocomplete-list').style.zIndex = '10001'`);
             await new Promise((resolve) => setTimeout(resolve, 300));
             await clickPropertyElement('.fray-native-autocomplete-list [role="option"]');
