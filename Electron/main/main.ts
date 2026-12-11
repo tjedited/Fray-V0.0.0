@@ -513,26 +513,32 @@ ipcMain.on('fray:entry-menu', (event, text: unknown) => {
 });
 
 /**
- * Shows native clipboard actions for one Style Editor property selection.
+ * Shows native clipboard and CSS mode actions for one Style Editor property selection.
  * Menu identities route independent actions back to the originating grid, not a pending request callback.
  * Like a labeled work order, the action names its destination; see the preload's showStylePropertyMenu.
  * @param event IPC sender.
  * @param id Untrusted menu identity.
  * @param text Untrusted selected values.
  * @param canPaste Whether the selection can receive values.
+ * @param editCss Whether the mode action switches to CSS.
+ * @param textEditing Whether the menu targets editable text.
  */
-ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown) => {
+ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown, editCss: unknown, textEditing: unknown) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
     log.electronError('Rejected property menu request from an unknown renderer.');
     return;
   }
   if (typeof id !== 'string' || !id || id.length > 128 ||
-      typeof text !== 'string' || text.length > maxEntryMenuText || typeof canPaste !== 'boolean') {
-    log.electronError('Rejected property menu request: invalid identity, values, or paste state.');
+      typeof text !== 'string' || text.length > maxEntryMenuText || typeof canPaste !== 'boolean' ||
+      typeof editCss !== 'boolean' || typeof textEditing !== 'boolean') {
+    log.electronError('Rejected property menu request: invalid identity, values, or menu state.');
     return;
   }
-  Menu.buildFromTemplate([
+  const clipboardItems: Electron.MenuItemConstructorOptions[] = textEditing ? [
+    { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+    { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+  ] : [
     { label: 'Copy', enabled: text.length > 0, click: () => clipboard.writeText(text) },
     { label: 'Paste', enabled: canPaste,
       click: () => {
@@ -542,6 +548,13 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
       } },
     { label: 'Select All', click: () => {
       if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'select-all', '');
+    } },
+  ];
+  Menu.buildFromTemplate([
+    ...clipboardItems,
+    { type: 'separator' },
+    { label: editCss ? 'Edit CSS' : 'Use Graphical Control', click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'toggle-css', '');
     } },
   ]).popup({ window: owner });
 });

@@ -68,7 +68,7 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Replace temporary sample panels with plug-in-provided panels', done: false },
     { title: 'Enable panel flipping in canvas mode', done: false },
     { title: 'Remember an application fullscreen preference', done: false },
-    { title: 'Scroll the focused panel in canvas mode', done: false },
+    { title: 'Scroll hovered panel content in canvas mode', done: true },
   ] },
   { title: 'Styles and components', features: [
     { title: 'Wrap selected MUI components with Fray component classes', done: true },
@@ -81,7 +81,8 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Add Style Editor pages for the remaining component and panel styles', done: false },
     { title: 'Support plug-in panel styles and project-specific style overrides', done: false },
     { title: 'Autocomplete style values with a dropdown', done: false },
-    { title: 'Remove the property status circle and move Reset and CSS toggle to the right-click menu', done: false },
+    { title: 'Remove the property status circle and move the CSS toggle to the right-click menu', done: true },
+    { title: 'Move property Reset to the right-click menu', done: false },
     { title: 'Finish styling the remaining basic components', done: false },
     { title: 'Add a component option for the Electron window itself', done: false },
     { title: 'Save, save as, open and reopen recent themes', done: false },

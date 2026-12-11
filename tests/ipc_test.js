@@ -1427,7 +1427,7 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
     }
 });
 
-test('Style Editor native menu copies values and routes paste and select-all to its grid', async () => {
+test('Style Editor native menu routes clipboard and CSS mode actions to its grid', async () => {
     const app = new EventEmitter();
     app.setName = () => {};
     app.dock = { setIcon() {} };
@@ -1494,9 +1494,9 @@ test('Style Editor native menu copies values and routes paste and select-all to 
         message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
         await waitUntil(() => win, 'Property menu window');
         const event = { sender: win.webContents };
-        ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true);
+        ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true, true, false);
         assert.equal(popupOwner, win);
-        assert.deepEqual(nativeMenu.map((item) => item.label), ['Copy', 'Paste', 'Select All']);
+        assert.deepEqual(nativeMenu.map((item) => item.label), ['Copy', 'Paste', 'Select All', undefined, 'Edit CSS']);
         assert.equal(nativeMenu[0].enabled, true);
         assert.equal(nativeMenu[1].enabled, true);
         nativeMenu[0].click();
@@ -1508,7 +1508,15 @@ test('Style Editor native menu copies values and routes paste and select-all to 
             ['fray:style-property-menu-action', 'grid-menu', 'paste', '12px\n24px']);
         nativeMenu[2].click();
         assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'select-all', '']);
-        ipcMain.emit('fray:style-property-menu', event, 'locked-menu', '', false);
+        nativeMenu[4].click();
+        assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'grid-menu', 'toggle-css', '']);
+        ipcMain.emit('fray:style-property-menu', event, 'text-menu', '', false, false, true);
+        assert.deepEqual(nativeMenu.slice(0, 7).map((item) => item.role || item.type),
+            ['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'selectAll']);
+        assert.equal(nativeMenu.at(-1).label, 'Use Graphical Control');
+        nativeMenu.at(-1).click();
+        assert.deepEqual(sent.at(-1), ['fray:style-property-menu-action', 'text-menu', 'toggle-css', '']);
+        ipcMain.emit('fray:style-property-menu', event, 'locked-menu', '', false, true, false);
         assert.equal(nativeMenu[0].enabled, false);
         assert.equal(nativeMenu[1].enabled, false);
         const previousMenu = nativeMenu;
@@ -1516,11 +1524,12 @@ test('Style Editor native menu copies values and routes paste and select-all to 
         const errors = [];
         log.electronError = (text) => errors.push(text);
         try {
-            ipcMain.emit('fray:style-property-menu', { sender: {} }, 'untrusted', 'text', true);
-            ipcMain.emit('fray:style-property-menu', event, '', 'text', true);
-            ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true);
+            ipcMain.emit('fray:style-property-menu', { sender: {} }, 'untrusted', 'text', true, true, false);
+            ipcMain.emit('fray:style-property-menu', event, '', 'text', true, true, false);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true, true, false);
+            ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, 'yes', false);
             assert.equal(nativeMenu, previousMenu);
-            assert.equal(errors.length, 3);
+            assert.equal(errors.length, 4);
         } finally { log.electronError = previousLog; }
     } finally {
         delete require.cache[mainPath];

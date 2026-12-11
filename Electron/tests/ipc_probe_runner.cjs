@@ -23,6 +23,44 @@ if (process.env.FRAY_TEST_RENDERER_URL) {
 let contents;
 let loadingShownAt;
 let styleHistoryId;
+let propertyMenu;
+const buildMenu = Menu.buildFromTemplate.bind(Menu);
+Menu.buildFromTemplate = (template) => {
+    const menu = buildMenu(template);
+    if (template.some((item) => item.label === 'Edit CSS' || item.label === 'Use Graphical Control'))
+        propertyMenu = menu;
+    return menu;
+};
+
+/** Opens a property's real native menu and selects CSS mode. @param selector Property cell selector. @param index Visible matching column index. */
+async function openPropertyCss(selector, index = 0) {
+    propertyMenu = undefined;
+    const mode = await contents.executeJavaScript(`(() => {
+        const cell = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((item) => item.getClientRects().length)[${index}];
+        if (!cell) throw new Error('Visible property cell was not found.');
+        if (cell.dataset.propertyMode === 'css') return 'css';
+        cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        return cell.dataset.propertyMode;
+    })()`);
+    if (mode === 'css') return;
+    const deadline = Date.now() + 5000;
+    while (!propertyMenu && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (!propertyMenu) throw new Error('Native property menu did not open.');
+    const item = propertyMenu.items.find((entry) => entry.label === 'Edit CSS');
+    if (!item) throw new Error('Native property menu has no Edit CSS action.');
+    item.click();
+    propertyMenu.closePopup();
+    while (Date.now() < deadline) {
+        const applied = await contents.executeJavaScript(`(() => {
+            const cell = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((item) => item.getClientRects().length)[${index}];
+            return cell?.dataset.propertyMode === 'css';
+        })()`);
+        if (applied) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('Native property menu did not switch to CSS mode.');
+}
+
 app.on('browser-window-created', (_event, win) => {
     if (win.getSize()[0] === 576) {
         const setVibrancy = win.setVibrancy.bind(win);
@@ -557,12 +595,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             redo.click();
             await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents === ${JSON.stringify(after)})`,
                 'Redo did not restore the final scrub registry.');
-            await contents.executeJavaScript(`(() => {
-                const toggle = [...document.querySelectorAll('button[aria-label="Edit CSS for Fray Button Medium width"]')]
-                    .find((element) => element.getClientRects().length);
-                if (!toggle) throw new Error('Width CSS toggle was not found.');
-                toggle.click();
-            })()`);
+            await openPropertyCss('.style-editor-property-value[aria-label^="Fray Button Medium width property"]');
             await until(`!![...document.querySelectorAll('input[aria-label="Fray Button Medium width"]')]
                 .find((element) => element.getClientRects().length)`, 'Width CSS input was not found.');
             await contents.executeJavaScript(`(() => {
@@ -728,8 +761,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             await until(`document.querySelectorAll('.style-editor-comparison-column').length === 1`, 'Column removal did not appear.');
             contents.send('fray:history-step', 'undo');
             await until(`document.querySelectorAll('.style-editor-comparison-column').length === 2`, 'Engine undo did not restore the removed column.');
+            const widthCells = '.style-editor-comparison .style-editor-property-value[aria-label^="Fray Button Medium width property"]';
+            await openPropertyCss(widthCells, 0);
+            await openPropertyCss(widthCells, 1);
             const values = await contents.executeJavaScript(`Array.from(document.querySelectorAll(
-                '.style-editor-comparison [aria-label="Fray Button Medium width"]'), (input) => input.value)`);
+                '.style-editor-comparison input[aria-label="Fray Button Medium width"]'), (input) => input.value)`);
             if (values.length !== 2 || values.some((value) => value !== 'retained'))
                 throw new Error('Column drafts were not preserved through real Engine history: ' + JSON.stringify(values));
             contents.send('fray:history-step', 'redo');
@@ -1049,11 +1085,24 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             await contents.executeJavaScript(`(async () => {
                 const { buttonVariantHub } = await import('/component_variant_hub.ts');
                 const deadline = Date.now() + 5000;
+                while (Date.now() < deadline) {
+                    const title = [...document.querySelectorAll('.style-editor-comparison .fray-native-accordion-title')]
+                        .find((element) => element.textContent === 'Size limits' && element.getClientRects().length);
+                    if (buttonVariantHub.current().ready && title) {
+                        if (title.getAttribute('aria-expanded') !== 'true') title.click();
+                        return;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error('Style Editor size limits did not load.');
+            })()`);
+            await openPropertyCss('.style-editor-comparison .style-editor-property-value[aria-label^="Fray Button Medium min-width property"]');
+            await contents.executeJavaScript(`(async () => {
+                const { buttonVariantHub } = await import('/component_variant_hub.ts');
+                const deadline = Date.now() + 5000;
                 let field;
                 while (Date.now() < deadline) {
                     field = document.querySelector('.style-editor-comparison input[aria-label="Fray Button Medium min-width"]');
-                    const edit = document.querySelector('.style-editor-comparison [aria-label="Edit CSS for Fray Button Medium min-width"]');
-                    if (buttonVariantHub.current().ready && edit && !edit.disabled) edit.click();
                     if (buttonVariantHub.current().ready && field && !field.disabled) break;
                     await new Promise((resolve) => setTimeout(resolve, 20));
                 }

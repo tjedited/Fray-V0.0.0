@@ -736,11 +736,35 @@ export default function Workspace(): React.JSX.Element {
     const view = viewportRef.current;
     if (!view) return;
     /**
-     * Zooms around the pointer for pinch or mouse-wheel input and pans for two-finger scrolling; prevents browser scrolling.
+     * Lets scrollable panel content handle wheel input before the canvas camera does.
+     * Panel controls need native scrolling, including nested scrollers and scroll boundaries.
+     * Walk toward the panel like checking each compartment before moving the whole canvas.
+     * See {@link onWheel} for camera gestures.
+     * @param event Wheel event originating in the workspace.
+     * @returns Whether panel content supports scrolling on an input axis.
+     */
+    const scrollablePanelContent = (event: WheelEvent): boolean => {
+      if (!(event.target instanceof Element)) return false;
+      const panel = event.target.closest('.workspace-panel');
+      if (!panel || !view.contains(panel)) return false;
+      for (let element: Element | null = event.target; element && element !== panel; element = element.parentElement) {
+        if (!(element instanceof HTMLElement)) continue;
+        const style = getComputedStyle(element);
+        const horizontal = event.deltaX !== 0 || (event.shiftKey && event.deltaY !== 0);
+        const vertical = event.deltaY !== 0 && !event.shiftKey;
+        if ((horizontal && /^(auto|scroll)$/.test(style.overflowX) && element.scrollWidth > element.clientWidth) ||
+            (vertical && /^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight))
+          return true;
+      }
+      return false;
+    };
+    /**
+     * Gives panel scrolling priority, then zooms for pinch or mouse-wheel input and pans for two-finger scrolling.
      * @param event Wheel or pinch event.
      */
     const onWheel = (event: WheelEvent): void => {
-      if (modeRef.current !== 'canvas') return;
+      if (modeRef.current !== 'canvas' || event.defaultPrevented ||
+          (!event.ctrlKey && scrollablePanelContent(event))) return;
       event.preventDefault();
       if (fullscreenRef.current) return;
       cameraTween.current?.kill();

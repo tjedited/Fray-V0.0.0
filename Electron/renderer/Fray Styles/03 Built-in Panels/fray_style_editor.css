@@ -565,31 +565,6 @@
   white-space: nowrap;
 }
 
-.style-editor-property-mode {
-  order: 2;
-  flex: none;
-  margin-left: 9px;
-}
-
-.style-editor-property-mode .fray-status-menu-items[data-open="false"] {
-  pointer-events: none;
-}
-
-.style-editor-property-mode-button.fray-native-icon-button {
-  width: 18px;
-  height: 24px;
-  padding: 0;
-  font-size: 18px;
-}
-
-.style-editor-property-mode-button.fray-native-icon-button[aria-pressed="true"]:not(:disabled) {
-  color: #fff;
-}
-
-.style-editor-property-mode-button.fray-native-icon-button:disabled {
-  color: rgb(255 255 255 / 28%);
-}
-
 .style-editor-property-remove {
   margin-top: 4px;
 }

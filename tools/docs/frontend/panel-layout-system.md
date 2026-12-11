@@ -12,7 +12,7 @@ Drag a divider to resize neighboring panels, or focus it and use the arrow keys.
 
 Use the title-bar controls to switch to Canvas mode, where panels can be positioned freely and resized from their edges and corners. Click a panel to bring it to the front.
 
-Zoom with the mouse wheel, pinch, or Ctrl-scroll. Pan with two-finger scrolling, Space-drag, or middle-drag. If no panel is in view, **Return to origin** brings the workspace back into view.
+Hover scrollable panel content to scroll it with the wheel or trackpad. Elsewhere, zoom with the mouse wheel and pan with two-finger scrolling; pinch or Ctrl-scroll zooms even over scrollable content. Space-drag or middle-drag also pans. If no panel is in view, **Return to origin** brings the workspace back into view.
 
 ## Saving and revisiting layouts
 

@@ -378,17 +378,25 @@ electron.ipcMain.on("fray:entry-menu", (event, text) => {
     { label: "Select All", click: () => window?.webContents.send("fray:console-select-all") }
   ]).popup({ window });
 });
-electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste) => {
+electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, editCss, textEditing) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
     log_manager.electronError("Rejected property menu request from an unknown renderer.");
     return;
   }
-  if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean") {
-    log_manager.electronError("Rejected property menu request: invalid identity, values, or paste state.");
+  if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean" || typeof editCss !== "boolean" || typeof textEditing !== "boolean") {
+    log_manager.electronError("Rejected property menu request: invalid identity, values, or menu state.");
     return;
   }
-  electron.Menu.buildFromTemplate([
+  const clipboardItems = textEditing ? [
+    { role: "undo" },
+    { role: "redo" },
+    { type: "separator" },
+    { role: "cut" },
+    { role: "copy" },
+    { role: "paste" },
+    { role: "selectAll" }
+  ] : [
     { label: "Copy", enabled: text.length > 0, click: () => electron.clipboard.writeText(text) },
     {
       label: "Paste",
@@ -401,6 +409,13 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste) => {
     },
     { label: "Select All", click: () => {
       if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "select-all", "");
+    } }
+  ];
+  electron.Menu.buildFromTemplate([
+    ...clipboardItems,
+    { type: "separator" },
+    { label: editCss ? "Edit CSS" : "Use Graphical Control", click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "toggle-css", "");
     } }
   ]).popup({ window: owner });
 });

@@ -100,6 +100,67 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
+type PropertyMenuAction = 'paste' | 'select-all' | 'toggle-css';
+const menuRequests: { id: string; text: string; canPaste: boolean; editCss: boolean; textEditing: boolean }[] = [];
+const menuListeners = new Set<(id: string, action: PropertyMenuAction, text: string) => void>();
+
+/**
+ * Installs a simulated native property menu before the property grids mount.
+ * The bridge captures independent menu actions as Main would; see {@link togglePropertyMode}.
+ * @returns Restores the original bridge.
+ */
+function installPropertyMenuProbe(): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
+  const bridge: Pick<FrayBridge, 'showStylePropertyMenu' | 'onStylePropertyMenuAction'> = {
+    showStylePropertyMenu: (id, text, canPaste, editCss, textEditing) =>
+      { menuRequests.push({ id, text, canPaste, editCss, textEditing }); },
+    onStylePropertyMenuAction: (listener) => {
+      menuListeners.add(listener);
+      return () => { menuListeners.delete(listener); };
+    },
+  };
+  const fallback = () => () => {};
+  Object.defineProperty(window, 'frayBridge', { configurable: true, value: new Proxy(bridge, {
+    get: (target, key) => Reflect.has(target, key) ? Reflect.get(target, key) : fallback,
+  }) });
+  return () => {
+    if (descriptor) Object.defineProperty(window, 'frayBridge', descriptor);
+    else Reflect.deleteProperty(window, 'frayBridge');
+  };
+}
+
+/**
+ * Finds a comparison value by its accessible label.
+ * A label can appear in multiple columns; the index chooses one like a grid coordinate.
+ * See {@link togglePropertyMode} for its context menu.
+ * @param host Editor fixture.
+ * @param label Property label.
+ * @param index Matching column index.
+ * @returns Property cell.
+ */
+function propertyCell(host: HTMLElement, label: string, index = 0): HTMLElement {
+  const cell = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'))
+    .filter((element) => element.getAttribute('aria-label')?.replace(/, selected$/, '') === `${label} property`)[index];
+  check(cell, `Property cell missing for ${label}`);
+  return cell;
+}
+
+/**
+ * Chooses the CSS mode action from a property's simulated native menu.
+ * Real context-menu events retain selection and menu identities; see {@link installPropertyMenuProbe}.
+ * @param host Editor fixture.
+ * @param label Property label.
+ * @param index Matching column index.
+ */
+function togglePropertyMode(host: HTMLElement, label: string, index = 0): void {
+  const cell = propertyCell(host, label, index);
+  const previous = menuRequests.length;
+  flushSync(() => cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+  const menu = menuRequests.at(-1);
+  check(menu && menuRequests.length > previous, `CSS menu missing for ${label}`);
+  flushSync(() => { for (const listener of menuListeners) listener(menu.id, 'toggle-css', ''); });
+}
+
 /**
  * Opens a property's CSS input in the requested comparison column.
  * The default graphical side may have no text input; see {@link NativeComparisonProperties}.
@@ -109,14 +170,8 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
  * @returns The CSS input.
  */
 function propertyCssInput(host: HTMLElement, label: string, index = 0): HTMLInputElement {
-  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-mode-button'))
-    .filter((button) => button.getAttribute('aria-label') === `Edit CSS for ${label}` ||
-      button.getAttribute('aria-label') === `Use graphical control for ${label}`);
-  const button = buttons[index];
-  check(button, `CSS toggle missing for ${label}`);
-  const cell = button.closest<HTMLElement>('.style-editor-property-value');
-  check(cell, `Property cell missing for ${label}`);
-  if (button.getAttribute('aria-pressed') === 'false') flushSync(() => button.click());
+  const cell = propertyCell(host, label, index);
+  if (cell.dataset.propertyMode !== 'css') togglePropertyMode(host, label, index);
   const input = Array.from(cell.querySelectorAll<HTMLInputElement>('input'))
     .find((element) => element.getAttribute('aria-label') === label);
   check(input, `CSS input missing for ${label}`);
@@ -572,11 +627,8 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(Array.from(valueColumns).every((value) => {
       const input = value.querySelector<HTMLElement>('.style-editor-property-input');
       const field = input?.firstElementChild;
-      const mode = input?.querySelector<HTMLElement>('.style-editor-property-mode');
-      const modeButton = mode?.querySelector<HTMLButtonElement>('.style-editor-property-mode-button');
-      return input && field && mode && modeButton &&
-        Math.abs(mode.getBoundingClientRect().right - input.getBoundingClientRect().right) < 1 &&
-        field.getBoundingClientRect().right <= modeButton.getBoundingClientRect().left &&
+      return input && field && !input.querySelector('.style-editor-property-mode, .fray-native-status-icon-menu') &&
+        field.getBoundingClientRect().right <= input.getBoundingClientRect().right + 1 &&
         !value.querySelector('.style-editor-property-variant-label');
     }), 'Each value must contain its right-aligned input without a repeated property name');
     const header = host.querySelector<HTMLElement>('.style-editor-comparison-columns');
@@ -772,6 +824,7 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(heightLink, 'Height link toggle is missing');
     flushSync(() => heightLink.click());
     const mediumHeight = propertyCssInput(host, 'Fray Button Medium height');
+    flushSync(() => propertyCell(host, 'Fray Button Large height').focus());
     await resize(600, 300);
     check(!host.querySelector<HTMLElement>('[aria-label="Comparison column 1"]')?.getClientRects().length,
       `The first column should be hidden at two-column capacity: ${Array.from(host.querySelectorAll<HTMLElement>('.style-editor-comparison-column'))
@@ -1457,17 +1510,7 @@ async function testWorkspacePreviewMinimum(): Promise<void> {
  * @param baseline Original registry to restore after the probe.
  */
 function testComparisonProperties(operations: ButtonVariantOperation[], baseline: string): void {
-  const bridgeDescriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
-  const menuRequests: { id: string; text: string; canPaste: boolean }[] = [];
-  const menuListeners = new Set<(id: string, action: 'paste' | 'select-all', text: string) => void>();
-  const menuBridge: Pick<FrayBridge, 'showStylePropertyMenu' | 'onStylePropertyMenuAction'> = {
-    showStylePropertyMenu: (id, text, canPaste) => { menuRequests.push({ id, text, canPaste }); },
-    onStylePropertyMenuAction: (listener) => {
-      menuListeners.add(listener);
-      return () => { menuListeners.delete(listener); };
-    },
-  };
-  Object.defineProperty(window, 'frayBridge', { configurable: true, value: menuBridge });
+  const originalListeners = menuListeners.size;
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -1530,11 +1573,29 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const menuEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
     flushSync(() => widthCells[0].dispatchEvent(menuEvent));
     const copyMenu = menuRequests.at(-1);
-    check(menuEvent.defaultPrevented && copyMenu?.text === '10px\n20px' && copyMenu.canPaste &&
+    check(menuEvent.defaultPrevented && copyMenu?.text === '10px\n20px' && copyMenu.canPaste && copyMenu.editCss &&
       widthCells[2].dataset.selected === 'true', 'Right-click must preserve selected cells and copy their values in display order');
+    flushSync(() => { for (const listener of menuListeners) listener(copyMenu.id, 'toggle-css', ''); });
+    check(widthCells[0].dataset.propertyMode === 'css' && widthCells[1].dataset.propertyMode === 'graphical' &&
+      widthCells[2].dataset.propertyMode === 'css', 'CSS mode must apply only to the selected values');
+    flushSync(() => widthCells[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, metaKey: true })));
+    togglePropertyMode(host, 'Fray Button Medium width');
+    flushSync(() => widthCells[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, metaKey: true })));
+    flushSync(() => widthCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    check(menuRequests.at(-1)?.editCss === true, 'A mixed selection must offer CSS mode');
+    flushSync(() => { for (const listener of menuListeners) listener(menuRequests.at(-1)!.id, 'toggle-css', ''); });
+    check(widthCells[0].dataset.propertyMode === 'css' && widthCells[2].dataset.propertyMode === 'css',
+      'A mixed selection must switch all selected values to CSS');
+    flushSync(() => widthCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    check(menuRequests.at(-1)?.editCss === false, 'An all-CSS selection must offer graphical mode');
+    flushSync(() => { for (const listener of menuListeners) listener(menuRequests.at(-1)!.id, 'toggle-css', ''); });
+    check(widthCells.every((cell) => cell.dataset.propertyMode === 'graphical'),
+      'Graphical mode must apply to the selected values');
+    flushSync(() => widthCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    const pasteMenu = menuRequests.at(-1)!;
     const beforeMenuPaste = operations.length;
     flushSync(() => {
-      for (const listener of menuListeners) listener(copyMenu.id, 'paste', '12px\n24px');
+      for (const listener of menuListeners) listener(pasteMenu.id, 'paste', '12px\n24px');
     });
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!.styles.default, 'width') === '12px' &&
       variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.hover, 'width') === '24px' &&
@@ -1555,11 +1616,13 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const nativeTextCopy = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
     flushSync(() => firstWidth.dispatchEvent(nativeTextCopy));
     check(!nativeTextCopy.defaultPrevented, 'Selected cells must not intercept copy from a focused text input');
+    firstWidth.focus();
+    firstWidth.setSelectionRange(0, 2);
     const nativeTextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
-    const beforeTextMenu = menuRequests.length;
     flushSync(() => firstWidth.dispatchEvent(nativeTextMenu));
-    check(!nativeTextMenu.defaultPrevented && menuRequests.length === beforeTextMenu,
-      'Text fields must retain their normal context menu');
+    check(nativeTextMenu.defaultPrevented && menuRequests.at(-1)?.textEditing && menuRequests.at(-1)?.editCss === false &&
+      document.activeElement === firstWidth && firstWidth.selectionStart === 0 && firstWidth.selectionEnd === 2,
+    'Text fields must retain focus and selection while offering editing and CSS mode actions');
     const pastedValues = new DataTransfer();
     pastedValues.setData('text/plain', '15px\nnot-a-width');
     flushSync(() => widthCells[0].dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: pastedValues })));
@@ -1622,9 +1685,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       'Paste must exclude hidden selected values');
     widthCells[2].style.display = '';
     flushSync(() => widthCells[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    const graphicalWidth = widthCells[0].querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Button Medium width"]');
-    check(graphicalWidth, 'Width graphical toggle is missing');
-    flushSync(() => graphicalWidth.click());
+    togglePropertyMode(host, 'Fray Button Medium width');
     const widthScrubber = widthCells[0].querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
     check(widthScrubber, 'Width scrubber is missing');
     widthScrubber.setPointerCapture = () => {};
@@ -1734,14 +1795,12 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     check(restored.length === 2 && restored[0].value === 'invalid-first' && restored[1].value === 'invalid-second',
       'Changing a column selection discarded its draft');
     flushSync(() => root.render(<Probe switched={false} locked />));
-    const lockedModes = host.querySelectorAll<HTMLButtonElement>('[aria-label="Use graphical control for Fray Button Medium max-width"]');
-    check(lockedModes.length === 2 && !lockedModes[0].disabled && restored[0].disabled,
-      'Synchronization must disable editing without disabling its mode toggle');
-    flushSync(() => lockedModes[0].click());
+    check(restored[0].disabled, 'Synchronization must disable editing');
+    togglePropertyMode(host, 'Fray Button Medium max-width', 0);
     check(host.querySelectorAll('[aria-label="No graphical control available for Fray Button Medium max-width"]').length === 1 &&
       host.querySelector<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]')?.value === 'invalid-second',
     'Switching a locked column must preserve its draft and leave other columns unchanged');
-    flushSync(() => lockedModes[0].click());
+    togglePropertyMode(host, 'Fray Button Medium max-width', 0);
     check(host.querySelectorAll<HTMLInputElement>('input[aria-label="Fray Button Medium max-width"]')[0]?.value === 'invalid-first',
       'A locked column must retain its draft when returning to CSS');
     flushSync(() => root.render(<Probe switched={false} />));
@@ -1775,9 +1834,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     'Select All must promote fully selected visible properties to whole-row selection');
   } finally {
     flushSync(() => root.unmount());
-    check(menuListeners.size === 0, 'Property menu subscription must be removed on unmount');
-    if (bridgeDescriptor) Object.defineProperty(window, 'frayBridge', bridgeDescriptor);
-    else Reflect.deleteProperty(window, 'frayBridge');
+    check(menuListeners.size === originalListeners, 'Property menu subscription must be removed on unmount');
     host.remove();
     const last = operations.at(-1);
     if (last) buttonVariantHub.receive({ ...last, error: '' });
@@ -1898,9 +1955,7 @@ function testSeverityVariantProperties(operations: ButtonVariantOperation[]): vo
     const colorRow = host.querySelector<HTMLElement>('[data-property-name="color"]');
     check(colorRow?.querySelector('.fray-native-color-field'), 'Severity color must have a graphical color control');
     editText(propertyCssInput(host, 'Fray Container Warning color'), 'unset');
-    const graphical = host.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Container Warning color"]');
-    check(graphical, 'Severity color CSS toggle is missing');
-    flushSync(() => graphical.click());
+    togglePropertyMode(host, 'Fray Container Warning color');
     const keyword = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Container Warning color"]');
     check(keyword, 'CSS-wide color keywords must remain available instead of showing an empty color picker');
     checkDropdownSelection(keyword, 'unset');
@@ -2064,13 +2119,23 @@ async function testPropertyContainerHeights(): Promise<void> {
       for (const category of categories) {
         flushSync(() => category.click());
         checkRows(`${width}px ${category.textContent} graphical`);
-        flushSync(() => {
-          for (const toggle of host.querySelectorAll<HTMLButtonElement>('[aria-label^="Edit CSS for"]')) toggle.click();
-        });
+        const cells = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'))
+          .filter((cell) => !cell.closest('[inert]') && cell.getClientRects().length);
+        for (const cell of cells) {
+          const label = cell.getAttribute('aria-label')?.replace(/ property(?:, selected)?$/, '');
+          check(label, 'Property label is missing');
+          const index = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'))
+            .filter((item) => item.getAttribute('aria-label')?.replace(/, selected$/, '') === `${label} property`).indexOf(cell);
+          propertyCssInput(host, label, index);
+        }
         checkRows(`${width}px ${category.textContent} CSS`);
-        flushSync(() => {
-          for (const toggle of host.querySelectorAll<HTMLButtonElement>('[aria-label^="Use graphical control for"]')) toggle.click();
-        });
+        for (const cell of cells) {
+          const label = cell.getAttribute('aria-label')?.replace(/ property(?:, selected)?$/, '');
+          check(label, 'Property label is missing');
+          const index = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'))
+            .filter((item) => item.getAttribute('aria-label')?.replace(/, selected$/, '') === `${label} property`).indexOf(cell);
+          if (cell.dataset.propertyMode === 'css') togglePropertyMode(host, label, index);
+        }
       }
     }
   } finally {
@@ -2673,6 +2738,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
  * The probe checks the picker and its style card together; see {@link NativeAutocomplete}.
  */
 export async function testAutocompleteVariants(): Promise<void> {
+  const restoreBridge = installPropertyMenuProbe();
   const operations: ButtonVariantOperation[] = [];
   autocompleteVariantHub.setSender((operation) => operations.push(operation));
   autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), epoch: 1, error: '' });
@@ -2725,26 +2791,22 @@ export async function testAutocompleteVariants(): Promise<void> {
       'Blurring an invalid font must restore its last valid value');
     flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', "font-family: 'Open\\20 Sans'"));
     check(font.value === 'Open Sans', 'Single-quoted font families must display decoded CSS escapes');
-    const singleFontCss = host.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Fray Button Medium font-family"]');
-    check(singleFontCss, 'Font family CSS toggle is missing');
-    flushSync(() => singleFontCss.click());
+    togglePropertyMode(host, 'Fray Button Medium font-family');
     const rawSingleFont = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
     check(rawSingleFont?.value === '"Open Sans"' &&
       buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')?.styles.default.includes("'Open\\20 Sans'"),
     'CSS mode must expose the parsed CSS without changing the saved declaration');
-    flushSync(() => host.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Button Medium font-family"]')!.click());
+    togglePropertyMode(host, 'Fray Button Medium font-family');
     const graphicalFont = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
     check(graphicalFont?.value === 'Open Sans', 'Returning to graphical mode must display the unquoted font');
     editText(graphicalFont, '"Custom Font", serif');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((item) => item.id === 'fray-button-medium')!.styles.default,
       'font-family') === '"Custom Font", serif', 'Free-form font stacks must remain editable');
-    const fontCss = host.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Fray Button Medium font-family"]');
-    check(fontCss && !fontCss.disabled, 'Font family must offer a CSS toggle');
-    flushSync(() => fontCss.click());
+    togglePropertyMode(host, 'Fray Button Medium font-family');
     const rawFont = host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]');
     check(rawFont && rawFont.getAttribute('role') !== 'combobox' && rawFont.value === '"Custom Font", serif',
       'Font family CSS mode must expose the same value as plain text');
-    flushSync(() => fontCss.click());
+    togglePropertyMode(host, 'Fray Button Medium font-family');
     check(host.querySelector<HTMLInputElement>('[aria-label="Fray Button Medium font-family"]')?.getAttribute('role') === 'combobox',
       'The font family toggle must restore autocomplete');
     const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
@@ -2784,6 +2846,7 @@ export async function testAutocompleteVariants(): Promise<void> {
     systemFontsHub.receive([]);
     flushSync(() => root.unmount());
     host.remove();
+    restoreBridge();
   }
 }
 
@@ -3801,6 +3864,7 @@ export function unmountStatusMenuProbe(): void {
  * @returns Probe completion.
  */
 export async function testStyleEditor(): Promise<void> {
+  const restoreBridge = installPropertyMenuProbe();
   testPanelFullscreenContext();
   testWorkbenchRecovery();
   const panelHost = document.createElement('div');
@@ -4189,48 +4253,17 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => paddingSliderInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
       'padding-left') === '6px', 'Graphical scrubbing control did not save its value');
-    const paddingCssToggle = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant padding-left"]');
-    check(paddingCssToggle, 'The shorthand-derived padding value did not offer a graphical control');
-    const modeMenu = paddingCssToggle.closest<HTMLElement>('.style-editor-property-mode');
-    const modeStatus = modeMenu?.querySelector<HTMLElement>('.fray-native-status-icon');
-    check(modeMenu && modeStatus && modeMenu.dataset.open === 'false' &&
-      paddingCssToggle.querySelector('[data-testid="CssOutlinedIcon"]') && paddingCssToggle.getAttribute('aria-pressed') === 'false',
-    'Graphical mode must show the status icon with a hidden CSS toggle');
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    check(modeMenu.getAttribute('data-open') === 'true' && getComputedStyle(modeStatus).opacity === '0',
-      `Hovering the status icon must reveal the CSS icon: open=${modeMenu.dataset.open}, opacity=${getComputedStyle(modeStatus).opacity}, connected=${modeMenu.isConnected}, activation=${modeMenu.dataset.activation}`);
-    flushSync(() => paddingCssToggle.click());
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    const paddingInput = native.querySelector<HTMLInputElement>('[aria-label="Test variant padding-left"]');
-    check(paddingInput && paddingInput.value === '6px' && modeMenu.getAttribute('data-open') === 'true' &&
-      paddingCssToggle.getAttribute('aria-pressed') === 'true' && paddingCssToggle.querySelector('[data-testid="CssIcon"]'),
-    'CSS mode must retain the value and keep its icon visible after hover ends');
+    const paddingCell = propertyCell(native, 'Test variant padding-left');
+    check(!paddingCell.querySelector('.style-editor-property-mode, .fray-native-status-icon-menu'),
+      'Property values must not show a status circle or inline CSS toggle');
+    const paddingInput = propertyCssInput(native, 'Test variant padding-left');
+    check(paddingInput.value === '6px', 'CSS mode must retain the graphical value');
     editText(paddingInput, '12px');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
       'padding-left') === '12px', 'Property control did not update the variant');
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    flushSync(() => paddingCssToggle.focus());
-    flushSync(() => paddingCssToggle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
-    check(native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding-left"]')?.textContent === '12px' &&
-      modeMenu.getAttribute('data-open') === 'false' && getComputedStyle(modeStatus).opacity === '1',
-    'Turning CSS mode off with the mouse must immediately restore the status icon');
-    flushSync(() => paddingCssToggle.focus());
-    check(modeMenu.getAttribute('data-open') === 'true',
-      'Keyboard focus must reveal the toggle even before the pointer leaves');
-    flushSync(() => paddingCssToggle.blur());
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    check(modeMenu.getAttribute('data-open') === 'true', 'Hovering again must reveal the CSS toggle');
-    flushSync(() => modeMenu.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    flushSync(() => paddingCssToggle.focus());
-    check(modeMenu.getAttribute('data-open') === 'true', 'Keyboard focus must reveal the CSS toggle');
-    flushSync(() => paddingCssToggle.blur());
+    togglePropertyMode(native, 'Test variant padding-left');
+    check(native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding-left"]')?.textContent === '12px',
+      'Returning to graphical mode must preserve the edited value');
     const customCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Custom');
     check(customCategory, 'Custom property category is missing');
     flushSync(() => customCategory.click());
@@ -4410,8 +4443,7 @@ export async function testStyleEditor(): Promise<void> {
     check(outlineCss.value === '4px' && outlineCss.getAttribute('aria-invalid') === 'false',
       'Leaving an invalid graphical input must restore the saved value');
     editText(outlineCss, '3px');
-    const outlineGraphical = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant outline-width"]')!;
-    flushSync(() => outlineGraphical.click());
+    togglePropertyMode(native, 'Test variant outline-width');
     const validOutline = native.querySelector<HTMLButtonElement>('button[aria-label="Test variant outline-width"]')!;
     flushSync(() => validOutline.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     const cancelledOutline = native.querySelector<HTMLInputElement>('input[aria-label="Test variant outline-width"]')!;
@@ -4450,13 +4482,11 @@ export async function testStyleEditor(): Promise<void> {
     'Invalid CSS input must show only the red outline');
     flushSync(() => width!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
     check(width.value === 'not-a-width', 'CSS mode must retain its invalid draft on blur');
-    const invalidMode = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant width"]');
-    check(invalidMode && !invalidMode.disabled, 'An invalid draft must not disable the CSS toggle');
-    flushSync(() => invalidMode.click());
+    togglePropertyMode(native, 'Test variant width');
     check(native.querySelector('[aria-label="No graphical control available for Test variant width"]') &&
       !native.querySelector('input[aria-label="Test variant width"]') && variantOperations.length === beforeInvalidProperty,
     'An unsupported draft must leave the graphical side empty without saving');
-    flushSync(() => invalidMode.click());
+    togglePropertyMode(native, 'Test variant width');
     width = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
     check(width?.value === 'not-a-width' && width.getAttribute('aria-invalid') === 'true',
       'Switching back to CSS must restore the invalid draft');
@@ -4467,16 +4497,10 @@ export async function testStyleEditor(): Promise<void> {
       'Shrinking the panel hid the focused property or discarded its draft');
     panelHost.style.height = '700px';
     flushSync(() => backgroundCategory.click());
-    const initialImageCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background-image"]');
-    if (initialImageCss) flushSync(() => initialImageCss.click());
-    const image = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
-    check(image, 'Background image control is missing');
+    const image = propertyCssInput(native, 'Test variant background-image');
     editText(image, '');
     flushSync(() => image.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
-    const imageGraphical = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
-    check(imageGraphical && !imageGraphical.disabled,
-      `An empty background image must offer a gradient picker: value=${image.value}, invalid=${image.getAttribute('aria-invalid')}, disabled=${imageGraphical?.disabled}, declarations=${buttonVariantHub.current().variants.find((variant) => variant.id === created.id)?.styles.default}`);
-    flushSync(() => imageGraphical.click());
+    togglePropertyMode(native, 'Test variant background-image');
     const emptyImagePicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
     check(emptyImagePicker, 'Empty background image picker is missing');
     flushSync(() => emptyImagePicker.click());
@@ -4491,45 +4515,32 @@ export async function testStyleEditor(): Promise<void> {
       variantOperations.at(-1)?.contents.includes('radial-gradient('),
     'Gradient did not reach the preview and registry save');
     flushSync(() => emptyImagePicker.click());
-    const imageCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background-image"]');
-    check(imageCss, 'Gradient picker did not offer CSS mode');
-    flushSync(() => imageCss.click());
-    let imageInput = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
-    check(imageInput, 'Background image CSS control is missing');
+    let imageInput = propertyCssInput(native, 'Test variant background-image');
     editText(imageInput, 'linear-gradient(red, blue), url("example.png")');
-    const unsupportedImage = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
-    check(unsupportedImage && !unsupportedImage.disabled && imageInput.value.includes('url('),
-      'Complex backgrounds must leave the CSS toggle enabled');
+    check(imageInput.value.includes('url('), 'Complex backgrounds must retain their CSS');
     const beforeUnsupportedToggle = variantOperations.length;
-    flushSync(() => unsupportedImage.click());
+    togglePropertyMode(native, 'Test variant background-image');
     check(native.querySelector('[aria-label="No graphical control available for Test variant background-image"]') &&
       !native.querySelector('input[aria-label="Test variant background-image"]') &&
       variantOperations.length === beforeUnsupportedToggle,
     'Unsupported CSS must leave the graphical side empty without changing the saved value');
-    flushSync(() => unsupportedImage.click());
-    imageInput = native.querySelector<HTMLInputElement>('[aria-label="Test variant background-image"]');
-    check(imageInput?.value === 'linear-gradient(red, blue), url("example.png")',
+    togglePropertyMode(native, 'Test variant background-image');
+    imageInput = propertyCssInput(native, 'Test variant background-image');
+    check(imageInput.value === 'linear-gradient(red, blue), url("example.png")',
       'Returning to CSS must preserve a complex background');
     editText(imageInput, 'linear-gradient(red, blue)');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
       'background-image').includes('linear-gradient'), 'Background property was not saved');
-    const showGradient = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background-image"]');
-    check(showGradient && !showGradient.disabled, 'A supported gradient must offer graphical editing');
-    flushSync(() => showGradient.click());
+    togglePropertyMode(native, 'Test variant background-image');
     const gradientPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
     check(gradientPicker, 'Existing gradient picker is missing');
     flushSync(() => gradientPicker.click());
     modes = document.querySelector<HTMLElement>('[data-colorshot] [data-part="mode-tabs"]');
     check(modes?.querySelector('[data-mode="linear"][aria-checked="true"]'), 'Existing gradient was not loaded into the picker');
     flushSync(() => gradientPicker.click());
-    const shorthandCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant background"]');
-    if (shorthandCss) flushSync(() => shorthandCss.click());
-    const shorthand = native.querySelector<HTMLInputElement>('[aria-label="Test variant background"]');
-    check(shorthand, 'Background shorthand CSS control is missing');
+    const shorthand = propertyCssInput(native, 'Test variant background');
     editText(shorthand, 'linear-gradient(red, blue)');
-    const shorthandGraphical = native.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Test variant background"]');
-    check(shorthandGraphical && !shorthandGraphical.disabled, `Background gradient did not offer graphical editing: ${shorthand.value}`);
-    flushSync(() => shorthandGraphical.click());
+    togglePropertyMode(native, 'Test variant background');
     const shorthandPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background:"]');
     check(shorthandPicker, 'Background shorthand picker is missing');
     flushSync(() => shorthandPicker.click());
@@ -4556,11 +4567,8 @@ export async function testStyleEditor(): Promise<void> {
     const inheritedWidth = native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value');
     check(inheritedWidth?.classList.contains('is-inherited') && inheritedWidth.getAttribute('title') === 'Value from Default state',
       'An absent state value should show the dimmed Default-state declaration');
-    const hoverWidthCss = native.querySelector<HTMLButtonElement>('[aria-label="Edit CSS for Test variant width"]');
-    check(hoverWidthCss, 'Inherited width should offer a graphical control');
-    flushSync(() => hoverWidthCss.click());
-    const hoverWidth = native.querySelector<HTMLInputElement>('[aria-label="Test variant width"]');
-    check(hoverWidth?.value === '100px', 'Default width was not shown in the hover state');
+    const hoverWidth = propertyCssInput(native, 'Test variant width');
+    check(hoverWidth.value === '100px', 'Default width was not shown in the hover state');
     editText(hoverWidth, '110px');
     const afterHover = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
     check(variantDeclarationValue(afterHover.styles.hover, 'width') === '110px' &&
@@ -4631,9 +4639,7 @@ export async function testStyleEditor(): Promise<void> {
     'CSS defaults must represent initial values, inheritance, custom properties, and valid shorthands');
     const defaultWidthInput = propertyCssInput(textEditor, 'Fray Text Default width');
     check(defaultWidthInput.value === 'auto' && textCss.value === '', 'CSS mode must show the abstract default without saving');
-    const defaultWidthGraphical = textEditor.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Text Default width"]');
-    check(defaultWidthGraphical, 'Default width graphical mode is missing');
-    flushSync(() => defaultWidthGraphical.click());
+    togglePropertyMode(textEditor, 'Fray Text Default width');
     const defaultWidthValue = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default width"]');
     check(defaultWidthValue, 'Default width value is missing');
     const defaultWidthAutocomplete = openNumericAutocomplete(defaultWidthValue);
@@ -4649,8 +4655,13 @@ export async function testStyleEditor(): Promise<void> {
     const resetTextWidth = textEditor.querySelector<HTMLButtonElement>('[aria-label="Remove Fray Text Default width declarations"]');
     check(resetTextWidth, 'Default width reset is missing');
     flushSync(() => resetTextWidth.click());
-    const textBox = textEditor.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Text Default box-sizing"]');
+    let textBox = textEditor.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Text Default box-sizing"]');
     check(textBox && textCss.value === '', 'Unset box sizing must not create an override');
+    const boxCss = propertyCssInput(textEditor, 'Fray Text Default box-sizing');
+    check(boxCss.value === 'content-box' && textCss.value === '', 'Dropdown values must offer CSS mode without saving');
+    togglePropertyMode(textEditor, 'Fray Text Default box-sizing');
+    textBox = textEditor.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Text Default box-sizing"]');
+    check(textBox, 'Box sizing dropdown must return after CSS mode');
     flushSync(() => textBox.click());
     const textContentBox = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Fray Text Default box-sizing"] [role="option"]'))
       .find((option) => option.textContent === 'Content box');
@@ -4804,7 +4815,7 @@ export async function testStyleEditor(): Promise<void> {
       const css = propertyCssInput(textEditor, label);
       check(css.value === 'blur(11px)', `${property} CSS mode must retain the blur value`);
       editText(css, 'blur(8px) brightness(50%)');
-      flushSync(() => textEditor.querySelector<HTMLButtonElement>(`[aria-label="Use graphical control for ${label}"]`)!.click());
+      togglePropertyMode(textEditor, label);
       check(!textEditor.querySelector(`button[aria-label="${label} blur radius"]`) &&
         variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
           property) === 'blur(8px) brightness(50%)',
@@ -4854,8 +4865,7 @@ export async function testStyleEditor(): Promise<void> {
       'Numeric menus must include CSS-wide keywords');
     const zCss = propertyCssInput(textEditor, 'Fray Text Default z-index');
     editText(zCss, 'auto');
-    const zGraphical = textEditor.querySelector<HTMLButtonElement>('[aria-label="Use graphical control for Fray Text Default z-index"]')!;
-    flushSync(() => zGraphical.click());
+    togglePropertyMode(textEditor, 'Fray Text Default z-index');
     check(textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default z-index"]')?.textContent === 'auto' &&
       propertyCssInput(textEditor, 'Fray Text Default z-index').value === 'auto',
     'Supported keywords must remain intact when switching graphical modes');
@@ -5852,5 +5862,6 @@ export async function testStyleEditor(): Promise<void> {
     buttonVariantHub.setSender(null);
     flushSync(() => panelRoot.unmount());
     panelHost.remove();
+    restoreBridge();
   }
 }

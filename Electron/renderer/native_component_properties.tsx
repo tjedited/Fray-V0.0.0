@@ -12,10 +12,6 @@ import { NativeColorField } from './native_color_field';
 import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeAutocomplete } from './native_autocomplete';
 import { NativeAccordion } from './native_accordion';
-import { NativeIconButton } from './native_icon_button';
-import { NativeStatusIconMenu } from './native_status_icon_menu';
-import CssIcon from '@mui/icons-material/Css';
-import CssOutlinedIcon from '@mui/icons-material/CssOutlined';
 import LinkIcon from '@mui/icons-material/Link';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
 import { useSystemFonts } from './system_fonts_hub';
@@ -437,8 +433,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const suppressRowClick = useRef(false);
   const propertyPointerEvents = useRef(new WeakSet<PointerEvent>());
   const propertiesRef = useRef<HTMLElement>(null);
-  const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string> } | null>(null);
-  const menuAction = useRef<(id: string, action: 'paste' | 'select-all', text: string) => void>(() => {});
+  const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string>; mode: 'css' | 'graphical' } | null>(null);
+  const menuAction = useRef<(id: string, action: 'paste' | 'select-all' | 'toggle-css', text: string) => void>(() => {});
   useEffect(() => window.frayBridge?.onStylePropertyMenuAction((id, action, text) =>
     menuAction.current(id, action, text)), []);
   const scrubStart = useRef<{ key: string; values: ReadonlyMap<string, string>; token: symbol; pointerId: number } | null>(null);
@@ -907,7 +903,12 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     if (!menu || menu.id !== id) return;
     propertyMenu.current = null;
     if (action === 'select-all') setSelected(displayedKeys());
-    else pasteProperties(text, menu.keys);
+    else if (action === 'paste') pasteProperties(text, menu.keys);
+    else if (action === 'toggle-css') setModes((previous) => {
+      const next = new Map(previous);
+      for (const key of menu.keys) next.set(key, menu.mode);
+      return next;
+    });
   };
 
   /**
@@ -971,9 +972,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
       onContextMenu={(event) => {
-        if (!(event.target instanceof Element) ||
-            event.target.closest('input, textarea, [contenteditable="true"]')) return;
+        if (!(event.target instanceof Element)) return;
         const cell = event.target.closest<HTMLElement>('[data-property-key]');
+        const textEditing = !!cell && !!event.target.closest('input, textarea, [contenteditable="true"]');
+        if (!cell && event.target.closest('input, textarea, [contenteditable="true"]')) return;
         const row = event.target.closest<HTMLElement>('.style-editor-property-row');
         const title = row?.querySelector<HTMLElement>('.style-editor-property-title');
         const property = row?.dataset.propertyName;
@@ -990,12 +992,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           if (!preserve) {
             selectionAnchor.current = key;
           }
-          (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
+          if (!textEditing)
+            (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
           const values = targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
           const id = crypto.randomUUID();
-          propertyMenu.current = { id, keys: new Set(chosen) };
+          const editCss = values.some((target) => modes.get(target.key) !== 'css');
+          propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), mode: editCss ? 'css' : 'graphical' };
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
-            values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) && !drafts.has(key)));
+            values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) && !drafts.has(key)),
+          editCss, textEditing);
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
       onPaste={(event) => {
@@ -1146,7 +1151,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-dropdown-fill={fullDropdown ? '' : undefined}
-                  data-selected={selected.has(key)} data-property-key={key} data-property-draft={drafts.has(key)} role="group" tabIndex={0}
+                  data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
+                  data-property-draft={drafts.has(key)} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
                   onFocusCapture={column.onPreview} title={implicit ? defaultValue ? 'Value from Default state' : 'CSS default' : undefined}
                   onPointerDownCapture={(event) => {
@@ -1283,18 +1289,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }} />
                       )}
-                      {!fullDropdown && <NativeStatusIconMenu className="style-editor-property-mode" presentation="replace"
-                        active={!graphical} dismissOnAction={!graphical}>
-                        <NativeIconButton variant="fray-icon-button-panel" className="style-editor-property-mode-button"
-                          aria-label={`${graphical ? 'Edit CSS for' : 'Use graphical control for'} ${label}`}
-                          aria-pressed={!graphical}
-                          onClick={(event) => {
-                            if (!graphical && event.detail > 0) event.currentTarget.blur();
-                            setModes((previous) => new Map(previous).set(key, graphical ? 'css' : 'graphical'));
-                          }}>
-                          {graphical ? <CssOutlinedIcon /> : <CssIcon />}
-                        </NativeIconButton>
-                      </NativeStatusIconMenu>}
                       {!fullDropdown && hasExactDeclaration(variant.id.startsWith('custom-') ? variant.styles[state] :
                         hub.current().builtInOverrides.find((item) => item.id === variant.id)?.styles[state] ?? '', property.name) && (
                         <button type="button" disabled={disabled} aria-label={`Remove ${label} declarations`}

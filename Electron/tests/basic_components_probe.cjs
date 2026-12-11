@@ -1257,6 +1257,102 @@ app.whenReady().then(async () => {
         await window.webContents.executeJavaScript(
             `import(${JSON.stringify(notificationPath)}).then((probe) => probe.testNotifications())`,
         );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+            });
+            await window.webContents.executeJavaScript(`(async () => {
+                const { workspaceHub } = await import('/workspace_hub.ts');
+                workspaceHub.requestMode('canvas');
+                const deadline = Date.now() + 5000;
+                while (!document.querySelector('.workspace-viewport-canvas .workspace-panel .panel-side')) {
+                    if (Date.now() >= deadline) throw new Error('Canvas scroll fixture did not initialize.');
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                }
+                await new Promise(resolve => setTimeout(resolve, 400));
+                const panelSide = document.querySelector('.workspace-viewport-canvas .workspace-panel .panel-side');
+                const scroller = document.createElement('div');
+                scroller.id = 'canvas-scroll-probe';
+                scroller.style.cssText = 'position:absolute;z-index:100;left:30px;top:20px;width:160px;height:120px;overflow:auto;background:black';
+                const content = document.createElement('div');
+                content.style.cssText = 'width:400px;height:600px';
+                const child = document.createElement('span');
+                child.textContent = 'Scroll probe';
+                content.appendChild(child);
+                scroller.appendChild(content);
+                panelSide.appendChild(scroller);
+            })()`);
+            const probePoint = () => window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('#canvas-scroll-probe').getBoundingClientRect();
+                const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+                if (!document.querySelector('#canvas-scroll-probe').contains(document.elementFromPoint(x, y)))
+                    throw new Error('Canvas scroll fixture is not under the pointer.');
+                return { x, y };
+            })()`);
+            let point = await probePoint();
+            const wheel = async (deltaX, deltaY) => {
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                    { type: 'mouseWheel', ...point, deltaX, deltaY });
+                await new Promise((resolve) => setTimeout(resolve, 150));
+            };
+            const state = () => window.webContents.executeJavaScript(`(() => ({
+                top: document.querySelector('#canvas-scroll-probe').scrollTop,
+                left: document.querySelector('#canvas-scroll-probe').scrollLeft,
+                transform: document.querySelector('.workspace-viewport-canvas .workspace-canvas').style.transform,
+            }))()`);
+            const before = await state();
+            await wheel(0, 100);
+            const vertical = await state();
+            if (vertical.top <= before.top || vertical.transform !== before.transform)
+                throw new Error(`Wheel did not scroll the panel without zooming: ${JSON.stringify({ before, vertical })}`);
+            await wheel(80, 0);
+            const horizontal = await state();
+            if (horizontal.left <= vertical.left || horizontal.transform !== before.transform)
+                throw new Error(`Horizontal wheel did not scroll the panel: ${JSON.stringify({ vertical, horizontal })}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const scroller = document.querySelector('#canvas-scroll-probe');
+                const child = scroller.querySelector('span');
+                scroller.scrollTop = scroller.scrollHeight;
+                const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 5.5 });
+                child.dispatchEvent(event);
+                if (event.defaultPrevented) throw new Error('Scrolling at a panel boundary moved the canvas.');
+                const blocked = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 });
+                child.addEventListener('wheel', event => event.preventDefault(), { once: true });
+                const world = document.querySelector('.workspace-viewport-canvas .workspace-canvas');
+                const transform = world.style.transform;
+                child.dispatchEvent(blocked);
+                if (world.style.transform !== transform) throw new Error('A handled wheel event moved the canvas.');
+                const pinch = new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -10 });
+                child.dispatchEvent(pinch);
+                if (!pinch.defaultPrevented || world.style.transform === transform)
+                    throw new Error('Pinch over panel content did not zoom the canvas.');
+                const blank = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100 });
+                const viewport = document.querySelector('.workspace-viewport-canvas');
+                const afterPinch = world.style.transform;
+                viewport.dispatchEvent(blank);
+                if (!blank.defaultPrevented || world.style.transform === afterPinch)
+                    throw new Error('Wheel outside scrollable panel content did not zoom the canvas.');
+            })()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const scroller = document.querySelector('#canvas-scroll-probe');
+                scroller.scrollTop = 0;
+                const button = scroller.closest('.workspace-panel').querySelector('[aria-label="Enter fullscreen"]');
+                if (!button) throw new Error('Canvas fullscreen button is missing.');
+                button.click();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            point = await probePoint();
+            const fullscreenBefore = await state();
+            await wheel(0, 100);
+            const fullscreenAfter = await state();
+            if (fullscreenAfter.top <= fullscreenBefore.top || fullscreenAfter.transform !== fullscreenBefore.transform)
+                throw new Error(`Fullscreen panel did not scroll: ${JSON.stringify({ fullscreenBefore, fullscreenAfter })}`);
+        } finally {
+            await window.webContents.executeJavaScript(`document.querySelector('#canvas-scroll-probe')?.remove()`);
+            await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+            window.webContents.debugger.detach();
+        }
         if (externalizationWarnings.length)
             throw new Error(`Renderer reported browser externalization warnings:\n${externalizationWarnings.join('\n')}`);
         console.log('BASIC_COMPONENTS:PASS');
