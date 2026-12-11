@@ -1691,6 +1691,18 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
         assert.equal(nativeMenu[0].enabled, false);
         assert.equal(nativeMenu[1].enabled, false);
         assert.equal(nativeMenu.at(-1).enabled, false);
+        ipcMain.emit('fray:style-property-menu', event, 'color-menu', '#123456', true, true, false, true,
+            { id: 'color-field', format: 'rgb' });
+        const formats = nativeMenu.at(-1);
+        assert.equal(formats.label, 'Color format');
+        assert.deepEqual(formats.submenu.map((item) => [item.label, item.checked]),
+            [['HEX', false], ['RGB', true], ['HSL', false]]);
+        formats.submenu[2].click();
+        assert.deepEqual(sent.at(-1), ['fray:color-field-format', 'color-field', 'hsl']);
+        ipcMain.emit('fray:color-field-format-menu', event, 'window-color', 'hex');
+        assert.equal(nativeMenu[0].label, 'Color format');
+        nativeMenu[0].submenu[1].click();
+        assert.deepEqual(sent.at(-1), ['fray:color-field-format', 'window-color', 'rgb']);
         const previousMenu = nativeMenu;
         const previousLog = log.electronError;
         const errors = [];
@@ -1701,8 +1713,12 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
             ipcMain.emit('fray:style-property-menu', event, 'bad', {}, true, true, false, true);
             ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, 'yes', false, true);
             ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, true, false, 'yes');
+            ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, true, false, true,
+                { id: 'color-field', format: 'invalid' });
+            ipcMain.emit('fray:color-field-format-menu', { sender: {} }, 'color-field', 'hex');
+            ipcMain.emit('fray:color-field-format-menu', event, 'color-field', 'invalid');
             assert.equal(nativeMenu, previousMenu);
-            assert.equal(errors.length, 5);
+            assert.equal(errors.length, 8);
         } finally { log.electronError = previousLog; }
     } finally {
         delete require.cache[mainPath];

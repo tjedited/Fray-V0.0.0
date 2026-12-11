@@ -629,6 +629,7 @@ static void testApplicationStyleWorkbenchHistory(
     const fs::path& root)
 {
     const auto directory = root / "application-style-workbench-history";
+    const std::string colorDraft = R"({"version":1,"properties":[],"colors":[["[\"button\",\"variant\",\"default\",\"color\"]","#123456"]]})";
     assert(fs::create_directory(directory));
     {
         fray::files::FileManager files;
@@ -687,15 +688,16 @@ static void testApplicationStyleWorkbenchHistory(
         assert(app.stepApplicationStyleWorkbench(false, selected, epoch, "", "one", restored) == fray::errors::NONE &&
                restored && restored->payload == "two");
         assert(app.recordApplicationStyleWorkbench("two", "branch", "draft-newer", "draft-newer", epoch) == fray::errors::NONE);
+        assert(app.recordApplicationStyleWorkbench("branch", "branch", "draft-newer", colorDraft, epoch) == fray::errors::NONE);
         assert(app.applicationHistory().snapshot("", true, selected) == fray::errors::NONE && !selected.step);
         assert(app.switchApplicationState(directory / "OtherWorkbench.sqlite") == fray::errors::NONE);
         assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
                !head && drafts.empty() && currentEpoch != epoch);
-        assert(app.recordApplicationStyleWorkbench("branch", "stale", "draft-newer", "bad", epoch) == fray::errors::FAILED_HISTORY);
+        assert(app.recordApplicationStyleWorkbench("branch", "stale", colorDraft, "bad", epoch) == fray::errors::FAILED_HISTORY);
         assert(app.recordApplicationStyleWorkbench("other", "other", "", "other-draft", currentEpoch) == fray::errors::NONE);
         assert(app.switchApplicationState(initial) == fray::errors::NONE);
         assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
-               head && head->payload == "branch" && drafts == "draft-newer");
+               head && head->payload == "branch" && drafts == colorDraft);
     }
     {
         fray::FrayManager app("WorkbenchHistory");
@@ -704,7 +706,7 @@ static void testApplicationStyleWorkbenchHistory(
         std::string drafts;
         std::uint64_t epoch = 0;
         assert(app.readApplicationStyleWorkbench(head, drafts, epoch) == fray::errors::NONE &&
-               head && head->payload == "branch" && drafts == "draft-newer");
+               head && head->payload == "branch" && drafts == colorDraft);
     }
 }
 

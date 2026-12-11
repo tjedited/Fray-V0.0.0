@@ -6,7 +6,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { containerVariantHub, dropdownVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
-import { positionNativeMenu } from './native_menu_placement';
+import { copyNativeMenuTypography, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
 
@@ -103,7 +103,7 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       if (!button.isConnected || !button.getClientRects().length) { setOpen(false); return; }
       const style = getComputedStyle(button);
       for (const property of listProperties) menu.style.setProperty(property, style.getPropertyValue(property));
-      menu.parentElement.style.font = style.font;
+      copyNativeMenuTypography(style, menu.parentElement);
       for (const [property, legacy] of [
         ['background', '--fray-dropdown-list-background'], ['color', '--fray-dropdown-list-color'],
         ['border-color', '--fray-dropdown-list-border'], ['border-radius', '--fray-dropdown-list-radius'],

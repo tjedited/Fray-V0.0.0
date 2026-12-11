@@ -6,7 +6,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { autocompleteVariantHub, containerVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
-import { positionNativeMenu } from './native_menu_placement';
+import { copyNativeMenuTypography, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
 
@@ -103,7 +103,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       if (!field.isConnected || !field.getClientRects().length) { setOpen(false); return; }
       const style = getComputedStyle(field);
       for (const property of listProperties) menu.style.setProperty(property, style.getPropertyValue(property));
-      menu.parentElement.style.font = style.font;
+      copyNativeMenuTypography(style, menu.parentElement);
       for (const [property, legacy] of [
         ['background', '--fray-autocomplete-list-background'], ['color', '--fray-autocomplete-list-color'],
         ['border-color', '--fray-autocomplete-list-border'], ['border-radius', '--fray-autocomplete-list-radius'],

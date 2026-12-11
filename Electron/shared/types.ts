@@ -196,9 +196,14 @@ export interface FrayBridge {
   /** Subscribes to the Console menu's Select All action. @param handler Menu listener. @returns Unsubscribe function. */
   onConsoleSelectAll(handler: () => void): () => void;
   /** Opens the native property menu. @param id Menu identity. @param text Selected values to copy. @param canPaste Whether a selection can receive values. @param editCss Whether the mode action switches to CSS. @param textEditing Whether to show text-editing actions instead of property clipboard actions. @param canReset Whether selected values can be reset. */
-  showStylePropertyMenu(id: string, text: string, canPaste: boolean, editCss: boolean, textEditing: boolean, canReset: boolean): void;
+  showStylePropertyMenu(id: string, text: string, canPaste: boolean, editCss: boolean, textEditing: boolean, canReset: boolean,
+    colorMenu?: { id: string; format: 'hex' | 'rgb' | 'hsl' }): void;
   /** Subscribes to independent property menu actions. @param handler Menu action listener. @returns Unsubscribe function. */
   onStylePropertyMenuAction(handler: (id: string, action: 'paste' | 'select-all' | 'toggle-css' | 'reset', text: string) => void): () => void;
+  /** Opens a native color format menu. @param id Color field identity. @param format Current format. */
+  showColorFieldFormatMenu(id: string, format: 'hex' | 'rgb' | 'hsl'): void;
+  /** Receives independent color format selections. @param handler Selection listener. @returns Listener cleanup. */
+  onColorFieldFormat(handler: (id: string, format: 'hex' | 'rgb' | 'hsl') => void): () => void;
 }
 /** Prompt input value, dismissal, or error reported by the renderer. */
 export type PromptResult = {

@@ -683,18 +683,8 @@
   min-width: 0;
 }
 
-.style-editor .fray-native-container.style-editor-shorthand-component[data-shorthand-part-named] {
-  flex-basis: 130px;
-  height: auto;
-  min-height: var(--fray-container-row-height);
-  padding: 4px 6px;
-}
-
-.style-editor-shorthand-component-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.style-editor .fray-native-container.style-editor-shorthand-component[data-color-fill] {
+  flex-basis: 80px;
 }
 
 .style-editor-property-line[data-row-selected="true"] .style-editor-shorthand-component :is(button, input:not([aria-invalid="true"])) {
@@ -702,13 +692,47 @@
   outline-color: transparent;
 }
 
-.style-editor-shorthand-component[data-shorthand-part-named] .style-editor-property-input {
-  min-height: var(--fray-container-row-height);
-}
-
-.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]) {
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill], [data-color-fill]) {
   position: relative;
   padding: 0;
+}
+
+.style-editor .style-editor-property-value[data-color-fill] > .style-editor-property-input > .fray-native-color-field {
+  height: 100%;
+}
+
+.style-editor .fray-native-container.style-editor-property-value[data-color-fill] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.style-editor .style-editor-property-value[data-color-fill][data-selected="true"] > .style-editor-property-input > .fray-native-color-field,
+.style-editor .style-editor-property-line[data-row-selected="true"] .style-editor-property-value[data-color-fill] > .style-editor-property-input > .fray-native-color-field {
+  border-color: transparent;
+}
+
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]):has(
+  :is(.fray-native-dropdown, .fray-native-autocomplete)[data-menu-side="below"]:is([data-menu-join="left"], [data-menu-join="both"])
+) {
+  border-bottom-left-radius: 0;
+}
+
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]):has(
+  :is(.fray-native-dropdown, .fray-native-autocomplete)[data-menu-side="below"]:is([data-menu-join="right"], [data-menu-join="both"])
+) {
+  border-bottom-right-radius: 0;
+}
+
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]):has(
+  :is(.fray-native-dropdown, .fray-native-autocomplete)[data-menu-side="above"]:is([data-menu-join="left"], [data-menu-join="both"])
+) {
+  border-top-left-radius: 0;
+}
+
+.style-editor .fray-native-container.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill]):has(
+  :is(.fray-native-dropdown, .fray-native-autocomplete)[data-menu-side="above"]:is([data-menu-join="right"], [data-menu-join="both"])
+) {
+  border-top-right-radius: 0;
 }
 
 .style-editor-property-value[data-autocomplete-fill] .style-editor-property-input > button[data-has-keywords] {
@@ -829,10 +853,6 @@
 
 .style-editor-property-value .style-editor-property-input {
   height: 100%;
-}
-
-.style-editor-property-value[data-shorthand-part-named] .style-editor-property-input {
-  height: auto;
 }
 
 .style-editor-property-input input,

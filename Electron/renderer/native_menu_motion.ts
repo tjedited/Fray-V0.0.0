@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { gsap } from 'gsap';
-import { positionNativeMenu } from './native_menu_placement';
+import { nativeMenuFont, positionNativeMenu } from './native_menu_placement';
 
 /**
  * Keeps a closing menu mounted while its field and list reverse their opening motion.
@@ -63,13 +63,14 @@ export function useNativeMenuMotion(
         const context = canvas.current ?? document.createElement('canvas').getContext('2d');
         if (!context) throw new Error('Unable to measure native menu labels.');
         canvas.current = context;
-        context.font = style.font;
+        const font = nativeMenuFont(style);
+        context.font = font;
         const spacing = Number.parseFloat(style.letterSpacing) || 0;
         const textWidth = (text: string): number => context.measureText(text).width + Math.max(0, text.length - 1) * spacing;
         const selectedWidth = textWidth(current.displayed);
         if (!measurement.current || measurement.current.labels !== current.labels ||
-          measurement.current.font !== style.font || measurement.current.spacing !== spacing) {
-          measurement.current = { labels: current.labels, font: style.font, spacing,
+          measurement.current.font !== font || measurement.current.spacing !== spacing) {
+          measurement.current = { labels: current.labels, font, spacing,
             widest: current.labels.reduce((width, label) => Math.max(width, textWidth(label)), 0) };
         }
         const widest = Math.max(measurement.current.widest, selectedWidth);

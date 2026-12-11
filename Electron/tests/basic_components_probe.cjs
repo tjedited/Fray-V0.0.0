@@ -156,6 +156,9 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorFieldVariants())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testResponsiveColorField())`,
+        );
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testDropdownVariants())`,
         );
         await window.webContents.executeJavaScript(
@@ -378,6 +381,9 @@ app.whenReady().then(async () => {
         window.webContents.debugger.attach('1.3');
         try {
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorPickerContainer())`,
+            );
             const picker = await window.webContents.executeJavaScript(`(() => {
                 const area = document.querySelector('[data-colorshot] [data-part="area"]');
                 if (!area) throw new Error('Solid picker did not open');

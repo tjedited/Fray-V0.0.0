@@ -56,6 +56,18 @@ function propertyKey(column: ComponentPropertyColumn, property: string): string 
   return JSON.stringify([column.id, column.component, column.variant.id, column.state, property]);
 }
 
+/**
+ * Addresses a remembered custom color independently of comparison columns.
+ * The variant and state identify the underlying property even when it appears in several columns.
+ * This labels the same color card from each view; see {@link propertyKey}.
+ * @param column Component variant and interaction state.
+ * @param property CSS property name.
+ * @returns Stable Engine scratchpad identity.
+ */
+function colorMemoryKey(column: ComponentPropertyColumn, property: string): string {
+  return JSON.stringify([column.component, column.variant.id, column.state, property]);
+}
+
 const lengths: ScrubbingRules = {
   units: ['px', '%', 'em', 'ex', 'cap', 'ch', 'ic', 'rem', 'rex', 'rcap', 'rch', 'ric', 'lh', 'rlh',
     'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax',
@@ -79,8 +91,6 @@ const shorthandComponents: Readonly<Record<string, readonly string[]>> = {
   'text-wrap': ['text-wrap-mode', 'text-wrap-style'],
   'white-space': ['white-space-collapse', 'text-wrap-mode', 'white-space-trim'],
 };
-const compactShorthands = new Set(['padding', 'margin', 'inset', 'padding-inline', 'padding-block', 'margin-inline',
-  'margin-block', 'gap', 'overflow', 'overscroll-behavior']);
 const cssPropertyMetadata: Readonly<Record<string, { initial: string | string[] }>> = cssProperties;
 const shorthandPartsCache = new Map<string, readonly string[]>();
 
@@ -240,8 +250,11 @@ const dimensionGroups = [
 const dimensions: readonly Property[] = dimensionGroups.flatMap((group) => group.properties);
 const sides = ['', '-top', '-right', '-bottom', '-left', '-inline', '-inline-start', '-inline-end',
   '-block', '-block-start', '-block-end'];
-const spacing: Property[] = ['padding', 'margin'].flatMap((base) =>
-  sides.map((suffix) => ({ name: `${base}${suffix}`, label: `${base}${suffix}`, rules: base === 'margin' ? margins : lengths })));
+const spacingGroups = (['padding', 'margin'] as const).map((base) => ({
+  title: base === 'padding' ? 'Padding' : 'Margin',
+  properties: sides.map((suffix) => ({ name: `${base}${suffix}`, label: `${base}${suffix}`, rules: base === 'margin' ? margins : lengths })),
+}));
+const spacing: readonly Property[] = spacingGroups.flatMap((group) => group.properties);
 const background: Property[] = [
   'background', 'background-color', 'background-image', 'background-position', 'background-position-x',
   'background-position-y', 'background-size', 'background-repeat', 'background-attachment', 'background-origin',
@@ -336,7 +349,6 @@ const keywordOptions = new Map<string, readonly DropdownOption[]>();
  * @param props.disabled Whether editing is unavailable.
  * @param props.active Whether this comparison column is active.
  * @param props.visible Whether the comparison column fits.
- * @param props.showNames Whether to display component names.
  * @param props.cellKey Parent property identity.
  * @param props.savedDrafts Persisted unfinished property drafts.
  * @param props.setSavedDrafts Updates persisted drafts.
@@ -348,10 +360,12 @@ const keywordOptions = new Map<string, readonly DropdownOption[]>();
  * @param props.onSelectionDrag Begins a component selection drag.
  * @param props.onPreview Activates the comparison preview.
  * @param props.onChange Saves an individual component.
+ * @param props.rememberedColor Retrieves a component's retained custom color.
+ * @param props.onRememberColor Persists a component's custom color.
  * @returns Linked shorthand component controls.
  */
-function ShorthandControls({ label, property, parts, variant, state, disabled, active, visible, showNames, cellKey, savedDrafts, setSavedDrafts, preserveDraft,
-  selected, modes, controlResets, onSelect, onSelectionDrag, onPreview, onChange }: {
+function ShorthandControls({ label, property, parts, variant, state, disabled, active, visible, cellKey, savedDrafts, setSavedDrafts, preserveDraft,
+  selected, modes, controlResets, onSelect, onSelectionDrag, onPreview, onChange, rememberedColor, onRememberColor }: {
   label: string;
   property: string;
   parts: readonly string[];
@@ -360,7 +374,6 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
   disabled: boolean;
   active: boolean;
   visible?: boolean;
-  showNames: boolean;
   cellKey: string;
   savedDrafts: ReadonlyMap<string, string>;
   setSavedDrafts: React.Dispatch<React.SetStateAction<ReadonlyMap<string, string>>>;
@@ -372,6 +385,8 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
   onSelectionDrag: (key: string, pointerId: number) => void;
   onPreview: () => void;
   onChange: (name: string, value: string, gesture?: symbol) => boolean;
+  rememberedColor: (name: string) => string | undefined;
+  onRememberColor: (name: string, value: string) => void;
 }): React.JSX.Element {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const gesture = useRef<symbol | null>(null);
@@ -418,6 +433,8 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
       const gradient = !unresolved && name === 'background-image' &&
         (value === 'none' || parseGradient(value) !== null);
       const keyword = choices.some((option) => option.value === value);
+      const colorField = !unresolved && ((name === 'color' || name.endsWith('-color')) && (color || keyword) ||
+        name === 'background-image' && (gradient || keyword));
       const componentLabel = `${label} ${name}`;
       const draftKey = componentDraftKey(cellKey, name);
       const draft = drafts[name] ?? savedDrafts.get(draftKey);
@@ -425,10 +442,10 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
       return <NativeContainer className={`style-editor-property-value style-editor-shorthand-component${!currentState.declared && draft === undefined ? ' is-inherited' : ''}`}
         key={`${name}:${controlResets.get(draftKey) ?? 0}`}
         data-active={active} data-comparison-visible={visible}
-        data-shorthand-part-named={showNames ? '' : undefined}
         data-property-key={draftKey} data-selected={selected.has(draftKey)} data-property-mode={cssMode ? 'css' : 'graphical'}
-        data-property-draft={savedDrafts.has(draftKey)} data-autocomplete-fill={!showNames && !cssMode && numeric && draft === undefined ? '' : undefined}
-        data-dropdown-fill={!showNames && !cssMode && !numeric && !color && !gradient && keyword && draft === undefined ? '' : undefined}
+        data-property-draft={savedDrafts.has(draftKey)} data-autocomplete-fill={!cssMode && numeric && draft === undefined ? '' : undefined}
+        data-dropdown-fill={!cssMode && !numeric && !colorField && keyword && draft === undefined ? '' : undefined}
+        data-color-fill={!cssMode && colorField && draft === undefined ? '' : undefined}
         role="group" tabIndex={0} aria-label={`${componentLabel} property${selected.has(draftKey) ? ', selected' : ''}`}
         onFocusCapture={onPreview} onMouseEnter={onPreview}
         onPointerDownCapture={(event) => {
@@ -439,7 +456,8 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
             event.stopPropagation();
             const remainsSelected = onSelect(draftKey, event);
             if (remainsSelected) event.currentTarget.focus({ preventScroll: true });
-          } else if (event.target.closest('.fray-native-dropdown[data-width-mode="fill"]') && !selected.has(draftKey)) {
+          } else if ((event.target.closest('.fray-native-dropdown[data-width-mode="fill"]') ||
+              event.target.closest('.fray-native-color-field')) && !selected.has(draftKey)) {
             onSelect(draftKey, event);
           }
         }}
@@ -466,11 +484,12 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
           }
         }}
         onPointerUpCapture={finish} onPointerCancelCapture={finish} onLostPointerCapture={finish}>
-        {showNames && <NativeText className="style-editor-shorthand-component-name">{name}</NativeText>}
         <div className="style-editor-property-input">
-        {!cssMode && (color || gradient) && draft === undefined ? <NativeColorField label={componentLabel}
-          value={value === 'none' ? '' : value} modes={gradient ? ['linear', 'radial', 'conic'] : ['solid']} disabled={disabled}
-          onChange={(next) => { onChange(name, next); }} /> :
+        {!cssMode && colorField && draft === undefined ? <NativeColorField label={componentLabel}
+          value={value} modes={name === 'background-image' ? ['linear', 'radial', 'conic'] : ['solid']} disabled={disabled}
+          keywords={choices} implicit={!currentState.declared}
+          rememberedColor={rememberedColor(name)} onRememberColor={(next) => onRememberColor(name, next)}
+          onChange={(next) => { if (!onChange(name, next)) throw new Error('Could not update the color property.'); }} /> :
         !cssMode && numeric && rules && draft === undefined ? <FraySlider variant="value" aria-label={componentLabel}
           value={value} rules={rules} disabled={disabled}
           keywords={choices} widthMode="fill"
@@ -704,10 +723,12 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.ready Whether custom-property management is available.
  * @param props.comparison Whether the columns belong to the comparison workbench.
  * @param props.shortWide Whether to show the short-wide scrolling catalog.
+ * @param props.rememberedColors Persisted custom colors shared across comparison columns.
+ * @param props.onRememberColor Persists a custom color before a keyword replaces it.
  * @returns Shared property catalog and column values.
  */
 export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, builtins, ready,
-  comparison = false, shortWide = false }: {
+  comparison = false, shortWide = false, rememberedColors, onRememberColor }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
@@ -719,6 +740,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   ready: boolean;
   comparison?: boolean;
   shortWide?: boolean;
+  rememberedColors?: ReadonlyMap<string, string>;
+  onRememberColor?: (key: string, value: string) => void;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
@@ -731,7 +754,34 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
-  const [dimensionExpanded, setDimensionExpanded] = useState<ReadonlySet<string>>(new Set(['Size']));
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set(['Size', 'Padding']));
+  const [localColors, setLocalColors] = useState<ReadonlyMap<string, string>>(new Map());
+  /**
+   * Retains a property's custom color before selecting a keyword.
+   * The shared workbench persists it, while isolated editor previews retain local values.
+   * This files the color under the underlying property rather than its column; see {@link colorMemoryKey}.
+   * @param column Component variant and state.
+   * @param property CSS property name.
+   * @param value Last custom color.
+   * @param parent Parent shorthand, when editing one of its components.
+   */
+  function rememberColor(column: ComponentPropertyColumn, property: string, value: string, parent?: string): void {
+    const key = parent ? componentDraftKey(propertyKey(column, parent), property) : propertyKey(column, property);
+    const displayed = displayedKeys();
+    const peers = targets.filter((target) => target.key === key || displayed.has(target.key) && (
+      selected.has(key) && selected.has(target.key) ||
+      linked.has(parent ?? property) && (parent
+        ? target.parent?.name === parent && target.property.name === property
+        : !target.parent && target.property.name === property)));
+    const colors = peers.flatMap((target): [string, string][] => {
+      const current = target.key === key ? value : targetValue(target);
+      if (propertyKeywordOptions(target.property.name).some((option) => option.value === current) ||
+          (!parseColor(current) && !parseGradient(current))) return [];
+      return [[colorMemoryKey(target.column, target.property.name), current]];
+    });
+    if (onRememberColor) for (const [identity, color] of colors) onRememberColor(identity, color);
+    else setLocalColors((previous) => new Map([...previous, ...colors]));
+  }
   const [shortLayout, setShortLayout] = useState(false);
   const selectionAnchor = useRef<string | undefined>(undefined);
   const selectionDrag = useRef<
@@ -833,7 +883,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     setSelectedRows((previous) => previous.size === complete.size && [...previous].every((name) => complete.has(name))
       ? previous : complete);
   }
-  useLayoutEffect(() => { reconcileRows(); }, [selected, columns, category, activeProperties, dimensionExpanded, shortLayout]);
+  useLayoutEffect(() => { reconcileRows(); }, [selected, columns, category, activeProperties, expandedGroups, shortLayout]);
   useLayoutEffect(() => {
     const list = propertiesRef.current;
     if (!list) return;
@@ -1461,10 +1511,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             });
           propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), targets: values,
             canReset, mode: editCss ? 'css' : 'graphical' };
+          const colorField = event.target.closest<HTMLElement>('[data-color-menu-id]');
+          const format = colorField?.dataset.colorFormat;
+          const colorMenu: { id: string; format: 'hex' | 'rgb' | 'hsl' } | undefined =
+            colorField?.dataset.colorMenuId && (format === 'hex' || format === 'rgb' || format === 'hsl')
+            ? { id: colorField.dataset.colorMenuId, format } : undefined;
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
             values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) &&
               !drafts.has(key) && componentDraftKeys(drafts, key).length === 0),
-          editCss, textEditing, canReset);
+          editCss, textEditing, canReset, colorMenu);
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
       onPaste={(event) => {
@@ -1515,7 +1570,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </form>
       )}
       {error && <p className="style-editor-error" role="alert">{error}</p>}
-      {(category === 'Dimensions' ? dimensionGroups : [{ title: '', properties }]).map((group) => {
+      {(category === 'Dimensions' ? dimensionGroups : category === 'Padding and margin'
+        ? spacingGroups : [{ title: '', properties }]).map((group) => {
         const rows = group.properties.map((property) => (
         <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
           onPointerDownCapture={(event) => {
@@ -1580,7 +1636,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 ? value.replace(/^\s*([+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*1(?:\.0*)?\s*$/, '$1')
                 : value;
               const numeric = property.rules && CSS.supports(property.name, value) && parseScrubbingText(numericValue, property.rules, true);
-              const isSolidColorProperty = ['background-color', 'color', 'border-color'].includes(property.name);
+              const isSolidColorProperty = property.name === 'color' || property.name.endsWith('-color');
               const isColorProperty = isSolidColorProperty || property.name === 'background' || property.name === 'background-image';
               const emptyBackground = !value || (!isSolidColorProperty && ['none', 'initial', 'unset'].includes(value));
               const color = isColorProperty && (
@@ -1591,6 +1647,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               );
               const choices = propertyKeywordOptions(property.name);
               const keyword = choices.some((option) => option.value === value);
+              const colorField = isColorProperty && (color || keyword);
               const blur = (property.name === 'filter' || property.name === 'backdrop-filter') && !drafts.has(key) &&
                 CSS.supports(property.name, value) ? value.match(/^\s*blur\(\s*([^()]*)\s*\)\s*$/i)?.[1]?.trim() : undefined;
               const blurRadius = blur && parseScrubbingText(blur, blurLengths, true) ? blur : undefined;
@@ -1605,9 +1662,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     role="group" aria-label={`${variant.name} ${property.name} property`}>
                     <ShorthandControls key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
                       label={`${variant.name} ${property.name}`} property={property.name} parts={parts} variant={variant} state={state} disabled={disabled}
-                      active={column.active} visible={column.visible} showNames={!compactShorthands.has(property.name)}
+                      active={column.active} visible={column.visible}
                       cellKey={key} savedDrafts={drafts} setSavedDrafts={setDrafts} selected={selected} modes={modes} controlResets={controlResets}
                       onPreview={column.onPreview} onSelect={selectCell}
+                      rememberedColor={(part) => (rememberedColors ?? localColors).get(colorMemoryKey(column, part))}
+                      onRememberColor={(part, next) => rememberColor(column, part, next, property.name)}
                       onSelectionDrag={(cellKey, pointerId) => {
                         selectionDrag.current = { kind: 'cell', pointerId, anchor: cellKey, target: cellKey };
                       }}
@@ -1624,10 +1683,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               }
               const fontDisplay = property.name === 'font-family' ? displayFontFamily(value) : value;
               const emptyNumeric = !!property.rules && !value;
-              const canVisualize = !drafts.has(key) && !!(numeric || color || (property.rules && (keyword || implicit)) || emptyNumeric);
+              const canVisualize = !drafts.has(key) && !!(numeric || colorField || (property.rules && (keyword || implicit)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
               const fullDropdown = graphical && !blurRadius && property.name !== 'font-family' &&
-                !(canVisualize && property.rules) && !(canVisualize && color) &&
+                !(canVisualize && property.rules) && !(canVisualize && colorField) &&
                 !drafts.has(key) && (keyword || implicit || !value);
               const numericAutocomplete = graphical && !blurRadius && canVisualize && !!property.rules && choices.length > 0;
               const keywordMenu = <NativeDropdown label={`${label} keywords`} value={blurRadius ? 'blur(4px)' : keyword ? value : ''}
@@ -1641,6 +1700,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-dropdown-fill={fullDropdown && !shorthandControl ? '' : undefined}
                   data-autocomplete-fill={numericAutocomplete && !shorthandControl ? '' : undefined}
+                  data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
                   data-shorthand={shorthandControl ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
@@ -1662,6 +1722,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       if (!selected.has(key)) selectCell(key, event);
                       return;
                     }
+                    if (colorField && event.target.closest('.fray-native-color-field') && !selected.has(key))
+                      selectCell(key, event);
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.target.closest('.style-editor-shorthand-components') ||
                         !event.target.closest('button.fray-scrubbing-value')) return;
                     finishScrub();
@@ -1754,12 +1816,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => new Map(previous).set(key, draft));
                           }}
                           onValueChange={(next) => { applyLinked(column, property.name, next); }} />
-                      ) : graphical && canVisualize && color ? (
-                        <span className="style-editor-keyword-control"><NativeColorField label={label} value={emptyBackground ? '' : value}
+                      ) : graphical && canVisualize && colorField ? (
+                        <NativeColorField label={label} value={value}
                           modes={isSolidColorProperty ? ['solid'] :
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
-                          onChange={(next) => { applyLinked(column, property.name, next); }} />{keywordMenu}</span>
+                          keywords={choices} implicit={implicit}
+                          rememberedColor={(rememberedColors ?? localColors).get(colorMemoryKey(column, property.name))}
+                          onRememberColor={(next) => rememberColor(column, property.name, next)}
+                          onChange={(next) => { if (!applyLinked(column, property.name, next)) throw new Error('Could not update the color property.'); }} />
                       ) : fullDropdown ? (
                         <NativeDropdown label={label} value={implicit && !keyword ? '' : value} disabled={disabled}
                           notifyOnReselect={implicit} widthMode="fill"
@@ -1798,8 +1863,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </div>
         ));
         return group.title ? <NativeAccordion key={group.title} className="style-editor-property-group" title={group.title}
-          expanded={(shortLayout && !shortWide) || dimensionExpanded.has(group.title)}
-          onExpandedChange={(expanded) => setDimensionExpanded((previous) => {
+          expanded={(shortLayout && !shortWide) || expandedGroups.has(group.title)}
+          onExpandedChange={(expanded) => setExpandedGroups((previous) => {
             const next = new Set(previous);
             if (expanded) next.add(group.title);
             else next.delete(group.title);

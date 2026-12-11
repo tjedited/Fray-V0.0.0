@@ -468,13 +468,13 @@ electron.ipcMain.on("fray:entry-menu", (event, text) => {
     { label: "Select All", click: () => window?.webContents.send("fray:console-select-all") }
   ]).popup({ window });
 });
-electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, editCss, textEditing, canReset) => {
+electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, editCss, textEditing, canReset, colorMenu) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
     log_manager.electronError("Rejected property menu request from an unknown renderer.");
     return;
   }
-  if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean" || typeof editCss !== "boolean" || typeof textEditing !== "boolean" || typeof canReset !== "boolean") {
+  if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean" || typeof editCss !== "boolean" || typeof textEditing !== "boolean" || typeof canReset !== "boolean" || colorMenu !== void 0 && !validColorFormatMenu(colorMenu)) {
     log_manager.electronError("Rejected property menu request: invalid identity, values, or menu state.");
     return;
   }
@@ -509,8 +509,31 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
     } },
     { label: "Reset", enabled: canReset, click: () => {
       if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "reset", "");
-    } }
+    } },
+    ...validColorFormatMenu(colorMenu) ? [{ type: "separator" }, colorFormatMenu(owner, colorMenu)] : []
   ]).popup({ window: owner });
+});
+function validColorFormatMenu(value) {
+  return !!value && typeof value === "object" && "id" in value && typeof value.id === "string" && value.id.length > 0 && value.id.length <= 128 && "format" in value && (value.format === "hex" || value.format === "rgb" || value.format === "hsl");
+}
+function colorFormatMenu(owner, request) {
+  return { label: "Color format", submenu: ["hex", "rgb", "hsl"].map((format) => ({
+    label: format.toUpperCase(),
+    type: "radio",
+    checked: format === request.format,
+    click: () => {
+      if (!owner.isDestroyed()) owner.webContents.send("fray:color-field-format", request.id, format);
+    }
+  })) };
+}
+electron.ipcMain.on("fray:color-field-format-menu", (event, id, format) => {
+  const owner = window;
+  const request = { id, format };
+  if (!owner || event.sender !== owner.webContents || !validColorFormatMenu(request)) {
+    log_manager.electronError("Rejected invalid color format menu request.");
+    return;
+  }
+  electron.Menu.buildFromTemplate([colorFormatMenu(owner, request)]).popup({ window: owner });
 });
 const panelCount = 5;
 electron.ipcMain.on("fray:panel-menu", (event, report) => {

@@ -40,7 +40,7 @@ export function StyleEditorFront(): React.JSX.Element {
       throw new Error('Synchronize the comparison workbench before resetting its unfinished drafts.');
     nativeComponentCatalog[kind].hub.resetBuiltIn(id);
     if (workbench && retained.size !== drafts.size)
-      styleWorkbenchHub.update(workbench.columns, serializeComparisonDrafts(retained));
+      styleWorkbenchHub.update(workbench.columns, serializeComparisonDrafts(retained, workbench.drafts));
     setRawDrafts((previous) => {
       const next = new Map(previous[kind] ?? []);
       for (const key of next.keys()) if (key.startsWith(`${id}:`)) next.delete(key);

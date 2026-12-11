@@ -630,8 +630,10 @@ ipcMain.on('fray:entry-menu', (event, text: unknown) => {
  * @param editCss Whether the mode action switches to CSS.
  * @param textEditing Whether the menu targets editable text.
  * @param canReset Whether selected values can be reset.
+ * @param colorMenu Optional color field identity and active channel format.
  */
-ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown, editCss: unknown, textEditing: unknown, canReset: unknown) => {
+ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPaste: unknown, editCss: unknown,
+  textEditing: unknown, canReset: unknown, colorMenu: unknown) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
     log.electronError('Rejected property menu request from an unknown renderer.');
@@ -639,7 +641,8 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
   }
   if (typeof id !== 'string' || !id || id.length > 128 ||
       typeof text !== 'string' || text.length > maxEntryMenuText || typeof canPaste !== 'boolean' ||
-      typeof editCss !== 'boolean' || typeof textEditing !== 'boolean' || typeof canReset !== 'boolean') {
+      typeof editCss !== 'boolean' || typeof textEditing !== 'boolean' || typeof canReset !== 'boolean' ||
+      (colorMenu !== undefined && !validColorFormatMenu(colorMenu))) {
     log.electronError('Rejected property menu request: invalid identity, values, or menu state.');
     return;
   }
@@ -667,7 +670,46 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
     { label: 'Reset', enabled: canReset, click: () => {
       if (!owner.isDestroyed()) owner.webContents.send('fray:style-property-menu-action', id, 'reset', '');
     } },
+    ...(validColorFormatMenu(colorMenu) ? [{ type: 'separator' as const }, colorFormatMenu(owner, colorMenu)] : []),
   ]).popup({ window: owner });
+});
+
+/**
+ * Validates a color format menu request from the renderer.
+ * Native menu actions need a bounded identity and known choice, like a labeled ticket.
+ * See {@link colorFormatMenu} for the resulting actions.
+ * @param value Untrusted request.
+ * @returns Whether the request is valid.
+ */
+function validColorFormatMenu(value: unknown): value is { id: string; format: 'hex' | 'rgb' | 'hsl' } {
+  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' &&
+    value.id.length > 0 && value.id.length <= 128 && 'format' in value &&
+    (value.format === 'hex' || value.format === 'rgb' || value.format === 'hsl');
+}
+
+/**
+ * Builds the shared format submenu without awaiting the selected action.
+ * Each item returns its field identity independently, like the property menu.
+ * See {@link validColorFormatMenu} for input validation.
+ * @param owner Owning window.
+ * @param request Validated identity and current format.
+ * @returns Native submenu.
+ */
+function colorFormatMenu(owner: Electron.BrowserWindow, request: { id: string; format: 'hex' | 'rgb' | 'hsl' }): Electron.MenuItemConstructorOptions {
+  return { label: 'Color format', submenu: (['hex', 'rgb', 'hsl'] as const).map((format) => ({
+    label: format.toUpperCase(), type: 'radio' as const, checked: format === request.format,
+    click: () => { if (!owner.isDestroyed()) owner.webContents.send('fray:color-field-format', request.id, format); },
+  })) };
+}
+
+ipcMain.on('fray:color-field-format-menu', (event, id: unknown, format: unknown) => {
+  const owner = window;
+  const request = { id, format };
+  if (!owner || event.sender !== owner.webContents || !validColorFormatMenu(request)) {
+    log.electronError('Rejected invalid color format menu request.');
+    return;
+  }
+  Menu.buildFromTemplate([colorFormatMenu(owner, request)]).popup({ window: owner });
 });
 
 /** Number of numbered panels exposed in the application menu. */

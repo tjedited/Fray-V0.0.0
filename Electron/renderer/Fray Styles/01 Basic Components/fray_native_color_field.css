@@ -1,34 +1,108 @@
-/* The picker is portaled, so it needs the application font independently. */
-[data-colorshot],
-[data-colorshot] :where(button, input, select, textarea) {
-  font-family: system-ui, sans-serif;
+.fray-native-color-picker[data-colorshot] {
+  padding: var(--cs-padding);
+  font: var(--fray-color-picker-font, inherit);
+  --cs-fg: currentColor;
 }
 
 .fray-native-color-field {
   display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.fray-native-color-field > button {
-  max-width: 100%;
-}
-
-.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] > button {
-  box-sizing: border-box;
-  display: inline-flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  container-type: inline-size;
+}
+
+.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] {
+  box-sizing: border-box;
   height: 32px;
   padding: 4px 6px;
   border: 1px solid #555;
-  border-radius: 4px;
-  background: #222;
+  border-radius: 8px;
+  background: transparent;
   color: inherit;
   font: inherit;
   font-variant-numeric: tabular-nums;
-  text-align: left;
-  cursor: pointer;
   transition: border-color var(--cs-motion-fast), box-shadow var(--cs-motion-fast);
+}
+
+.fray-native-color-field[data-fray-variant] > button.fray-native-dropdown[data-fray-variant] {
+  flex: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fray-native-color-field > button:not(.fray-native-dropdown) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fray-native-color-field-swatch {
+  display: block;
+  box-sizing: border-box;
+  width: 40px;
+  height: 18px;
+  border: 1px solid #555;
+  border-radius: 4px;
+}
+
+.fray-native-color-field[data-color-keyword] > button:not(.fray-native-dropdown),
+.fray-native-color-field[data-color-keyword] .fray-native-color-field-channels,
+.fray-native-color-field[data-color-keyword] .fray-native-color-field-alpha {
+  opacity: .4;
+}
+
+.fray-native-color-field-channels {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
+.fray-native-color-field-alpha {
+  flex: 0 0 42px;
+  margin-left: auto;
+}
+
+.fray-native-color-field :is(.fray-native-color-field-channels, .fray-native-color-field-alpha) input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.fray-native-color-field :is(.fray-native-color-field-channels, .fray-native-color-field-alpha) input[aria-invalid="true"] {
+  outline: 1px solid #f20505;
+}
+
+.fray-native-color-field-gradient {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fray-native-color-field-error {
+  color: #f66;
+}
+
+@container (max-width: 160px) {
+  .fray-native-color-field-channels { display: none; }
+}
+
+@container (max-width: 230px) {
+  .fray-native-color-field-alpha { display: none; }
 }

@@ -170,12 +170,20 @@ const frayBridge = {
    */
   showEntryMenu: (text) => electron.ipcRenderer.send("fray:entry-menu", text),
   /** Opens the native property selection menu. @param id Menu identity. @param text Values to copy. @param canPaste Whether values can be pasted. @param editCss Whether the mode action switches to CSS. @param textEditing Whether to show text-editing actions. @param canReset Whether selected values can be reset. */
-  showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset) => electron.ipcRenderer.send("fray:style-property-menu", id, text, canPaste, editCss, textEditing, canReset),
+  showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset, colorMenu) => electron.ipcRenderer.send("fray:style-property-menu", id, text, canPaste, editCss, textEditing, canReset, colorMenu),
   /** Receives independent property menu actions. @param handler Action listener. @returns Listener cleanup. */
   onStylePropertyMenuAction: (handler) => {
     const listener = (_event, id, action, text) => handler(id, action, text);
     electron.ipcRenderer.on("fray:style-property-menu-action", listener);
     return () => electron.ipcRenderer.removeListener("fray:style-property-menu-action", listener);
+  },
+  /** Opens the independent native format menu. @param id Color field identity. @param format Current format. */
+  showColorFieldFormatMenu: (id, format) => electron.ipcRenderer.send("fray:color-field-format-menu", id, format),
+  /** Receives color format choices. @param handler Selection listener. @returns Listener cleanup. */
+  onColorFieldFormat: (handler) => {
+    const listener = (_event, id, format) => handler(id, format);
+    electron.ipcRenderer.on("fray:color-field-format", listener);
+    return () => electron.ipcRenderer.removeListener("fray:color-field-format", listener);
   },
   /** Subscribe to the Console menu's Select All request.
    * @param handler Called when the user chooses Select All.

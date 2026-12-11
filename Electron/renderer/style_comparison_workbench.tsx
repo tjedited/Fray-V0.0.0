@@ -4,6 +4,7 @@
  */
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { parseColor, parseGradient } from '@orshot/colorshot';
 import { ComponentDraftContext, NativeComponentPreviews, nativeComponentCatalog } from './native_component_editor';
 import { NativeWindowPreview, NativeWindowSettingsEditor, nativeWindowVariants } from './native_window_editor';
 import { NativeComparisonProperties, copyComponentPropertyDrafts, type ComponentPropertyColumn } from './native_component_properties';
@@ -40,6 +41,7 @@ interface ColumnDocument {
 interface DraftDocument {
   version: 1;
   properties: [string, string][];
+  colors?: [string, string][];
 }
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -118,13 +120,43 @@ export function parseComparisonDrafts(text: string): ReadonlyMap<string, string>
 }
 
 /**
+ * Reads remembered custom colors without treating them as unfinished property edits.
+ * The Engine stores these alongside drafts so keyword values can restore their own color after restart.
+ * Their four-part identity omits the comparison column; see {@link NativeComparisonProperties}.
+ * @param text Serialized scratchpad, or empty before its first save.
+ * @returns Remembered colors and gradients keyed by component, variant, state, and property.
+ */
+export function parseComparisonColors(text: string): ReadonlyMap<string, string> {
+  const document: unknown = JSON.parse(text || initialStyleWorkbenchDrafts);
+  if (!document || typeof document !== 'object' || !('version' in document) || document.version !== 1)
+    throw new Error('Invalid comparison color memory.');
+  if (!('colors' in document)) return new Map();
+  if (!Array.isArray(document.colors)) throw new Error('Invalid comparison color memory.');
+  const colors = new Map<string, string>();
+  for (const entry of document.colors) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' ||
+        typeof entry[1] !== 'string' || colors.has(entry[0]) ||
+        (!parseColor(entry[1]) && !parseGradient(entry[1])))
+      throw new Error('Invalid remembered color.');
+    const key: unknown = JSON.parse(entry[0]);
+    if (!Array.isArray(key) || key.length !== 4 || key.some((part) => typeof part !== 'string'))
+      throw new Error('Invalid remembered color key.');
+    colors.set(entry[0], entry[1]);
+  }
+  return colors;
+}
+
+/**
  * Serializes a scratchpad without dropping drafts belonging to hidden or removed columns.
  * Stable keyed notes survive column history changes; see {@link parseComparisonDrafts}.
  * @param drafts Current property notes.
+ * @param existing Previous serialized scratchpad, preserving remembered colors.
+ * @param colors Replacement remembered colors, if changed.
  * @returns Versioned Engine scratchpad.
  */
-export function serializeComparisonDrafts(drafts: ReadonlyMap<string, string>): string {
-  const document: DraftDocument = { version: 1, properties: [...drafts] };
+export function serializeComparisonDrafts(drafts: ReadonlyMap<string, string>, existing = '',
+  colors = parseComparisonColors(existing)): string {
+  const document: DraftDocument = { version: 1, properties: [...drafts], ...(colors.size ? { colors: [...colors] } : {}) };
   return JSON.stringify(document);
 }
 
@@ -161,11 +193,12 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
     if (!element) headerDrag.current = null;
   }, []);
   const parsed = useMemo(() => {
-    if (!workbench) return { document: null, drafts: null, error: '' };
+    if (!workbench) return { document: null, drafts: null, colors: null, error: '' };
     try {
-      return { document: parseColumns(workbench.columns), drafts: parseComparisonDrafts(workbench.drafts), error: '' };
+      return { document: parseColumns(workbench.columns), drafts: parseComparisonDrafts(workbench.drafts),
+        colors: parseComparisonColors(workbench.drafts), error: '' };
     } catch (problem) {
-      return { document: null, drafts: null, error: problem instanceof Error ? problem.message : String(problem) };
+      return { document: null, drafts: null, colors: null, error: problem instanceof Error ? problem.message : String(problem) };
     }
   }, [workbench?.columns, workbench?.drafts]);
   const hasLayout = !!workbench && !!parsed.document && !!parsed.drafts && !parsed.error;
@@ -264,7 +297,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
    */
   const save = useCallback((document: ColumnDocument, drafts: ReadonlyMap<string, string>): void => {
     try {
-      styleWorkbenchHub.update(JSON.stringify(document), serializeComparisonDrafts(drafts));
+      styleWorkbenchHub.update(JSON.stringify(document), serializeComparisonDrafts(drafts, styleWorkbenchHub.current().drafts));
       setError('');
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
@@ -288,7 +321,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   }, [save]);
 
   if (!workbench) return <p role="status">Loading comparison workbench...</p>;
-  if (parsed.error || !parsed.document || !parsed.drafts)
+  if (parsed.error || !parsed.document || !parsed.drafts || !parsed.colors)
     return <p className="style-editor-error" role="alert">Cannot open comparison workbench: {parsed.error}</p>;
 
   const { columns } = parsed.document;
@@ -591,6 +624,12 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
           activeCatalog &&
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
             setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
+            rememberedColors={parsed.colors} onRememberColor={(key, color) => {
+              const current = styleWorkbenchHub.current();
+              const colors = new Map(parseComparisonColors(current.drafts));
+              colors.set(key, color);
+              styleWorkbenchHub.update(current.columns, serializeComparisonDrafts(parseComparisonDrafts(current.drafts), current.drafts, colors));
+            }}
             ready={enabled && activeCatalog.hub.current().ready} comparison shortWide={shortWide} />}
       </div>
     </div>

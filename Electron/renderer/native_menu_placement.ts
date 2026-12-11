@@ -4,6 +4,32 @@
  */
 
 /**
+ * Copies a trigger's typography to a portal without relying on the font shorthand.
+ * The computed shorthand can be empty for mixed font variants, so individual properties
+ * preserve the trigger's appearance like an inherited style; see {@link positionNativeMenu}.
+ * @param source Computed trigger styles.
+ * @param target Portal wrapper that supplies inherited styles to the menu.
+ */
+export function copyNativeMenuTypography(source: CSSStyleDeclaration, target: HTMLElement): void {
+  for (const property of [
+    'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch',
+    'font-variant-caps', 'font-variant-numeric', 'font-variant-ligatures', 'font-variant-east-asian',
+    'font-feature-settings', 'font-kerning', 'line-height', 'letter-spacing', 'word-spacing',
+  ]) target.style.setProperty(property, source.getPropertyValue(property));
+}
+
+/**
+ * Provides a font shorthand for measuring menu labels on a canvas.
+ * Mixed font variants can make the browser's computed shorthand empty.
+ * This reconstructs the basic typeface like {@link copyNativeMenuTypography}.
+ * @param style Computed trigger styles.
+ * @returns A valid canvas font value.
+ */
+export function nativeMenuFont(style: CSSStyleDeclaration): string {
+  return style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize}/${style.lineHeight} ${style.fontFamily}`;
+}
+
+/**
  * Aligns a menu with its control and marks shared edges while the menu is visible.
  * Portals must flip above controls near the viewport bottom while retaining the shared outline.
  * This places the menu like a hinged lid; see {@link NativeDropdown} and {@link NativeAutocomplete}.

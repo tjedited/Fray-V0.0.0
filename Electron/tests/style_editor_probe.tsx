@@ -1,7 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ColorField } from '@orshot/colorshot/react';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
@@ -31,6 +30,7 @@ import { stylePropertyDefault } from '../renderer/style_property_defaults';
 import { getStylePropertyKeywords } from '../renderer/style_property_keywords';
 import { StyleEditorFront } from '../renderer/style_editor';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from '../renderer/style_workbench_hub';
+import { parseComparisonColors, parseComparisonDrafts, serializeComparisonDrafts } from '../renderer/style_comparison_workbench';
 import { initialStyleWorkbenchColumns } from '../renderer/style_workbench_state';
 import Panel, { PanelHeaderContext, PanelMinimumHeightContext } from '../renderer/panel';
 import { panelKindOf } from '../renderer/panel_kinds';
@@ -101,7 +101,8 @@ function editText(element: HTMLInputElement | HTMLTextAreaElement, value: string
 }
 
 type PropertyMenuAction = 'paste' | 'select-all' | 'toggle-css' | 'reset';
-const menuRequests: { id: string; text: string; canPaste: boolean; editCss: boolean; textEditing: boolean; canReset: boolean }[] = [];
+const menuRequests: { id: string; text: string; canPaste: boolean; editCss: boolean; textEditing: boolean; canReset: boolean;
+  colorMenu?: { id: string; format: 'hex' | 'rgb' | 'hsl' } }[] = [];
 const menuListeners = new Set<(id: string, action: PropertyMenuAction, text: string) => void>();
 
 /**
@@ -112,8 +113,8 @@ const menuListeners = new Set<(id: string, action: PropertyMenuAction, text: str
 function installPropertyMenuProbe(): () => void {
   const descriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
   const bridge: Pick<FrayBridge, 'showStylePropertyMenu' | 'onStylePropertyMenuAction'> = {
-    showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset) =>
-      { menuRequests.push({ id, text, canPaste, editCss, textEditing, canReset }); },
+    showStylePropertyMenu: (id, text, canPaste, editCss, textEditing, canReset, colorMenu) =>
+      { menuRequests.push({ id, text, canPaste, editCss, textEditing, canReset, colorMenu }); },
     onStylePropertyMenuAction: (listener) => {
       menuListeners.add(listener);
       return () => { menuListeners.delete(listener); };
@@ -1029,6 +1030,15 @@ async function testResponsiveWorkbench(): Promise<void> {
     const compactLimit = host.querySelector<HTMLElement>('.style-editor-property-row[data-property-name="max-width"]');
     check(compactLimit?.getClientRects().length && !compactLimit.closest('[inert]'),
       'A collapsed group property must remain editable in the short layout');
+    const compactCategory = host.querySelector<HTMLButtonElement>('[aria-label="Compact property category"]');
+    check(compactCategory, 'The compact category selector is missing');
+    selectDropdown(compactCategory, 'Padding and margin');
+    selectDropdown(compactProperty, 'margin-left');
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+    const compactMargin = host.querySelector<HTMLElement>('.style-editor-property-row[data-property-name="margin-left"]');
+    check(compactMargin?.getClientRects().length && !compactMargin.closest('[inert]'),
+      'A collapsed Margin property must remain editable in the short layout');
+    selectDropdown(compactCategory, 'Dimensions');
     selectDropdown(compactProperty, 'width');
     await resize(544, 240);
     check(!host.querySelector('[aria-label="Compact variant"]'),
@@ -1037,6 +1047,16 @@ async function testResponsiveWorkbench(): Promise<void> {
     const responsiveEditor = host.querySelector<HTMLElement>('.style-editor-comparison');
     const responsiveProperties = host.querySelector<HTMLElement>('.style-editor-native-properties');
     check(responsiveEditor && responsiveProperties, 'Responsive property fixture is missing');
+    const regularCategories = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'));
+    const regularSpacing = regularCategories.find((button) => button.textContent === 'Padding and margin');
+    const regularDimensions = regularCategories.find((button) => button.textContent === 'Dimensions');
+    check(regularSpacing && regularDimensions, 'Regular property categories are missing');
+    flushSync(() => regularSpacing.click());
+    const restoredMargin = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-group .fray-native-accordion-title'))
+      .find((button) => button.textContent === 'Margin');
+    check(restoredMargin?.getAttribute('aria-expanded') === 'false',
+      'Leaving the compact layout must restore the collapsed Margin group');
+    flushSync(() => regularDimensions.click());
     const heightOverhead = host.clientHeight - responsiveEditor.clientHeight;
     for (const previewVisible of [false, true]) {
       flushSync(() => toggle.click());
@@ -1225,10 +1245,19 @@ async function testResponsiveWorkbench(): Promise<void> {
       .find((button) => button.textContent === 'Background');
     const dimensionsCategory = Array.from(shortCategories.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === 'Dimensions');
-    check(backgroundCategory && dimensionsCategory, 'Short-wide categories are missing');
+    const spacingCategory = Array.from(shortCategories.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Padding and margin');
+    check(backgroundCategory && dimensionsCategory && spacingCategory, 'Short-wide categories are missing');
     flushSync(() => backgroundCategory.click());
     check(shortProperties.querySelector<HTMLElement>('[data-property-name="background-color"]')?.getClientRects().length,
       'Selecting a category must show its property rows');
+    flushSync(() => spacingCategory.click());
+    const shortSpacing = Array.from(shortProperties.querySelectorAll<HTMLButtonElement>('.style-editor-property-group .fray-native-accordion-title'));
+    check(shortSpacing[0]?.getAttribute('aria-expanded') === 'true' && shortSpacing[1]?.getAttribute('aria-expanded') === 'false',
+      'Short-wide must retain the independent Padding and Margin groups');
+    flushSync(() => shortSpacing[1].click());
+    check(shortSpacing[0].getAttribute('aria-expanded') === 'true' && shortSpacing[1].getAttribute('aria-expanded') === 'true',
+      'Opening Margin in short-wide must not close Padding');
     flushSync(() => dimensionsCategory.click());
     check(styleWorkbenchHub.current().columns === savedThreeColumns && styleWorkbenchHub.current().drafts === savedThreeDrafts,
       'Changing layout and categories must preserve comparisons and drafts');
@@ -2035,6 +2064,38 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       .find((button) => button.textContent === 'Padding and margin');
     check(spacingCategory, 'Padding category is missing from the comparison workbench');
     flushSync(() => spacingCategory.click());
+    const spacingGroups = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-group'));
+    const suffixes = ['', '-top', '-right', '-bottom', '-left', '-inline', '-inline-start', '-inline-end',
+      '-block', '-block-start', '-block-end'];
+    check(spacingGroups.length === 2, 'Padding and margin must have two accordion groups');
+    for (const [index, base] of ['padding', 'margin'].entries()) {
+      const group = spacingGroups[index];
+      const heading = group.querySelector<HTMLButtonElement>('.fray-native-accordion-title');
+      const rows = Array.from(group.querySelectorAll<HTMLElement>('.style-editor-property-row'), (row) => row.dataset.propertyName);
+      check(heading?.textContent === (base === 'padding' ? 'Padding' : 'Margin') &&
+        heading.getAttribute('aria-expanded') === String(base === 'padding') &&
+        JSON.stringify(rows) === JSON.stringify(suffixes.map((suffix) => `${base}${suffix}`)) &&
+        !!group.querySelector('[inert]') === (base === 'margin'),
+      `The ${base} group must have the expected properties and initial expansion`);
+    }
+    const paddingHeading = spacingGroups[0].querySelector<HTMLButtonElement>('.fray-native-accordion-title')!;
+    const marginHeading = spacingGroups[1].querySelector<HTMLButtonElement>('.fray-native-accordion-title')!;
+    flushSync(() => marginHeading.click());
+    check(marginHeading.getAttribute('aria-expanded') === 'true' && paddingHeading.getAttribute('aria-expanded') === 'true',
+      'Opening Margin must not close Padding');
+    flushSync(() => paddingHeading.click());
+    check(paddingHeading.getAttribute('aria-expanded') === 'false' && marginHeading.getAttribute('aria-expanded') === 'true',
+      'Closing Padding must not close Margin');
+    const dimensionsCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Dimensions');
+    check(dimensionsCategory, 'Dimensions category is missing');
+    flushSync(() => dimensionsCategory.click());
+    flushSync(() => spacingCategory.click());
+    const restoredHeadings = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-group .fray-native-accordion-title'));
+    check(restoredHeadings[0]?.getAttribute('aria-expanded') === 'false' &&
+      restoredHeadings[1]?.getAttribute('aria-expanded') === 'true',
+    'Spacing groups must retain independent expansion across category changes');
+    flushSync(() => restoredHeadings[0].click());
     const paddingLink = host.querySelector<HTMLButtonElement>('[aria-label="Link padding values"]');
     const paddingTop = host.querySelector<HTMLButtonElement>('button[aria-label="Fray Button Medium padding padding-top"]');
     check(paddingLink && paddingTop, 'Linked padding component controls are missing');
@@ -2271,13 +2332,33 @@ function testSeverityVariantProperties(operations: ButtonVariantOperation[]): vo
     check(colorRow?.querySelector('.fray-native-color-field'), 'Severity color must have a graphical color control');
     editText(propertyCssInput(host, 'Fray Container Warning color'), 'unset');
     togglePropertyMode(host, 'Fray Container Warning color');
-    const keyword = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Container Warning color"]');
-    check(keyword, 'CSS-wide color keywords must remain available instead of showing an empty color picker');
+    const keyword = host.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Fray Container Warning color keywords"]');
+    check(keyword && colorRow?.querySelector('.fray-native-color-field[data-color-keyword]'),
+      'CSS-wide color keywords must remain available in the color field');
     checkDropdownSelection(keyword, 'unset');
     flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default', 'color: rgb(7, 8, 9)'));
     editText(propertyCssInput(host, 'Fray Container Warning color'), 'rgb(7, 8, 9)');
     const preview = host.querySelector<HTMLElement>('.fray-native-container-preview');
     check(preview && getComputedStyle(preview).color === 'rgb(7, 8, 9)', 'Severity color must update the preview');
+    togglePropertyMode(host, 'Fray Container Warning color');
+    const colorControl = host.querySelector<HTMLElement>('[data-property-name="color"] .fray-native-color-field');
+    check(colorControl, 'Severity color field is missing');
+    flushSync(() => colorControl.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+    check(menuRequests.at(-1)?.colorMenu?.id === colorControl.dataset.colorMenuId &&
+      menuRequests.at(-1)?.colorMenu?.format === 'hex',
+    'Color format actions must be added to the existing property context menu');
+    const colorMenu = host.querySelector<HTMLButtonElement>('[aria-label="Fray Container Warning color keywords"]');
+    check(colorMenu, 'Severity color keyword menu is missing');
+    selectDropdown(colorMenu, 'inherit');
+    category('Background');
+    category('Text formatting');
+    const rememberedField = host.querySelector<HTMLElement>('[data-property-name="color"] .fray-native-color-field[data-color-keyword]');
+    const rememberedSwatch = rememberedField?.querySelector<HTMLButtonElement>('button:not(.fray-native-dropdown)');
+    check(rememberedSwatch, 'The selected keyword must retain its color across category changes');
+    flushSync(() => rememberedSwatch.click());
+    check(variantDeclarationValue(containerVariantHub.current().variants.find((item) => item.id === 'fray-container-warning')!.styles.default,
+      'color') === 'rgb(7, 8, 9)', 'Clicking a property swatch must restore its remembered custom color');
+    flushSync(() => rememberedSwatch.click());
     preview.style.transition = 'none';
     const hover = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === 'Hover state');
     check(hover, 'Hover state selector is missing');
@@ -3442,6 +3523,58 @@ export function testNativeMenuMotion(): void {
     'Reduced motion must show the finished menu immediately');
     flushSync(() => dropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     check(!dropdown.dataset.menuSide, 'Reduced motion must close the menu immediately');
+    window.matchMedia = originalMatchMedia;
+    flushSync(() => root.render(<div className="style-editor">
+      {[false, true].map((shorthand) => <React.Fragment key={String(shorthand)}>
+        <NativeContainer className={`style-editor-property-value${shorthand ? ' style-editor-shorthand-component' : ''}`} data-dropdown-fill="">
+          <div className="style-editor-property-input">
+            <NativeDropdown label={`Cell dropdown ${shorthand}`} value="short" widthMode="fill" options={options} onChange={() => {}} />
+          </div>
+        </NativeContainer>
+        <NativeContainer className={`style-editor-property-value${shorthand ? ' style-editor-shorthand-component' : ''}`} data-autocomplete-fill="">
+          <div className="style-editor-property-input">
+            <NativeAutocomplete label={`Cell autocomplete ${shorthand}`} value="Short" widthMode="fill"
+              options={options.map((option) => option.label)} onChange={() => {}} onSelect={() => {}} />
+          </div>
+        </NativeContainer>
+      </React.Fragment>)}
+    </div>));
+    const cellControls = host.querySelectorAll<HTMLElement>('.style-editor-property-value [role="combobox"]');
+    check(cellControls.length === 4, 'Style Editor menu controls are missing');
+    for (const control of cellControls) {
+      host.style.top = '50px';
+      const cell = control.closest<HTMLElement>('.style-editor-property-value');
+      check(cell, 'Menu control has no value container');
+      const closed = getComputedStyle(cell);
+      const corners = [closed.borderTopLeftRadius, closed.borderTopRightRadius,
+        closed.borderBottomLeftRadius, closed.borderBottomRightRadius];
+      check(corners.every((corner) => corner !== '0px'), 'Closed value containers must retain rounded corners');
+      flushSync(() => control.click());
+      const list = document.getElementById(control.getAttribute('aria-controls') ?? '');
+      const animation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === list);
+      check(list && animation, 'Style Editor menu timeline is missing');
+      animation.pause().time(0.06);
+      let style = getComputedStyle(cell);
+      check(control.dataset.menuSide === 'below' && control.dataset.menuJoin === 'both' &&
+        style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === '0px' &&
+        style.borderTopLeftRadius === corners[0] && style.borderTopRightRadius === corners[1],
+      'An unfolding menu below must flatten the value container\'s joined corners');
+      host.style.top = `${innerHeight - (control.getBoundingClientRect().bottom - host.getBoundingClientRect().top) - 8}px`;
+      window.dispatchEvent(new Event('resize'));
+      style = getComputedStyle(cell);
+      check(control.getAttribute('data-menu-side') === 'above' && control.dataset.menuJoin === 'both' &&
+        style.borderTopLeftRadius === '0px' && style.borderTopRightRadius === '0px' &&
+        style.borderBottomLeftRadius === corners[2] && style.borderBottomRightRadius === corners[3],
+      'Repositioning an unfolding menu above must flatten only the value container\'s upper corners');
+      flushSync(() => control.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+      animation.pause().time(0.06);
+      check(getComputedStyle(cell).borderTopLeftRadius === '0px', 'Joined corners must remain flat while the menu closes');
+      flushSync(() => { animation.time(0); });
+      style = getComputedStyle(cell);
+      check([style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius,
+        style.borderBottomRightRadius].every((corner, index) => corner === corners[index]),
+      'The value container must restore its original corners when the menu closes');
+    }
   } finally {
     window.matchMedia = originalMatchMedia;
     flushSync(() => root.unmount());
@@ -3459,7 +3592,7 @@ export async function testNativeMenuGeometry(): Promise<void> {
   const listId = 'fray-container-autocomplete-list';
   const previousList = containerVariantHub.current().builtInOverrides.find((item) => item.id === listId)?.styles.default ?? '';
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;top:40px;left:40px;z-index:999';
+  host.style.cssText = 'position:fixed;top:40px;left:40px;z-index:999;font:italic 600 15px/1.5 system-ui,sans-serif';
   document.body.appendChild(host);
   const root = createRoot(host);
   /** Waits for resize observers and menu layout. @returns Completion after layout. */
@@ -3476,6 +3609,8 @@ export async function testNativeMenuGeometry(): Promise<void> {
     const dropdown = host.querySelector<HTMLButtonElement>('[aria-label="Geometry dropdown"]');
     const input = host.querySelector<HTMLInputElement>('[aria-label="Geometry autocomplete"]');
     check(dropdown && input, 'Geometry controls are missing');
+    dropdown.style.fontVariantNumeric = 'tabular-nums';
+    input.style.fontVariantNumeric = 'tabular-nums';
     dropdown.style.width = '300px';
     input.style.width = '300px';
     check(getComputedStyle(input).borderTopLeftRadius === '8px' &&
@@ -3485,12 +3620,16 @@ export async function testNativeMenuGeometry(): Promise<void> {
       flushSync(() => control.click());
       await settle();
       const menu = document.getElementById(control.getAttribute('aria-controls') ?? '');
+      const option = menu?.querySelector<HTMLElement>('[role="option"]');
       check(menu && control.dataset.menuSide === 'below' && control.dataset.menuJoin === 'both' &&
         menu.dataset.menuJoin === 'both' &&
         getComputedStyle(control).borderBottomLeftRadius === '0px' &&
         getComputedStyle(menu).borderTopLeftRadius === '0px' &&
         Math.abs(menu.getBoundingClientRect().top - control.getBoundingClientRect().bottom + 1) < 1,
       'An aligned menu must join both corners below its control');
+      check(option && ['font-family', 'font-size', 'font-style', 'font-weight', 'font-variant-numeric', 'line-height']
+        .every((property) => getComputedStyle(option).getPropertyValue(property) === getComputedStyle(control).getPropertyValue(property)),
+      'Portaled dropdown and autocomplete options must inherit the trigger typography');
       host.style.top = `${innerHeight - host.offsetHeight - 10}px`;
       window.dispatchEvent(new Event('resize'));
       await settle();
@@ -3732,26 +3871,42 @@ export function testColorFieldVariants(): void {
   try {
     flushSync(() => root.render(<PromptProvider>
       <div className="style-editor-property-input">
-        <ColorField label="Previous color" value="#33669980" style={{ fontFamily: 'system-ui, sans-serif' }} modes={['solid']} />
         <NativeColorField label="Live color" value="#33669980" onChange={() => {}} modes={['solid']} />
       </div>
+      <div className="style-editor"><div className="style-editor-property-line">
+        <NativeContainer className="style-editor-property-value" data-color-fill="" data-selected="false">
+          <div className="style-editor-property-input">
+            <NativeColorField label="Property color" value="#336699" onChange={() => {}} modes={['solid']} />
+          </div>
+        </NativeContainer>
+      </div></div>
       <CompactEditorProbe />
     </PromptProvider>));
     const component = host.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
     check(component, 'Component selector is missing');
     selectDropdown(component, 'color-field');
-    const live = host.querySelector<HTMLButtonElement>('[aria-label^="Live color:"]');
-    const previous = host.querySelector<HTMLButtonElement>('[aria-label^="Previous color:"]');
-    const preview = host.querySelector<HTMLButtonElement>('[aria-label^="Fray Color Field Default, Default preview:"]');
-    check(live && previous && preview, 'Color Field control or preview is missing');
-    for (const property of ['height', 'padding', 'border', 'border-radius', 'background-color', 'color', 'font-size', 'line-height']) {
-      check(getComputedStyle(live).getPropertyValue(property) === getComputedStyle(previous).getPropertyValue(property),
-        `Color Field changed its existing ${property}`);
-    }
+    const live = host.querySelector<HTMLButtonElement>('[aria-label^="Live color:"]')?.closest<HTMLElement>('.fray-native-color-field');
+    const preview = host.querySelector<HTMLButtonElement>('[aria-label^="Fray Color Field Default, Default preview:"]')
+      ?.closest<HTMLElement>('.fray-native-color-field');
+    const propertyField = host.querySelector<HTMLButtonElement>('[aria-label^="Property color:"]')
+      ?.closest<HTMLElement>('.fray-native-color-field');
+    const propertyCell = propertyField?.closest<HTMLElement>('.style-editor-property-value');
+    check(live && preview && propertyField && propertyCell, 'Color Field control or preview is missing');
     check(getComputedStyle(live).height === '32px', 'Color Field default height changed');
-    flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'default', 'height: 43px'));
+    flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'default',
+      'height: 43px; background: rgb(12, 34, 56); border: 2px solid rgb(78, 90, 123)'));
     check(getComputedStyle(live).height === '43px' && getComputedStyle(preview).height === '43px',
       'Color Field edit did not reach the live control and preview');
+    check(getComputedStyle(propertyField).backgroundColor === 'rgb(12, 34, 56)' &&
+      getComputedStyle(propertyField).borderTopColor === 'rgb(78, 90, 123)' &&
+      getComputedStyle(propertyCell).borderTopColor === 'rgba(0, 0, 0, 0)',
+    'Property color fields must retain their variant background and border without an extra container border');
+    propertyCell.style.transition = 'none';
+    propertyCell.dataset.selected = 'true';
+    check(getComputedStyle(propertyField).backgroundColor === 'rgb(12, 34, 56)' &&
+      getComputedStyle(propertyField).borderTopColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(propertyCell).borderTopColor === 'rgb(255, 255, 255)',
+    'Selecting a color property must preserve its background and show only the selection border');
     flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'hover', 'opacity: 0.4'));
     const state = host.querySelector<HTMLButtonElement>('[aria-label="Color Field variant state"]');
     check(state, 'Color Field state selector is missing');
@@ -3787,6 +3942,121 @@ export function testColorFieldVariants(): void {
 }
 
 /**
+ * Exercises responsive channels, format menus, and remembered keyword colors.
+ * The stored note is reloaded after unmount to represent an application restart.
+ * See {@link NativeColorField} for the shared control.
+ */
+export function testResponsiveColorField(): void {
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
+  const listeners = new Set<(id: string, format: 'hex' | 'rgb' | 'hsl') => void>();
+  let menu: { id: string; format: 'hex' | 'rgb' | 'hsl' } | undefined;
+  const bridge: Pick<FrayBridge, 'onColorFieldFormat' | 'showColorFieldFormatMenu'> = {
+    onColorFieldFormat: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    showColorFieldFormatMenu: (id, format) => { menu = { id, format }; },
+  };
+  Object.defineProperty(window, 'frayBridge', { configurable: true, value: bridge });
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:40px;left:40px;width:120px;font:15px/1.5 system-ui,sans-serif';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const key = JSON.stringify(['button', 'variant', 'hover', 'color']);
+  const otherKey = JSON.stringify(['button', 'variant', 'default', 'color']);
+  let value = '#33669980';
+  let stored = '';
+  /** Renders a controlled field backed by a serialized color note. @returns Test color field. */
+  function Probe(): React.JSX.Element {
+    const [current, setCurrent] = React.useState(value);
+    const [document, setDocument] = React.useState(stored);
+    return <NativeColorField label="Responsive color" value={current} keywords={[{ value: 'inherit', label: 'inherit' }]}
+      rememberedColor={parseComparisonColors(document).get(key)}
+      onRememberColor={(next) => {
+        const colors = new Map(parseComparisonColors(document));
+        colors.set(key, next);
+        stored = serializeComparisonDrafts(parseComparisonDrafts(document), document, colors);
+        setDocument(stored);
+      }}
+      onChange={(next) => { value = next; setCurrent(next); }} modes={['solid']} storageKey={null} />;
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    const field = host.querySelector<HTMLElement>('.fray-native-color-field');
+    const channels = field?.querySelector<HTMLElement>('.fray-native-color-field-channels');
+    const alpha = field?.querySelector<HTMLElement>('.fray-native-color-field-alpha');
+    check(field && channels && alpha && getComputedStyle(channels).display === 'none' &&
+      getComputedStyle(alpha).display === 'none', 'Narrow color fields must show only their controls and swatch');
+    host.style.width = '200px';
+    check(getComputedStyle(channels).display !== 'none' && getComputedStyle(alpha).display === 'none',
+      'Intermediate color fields must show channels without opacity');
+    host.style.width = '340px';
+    check(getComputedStyle(alpha).display !== 'none', 'Wide color fields must show opacity');
+    const hex = field.querySelector<HTMLInputElement>('[aria-label="Responsive color hex"]');
+    check(hex?.value === '#336699', 'The color field must show its hexadecimal channels');
+    flushSync(() => hex.focus());
+    editText(hex, '#123456');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.toLowerCase() === '#12345680', `Hex edits must preserve opacity: ${value}`);
+    flushSync(() => field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    check(menu?.format === 'hex', 'The color format context menu did not open');
+    flushSync(() => { for (const listener of listeners) listener(menu!.id, 'rgb'); });
+    const red = field.querySelector<HTMLInputElement>('[aria-label="Responsive color red"]');
+    check(red?.value === '18', 'RGB format must expose the red channel');
+    flushSync(() => red.focus());
+    editText(red, '128');
+    flushSync(() => red.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(/^rgba?\(128[, ]/.test(value), `Editing an RGB channel must update the color: ${value}`);
+    const opacity = field.querySelector<HTMLInputElement>('[aria-label="Responsive color opacity"]');
+    check(opacity, 'Opacity input is missing');
+    flushSync(() => opacity.focus());
+    editText(opacity, '70%');
+    flushSync(() => opacity.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.includes('0.7'), 'Editing opacity must update the color alpha');
+    flushSync(() => { for (const listener of listeners) listener(menu!.id, 'hsl'); });
+    check(field.querySelector('[aria-label="Responsive color hue"]') && field.querySelector('[aria-label="Responsive color saturation"]'),
+      'HSL format must expose hue and saturation');
+    const beforeKeyword = value;
+    const keywords = field.querySelector<HTMLButtonElement>('[aria-label="Responsive color keywords"]');
+    check(keywords, 'Color keyword menu is missing');
+    check(getComputedStyle(keywords).borderTopStyle === 'none' &&
+      getComputedStyle(keywords).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(keywords).paddingLeft === '0px',
+    'The color keyword chevron must not have a separate container');
+    flushSync(() => keywords.click());
+    const keywordList = document.getElementById(keywords.getAttribute('aria-controls') ?? '');
+    const keywordOption = keywordList?.querySelector<HTMLElement>('[role="option"]');
+    check(keywordOption && ['font-family', 'font-size', 'font-weight', 'font-variant-numeric', 'line-height']
+      .every((property) => getComputedStyle(keywordOption).getPropertyValue(property) === getComputedStyle(keywords).getPropertyValue(property)),
+    'Color keyword options must use the same typography as their dropdown trigger');
+    flushSync(() => keywords.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    selectDropdown(keywords, 'inherit');
+    check(value === 'inherit' && parseComparisonColors(stored).get(key) === beforeKeyword &&
+      field.hasAttribute('data-color-keyword') &&
+      getComputedStyle(keywords).borderTopStyle === 'none' &&
+      Array.from(field.querySelectorAll<HTMLInputElement>('.fray-native-color-field-channels input, .fray-native-color-field-alpha input'))
+        .every((input) => input.disabled),
+    'Selecting a keyword must save the custom color and disable its channels and opacity');
+    const savedColors = new Map(parseComparisonColors(stored));
+    savedColors.set(otherKey, '#ff0000');
+    stored = serializeComparisonDrafts(parseComparisonDrafts(stored), stored, savedColors);
+    check(parseComparisonColors(stored).get(key) === beforeKeyword && parseComparisonColors(stored).get(otherKey) === '#ff0000',
+      'Remembered colors must stay independent across property states');
+    flushSync(() => root.render(<React.Fragment />));
+    flushSync(() => root.render(<Probe />));
+    const restored = host.querySelector<HTMLElement>('.fray-native-color-field');
+    const swatch = restored?.querySelector<HTMLButtonElement>('button:not(.fray-native-dropdown)');
+    check(restored?.hasAttribute('data-color-keyword') && swatch && parseComparisonColors(stored).get(key) === beforeKeyword,
+      'A reloaded keyword field must retain its own custom color');
+    flushSync(() => swatch.click());
+    check(value === beforeKeyword && !restored?.hasAttribute('data-color-keyword'),
+      'Clicking the dimmed swatch must restore the remembered custom color');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    if (descriptor) Object.defineProperty(window, 'frayBridge', descriptor);
+    else Reflect.deleteProperty(window, 'frayBridge');
+  }
+}
+
+/**
  * Mounts color fields for pointer and picker-mode interaction.
  * The recorded callbacks distinguish live movement from completed changes.
  * See {@link NativeColorField} for the controlled value contract.
@@ -3794,7 +4064,7 @@ export function testColorFieldVariants(): void {
 export function mountColorFieldProbe(): void {
   const host = document.createElement('div');
   host.id = 'color-field-probe';
-  host.style.cssText = 'position:fixed;inset:0;z-index:999;background:#000;padding:40px';
+  host.style.cssText = 'position:fixed;inset:0;z-index:999;background:#000;padding:40px;font:italic 15px/1.6 monospace';
   document.body.appendChild(host);
   const root = createRoot(host);
   /** Holds color values and callback counts for the interaction probe. @returns Test fields. */
@@ -3804,6 +4074,7 @@ export function mountColorFieldProbe(): void {
     const [live, setLive] = React.useState(0);
     const [commits, setCommits] = React.useState(0);
     return <div data-live={live} data-commits={commits} data-value={value} data-gradient={gradient}>
+      <NativeContainer id="color-picker-list-reference" variant="fray-container-autocomplete-list">Menu</NativeContainer>
       <NativeColorField label="Solid probe" value={value} modes={['solid']} storageKey={null}
         onLiveChange={() => setLive((count) => count + 1)}
         onChange={(next) => { setValue(next); setCommits((count) => count + 1); }} />
@@ -3812,6 +4083,46 @@ export function mountColorFieldProbe(): void {
   }
   colorFieldProbe = { host, root };
   flushSync(() => root.render(<Probe />));
+}
+
+/**
+ * Verifies that an open color picker follows the shared menu Container and its field's font.
+ * The portaled picker should receive registry updates like a dropdown list; see {@link NativeColorField}.
+ */
+export function testColorPickerContainer(): void {
+  const picker = document.querySelector<HTMLElement>('[data-colorshot].fray-native-color-picker');
+  const reference = document.querySelector<HTMLElement>('#color-picker-list-reference');
+  const field = document.querySelector<HTMLElement>('#color-field-probe .fray-native-color-field');
+  check(picker && reference && field, 'Color picker or menu reference is missing');
+  check(picker.dataset.frayVariant === 'fray-container-autocomplete-list',
+    'Color picker must use the shared dropdown list Container variant');
+  check(['font-family', 'font-size', 'font-style', 'font-weight', 'line-height'].every((property) =>
+    getComputedStyle(picker).getPropertyValue(property) === getComputedStyle(field).getPropertyValue(property)) &&
+    getComputedStyle(picker).backgroundColor === getComputedStyle(reference).backgroundColor &&
+    getComputedStyle(picker).color === getComputedStyle(reference).color,
+  `Color picker must match the field font and shared menu Container: ${JSON.stringify({
+    pickerFont: getComputedStyle(picker).font, fieldFont: getComputedStyle(field).font,
+    pickerBackground: getComputedStyle(picker).backgroundColor, referenceBackground: getComputedStyle(reference).backgroundColor,
+    pickerColor: getComputedStyle(picker).color, referenceColor: getComputedStyle(reference).color,
+  })}`);
+  const original = containerVariantHub.current().builtInOverrides
+    .find((item) => item.id === 'fray-container-autocomplete-list')?.styles.default ?? '';
+  const operations: ButtonVariantOperation[] = [];
+  containerVariantHub.setSender((operation) => operations.push(operation));
+  try {
+    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-autocomplete-list', 'default',
+      'background: rgb(17, 34, 51); color: rgb(221, 204, 187); font-family: serif'));
+    check(getComputedStyle(picker).backgroundColor === 'rgb(17, 34, 51)' &&
+      getComputedStyle(picker).backgroundColor === getComputedStyle(reference).backgroundColor &&
+      getComputedStyle(picker).color === getComputedStyle(reference).color &&
+      getComputedStyle(picker).fontFamily === getComputedStyle(reference).fontFamily,
+    'Color picker must respond to edits of the shared menu Container variant');
+  } finally {
+    flushSync(() => containerVariantHub.updateBuiltInState('fray-container-autocomplete-list', 'default', original));
+    const restored = operations.at(-1);
+    if (restored) containerVariantHub.receive({ ...restored, error: '' });
+    containerVariantHub.setSender(null);
+  }
 }
 
 /**
@@ -4751,7 +5062,43 @@ export async function testStyleEditor(): Promise<void> {
     const borderGroup = native.querySelector<HTMLElement>('.style-editor-shorthand-group[aria-label="Test variant border property"]');
     check(borderGroup?.querySelector('[aria-label="Test variant border border-top-width property"]') &&
       borderGroup.querySelector('[aria-label="Test variant border border-left-color property"]') &&
-      !borderGroup.querySelector('details'), 'Complex shorthands must show their component containers directly');
+      !borderGroup.querySelector('details, .style-editor-shorthand-component-name'),
+    'Complex shorthands must show their component controls without visible labels');
+    editText(customCss, `${defaultCss}; background: rgb(10, 20, 30) none repeat scroll 12px 24px / auto padding-box border-box;`);
+    flushSync(() => backgroundButton.click());
+    const backgroundGroup = native.querySelector<HTMLElement>('.style-editor-shorthand-group[aria-label="Test variant background property"]');
+    const attachmentCell = backgroundGroup?.querySelector<HTMLElement>('[aria-label="Test variant background background-attachment property"]');
+    const attachmentDropdown = attachmentCell?.querySelector<HTMLButtonElement>('.fray-native-dropdown[data-width-mode="fill"]');
+    const positionCell = backgroundGroup?.querySelector<HTMLElement>('[aria-label="Test variant background background-position-x property"]');
+    const positionControl = positionCell?.querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
+    check(backgroundGroup && attachmentCell && attachmentDropdown && positionCell && positionControl &&
+      !backgroundGroup.querySelector('.style-editor-shorthand-component-name') &&
+      attachmentCell.hasAttribute('data-dropdown-fill') && positionCell.hasAttribute('data-autocomplete-fill') &&
+      Math.abs(attachmentCell.getBoundingClientRect().width - attachmentDropdown.getBoundingClientRect().width) < 1 &&
+      Math.abs(positionCell.getBoundingClientRect().width - positionControl.getBoundingClientRect().width) < 1 &&
+      getComputedStyle(attachmentDropdown).borderTopColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(positionControl).borderTopColor === 'rgba(0, 0, 0, 0)',
+    'Background shorthand dropdowns and autocomplete values must fill a single selectable container without labels or doubled borders');
+    flushSync(() => attachmentDropdown.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    check(attachmentCell.dataset.selected === 'true' && positionCell.dataset.selected === 'false',
+      'A background shorthand dropdown must remain individually selectable');
+    flushSync(() => attachmentDropdown.click());
+    const attachmentList = document.getElementById(attachmentDropdown.getAttribute('aria-controls') ?? '');
+    const attachmentMotion = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === attachmentList);
+    check(attachmentList && attachmentMotion, 'Background shorthand menu animation is missing');
+    attachmentMotion.pause().progress(1);
+    const attachmentStyle = getComputedStyle(attachmentCell);
+    check(attachmentDropdown.dataset.menuJoin === 'both' &&
+      (attachmentDropdown.dataset.menuSide === 'below'
+        ? attachmentStyle.borderBottomLeftRadius === '0px' && attachmentStyle.borderBottomRightRadius === '0px'
+        : attachmentStyle.borderTopLeftRadius === '0px' && attachmentStyle.borderTopRightRadius === '0px'),
+    'The real background shorthand cell must join its open dropdown list');
+    flushSync(() => attachmentDropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    flushSync(() => { attachmentMotion.pause().time(0); });
+    selectDropdown(attachmentDropdown, 'fixed');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
+      'background-attachment') === 'fixed', 'A background shorthand dropdown must remain editable');
+    editText(customCss, `${defaultCss}; ${declarations}`);
     flushSync(() => paddingCategory.click());
     const customCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Custom');
     check(customCategory, 'Custom property category is missing');
@@ -5177,6 +5524,12 @@ export async function testStyleEditor(): Promise<void> {
     };
     for (const [category, properties] of Object.entries(unsetNumeric)) {
       chooseTextCategory(category);
+      if (category === 'Padding and margin') {
+        const margin = Array.from(textEditor.querySelectorAll<HTMLButtonElement>('.style-editor-property-group .fray-native-accordion-title'))
+          .find((button) => button.textContent === 'Margin');
+        check(margin, 'Text Margin group is missing');
+        flushSync(() => margin.click());
+      }
       for (const property of properties) {
         const group = textEditor.querySelector<HTMLElement>(`.style-editor-shorthand-group[aria-label="Fray Text Default ${property} property"]`);
         if (group && property !== 'inset' && property !== 'gap') {

@@ -278,11 +278,11 @@ export const builtInTextFieldVariants: readonly ButtonVariant[] = Object.freeze(
   }),
 })));
 
-/** Packaged Colors trigger appearance, matching the existing Colorshot field. */
+/** Packaged appearance for the responsive color field. */
 export const builtInColorFieldVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
   id: 'fray-color-field-default', name: 'Fray Color Field Default',
   styles: Object.freeze({
-    default: builtInDeclarations('.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"] > button', colorFieldCss),
+    default: builtInDeclarations('.fray-native-color-field:where(:not([data-fray-custom]))[data-fray-variant="fray-color-field-default"]', colorFieldCss),
     enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
   }),
 })]);
@@ -626,8 +626,8 @@ export function textFieldVariantCss(variants: readonly ButtonVariant[], preview 
 }
 
 /**
- * Generates scoped trigger styles for color fields and interactive previews.
- * The wrapper identifies the variant while button pseudo-classes track actual interaction.
+ * Generates scoped styles for color fields and interactive previews.
+ * The wrapper identifies the variant and tracks interaction across its controls.
  * Preview attributes simulate states on the wrapper; see {@link textFieldVariantCss}.
  * @param variants Color Field variants.
  * @param preview Whether to include simulated preview states.
@@ -635,12 +635,17 @@ export function textFieldVariantCss(variants: readonly ButtonVariant[], preview 
  */
 export function colorFieldVariantCss(variants: readonly ButtonVariant[], preview = false): string {
   const className = preview ? 'fray-native-color-field-preview' : 'fray-native-color-field';
+  const states: Record<ButtonVariantState, string> = {
+    default: '', enabled: ':not([data-color-disabled])', hover: ':hover:not([data-color-disabled])',
+    pressed: ':active:not([data-color-disabled])', focused: ':focus-within:not([data-color-disabled])',
+    keyboardFocus: ':has(:focus-visible):not([data-color-disabled])', disabled: '[data-color-disabled]',
+  };
   return variants.flatMap((variant) => buttonVariantStates.map((state) => {
     const root = `.${className}[data-fray-variant="${variant.id}"]`;
-    const normal = `${root} > button${selectors[state]}`;
+    const normal = `${root}${states[state]}`;
     const attribute = state === 'hover' ? 'hover' : state === 'pressed' ? 'pressed' :
       state === 'focused' ? 'focused' : state === 'keyboardFocus' ? 'keyboard-focus' : '';
-    const simulated = preview && attribute ? `, ${root}[data-preview-${attribute}] > button:not(:disabled)` : '';
+    const simulated = preview && attribute ? `, ${root}[data-preview-${attribute}]:not([data-color-disabled])` : '';
     return `${normal}${simulated} {\n${variant.styles[state]}\n}`;
   })).join('\n');
 }

@@ -84,6 +84,8 @@ export const projectFeatures: ProjectFeatureGroup[] = [
     { title: 'Remove the property status circle and move the CSS toggle to the right-click menu', done: true },
     { title: 'Move property Reset to the right-click menu', done: true },
     { title: 'Finish styling the remaining basic components', done: false },
+    { title: 'Replace Colorshot with a Fray-owned color picker component', done: false },
+    { title: 'Offer solid-color selection alongside gradient modes in the Fray-owned color picker', done: false },
     { title: 'Add a component option for the Electron window itself', done: false },
     { title: 'Save, save as, open and reopen recent themes', done: false },
     { title: 'Support external assets such as background images and icons saved to the theme assets folder', done: false },
