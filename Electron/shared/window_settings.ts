@@ -52,6 +52,29 @@ export const defaultWindowSizes: Readonly<Record<WindowVariant, Readonly<{ width
   loading: Object.freeze({ width: 576, height: 336 }),
 });
 
+/**
+ * Reads the independently persisted normal window sizes.
+ * The empty initial document leaves packaged or registry sizes in place until the first resize.
+ * Both cards are checked together; see {@link windowSettingsFromRegistry}.
+ * @param contents Engine-owned size document.
+ * @returns Both sizes, or null for a new installation.
+ */
+export function parseSavedWindowSizes(contents: string): Record<WindowVariant, { width: number; height: number }> | null {
+  const value: unknown = JSON.parse(contents);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid saved window sizes.');
+  if (Object.keys(value).length === 0) return null;
+  if (!('main' in value) || !('loading' in value)) throw new Error('Invalid saved window sizes.');
+  /** Validates one window's saved dimensions. @param item Untrusted size. @returns Checked dimensions. */
+  const size = (item: unknown): { width: number; height: number } => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !('width' in item) || !('height' in item) ||
+        typeof item.width !== 'number' || !Number.isInteger(item.width) || item.width < 1 || item.width > 100000 ||
+        typeof item.height !== 'number' || !Number.isInteger(item.height) || item.height < 1 || item.height > 100000)
+      throw new Error('Invalid saved window size.');
+    return { width: item.width, height: item.height };
+  };
+  return { main: size(value.main), loading: size(value.loading) };
+}
+
 /** macOS materials supported by Electron's runtime vibrancy setter. */
 export const vibrancyMaterials = [
   'titlebar', 'selection', 'menu', 'popover', 'sidebar', 'header', 'sheet',

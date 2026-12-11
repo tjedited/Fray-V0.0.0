@@ -856,6 +856,26 @@ namespace fray
             handleNotification(incoming, ipc);
             return;
         }
+        if (prefix.operationId == COMMAND_WINDOW_SIZES)
+        {
+            WindowSizes sizes;
+            if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
+                prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN || prefix.senderId != 0 ||
+                incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
+                incoming.header.message_type() != MESSAGE_TYPE_WINDOW_SIZES ||
+                !sizes.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
+            {
+                log::engineError("Cannot save window sizes: invalid message.");
+                return;
+            }
+            if (!postApplication([this, sizes]
+            {
+                if (saveWindowSizes(sizes) != errors::NONE)
+                    log::engineError("Cannot persist window sizes.");
+            }))
+                log::engineError("Cannot save window sizes: application worker is stopping.");
+            return;
+        }
         if (prefix.operationId == COMMAND_BUTTON_VARIANTS_REQUEST)
         {
             ButtonVariants request;

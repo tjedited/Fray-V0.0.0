@@ -36,7 +36,7 @@ int main(int argc, char* argv[])
     ipc.start();
     ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
         std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG),
-        "{\"version\":1,\"variants\":[]}");
+        "{\"version\":1,\"variants\":[]}", "{}");
     if (argc > 1 && std::string(argv[1]) == "--serve")
     {
         ipc.wait();
@@ -303,6 +303,8 @@ int main(int argc, char* argv[])
                     data.header.message_type() == fray::MESSAGE_TYPE_WINDOW_TARGET);
                 fray::WindowTarget target;
                 assert(target.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (received.operationId == fray::COMMAND_WINDOW_LAUNCH)
+                    assert(target.window_sizes() == "{}");
                 if (!commands.empty()) assert(showIntentSent);
                 if (received.operationId == fray::COMMAND_WINDOW_CLOSE)
                 {

@@ -575,8 +575,11 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             if (!win) throw new Error('Main window is missing.');
             const deadline = Date.now() + 7000;
             while (Date.now() < deadline && !await contents.executeJavaScript(
-                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.current().ready)`))
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) =>
+                    buttonVariantHub.current().ready && !!buttonVariantHub.historyState().epoch && !buttonVariantHub.historyState().dirty)`))
                 await new Promise((resolve) => setTimeout(resolve, 20));
+            const before = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState())`);
             for (const [width, height] of [[960, 610], [980, 630], [1001, 650]]) {
                 win.setSize(width, height);
                 await new Promise((resolve) => setTimeout(resolve, 25));
@@ -589,6 +592,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 `import('/component_variant_hub.ts').then(({ windowSettingsHub }) => windowSettingsHub.current().main)`);
             if (observed.width !== 1001 || observed.height !== 650)
                 throw new Error(`Native resize did not reach the registry: ${JSON.stringify(observed)}`);
+            const after = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState())`);
+            if (before.edit !== after.edit || before.contents !== after.contents)
+                throw new Error('Native resizing changed the style history.');
             console.log('WINDOW_SIZE_OBSERVED');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
@@ -603,6 +610,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
         try {
             const win = BrowserWindow.fromWebContents(contents);
             if (!win) throw new Error('Main window is missing.');
+            const before = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState())`);
             await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ windowSettingsHub }) =>
                 windowSettingsHub.update('main', { ...windowSettingsHub.current().main, width: 1060, height: 660 }))`);
             const deadline = Date.now() + 7000;
@@ -610,7 +619,55 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
                 await new Promise((resolve) => setTimeout(resolve, 20));
             if (win.getSize()[0] !== 1060 || win.getSize()[1] !== 660)
                 throw new Error(`Window did not apply edited dimensions: ${win.getSize()}`);
+            const after = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState())`);
+            if (before.edit !== after.edit || before.contents !== after.contents)
+                throw new Error('Editing dimensions changed the style history.');
             console.log('WINDOW_SIZE_EDITED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'window-size-history-test') {
+        try {
+            const win = BrowserWindow.fromWebContents(contents);
+            if (!win) throw new Error('Main window is missing.');
+            const until = async (script, message) => {
+                const deadline = Date.now() + 7000;
+                while (Date.now() < deadline) {
+                    if (await contents.executeJavaScript(script)) return;
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                throw new Error(message);
+            };
+            const idle = `import('/component_variant_hub.ts').then(({ buttonVariantHub }) =>
+                buttonVariantHub.current().ready && !!buttonVariantHub.historyState().epoch && !buttonVariantHub.historyState().dirty)`;
+            await until(idle, 'Style registry did not synchronize.');
+            const before = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) =>
+                buttonVariantHub.updateBuiltInState('fray-button-medium', 'hover', 'color: red'))`);
+            await until(idle, 'Style edit did not save.');
+            const after = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.historyState().contents)`);
+            if (before === after) throw new Error('Style edit did not change history.');
+            win.setSize(1075, 665);
+            await until(`import('/component_variant_hub.ts').then(({ windowSettingsHub }) =>
+                windowSettingsHub.current().main.width === 1075 && windowSettingsHub.current().main.height === 665)`,
+                'Resize did not reach Renderer.');
+            const editMenu = Menu.getApplicationMenu().items.find((entry) => entry.label === 'Edit')?.submenu;
+            const undo = editMenu?.items.find((entry) => entry.label === 'Undo');
+            const redo = editMenu?.items.find((entry) => entry.label === 'Redo');
+            if (!undo?.enabled || !redo?.enabled) throw new Error('History menu is unavailable.');
+            undo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) =>
+                buttonVariantHub.historyState().contents === ${JSON.stringify(before)})`, 'Undo did not restore the style edit.');
+            if (win.getSize().join(',') !== '1075,665') throw new Error('Undo changed the window size.');
+            redo.click();
+            await until(`import('/component_variant_hub.ts').then(({ buttonVariantHub }) =>
+                buttonVariantHub.historyState().contents === ${JSON.stringify(after)})`, 'Redo did not restore the style edit.');
+            if (win.getSize().join(',') !== '1075,665') throw new Error('Redo changed the window size.');
+            console.log('WINDOW_SIZE_HISTORY:PASS');
         } catch (error) {
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);

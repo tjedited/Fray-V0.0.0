@@ -1514,15 +1514,22 @@ async function testResponsiveWorkbench(): Promise<void> {
     check(JSON.parse(both.contents).window.main.resizable !== previousMain.resizable &&
       JSON.parse(both.contents).window.loading.resizable !== previousLoading.resizable,
     'Registry must preserve both window variations');
+    const historicMainOnly = JSON.parse(mainOnly);
+    historicMainOnly.window.main.width = 920;
+    historicMainOnly.window.main.height = 620;
     flushSync(() => {
       buttonVariantHub.receive({ save: true, edit: both.edit, epoch: both.epoch, contents: both.contents, before: '', error: '' });
-      check(buttonVariantHub.restoreHistory(mainOnly, both.epoch, both.edit), 'Could not undo Loading window edit');
+      check(buttonVariantHub.restoreHistory(JSON.stringify(historicMainOnly), both.epoch, both.edit), 'Could not undo Loading window edit');
     });
     check(windowSettingsHub.current().main.resizable !== previousMain.resizable &&
       windowSettingsHub.current().loading.resizable === previousLoading.resizable, 'Undo changed the wrong window');
+    check(windowSettingsHub.current().main.width === 1110 && windowSettingsHub.current().main.height === 680,
+      'Undo must not restore historical window dimensions');
     const undone = buttonVariantHub.historyState();
     flushSync(() => { check(buttonVariantHub.restoreHistory(both.contents, undone.epoch, undone.edit), 'Could not redo Loading window edit'); });
     check(windowSettingsHub.current().loading.resizable !== previousLoading.resizable, 'Redo did not restore Loading settings');
+    check(windowSettingsHub.current().main.width === 1110 && windowSettingsHub.current().main.height === 680,
+      'Redo must not restore historical window dimensions');
     selectDropdown(windowVariant, 'main');
     acknowledge();
     check(host.querySelector<HTMLInputElement>('[aria-label="Resizable"]')?.checked !== previousMain.resizable,

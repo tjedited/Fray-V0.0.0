@@ -27,6 +27,8 @@ namespace fray::style
     inline const std::filesystem::path buttonDirectory = std::filesystem::path("Fray Styles") / "01 Basic Components";
     /** @brief Application-wide native button variant registry. */
     inline constexpr const char* nativeButtonVariantsFile = "fray_native_button_variants.json";
+    /** @brief Non-history normal dimensions for the native windows. */
+    inline constexpr const char* windowSizesFile = "fray_window_sizes.json";
     /*    * @brief Maximum style file size in bytes. */
     inline constexpr std::size_t maximumStyleSize = 1024 * 1024;
 

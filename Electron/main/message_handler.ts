@@ -156,7 +156,7 @@ export function createMessageHandler(
   onEngineQuit: () => void = () => { log.electronError('Cannot shut down: no Engine quit handler is installed.'); },
   onCloseLoading: () => void = () => { log.electronError('Cannot close loading window: no handler is installed.'); },
   onShowMain: () => void = () => { log.electronError('Cannot show main window: no handler is installed.'); },
-  onWindowCommand: (operation: number, windowId: number, styleRegistry: string) => void = () => {
+  onWindowCommand: (operation: number, windowId: number, styleRegistry: string, windowSizes: string) => void = () => {
     log.electronError('Cannot control window: no handler is installed.');
   },
   onWindowSettings: (settings: WindowSettingsSet, versions: WindowSizeVersions) => void = () => {
@@ -339,7 +339,7 @@ export function createMessageHandler(
           const target = message.WindowTarget.toObject(message.WindowTarget.decode(payload), { defaults: true });
           if (target.windowId !== 0 && target.windowId !== MAIN_WINDOW_ID)
             throw new Error('Unknown window ID.');
-          onWindowCommand(prefix.operationId, target.windowId, target.styleRegistry);
+          onWindowCommand(prefix.operationId, target.windowId, target.styleRegistry, target.windowSizes);
         } catch (error) {
           log.electronError('Cannot handle window command: %s', error instanceof Error ? error.message : String(error));
         }

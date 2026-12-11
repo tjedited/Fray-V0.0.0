@@ -60,7 +60,7 @@ function sendWindowCommand(socket, operationId, windowId) {
     }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
         messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
     message.WindowTarget.encode(message.WindowTarget.fromObject({
-        windowId, styleRegistry: '{"version":1,"variants":[]}',
+        windowId, styleRegistry: '{"version":1,"variants":[]}', windowSizes: '{}',
     })).finish()));
 }
 
@@ -1016,34 +1016,38 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         electron.stdin.write('default-workspace-check\n');
         await Promise.race([waitFor(() => electronOutput.includes('DEFAULT_WORKSPACE_CHECKED'), 'default workspace'), ...failures]);
         if (process.env.FRAY_WINDOW_SIZE_PROBE_ONLY === '1') {
-            const registry = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_native_button_variants.json');
+            const sizeFile = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_window_sizes.json');
+            /** Waits for Engine's independent size file to contain the expected Main dimensions. */
+            async function waitForSize(width, height) {
+                const deadline = Date.now() + 7000;
+                let saved;
+                while (Date.now() < deadline) {
+                    try {
+                        saved = JSON.parse(await fs.readFile(sizeFile, 'utf8'));
+                        if (saved.main?.width === width && saved.main?.height === height) return saved;
+                    } catch (error) {
+                        if (error.code !== 'ENOENT') throw error;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+                assert.deepEqual(saved?.main, { width, height });
+            }
             electron.stdin.write('window-size-test\n');
             await Promise.race([waitFor(() => electronOutput.includes('WINDOW_SIZE_OBSERVED'), 'native resize in Renderer'), ...failures]);
-            let saved;
-            const deadline = Date.now() + 7000;
-            while (Date.now() < deadline) {
-                saved = JSON.parse(await fs.readFile(registry, 'utf8'));
-                if (saved.window?.main.width === 1001 && saved.window?.main.height === 650) break;
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            assert.equal(saved.window?.main.width, 1001);
-            assert.equal(saved.window?.main.height, 650);
+            await waitForSize(1001, 650);
             electron.stdin.write('window-size-edit-test\n');
             await Promise.race([waitFor(() => electronOutput.includes('WINDOW_SIZE_EDITED'), 'edited native window size'), ...failures]);
-            while (Date.now() < deadline) {
-                saved = JSON.parse(await fs.readFile(registry, 'utf8'));
-                if (saved.window?.main.width === 1060 && saved.window?.main.height === 660) break;
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            assert.equal(saved.window?.main.width, 1060);
-            assert.equal(saved.window?.main.height, 660);
+            await waitForSize(1060, 660);
+            electron.stdin.write('window-size-history-test\n');
+            await Promise.race([waitFor(() => electronOutput.includes('WINDOW_SIZE_HISTORY:PASS'), 'resize-independent undo and redo'), ...failures]);
+            await waitForSize(1075, 665);
             electron.stdin.write('window-size-quit-test\n');
             const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
             assert.equal(electronCode, 0, electronOutput);
             assert.equal(engineCode, 0, engineOutput);
-            saved = JSON.parse(await fs.readFile(registry, 'utf8'));
-            assert.equal(saved.window?.main.width, 1110, 'Final resize was not persisted before shutdown');
-            assert.equal(saved.window?.main.height, 670, 'Final resize was not persisted before shutdown');
+            const saved = JSON.parse(await fs.readFile(sizeFile, 'utf8'));
+            assert.equal(saved.main?.width, 1110, 'Final resize was not persisted before shutdown');
+            assert.equal(saved.main?.height, 670, 'Final resize was not persisted before shutdown');
             return;
         }
         if (process.env.FRAY_SCRUB_HISTORY_PROBE_ONLY === '1') {

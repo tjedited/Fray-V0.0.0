@@ -39,6 +39,8 @@ export const Receipt = root.lookupType('fray.Receipt');
 export const WindowTarget = root.lookupType('fray.WindowTarget');
 /** Protobuf definition for live native window settings. */
 export const WindowSettings = root.lookupType('fray.WindowSettings');
+/** Protobuf definition for independently persisted native window dimensions. */
+export const WindowSizes = root.lookupType('fray.WindowSizes');
 /** Protobuf definition for Main's startup failure announcement. */
 export const StartupFailure = root.lookupType('fray.StartupFailure');
 /** Protobuf definition for interactive prompt requests. */

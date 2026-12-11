@@ -1980,6 +1980,44 @@ namespace fray
             }
 
             /**
+             * @brief Loads normal window dimensions independently of style history.
+             * Window sizes must survive restarts without making resize events undoable.
+             * The separate Engine-owned file acts like a current measurement card; see saveWindowSizes.
+             * @param contents Receives the saved size document, or an empty object before the first resize.
+             * @return NONE on success, otherwise a file error.
+             */
+            F_err loadWindowSizes(
+                std::string& contents)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::loadStyleFile(_applicationDirectory, style::windowSizesFile, "{}", contents);
+            }
+
+            /**
+             * @brief Saves checked normal window dimensions without recording application history.
+             * Resize observations need their own durable current values rather than a stream of undo steps.
+             * The atomic file writer replaces the measurement card; see fray::style::saveStyleFile.
+             * @param sizes Dimensions received from Main.
+             * @return NONE on success, otherwise a validation or file error.
+             */
+            F_err saveWindowSizes(
+                const WindowSizes& sizes)
+            {
+                const auto valid = [](std::uint32_t value) { return value > 0 && value <= 100000; };
+                if (!valid(sizes.main_width()) || !valid(sizes.main_height()) ||
+                    !valid(sizes.loading_width()) || !valid(sizes.loading_height()))
+                {
+                    log::engineError("Cannot save window sizes: invalid dimensions.");
+                    return errors::INVALID_MESSAGE;
+                }
+                const std::string value = "{\"main\":{\"width\":" + std::to_string(sizes.main_width()) +
+                    ",\"height\":" + std::to_string(sizes.main_height()) + "},\"loading\":{\"width\":" +
+                    std::to_string(sizes.loading_width()) + ",\"height\":" + std::to_string(sizes.loading_height()) + "}}";
+                std::lock_guard<std::mutex> lock(_mutex);
+                return style::saveStyleFile(_applicationDirectory, style::windowSizesFile, value);
+            }
+
+            /**
              * @brief Records and saves an application-wide native component variant edit.
              * The shared file and its history must survive failures without overwriting newer edits.
              * A guarded transaction stages the replacement before completing the file work order.

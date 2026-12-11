@@ -163,6 +163,25 @@ function applyWindowSettings(settings, versions) {
     if (actualWidth !== width || actualHeight !== height) win.setSize(width, height);
     observeWindowSize(win, variant);
   }
+  if (["main", "loading"].some((variant) => (previous[variant].width ?? window_settings.defaultWindowSizes[variant].width) !== (windowSettings[variant].width ?? window_settings.defaultWindowSizes[variant].width) || (previous[variant].height ?? window_settings.defaultWindowSizes[variant].height) !== (windowSettings[variant].height ?? window_settings.defaultWindowSizes[variant].height)))
+    sendWindowSizes();
+}
+function sendWindowSizes() {
+  const sizes = {
+    mainWidth: windowSettings.main.width ?? window_settings.defaultWindowSizes.main.width,
+    mainHeight: windowSettings.main.height ?? window_settings.defaultWindowSizes.main.height,
+    loadingWidth: windowSettings.loading.width ?? window_settings.defaultWindowSizes.loading.width,
+    loadingHeight: windowSettings.loading.height ?? window_settings.defaultWindowSizes.loading.height
+  };
+  const payload = message.WindowSizes.encode(message.WindowSizes.fromObject(sizes)).finish();
+  send(frames.build({
+    destination: ProcessKind.PROCESS_KIND_ENGINE,
+    operation: message.Command.COMMAND_WINDOW_SIZES,
+    payload,
+    payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SIZES,
+    flags: receipt.MESSAGE_FLAG_NO_LOG | receipt.MESSAGE_FLAG_NO_CONSOLE
+  }));
 }
 function observeWindowSize(win, variant) {
   if (win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
@@ -174,6 +193,7 @@ function observeWindowSize(win, variant) {
     return;
   }
   windowSettings = { ...windowSettings, [variant]: { ...current, width, height } };
+  sendWindowSizes();
   const report = { variant, width, height, revision: ++windowSizeVersions[variant] };
   latestWindowSizes.set(variant, report);
   if (rendererState === "ready" && window && !window.isDestroyed())
@@ -239,7 +259,7 @@ function closeMainWindow() {
   }, 1e3);
   requestRendererShutdown();
 }
-function handleWindowCommand(operation, windowId, styleRegistry) {
+function handleWindowCommand(operation, windowId, styleRegistry, windowSizes) {
   if (shuttingDown) {
     log_manager.electronWarn("Cannot control window during shutdown.");
     return;
@@ -253,7 +273,16 @@ function handleWindowCommand(operation, windowId, styleRegistry) {
     }
     try {
       if (!windowSettingsLoaded) {
-        windowSettings = window_settings.windowSettingsFromRegistry(styleRegistry);
+        const saved = window_settings.parseSavedWindowSizes(windowSizes);
+        const styles = window_settings.windowSettingsFromRegistry(styleRegistry);
+        windowSettings = saved ? {
+          main: { ...styles.main, ...saved.main },
+          loading: { ...styles.loading, ...saved.loading }
+        } : styles;
+        if (saved) {
+          for (const variant of ["main", "loading"])
+            latestWindowSizes.set(variant, { variant, ...saved[variant], revision: ++windowSizeVersions[variant] });
+        }
         windowSettingsLoaded = true;
       }
       if (isLoading) createLoadingWindow();

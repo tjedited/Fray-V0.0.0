@@ -19,7 +19,7 @@ import { createFrameBuilder } from '../shared/frame_builder';
 import type { Prefix, RendererState, WindowSizeReport } from '../shared/types';
 import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from '../shared/window_ids';
 import { MESSAGE_FLAG_NO_LOG, MESSAGE_FLAG_NO_CONSOLE } from '../shared/receipt';
-import { defaultWindowSettingsSet, defaultWindowSizes, windowSettingsFromRegistry,
+import { defaultWindowSettingsSet, defaultWindowSizes, parseSavedWindowSizes, windowSettingsFromRegistry,
   type WindowSettingsSet, type WindowSizeVersions, type WindowVariant } from '../shared/window_settings';
 import { applyNativeWindowSettings, supportsWindowMaterial, windowCreationOptions } from './window_settings';
 
@@ -200,6 +200,30 @@ function applyWindowSettings(settings: WindowSettingsSet, versions: WindowSizeVe
     if (actualWidth !== width || actualHeight !== height) win.setSize(width, height);
     observeWindowSize(win, variant);
   }
+  if ((['main', 'loading'] as const).some((variant) =>
+    (previous[variant].width ?? defaultWindowSizes[variant].width) !==
+      (windowSettings[variant].width ?? defaultWindowSizes[variant].width) ||
+    (previous[variant].height ?? defaultWindowSizes[variant].height) !==
+      (windowSettings[variant].height ?? defaultWindowSizes[variant].height)))
+    sendWindowSizes();
+}
+
+/**
+ * Submits both current normal sizes to Engine without recording a history step.
+ * The complete pair keeps inactive windows independent, like two measurements on one card.
+ * See {@link observeWindowSize} for native changes.
+ */
+function sendWindowSizes(): void {
+  const sizes = {
+    mainWidth: windowSettings.main.width ?? defaultWindowSizes.main.width,
+    mainHeight: windowSettings.main.height ?? defaultWindowSizes.main.height,
+    loadingWidth: windowSettings.loading.width ?? defaultWindowSizes.loading.width,
+    loadingHeight: windowSettings.loading.height ?? defaultWindowSizes.loading.height,
+  };
+  const payload = message.WindowSizes.encode(message.WindowSizes.fromObject(sizes)).finish();
+  send(frames.build({ destination: ProcessKind.PROCESS_KIND_ENGINE, operation: message.Command.COMMAND_WINDOW_SIZES,
+    payload, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+    messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SIZES, flags: MESSAGE_FLAG_NO_LOG | MESSAGE_FLAG_NO_CONSOLE }));
 }
 
 /**
@@ -222,6 +246,7 @@ function observeWindowSize(win: BrowserWindow, variant: WindowVariant): void {
     return;
   }
   windowSettings = { ...windowSettings, [variant]: { ...current, width, height } };
+  sendWindowSizes();
   const report: WindowSizeReport = { variant, width, height, revision: ++windowSizeVersions[variant] };
   latestWindowSizes.set(variant, report);
   if (rendererState === 'ready' && window && !window.isDestroyed())
@@ -311,9 +336,10 @@ function closeMainWindow(): void {
  * @param operation Window lifecycle command.
  * @param windowId Loading or application window ID.
  * @param styleRegistry Engine-owned startup registry supplied for launch.
+ * @param windowSizes Engine-owned normal dimensions supplied for launch.
  * @returns Nothing; window creation and teardown continue asynchronously.
  */
-function handleWindowCommand(operation: number, windowId: number, styleRegistry: string): void {
+function handleWindowCommand(operation: number, windowId: number, styleRegistry: string, windowSizes: string): void {
   if (shuttingDown) {
     log.electronWarn('Cannot control window during shutdown.');
     return;
@@ -327,7 +353,15 @@ function handleWindowCommand(operation: number, windowId: number, styleRegistry:
     }
     try {
       if (!windowSettingsLoaded) {
-        windowSettings = windowSettingsFromRegistry(styleRegistry);
+        const saved = parseSavedWindowSizes(windowSizes);
+        const styles = windowSettingsFromRegistry(styleRegistry);
+        windowSettings = saved ? {
+          main: { ...styles.main, ...saved.main }, loading: { ...styles.loading, ...saved.loading },
+        } : styles;
+        if (saved) {
+          for (const variant of ['main', 'loading'] as const)
+            latestWindowSizes.set(variant, { variant, ...saved[variant], revision: ++windowSizeVersions[variant] });
+        }
         windowSettingsLoaded = true;
       }
       if (isLoading) createLoadingWindow();

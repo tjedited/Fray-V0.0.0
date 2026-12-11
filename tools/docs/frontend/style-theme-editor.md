@@ -6,9 +6,9 @@ Use the header icon beside the panel status icon to hide or show the preview hea
 
 ## Window settings
 
-Select **Window** to preview and edit the Main or Loading window. Each variation has independent settings for width, height, resizability, size limits, shadow, and background color; a zero size limit means no configured limit. Width and height update when the corresponding window is resized and are saved for its next launch. Each observed resize is an undoable edit, so undo may step through intermediate sizes. Maximized and fullscreen sizes do not replace the normal size. Opacity is available on macOS and Windows and cannot be set below 10%.
+Select **Window** to preview and edit the Main or Loading window. Each variation has independent settings for width, height, resizability, size limits, shadow, and background color; a zero size limit means no configured limit. Width and height update when the corresponding window is resized and are saved for its next launch. Resizes do not participate in undo or redo. Maximized and fullscreen sizes do not replace the normal size. Opacity is available on macOS and Windows and cannot be set below 10%.
 
-On macOS, vibrancy can be enabled or disabled and its material changed live. Vibrancy activity is applied when a window is next created. On supported Windows versions, the system background material can also be changed. Window edits are saved with application styles and participate in undo and redo. The preview is indicative and does not reproduce native materials.
+On macOS, vibrancy can be enabled or disabled and its material changed live. Vibrancy activity is applied when a window is next created. On supported Windows versions, the system background material can also be changed. Other window settings are saved with application styles and participate in undo and redo. The preview is indicative and does not reproduce native materials.
 
 ## Native Icon Button variants
 

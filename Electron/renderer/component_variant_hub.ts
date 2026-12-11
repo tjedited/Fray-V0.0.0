@@ -8,7 +8,7 @@ import {
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
-import { defaultWindowSettingsSet, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
+import { defaultWindowSettingsSet, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
   type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
 /** Registry state exposed to native components and the Style Editor. */
@@ -99,6 +99,7 @@ let edit = 0;
 let dirty = false;
 let contents = initialContents;
 let windowSettings: Readonly<WindowSettingsSet> = defaultWindowSettingsSet;
+let currentWindowSizes: Record<WindowVariant, { width: number; height: number }> | null = null;
 let epoch = 0;
 let expectedEpoch = 0;
 let propertyGesture: { token: symbol; before: string; epoch: number } | null = null;
@@ -142,7 +143,17 @@ function legacyContainerOverride(override: BuiltInButtonOverride): ButtonVariant
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
-  const nextWindowSettings = windowSettingsFromRegistry(contents);
+  const storedWindowSettings = windowSettingsFromRegistry(contents);
+  currentWindowSizes ??= {
+    main: { width: storedWindowSettings.main.width ?? defaultWindowSizes.main.width,
+      height: storedWindowSettings.main.height ?? defaultWindowSizes.main.height },
+    loading: { width: storedWindowSettings.loading.width ?? defaultWindowSizes.loading.width,
+      height: storedWindowSettings.loading.height ?? defaultWindowSizes.loading.height },
+  };
+  const nextWindowSettings = {
+    main: { ...storedWindowSettings.main, ...currentWindowSizes.main },
+    loading: { ...storedWindowSettings.loading, ...currentWindowSizes.loading },
+  };
   if (JSON.stringify(nextWindowSettings) !== JSON.stringify(windowSettings))
     windowSettings = Object.freeze({ main: Object.freeze(nextWindowSettings.main), loading: Object.freeze(nextWindowSettings.loading) });
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
@@ -381,6 +392,19 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
   const accordion = current('accordion');
   const scrollableText = current('scrollable-text');
   const slider = current('slider');
+  const savedWindows = windowSettingsFromRegistry(contents);
+  /**
+   * Retains dimensions already in the historical document rather than recording current sizes.
+   * The unchanged fields act as placeholders; see {@link apply} for the current independent dimensions.
+   * @param variant Window whose style is being recorded.
+   * @returns Style settings with their existing history dimensions.
+   */
+  const historyWindow = (variant: WindowVariant): WindowSettings => {
+    const { width: _width, height: _height, ...style } = nextWindowSettings[variant];
+    const saved = savedWindows[variant];
+    return { ...style, ...(saved.width === undefined ? {} : { width: saved.width }),
+      ...(saved.height === undefined ? {} : { height: saved.height }) };
+  };
   const next = JSON.stringify({
     version: 1, variants: button.variants, builtins: button.overrides,
     iconButton: { version: 1, variants: iconButton.variants, builtins: iconButton.overrides },
@@ -398,7 +422,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
     accordion: { version: 1, variants: accordion.variants, builtins: accordion.overrides },
     scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
-    window: parseWindowSettingsSet(nextWindowSettings),
+    window: parseWindowSettingsSet({ main: historyWindow('main'), loading: historyWindow('loading') }),
   });
   const checked = parseCatalogs(next);
   const before = contents;
@@ -812,11 +836,27 @@ export const windowSettingsHub = {
     if (!snapshots.button.ready || snapshots.button.error || !epoch)
       throw new Error(snapshots.button.error || 'Window settings are not synchronized.');
     const checked = parseWindowSettings(next);
-    if (JSON.stringify(checked) === JSON.stringify(windowSettings[variant])) return;
+    const previous = windowSettings[variant];
+    if (JSON.stringify(checked) === JSON.stringify(previous)) return;
+    const { width: previousWidth, height: previousHeight, ...previousStyle } = previous;
+    const { width, height, ...nextStyle } = checked;
+    const sizeChanged = width !== previousWidth || height !== previousHeight;
+    if (sizeChanged) {
+      if (!currentWindowSizes) throw new Error('Window sizes are not synchronized.');
+      currentWindowSizes = { ...currentWindowSizes, [variant]: {
+        width: width ?? defaultWindowSizes[variant].width, height: height ?? defaultWindowSizes[variant].height,
+      } };
+      windowSettings = Object.freeze({ ...windowSettings,
+        [variant]: Object.freeze({ ...previous, ...currentWindowSizes[variant] }) });
+    }
+    if (JSON.stringify(previousStyle) === JSON.stringify(nextStyle)) {
+      if (sizeChanged) for (const listener of [...listeners]) listener();
+      return;
+    }
     save('button', {
       variants: snapshots.button.variants.filter((variant) => variant.id.startsWith('custom-')),
       overrides: snapshots.button.builtInOverrides,
-    }, {}, gesture, { ...windowSettings, [variant]: checked });
+    }, {}, gesture, { ...windowSettings, [variant]: { ...checked, ...currentWindowSizes?.[variant] } });
   },
 };
 /** Icon Button view of the shared component-variant registry. */

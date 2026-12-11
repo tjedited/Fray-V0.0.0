@@ -100,9 +100,12 @@ F_err main(
     if (launchUI)
     {
         std::string styleRegistry;
+        std::string windowSizes;
         result = app.loadNativeButtonVariants("{\"version\":1,\"variants\":[]}", styleRegistry);
+        if (result == fray::errors::NONE)
+            result = app.loadWindowSizes(windowSizes);
         if (result != fray::errors::NONE)
-            fray::log::engineError("Cannot load application styles for window startup.");
+            fray::log::engineError("Cannot load application styles or window sizes for startup.");
         else
         {
             result = launchElectron(argv[0], port);
@@ -110,7 +113,7 @@ F_err main(
                 fray::log::engineError("%s", fray::errors::description(result));
             else
                 ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
-                    std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG), styleRegistry);
+                    std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG), styleRegistry, windowSizes);
         }
     }
 

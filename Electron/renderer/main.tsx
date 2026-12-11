@@ -100,7 +100,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     const pendingSizes = new Map<WindowVariant, WindowSizeReport>();
     let applyingNativeSize = false;
     /**
-     * Saves each native resize immediately so the last measurement is not held in a shutdown timer.
+     * Publishes each native resize without putting it into the style history.
      * Outbound settings are suppressed because Main already applied this size; the saved snapshot is
      * updated like a corrected note. See {@link onWindowSize} for report validation.
      * @param report Latest native window size.
@@ -125,7 +125,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     /**
      * Accepts newer native measurements without letting delayed reports reverse a later size.
      * Before the registry is ready, the latest report stays in a local holding slot for that window.
-     * See {@link applyNativeSize} for persistence.
+     * Main independently sends each measurement to Engine for persistence; see {@link applyNativeSize}.
      * @param report Native observation.
      */
     const onWindowSize = (report: WindowSizeReport): void => {

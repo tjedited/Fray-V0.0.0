@@ -62,7 +62,7 @@ function colorHex(value: string): string {
 
 /**
  * Edits one window variation using platform-specific native controls.
- * Live changes reach Main while the guarded component registry saves the final gesture to Engine history.
+ * Live changes reach Main; styling uses Engine history, while dimensions are saved independently.
  * This is a window settings card rather than CSS; see {@link windowSettingsHub}.
  * @param props.ready Whether the comparison workbench is synchronized.
  * @param props.variant Window variation being edited.

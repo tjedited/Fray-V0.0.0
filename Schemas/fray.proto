@@ -92,6 +92,8 @@ enum MessageType {
   MESSAGE_TYPE_STYLE_WORKBENCH = 37;
   // Independent native window settings sent to Main by the application Renderer.
   MESSAGE_TYPE_WINDOW_SETTINGS = 38;
+  // Current normal dimensions of both native windows.
+  MESSAGE_TYPE_WINDOW_SIZES = 39;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -205,6 +207,8 @@ enum Command {
   COMMAND_STYLE_WORKBENCH = 55;
   // Renderer requests that Main apply the current native window settings.
   COMMAND_WINDOW_SETTINGS = 56;
+  // Main asks Engine to persist the current normal window dimensions without history.
+  COMMAND_WINDOW_SIZES = 57;
 }
 
 // Request or authoritative result for Style Editor comparison columns and unfinished drafts.
@@ -351,6 +355,16 @@ message WindowTarget {
   uint32 window_id = 1;
   // Engine-owned style registry captured at startup; required for a window launch.
   string style_registry = 2;
+  // Engine-owned window dimensions captured at startup.
+  string window_sizes = 3;
+}
+
+// Independently persisted normal outer dimensions, in pixels.
+message WindowSizes {
+  uint32 main_width = 1;
+  uint32 main_height = 2;
+  uint32 loading_width = 3;
+  uint32 loading_height = 4;
 }
 
 // Validated native window settings for Main to apply to its local windows.

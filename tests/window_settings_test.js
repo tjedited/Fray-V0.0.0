@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultWindowSettings, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, parseWindowSizeVersions, windowSettingsFromRegistry } from '../Electron/shared/window_settings.ts';
+import { defaultWindowSettings, defaultWindowSizes, parseSavedWindowSizes, parseWindowSettings, parseWindowSettingsSet, parseWindowSizeVersions, windowSettingsFromRegistry } from '../Electron/shared/window_settings.ts';
 import { applyNativeWindowSettings, nativeWindowBackground, supportsWindowMaterial, windowCreationOptions } from '../Electron/main/window_settings.ts';
 
 test('window variations retain independent settings in the registry', () => {
@@ -32,6 +32,12 @@ test('window dimensions and native resize revisions are independently validated'
     loading: { ...defaultWindowSettings, width: 640, height: 400 } };
   assert.deepEqual(windowSettingsFromRegistry(JSON.stringify({ version: 1, variants: [], window: windows })), windows);
   assert.deepEqual(defaultWindowSizes, { main: { width: 1280, height: 720 }, loading: { width: 576, height: 336 } });
+  assert.equal(parseSavedWindowSizes('{}'), null);
+  assert.deepEqual(parseSavedWindowSizes(JSON.stringify({ main: { width: 1024, height: 768 },
+    loading: { width: 640, height: 400 } })), { main: { width: 1024, height: 768 }, loading: { width: 640, height: 400 } });
+  for (const sizes of ['null', '{"main":{"width":1,"height":1}}',
+    '{"main":{"width":0,"height":1},"loading":{"width":1,"height":1}}'])
+    assert.throws(() => parseSavedWindowSizes(sizes));
   assert.deepEqual(parseWindowSizeVersions({ main: 2, loading: 0 }), { main: 2, loading: 0 });
   for (const versions of [{ main: -1, loading: 0 }, { main: 0.5, loading: 0 }, { main: 1 }])
     assert.throws(() => parseWindowSizeVersions(versions));
