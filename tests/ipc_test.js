@@ -1240,7 +1240,7 @@ test('Main distinguishes startup readiness probes from failed renderer delivery'
             operationId: message.Command.COMMAND_WINDOW_LAUNCH,
         }, { payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
-        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1, styleRegistry: '{"version":1,"variants":[]}' })).finish())));
         assert.ok(win, 'The main window must be created');
         const build = (operationId, senderKind = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN) =>
             new Uint8Array(message.buildFrame({
@@ -1283,6 +1283,8 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
     const app = new EventEmitter();
     app.whenReady = () => Promise.resolve();
     app.quit = () => {};
+    app.setName = () => {};
+    app.dock = { setIcon() {} };
     const ipcMain = new EventEmitter();
     ipcMain.handle = () => {};
     let ipc;
@@ -1300,8 +1302,12 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
         constructor(options) {
             super();
             this.options = options;
+            this.resizableValues = [];
+            this.vibrancyValues = [];
+            this.size = [options.width, options.height];
+            this.sentToRenderer = [];
             this.webContents = new EventEmitter();
-            this.webContents.send = () => {};
+            this.webContents.send = (...args) => this.sentToRenderer.push(args);
             windows.push(this);
         }
         isDestroyed() { return this.destroyed === true; }
@@ -1309,6 +1315,29 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
         show() { events.push(this.options.width === 576 ? 'loading shown' : 'main shown'); }
         hide() { events.push(this.options.width === 576 ? 'loading hidden' : 'main hidden'); }
         setWindowButtonVisibility() {}
+        setMaximumSize(width, height) {
+            const [currentWidth, currentHeight] = this.size;
+            const nextWidth = width ? Math.min(width, currentWidth) : currentWidth;
+            const nextHeight = height ? Math.min(height, currentHeight) : currentHeight;
+            if (nextWidth !== currentWidth || nextHeight !== currentHeight) this.setSize(nextWidth, nextHeight);
+        }
+        setMinimumSize(width, height) {
+            const [currentWidth, currentHeight] = this.size;
+            const nextWidth = Math.max(width, currentWidth);
+            const nextHeight = Math.max(height, currentHeight);
+            if (nextWidth !== currentWidth || nextHeight !== currentHeight) this.setSize(nextWidth, nextHeight);
+        }
+        setResizable(value) { this.resizableValues.push(value); }
+        setHasShadow() {}
+        setBackgroundColor() {}
+        setVibrancy(value) { this.vibrancyValues.push(value); }
+        setOpacity() {}
+        setBackgroundMaterial() {}
+        getSize() { return this.size; }
+        setSize(width, height) { this.size = [width, height]; this.emit('resize'); }
+        isMaximized() { return !!this.maximized; }
+        isMinimized() { return false; }
+        isFullScreen() { return false; }
         loadURL(url) { this.url = url; return Promise.resolve(); }
         loadFile(file) { this.file = file; return Promise.resolve(); }
     }
@@ -1317,7 +1346,8 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
     const mainPath = require.resolve(path.join(mainDirectory, 'main'));
     Module._load = function (request, ...args) {
         if (request === 'electron') return {
-            app, BrowserWindow, ipcMain, Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
+            app, BrowserWindow, ipcMain, nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+            Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
             dialog: { showMessageBox(options) { dialogs.push(options); return new Promise(() => {}); } },
         };
         if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
@@ -1330,13 +1360,19 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
         require(mainPath);
         await Promise.resolve();
         assert.equal(windows.length, 0);
+        const defaults = require('../Electron/dist-electron/shared/window_settings').defaultWindowSettings;
+        const savedWindowSettings = {
+            main: { ...defaults, resizable: false, vibrancy: true, width: 1200, height: 700 },
+            loading: { ...defaults, resizable: true, vibrancy: false },
+        };
+        const styleRegistry = JSON.stringify({ version: 1, variants: [], window: savedWindowSettings });
         const command = (operationId, windowId) => ipc.emit('message', message.parseFrame(message.buildFrame({
             senderKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
             operationId,
         }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
-        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId })).finish())));
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId, styleRegistry })).finish())));
         command(message.Command.COMMAND_WINDOW_LAUNCH, 0);
         command(message.Command.COMMAND_WINDOW_LAUNCH, 1);
         const [loading, main] = windows;
@@ -1346,6 +1382,101 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
         assert.equal(loading.options.backgroundColor, '#000000');
         assert.equal(loading.options.show, false);
         assert.equal(main.options.show, false);
+        assert.equal(main.options.width, 1200);
+        assert.equal(main.options.height, 700);
+        assert.equal(loading.options.resizable, true);
+        assert.equal(main.options.resizable, false);
+        if (process.platform === 'darwin') {
+            assert.equal(loading.options.vibrancy, undefined);
+            assert.equal(main.options.vibrancy, 'under-window');
+        }
+        ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            senderId: 1,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_SETTINGS,
+        }, { messageId: 2, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS },
+        message.WindowSettings.encode(message.WindowSettings.fromObject({
+            settings: JSON.stringify({ windows: { ...savedWindowSettings,
+                main: { ...savedWindowSettings.main, resizable: true, vibrancy: false } },
+            sizeVersions: { main: 0, loading: 0 } }),
+        })).finish())));
+        assert.deepEqual(loading.resizableValues, [true]);
+        assert.equal(main.resizableValues.at(-1), true);
+        if (process.platform === 'darwin') {
+            assert.deepEqual(loading.vibrancyValues, [null]);
+            assert.equal(main.vibrancyValues.at(-1), null);
+        }
+        ipc.emit('message', message.parseFrame(message.buildFrame({
+            senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            senderId: 1,
+            destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+            operationId: message.Command.COMMAND_WINDOW_SETTINGS,
+        }, { messageId: 3, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+            messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS },
+        message.WindowSettings.encode(message.WindowSettings.fromObject({
+            settings: JSON.stringify({ windows: {
+                main: { ...savedWindowSettings.main, resizable: true, vibrancy: false },
+                loading: { ...savedWindowSettings.loading, resizable: false, vibrancy: true },
+            }, sizeVersions: { main: 0, loading: 0 } }),
+        })).finish())));
+        assert.deepEqual(main.resizableValues, [false, true]);
+        assert.deepEqual(loading.resizableValues, [true, false]);
+        if (process.platform === 'darwin') {
+            assert.deepEqual(main.vibrancyValues, ['under-window', null]);
+            assert.deepEqual(loading.vibrancyValues, [null, 'under-window']);
+        }
+        if (scenario === 'ready early') {
+            loading.setSize(650, 400);
+            assert.deepEqual(main.sentToRenderer, []);
+            ipcMain.emit('fray:renderer-state', { sender: main.webContents }, { state: 'ready', threads: [] });
+            assert.deepEqual(main.sentToRenderer.at(-1), ['fray:window-size',
+                { variant: 'loading', width: 650, height: 400, revision: 1 }]);
+            main.maximized = true;
+            main.setSize(1900, 1000);
+            assert.equal(main.sentToRenderer.length, 1);
+            main.maximized = false;
+            main.setSize(1100, 650);
+            assert.deepEqual(main.sentToRenderer.at(-1), ['fray:window-size',
+                { variant: 'main', width: 1100, height: 650, revision: 1 }]);
+            const stale = { windows: {
+                main: { ...savedWindowSettings.main, width: 900, height: 600 },
+                loading: { ...savedWindowSettings.loading, width: 576, height: 336 },
+            }, sizeVersions: { main: 0, loading: 0 } };
+            ipc.emit('message', message.parseFrame(message.buildFrame({
+                senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1,
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                operationId: message.Command.COMMAND_WINDOW_SETTINGS,
+            }, { messageId: 4, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+                messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS },
+            message.WindowSettings.encode(message.WindowSettings.fromObject({ settings: JSON.stringify(stale) })).finish())));
+            assert.deepEqual(main.getSize(), [1100, 650]);
+            assert.deepEqual(loading.getSize(), [650, 400]);
+            stale.windows.main.width = 1000;
+            stale.windows.main.height = 600;
+            stale.sizeVersions = { main: 1, loading: 1 };
+            ipc.emit('message', message.parseFrame(message.buildFrame({
+                senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1,
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                operationId: message.Command.COMMAND_WINDOW_SETTINGS,
+            }, { messageId: 5, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+                messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS },
+            message.WindowSettings.encode(message.WindowSettings.fromObject({ settings: JSON.stringify(stale) })).finish())));
+            assert.deepEqual(main.getSize(), [1000, 600]);
+            assert.deepEqual(loading.getSize(), [576, 336]);
+            stale.windows.main.minWidth = 1100;
+            ipc.emit('message', message.parseFrame(message.buildFrame({
+                senderKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, senderId: 1,
+                destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN,
+                operationId: message.Command.COMMAND_WINDOW_SETTINGS,
+            }, { messageId: 6, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
+                messageType: message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS },
+            message.WindowSettings.encode(message.WindowSettings.fromObject({ settings: JSON.stringify(stale) })).finish())));
+            assert.deepEqual(main.getSize(), [1100, 600]);
+            assert.deepEqual(main.sentToRenderer.at(-1), ['fray:window-size',
+                { variant: 'main', width: 1100, height: 600, revision: 2 }]);
+        }
         assert.equal(main.url, 'http://localhost:5173');
         if (scenario === 'loading failure') {
             loading.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
@@ -1419,6 +1550,10 @@ for (const scenario of ['ready early', 'ready late', 'load failure', 'loading fa
         command(message.Command.COMMAND_WINDOW_LAUNCH, 1);
         assert.equal(windows.length, 3);
         assert.equal(windows[2].options.show, false);
+        if (scenario === 'ready early') {
+            assert.equal(windows[2].options.width, 1100);
+            assert.equal(windows[2].options.height, 600);
+        }
     } finally {
         delete require.cache[mainPath];
         Module._load = originalLoad;
@@ -1491,7 +1626,7 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
             operationId: message.Command.COMMAND_WINDOW_LAUNCH,
         }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
-        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish())));
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1, styleRegistry: '{"version":1,"variants":[]}' })).finish())));
         await waitUntil(() => win, 'Property menu window');
         const event = { sender: win.webContents };
         ipcMain.emit('fray:style-property-menu', event, 'grid-menu', '10px\n20px', true, true, false, true);
@@ -1696,7 +1831,7 @@ for (const rendererResponds of [true, false]) test(
             operationId: message.Command.COMMAND_WINDOW_LAUNCH,
         }, { messageId: 97, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
-        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1 })).finish()));
+        message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId: 1, styleRegistry: '{"version":1,"variants":[]}' })).finish()));
         await waitUntil(() => win, 'Engine-commanded application window');
         assert.equal(windowOptions.webPreferences.preload, path.join(mainDirectory, 'preload.js'));
         assert.equal(fs.existsSync(windowOptions.webPreferences.preload), true);

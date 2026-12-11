@@ -35,7 +35,8 @@ int main(int argc, char* argv[])
     const auto port = ipc.createTCPServer(0)->port();
     ipc.start();
     ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
-        std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+        std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG),
+        "{\"version\":1,\"variants\":[]}");
     if (argc > 1 && std::string(argv[1]) == "--serve")
     {
         ipc.wait();

@@ -7,6 +7,9 @@ const windowId = Number(windowArgument.slice("--fray-window-id=".length));
 if (!Number.isSafeInteger(windowId) || windowId > 4294967295)
   throw new Error("Renderer window ID is out of range.");
 electron.contextBridge.exposeInMainWorld("platform", process.platform);
+electron.contextBridge.exposeInMainWorld("windowCapabilities", {
+  backgroundMaterial: process.argv.includes("--fray-window-material")
+});
 electron.contextBridge.exposeInMainWorld("versions", {
   /** Return the Node.js version embedded in Electron.
    * @returns Runtime version string.
@@ -42,6 +45,12 @@ const frayBridge = {
     const listener = (_event, frame) => handler(frame);
     electron.ipcRenderer.on("fray:frame", listener);
     return () => electron.ipcRenderer.removeListener("fray:frame", listener);
+  },
+  /** Routes native window size observations without exposing Electron events. @param handler Size listener. @returns Unsubscribe function. */
+  onWindowSize: (handler) => {
+    const listener = (_event, report) => handler(report);
+    electron.ipcRenderer.on("fray:window-size", listener);
+    return () => electron.ipcRenderer.removeListener("fray:window-size", listener);
   },
   /** Subscribe to the coordinated shutdown request from Main.
    * @param handler Work to invoke when shutdown is requested.

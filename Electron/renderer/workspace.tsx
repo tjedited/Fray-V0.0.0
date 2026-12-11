@@ -485,7 +485,7 @@ export default function Workspace(): React.JSX.Element {
   };
 
   /**
-   * Cancels fullscreen animation and restores panel, divider and camera positions without animation.
+   * Cancels fullscreen and its camera animation, then restores panel, divider and camera positions without animation.
    */
   const leaveFullscreen = (): void => {
     fullscreenAnimation.current?.kill();
@@ -493,6 +493,7 @@ export default function Workspace(): React.JSX.Element {
     fullscreenRef.current = null;
     setFullscreenId(null);
     if (cameraBeforeFullscreen.current) {
+      cameraTween.current?.kill();
       camera.current = cameraBeforeFullscreen.current;
       cameraBeforeFullscreen.current = null;
       applyCameraRef.current();
@@ -505,6 +506,8 @@ export default function Workspace(): React.JSX.Element {
     const dividers = [...dividerRefs.current.values()];
     if (dividers.length) gsap.set(dividers, { autoAlpha: 1 });
   };
+  const leaveFullscreenRef = useRef(leaveFullscreen);
+  leaveFullscreenRef.current = leaveFullscreen;
 
   /**
    * Animates a panel into or out of transient fullscreen, including the canvas camera and other panels; respects reduced motion. Fullscreen is not saved: the panel grows, cuts forward along its path, then fills the viewport, with the reverse on exit.
@@ -1407,6 +1410,7 @@ export default function Workspace(): React.JSX.Element {
 
   useEffect(() => {
     setConsoleRevealer(() => {
+      if (fullscreenRef.current && fullscreenRef.current !== 'Panel 1') leaveFullscreenRef.current();
       const open = modeRef.current === 'canvas' && boardRef.current
         ? boardRef.current.panels.some((item) => item.id === 'Panel 1')
         : layoutPanelIds(layoutRef.current).includes('Panel 1');

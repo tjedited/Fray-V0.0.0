@@ -8,6 +8,8 @@ import {
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
+import { defaultWindowSettingsSet, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
+  type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
 /** Registry state exposed to native components and the Style Editor. */
 export interface ButtonVariantSnapshot {
@@ -96,6 +98,7 @@ let sliderStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
+let windowSettings: Readonly<WindowSettingsSet> = defaultWindowSettingsSet;
 let epoch = 0;
 let expectedEpoch = 0;
 let propertyGesture: { token: symbol; before: string; epoch: number } | null = null;
@@ -139,6 +142,9 @@ function legacyContainerOverride(override: BuiltInButtonOverride): ButtonVariant
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
+  const nextWindowSettings = windowSettingsFromRegistry(contents);
+  if (JSON.stringify(nextWindowSettings) !== JSON.stringify(windowSettings))
+    windowSettings = Object.freeze({ main: Object.freeze(nextWindowSettings.main), loading: Object.freeze(nextWindowSettings.loading) });
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
   for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider'] as const) {
     const { variants, overrides } = catalogs[kind];
@@ -237,6 +243,7 @@ function requestLoad(): void {
  * @returns Validated catalogs.
  */
 function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
+  windowSettingsFromRegistry(value);
   const button = {
     variants: parseButtonVariants(value),
     overrides: parseBuiltInButtonOverrides(value),
@@ -344,8 +351,10 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
  * @param catalog Proposed custom variants and overrides.
  * @param additional Other component catalogs changed in the same revision.
  * @param gesture Optional property gesture whose intermediate values remain local.
+ * @param nextWindowSettings Native settings for both window variations.
  */
-function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<ComponentKind, Catalog>> = {}, gesture?: symbol): void {
+function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<ComponentKind, Catalog>> = {}, gesture?: symbol,
+  nextWindowSettings: Readonly<WindowSettingsSet> = windowSettings): void {
   if (propertyGesture && propertyGesture.token !== gesture) finishComponentPropertyGesture(propertyGesture.token);
   /**
    * Selects the proposed catalog or the latest unchanged component catalog.
@@ -389,6 +398,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
     accordion: { version: 1, variants: accordion.variants, builtins: accordion.overrides },
     scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
+    window: parseWindowSettingsSet(nextWindowSettings),
   });
   const checked = parseCatalogs(next);
   const before = contents;
@@ -782,6 +792,33 @@ function createVariantHub(kind: ComponentKind) {
 
 /** Button view of the shared component-variant registry. */
 export const buttonVariantHub = createVariantHub('button');
+/** Independent native window settings stored alongside the component catalogs. */
+export const windowSettingsHub = {
+  /** Reads the latest immutable settings for both windows. @returns Current settings set. */
+  current(): Readonly<WindowSettingsSet> { return windowSettings; },
+  /** Subscribes to style-registry changes. @param listener Change listener. @returns Unsubscribe function. */
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  /**
+   * Saves one validated settings document through the guarded style history.
+   * Each native window has its own card; see {@link windowSettingsFromRegistry}.
+   * @param variant Window variation being edited.
+   * @param next Complete replacement settings for that variation.
+   * @param gesture Optional gesture whose intermediate updates share one history revision.
+   */
+  update(variant: WindowVariant, next: WindowSettings, gesture?: symbol): void {
+    if (!snapshots.button.ready || snapshots.button.error || !epoch)
+      throw new Error(snapshots.button.error || 'Window settings are not synchronized.');
+    const checked = parseWindowSettings(next);
+    if (JSON.stringify(checked) === JSON.stringify(windowSettings[variant])) return;
+    save('button', {
+      variants: snapshots.button.variants.filter((variant) => variant.id.startsWith('custom-')),
+      overrides: snapshots.button.builtInOverrides,
+    }, {}, gesture, { ...windowSettings, [variant]: checked });
+  },
+};
 /** Icon Button view of the shared component-variant registry. */
 export const iconButtonVariantHub = createVariantHub('icon-button');
 /** Text view of the shared component-variant registry. */

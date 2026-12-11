@@ -9,7 +9,10 @@ body,
 
 html.fray-native-vibrancy,
 .fray-native-vibrancy body,
-.fray-native-vibrancy #root {
+.fray-native-vibrancy #root,
+html.fray-native-window-background,
+.fray-native-window-background body,
+.fray-native-window-background #root {
   background: transparent;
 }
 

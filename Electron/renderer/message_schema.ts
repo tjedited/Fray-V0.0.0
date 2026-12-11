@@ -22,6 +22,8 @@ export const StyleWorkbench = fray.StyleWorkbench;
 /** Generated protobuf binding for the Engine-owned application button stylesheet. */
 /** Generated protobuf binding for the Engine-owned native button variant registry. */
 export const ButtonVariants = fray.ButtonVariants;
+/** Generated protobuf binding for native window settings. */
+export const WindowSettings = fray.WindowSettings;
 /** Generated protobuf binding for the installed font families the Engine reports. */
 export const SystemFonts = fray.SystemFonts;
 /** Generated protobuf bindings for project preference operations and snapshots. */

@@ -53,7 +53,7 @@ enum MessageFlag {
   MESSAGE_FLAG_NO_CONSOLE = 2;
 }
 
-// Which schema to decode the payload with. Never reuse a number.
+// Which schema to decode the payload with.
 enum MessageType {
   MESSAGE_TYPE_NONE = 0;
   MESSAGE_TYPE_HEALTH_REPORT = 1;
@@ -86,12 +86,12 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_PREFERENCES_REQUEST = 30;
   MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE = 31;
   MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
-  reserved 33;
-  reserved "MESSAGE_TYPE_APPLICATION_STYLE";
   MESSAGE_TYPE_SYSTEM_FONTS = 34;
   MESSAGE_TYPE_BUTTON_VARIANTS = 35;
   MESSAGE_TYPE_APPLICATION_WORKSPACE = 36;
   MESSAGE_TYPE_STYLE_WORKBENCH = 37;
+  // Independent native window settings sent to Main by the application Renderer.
+  MESSAGE_TYPE_WINDOW_SETTINGS = 38;
 }
 
 // Initial core commands used by the Engine and Electron main process.
@@ -103,7 +103,6 @@ enum Command {
   // Main -> Engine requests shutdown; Engine -> Main independently commands local exit.
   // Both directions use the default instance IDs and an empty, untyped payload.
   COMMAND_QUIT = 2;
-  reserved 3;
   // "Tell me if you are ready." Answered with MSG_READY, sent only to the sender.
   COMMAND_REQUEST_READY = 4;
   // Ask a peer for a health report.
@@ -190,8 +189,6 @@ enum Command {
   COMMAND_PROJECT_PREFERENCE_CHANGE = 45;
   // Engine sends an authoritative project preferences snapshot.
   COMMAND_PROJECT_PREFERENCES = 46;
-  reserved 47, 48;
-  reserved "COMMAND_APPLICATION_STYLE_REQUEST", "COMMAND_APPLICATION_STYLE";
   // Engine to the application Renderer: the font families installed on this computer, sent unprompted.
   COMMAND_SYSTEM_FONTS = 49;
   // Renderer requests or saves the application-wide native button variants.
@@ -206,6 +203,8 @@ enum Command {
   COMMAND_STYLE_WORKBENCH_REQUEST = 54;
   // Engine sends the saved comparison columns and retained drafts.
   COMMAND_STYLE_WORKBENCH = 55;
+  // Renderer requests that Main apply the current native window settings.
+  COMMAND_WINDOW_SETTINGS = 56;
 }
 
 // Request or authoritative result for Style Editor comparison columns and unfinished drafts.
@@ -350,6 +349,13 @@ message StartupFailure {
 // Window instance to operate on when sending a window command to Main.
 message WindowTarget {
   uint32 window_id = 1;
+  // Engine-owned style registry captured at startup; required for a window launch.
+  string style_registry = 2;
+}
+
+// Validated native window settings for Main to apply to its local windows.
+message WindowSettings {
+  string settings = 1;
 }
 
 // Build information displayed by the loading window.

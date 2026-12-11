@@ -13,6 +13,33 @@
   margin: 0 0 8px;
 }
 
+.style-editor-window-settings {
+  overflow: auto;
+  min-height: 0;
+}
+
+.style-editor-window-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.style-editor-window-preview {
+  display: flex;
+  align-items: flex-start;
+  width: 144px;
+  height: 86px;
+  border: 1px solid rgb(255 255 255 / 35%);
+  box-sizing: border-box;
+}
+
+.style-editor-window-preview span {
+  padding: 4px 8px;
+  color: #fff;
+}
+
 .style-editor section {
   margin-top: 20px;
 }

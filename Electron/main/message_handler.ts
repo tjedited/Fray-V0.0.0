@@ -14,6 +14,7 @@ import * as message from './message';
 import type { FrameOptions } from '../shared/frame_builder';
 import type { IncomingMessage, ProjectSelection, PromptResult } from '../shared/types';
 import { MAIN_WINDOW_ID } from '../shared/window_ids';
+import { parseWindowSettingsSet, parseWindowSizeVersions, type WindowSettingsSet, type WindowSizeVersions } from '../shared/window_settings';
 
 /** Process identity attached to Electron Main's outgoing frames. */
 const SELF = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
@@ -142,7 +143,8 @@ export function createPromptClient(
  * @param onEngineQuit Starts Main's local teardown after an Engine command.
  * @param onCloseLoading Closes the loading window after an Engine command.
  * @param onShowMain Reveals the application window after an Engine command.
- * @param onWindowCommand Applies an Engine window operation to a selected window.
+ * @param onWindowCommand Applies an Engine window operation and its startup style registry.
+ * @param onWindowSettings Applies validated Renderer window settings.
  * @returns Handlers for readiness, incoming messages, prompts, and project path selection.
  */
 export function createMessageHandler(
@@ -154,8 +156,11 @@ export function createMessageHandler(
   onEngineQuit: () => void = () => { log.electronError('Cannot shut down: no Engine quit handler is installed.'); },
   onCloseLoading: () => void = () => { log.electronError('Cannot close loading window: no handler is installed.'); },
   onShowMain: () => void = () => { log.electronError('Cannot show main window: no handler is installed.'); },
-  onWindowCommand: (operation: number, windowId: number) => void = () => {
+  onWindowCommand: (operation: number, windowId: number, styleRegistry: string) => void = () => {
     log.electronError('Cannot control window: no handler is installed.');
+  },
+  onWindowSettings: (settings: WindowSettingsSet, versions: WindowSizeVersions) => void = () => {
+    log.electronError('Cannot apply window settings: no handler is installed.');
   },
 ): {
   announceReady: () => void;
@@ -334,9 +339,26 @@ export function createMessageHandler(
           const target = message.WindowTarget.toObject(message.WindowTarget.decode(payload), { defaults: true });
           if (target.windowId !== 0 && target.windowId !== MAIN_WINDOW_ID)
             throw new Error('Unknown window ID.');
-          onWindowCommand(prefix.operationId, target.windowId);
+          onWindowCommand(prefix.operationId, target.windowId, target.styleRegistry);
         } catch (error) {
           log.electronError('Cannot handle window command: %s', error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+      if (message.isCommand(prefix, message.Command.COMMAND_WINDOW_SETTINGS)) {
+        try {
+          if (prefix.senderKind !== message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER ||
+              prefix.senderId !== MAIN_WINDOW_ID || prefix.destinationKind !== SELF || prefix.destinationId !== 0 ||
+              header.payloadType !== message.PayloadType.PAYLOAD_TYPE_PROTOBUF ||
+              header.messageType !== message.MessageType.MESSAGE_TYPE_WINDOW_SETTINGS || header.targetProject !== undefined)
+            throw new Error('Invalid window settings sender or payload.');
+          const decoded = message.WindowSettings.toObject(message.WindowSettings.decode(payload), { defaults: true });
+          const configuration: unknown = JSON.parse(decoded.settings);
+          if (!configuration || typeof configuration !== 'object' || !('windows' in configuration) || !('sizeVersions' in configuration))
+            throw new Error('Invalid window configuration.');
+          onWindowSettings(parseWindowSettingsSet(configuration.windows), parseWindowSizeVersions(configuration.sizeVersions));
+        } catch (error) {
+          log.electronError('Cannot apply window settings: %s', error instanceof Error ? error.message : String(error));
         }
         return;
       }

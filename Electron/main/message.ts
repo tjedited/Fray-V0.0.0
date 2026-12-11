@@ -37,6 +37,8 @@ export const LogEntry = root.lookupType('fray.LogEntry');
 export const Receipt = root.lookupType('fray.Receipt');
 /** Protobuf definition identifying a window for an Engine window command. */
 export const WindowTarget = root.lookupType('fray.WindowTarget');
+/** Protobuf definition for live native window settings. */
+export const WindowSettings = root.lookupType('fray.WindowSettings');
 /** Protobuf definition for Main's startup failure announcement. */
 export const StartupFailure = root.lookupType('fray.StartupFailure');
 /** Protobuf definition for interactive prompt requests. */

@@ -59,7 +59,9 @@ function sendWindowCommand(socket, operationId, windowId) {
         operationId,
     }, { messageId: 1, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
         messageType: message.MessageType.MESSAGE_TYPE_WINDOW_TARGET },
-    message.WindowTarget.encode(message.WindowTarget.fromObject({ windowId })).finish()));
+    message.WindowTarget.encode(message.WindowTarget.fromObject({
+        windowId, styleRegistry: '{"version":1,"variants":[]}',
+    })).finish()));
 }
 
 /** Announces simulated Engine readiness to a specific Renderer.
@@ -1013,6 +1015,37 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         assert.equal(startupUids[0].length, 1);
         electron.stdin.write('default-workspace-check\n');
         await Promise.race([waitFor(() => electronOutput.includes('DEFAULT_WORKSPACE_CHECKED'), 'default workspace'), ...failures]);
+        if (process.env.FRAY_WINDOW_SIZE_PROBE_ONLY === '1') {
+            const registry = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_native_button_variants.json');
+            electron.stdin.write('window-size-test\n');
+            await Promise.race([waitFor(() => electronOutput.includes('WINDOW_SIZE_OBSERVED'), 'native resize in Renderer'), ...failures]);
+            let saved;
+            const deadline = Date.now() + 7000;
+            while (Date.now() < deadline) {
+                saved = JSON.parse(await fs.readFile(registry, 'utf8'));
+                if (saved.window?.main.width === 1001 && saved.window?.main.height === 650) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.equal(saved.window?.main.width, 1001);
+            assert.equal(saved.window?.main.height, 650);
+            electron.stdin.write('window-size-edit-test\n');
+            await Promise.race([waitFor(() => electronOutput.includes('WINDOW_SIZE_EDITED'), 'edited native window size'), ...failures]);
+            while (Date.now() < deadline) {
+                saved = JSON.parse(await fs.readFile(registry, 'utf8'));
+                if (saved.window?.main.width === 1060 && saved.window?.main.height === 660) break;
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            assert.equal(saved.window?.main.width, 1060);
+            assert.equal(saved.window?.main.height, 660);
+            electron.stdin.write('window-size-quit-test\n');
+            const [[electronCode], [engineCode]] = await Promise.all([electronExit, engineExit]);
+            assert.equal(electronCode, 0, electronOutput);
+            assert.equal(engineCode, 0, engineOutput);
+            saved = JSON.parse(await fs.readFile(registry, 'utf8'));
+            assert.equal(saved.window?.main.width, 1110, 'Final resize was not persisted before shutdown');
+            assert.equal(saved.window?.main.height, 670, 'Final resize was not persisted before shutdown');
+            return;
+        }
         if (process.env.FRAY_SCRUB_HISTORY_PROBE_ONLY === '1') {
             electron.stdin.write('scrub-history-test\n');
             await Promise.race([waitFor(() => electronOutput.includes('SCRUB_HISTORY_TEST:PASS'), 'scrub undo and redo'), ...failures]);

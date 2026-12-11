@@ -5,7 +5,7 @@ import { ColorField } from '@orshot/colorshot/react';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
+import { buttonVariantHub, windowSettingsHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
 import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, processIndicatorPresets, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
@@ -380,6 +380,7 @@ async function testResponsiveWorkbench(): Promise<void> {
   const root = createRoot(host);
   const edits: StyleWorkbenchEdit[] = [];
   const resizeErrors: string[] = [];
+  const previousPlatform = window.platform;
   let nestedResizeObserver: ResizeObserver | null = null;
   const NativeResizeObserver = window.ResizeObserver;
   let synchronousResizeChanges = 0;
@@ -1460,8 +1461,79 @@ async function testResponsiveWorkbench(): Promise<void> {
         sample: sample.clientHeight, sampleScroll: sample.scrollHeight,
       })}`);
     }
+    window.platform = 'darwin';
+    selectDropdown(componentToMeasure, 'window');
+    acknowledge();
+    flushSync(() => componentToMeasure.focus());
+    check(host.querySelector('[aria-label="Window settings"]'), 'Window settings did not open');
+    check(!host.querySelector('[aria-label="State for column 2"]'), 'Window must not expose CSS interaction states');
+    const resizable = host.querySelector<HTMLInputElement>('[aria-label="Resizable"]');
+    check(resizable, 'Window resizability control is missing');
+    const previousMain = windowSettingsHub.current().main;
+    const previousLoading = windowSettingsHub.current().loading;
+    const mainWidth = host.querySelector<HTMLButtonElement>('button[aria-label="Width"]');
+    const mainHeight = host.querySelector<HTMLButtonElement>('button[aria-label="Height"]');
+    check(mainWidth && mainHeight && mainWidth.textContent === `${previousMain.width ?? 1280}px` &&
+      mainHeight.textContent === `${previousMain.height ?? 720}px`, 'Main dimensions must show their saved or packaged size');
+    flushSync(() => mainWidth.click());
+    const mainWidthInput = host.querySelector<HTMLInputElement>('input[aria-label="Width"]');
+    check(mainWidthInput, 'Main width input is missing');
+    editText(mainWidthInput, '1040');
+    flushSync(() => mainWidthInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(windowSettingsHub.current().main.width === 1040 && windowSettingsHub.current().loading.width === previousLoading.width,
+      'Editing Main width must not change Loading width');
+    flushSync(() => windowSettingsHub.update('main', { ...windowSettingsHub.current().main, width: 1110, height: 680 }));
+    check(host.querySelector<HTMLButtonElement>('button[aria-label="Width"]')?.textContent === '1110px' &&
+      host.querySelector<HTMLButtonElement>('button[aria-label="Height"]')?.textContent === '680px',
+    'Window dimensions must update when the registry receives a native resize');
+    flushSync(() => resizable.click());
+    check(windowSettingsHub.current().main.resizable !== previousMain.resizable &&
+      windowSettingsHub.current().loading.resizable === previousLoading.resizable, 'Main edit changed the Loading window');
+    const mainVibrancy = host.querySelector<HTMLInputElement>('[aria-label="Vibrancy"]');
+    check(mainVibrancy, 'Main vibrancy control is missing');
+    flushSync(() => mainVibrancy.click());
+    check(windowSettingsHub.current().main.vibrancy !== previousMain.vibrancy &&
+      windowSettingsHub.current().loading.vibrancy === previousLoading.vibrancy, 'Main vibrancy changed the Loading window');
+    const mainOnly = buttonVariantHub.historyState().contents;
+    const windowVariant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 2"]');
+    check(windowVariant, 'Window variation selector is missing');
+    selectDropdown(windowVariant, 'loading');
+    acknowledge();
+    const loadingResizable = host.querySelector<HTMLInputElement>('[aria-label="Resizable"]');
+    check(loadingResizable && loadingResizable.checked === previousLoading.resizable &&
+      host.querySelector<HTMLInputElement>('[aria-label="Vibrancy"]')?.checked === previousLoading.vibrancy &&
+      host.querySelector('.style-editor-window-preview')?.textContent?.includes('Loading Window'),
+    'Loading must show its own saved settings');
+    check(host.querySelector<HTMLButtonElement>('button[aria-label="Width"]')?.textContent === `${previousLoading.width ?? 576}px` &&
+      host.querySelector<HTMLButtonElement>('button[aria-label="Height"]')?.textContent === `${previousLoading.height ?? 336}px`,
+    'Loading must show its own dimensions');
+    flushSync(() => loadingResizable.click());
+    check(windowSettingsHub.current().loading.resizable !== previousLoading.resizable &&
+      windowSettingsHub.current().main.resizable !== previousMain.resizable, 'Loading edit changed the Main window');
+    const both = buttonVariantHub.historyState();
+    check(JSON.parse(both.contents).window.main.resizable !== previousMain.resizable &&
+      JSON.parse(both.contents).window.loading.resizable !== previousLoading.resizable,
+    'Registry must preserve both window variations');
+    flushSync(() => {
+      buttonVariantHub.receive({ save: true, edit: both.edit, epoch: both.epoch, contents: both.contents, before: '', error: '' });
+      check(buttonVariantHub.restoreHistory(mainOnly, both.epoch, both.edit), 'Could not undo Loading window edit');
+    });
+    check(windowSettingsHub.current().main.resizable !== previousMain.resizable &&
+      windowSettingsHub.current().loading.resizable === previousLoading.resizable, 'Undo changed the wrong window');
+    const undone = buttonVariantHub.historyState();
+    flushSync(() => { check(buttonVariantHub.restoreHistory(both.contents, undone.epoch, undone.edit), 'Could not redo Loading window edit'); });
+    check(windowSettingsHub.current().loading.resizable !== previousLoading.resizable, 'Redo did not restore Loading settings');
+    selectDropdown(windowVariant, 'main');
+    acknowledge();
+    check(host.querySelector<HTMLInputElement>('[aria-label="Resizable"]')?.checked !== previousMain.resizable,
+      'Returning to Main must restore its own setting');
+    flushSync(() => {
+      windowSettingsHub.update('main', { ...previousMain });
+      windowSettingsHub.update('loading', { ...previousLoading });
+    });
   } finally {
     nestedResizeObserver?.disconnect();
+    window.platform = previousPlatform;
     window.ResizeObserver = NativeResizeObserver;
     window.removeEventListener('error', captureResizeError);
     flushSync(() => root.unmount());

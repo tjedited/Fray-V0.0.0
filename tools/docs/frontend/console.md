@@ -18,4 +18,4 @@ The Engine writes application and project logs to separate session databases and
 
 Click an entry to select it. Use Command/Ctrl-click to toggle entries, Shift-click to select a range, or drag across entries to select them. Command/Ctrl-C copies the selection, Command/Ctrl-A selects all, and Escape clears the selection. A right-click menu also offers Copy and Select All.
 
-On-screen notifications are recorded in the Console too. Choose **Show in Console** on a notification to open the panel and reveal its corresponding entry.
+On-screen notifications are recorded in the Console too. Choose **Show in Console** on a notification to open the panel and reveal its corresponding entry. If another panel is fullscreen, the workspace exits fullscreen first; a fullscreen Console stays fullscreen.

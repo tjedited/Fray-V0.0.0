@@ -330,6 +330,8 @@ namespace fray
             bool _systemFontsLoaded = false;
             /** @brief Keeps the initial startup queue until Main first announces readiness. */
             std::atomic<bool> _startupMainPending{false};
+            /** Engine-owned style registry included with each initial window launch. */
+            std::string _startupStyleRegistry;
             /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
             std::vector<TCPServerSP> _servers;
             /** Queue drained in order by the engine message thread. */
@@ -612,6 +614,8 @@ namespace fray
             {
                 WindowTarget target;
                 target.set_window_id(windowId);
+                if (operation == COMMAND_WINDOW_LAUNCH)
+                    target.set_style_registry(_startupStyleRegistry);
                 message::FrameOptions options{PROCESS_KIND_ELECTRON_MAIN, operation};
                 options.payload = target.SerializeAsString();
                 options.payloadType = PAYLOAD_TYPE_PROTOBUF;
@@ -626,11 +630,14 @@ namespace fray
              * See fray::ipc::IPCManager::recordStartupMilestone for progress.
              * @param name Public application build name.
              * @param version Application version string.
+             * @param styleRegistry Engine-owned style registry for the initial windows.
              */
             F_void startLoading(
                 const std::string &name,
-                const std::string &version)
+                const std::string &version,
+                const std::string &styleRegistry)
             {
+                _startupStyleRegistry = styleRegistry;
                 _startupMainPending.store(true);
                 sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::LOADING_WINDOW_ID);
                 sendLoadingBuildInfo(name, version);

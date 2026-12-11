@@ -3,6 +3,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const electron = require("electron");
 const node_fs = require("node:fs");
 const path = require("node:path");
+const node_os = require("node:os");
 const log_manager = require("./log_manager.js");
 const ipc_manager = require("./ipc_manager.js");
 const thread_manager = require("./thread_manager.js");
@@ -11,6 +12,8 @@ const message_handler = require("./message_handler.js");
 const frame_builder = require("./shared/frame_builder.js");
 const window_ids = require("./shared/window_ids.js");
 const receipt = require("./shared/receipt.js");
+const window_settings = require("./shared/window_settings.js");
+const window_settings$1 = require("./window_settings.js");
 function _interopNamespaceDefault(e) {
   const n = Object.create(null, { [Symbol.toStringTag]: { value: "Module" } });
   if (e) {
@@ -49,6 +52,10 @@ let shutdownComplete = false;
 const frames = frame_builder.createFrameBuilder(SELF, 1, message.buildFrame, message.processName);
 let window = null;
 let loadingWindow = null;
+let windowSettings = window_settings.defaultWindowSettingsSet;
+let windowSettingsLoaded = false;
+const windowSizeVersions = { main: 0, loading: 0 };
+const latestWindowSizes = /* @__PURE__ */ new Map();
 let loadingState = "starting";
 let loadingThreads = [];
 let loadingShutdownRequested = false;
@@ -118,10 +125,60 @@ function reportLoadingFailure(error) {
     log_manager.electronError("Cannot show startup failure: %s", failure instanceof Error ? failure.message : String(failure));
   });
 }
-const messages = message_handler.createMessageHandler(frames, send, (frame) => {
-  if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
-  ipc.send(frame);
-}, () => window, () => shuttingDown, beginShutdown, closeLoadingWindow, requestMainWindow, handleWindowCommand);
+const messages = message_handler.createMessageHandler(
+  frames,
+  send,
+  (frame) => {
+    if (!ipc || shuttingDown) throw new Error("Cannot send prompt: IPC is not available.");
+    ipc.send(frame);
+  },
+  () => window,
+  () => shuttingDown,
+  beginShutdown,
+  closeLoadingWindow,
+  requestMainWindow,
+  handleWindowCommand,
+  applyWindowSettings
+);
+function applyWindowSettings(settings, versions) {
+  const previous = windowSettings;
+  const resolved = { ...settings };
+  for (const variant of ["main", "loading"]) {
+    if (versions[variant] < windowSizeVersions[variant]) {
+      const { width: _width, height: _height, ...other } = settings[variant];
+      resolved[variant] = {
+        ...other,
+        ...previous[variant].width === void 0 ? {} : { width: previous[variant].width },
+        ...previous[variant].height === void 0 ? {} : { height: previous[variant].height }
+      };
+    }
+  }
+  windowSettings = resolved;
+  for (const [variant, win] of [["main", window], ["loading", loadingWindow]]) {
+    if (!win || win.isDestroyed() || JSON.stringify(previous[variant]) === JSON.stringify(resolved[variant])) continue;
+    window_settings$1.applyNativeWindowSettings(win, resolved[variant], process.platform, node_os.release());
+    const width = windowSettings[variant].width ?? window_settings.defaultWindowSizes[variant].width;
+    const height = windowSettings[variant].height ?? window_settings.defaultWindowSizes[variant].height;
+    const [actualWidth, actualHeight] = win.getSize();
+    if (actualWidth !== width || actualHeight !== height) win.setSize(width, height);
+    observeWindowSize(win, variant);
+  }
+}
+function observeWindowSize(win, variant) {
+  if (win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
+  const [width, height] = win.getSize();
+  const current = windowSettings[variant];
+  if (width === (current.width ?? window_settings.defaultWindowSizes[variant].width) && height === (current.height ?? window_settings.defaultWindowSizes[variant].height)) return;
+  if (!Number.isInteger(width) || width < 1 || width > 1e5 || !Number.isInteger(height) || height < 1 || height > 1e5) {
+    log_manager.electronError("Cannot record native window size: invalid dimensions.");
+    return;
+  }
+  windowSettings = { ...windowSettings, [variant]: { ...current, width, height } };
+  const report = { variant, width, height, revision: ++windowSizeVersions[variant] };
+  latestWindowSizes.set(variant, report);
+  if (rendererState === "ready" && window && !window.isDestroyed())
+    window.webContents.send("fray:window-size", report);
+}
 function finishLoadingShutdown() {
   if (loadingShutdownFinished) return;
   loadingShutdownFinished = true;
@@ -182,7 +239,7 @@ function closeMainWindow() {
   }, 1e3);
   requestRendererShutdown();
 }
-function handleWindowCommand(operation, windowId) {
+function handleWindowCommand(operation, windowId, styleRegistry) {
   if (shuttingDown) {
     log_manager.electronWarn("Cannot control window during shutdown.");
     return;
@@ -195,6 +252,10 @@ function handleWindowCommand(operation, windowId) {
       return;
     }
     try {
+      if (!windowSettingsLoaded) {
+        windowSettings = window_settings.windowSettingsFromRegistry(styleRegistry);
+        windowSettingsLoaded = true;
+      }
       if (isLoading) createLoadingWindow();
       else createMainWindow();
     } catch (error) {
@@ -472,6 +533,8 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
     return;
   }
   rendererState = report.state;
+  if (rendererState === "ready" && window && !window.isDestroyed())
+    for (const size of latestWindowSizes.values()) window.webContents.send("fray:window-size", size);
   if (rendererState === "failed") reportStartupFailure("Application Renderer messaging failed.");
   if (rendererState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
   rendererThreads = report.threads;
@@ -497,24 +560,31 @@ function createLoadingWindow() {
   loadingShutdownTimer = void 0;
   ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
   const win = new electron.BrowserWindow({
-    width: 576,
-    height: 336,
+    width: windowSettings.loading.width ?? window_settings.defaultWindowSizes.loading.width,
+    height: windowSettings.loading.height ?? window_settings.defaultWindowSizes.loading.height,
     frame: false,
-    resizable: false,
     closable: false,
     show: false,
-    transparent: process.platform === "darwin",
-    backgroundColor: process.platform === "darwin" ? "#00000000" : "#000000",
-    visualEffectState: "active",
+    ...window_settings$1.windowCreationOptions(windowSettings.loading, process.platform),
     icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
-      additionalArguments: [`--fray-window-id=${window_ids.LOADING_WINDOW_ID}`],
+      additionalArguments: [
+        `--fray-window-id=${window_ids.LOADING_WINDOW_ID}`,
+        ...window_settings$1.supportsWindowMaterial(process.platform, node_os.release()) ? ["--fray-window-material"] : []
+      ],
       backgroundThrottling: false
     }
   });
-  if (process.platform === "darwin") win.setVibrancy("under-window");
+  try {
+    window_settings$1.applyNativeWindowSettings(win, windowSettings.loading, process.platform, node_os.release());
+  } catch (error) {
+    win.destroy();
+    throw error;
+  }
   loadingWindow = win;
+  win.on("resize", () => observeWindowSize(win, "loading"));
+  observeWindowSize(win, "loading");
   win.webContents.on("render-process-gone", (_event, details) => {
     if (loadingWindow !== win) return;
     log_manager.electronError("Loading renderer process exited (%s).", details.reason);
@@ -541,25 +611,33 @@ function createMainWindow() {
   mainDisplayReady = false;
   ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
   const win = new electron.BrowserWindow({
-    width: 1280,
-    height: 720,
+    width: windowSettings.main.width ?? window_settings.defaultWindowSizes.main.width,
+    height: windowSettings.main.height ?? window_settings.defaultWindowSizes.main.height,
     frame: false,
-    transparent: process.platform === "darwin",
-    backgroundColor: process.platform === "darwin" ? "#00000000" : "#000000",
-    visualEffectState: "active",
+    ...window_settings$1.windowCreationOptions(windowSettings.main, process.platform),
     show: false,
     icon: applicationIcon.isEmpty() ? void 0 : applicationIcon,
     webPreferences: {
       preload: path__namespace.join(__dirname, "preload.js"),
-      additionalArguments: [`--fray-window-id=${window_ids.MAIN_WINDOW_ID}`],
+      additionalArguments: [
+        `--fray-window-id=${window_ids.MAIN_WINDOW_ID}`,
+        ...window_settings$1.supportsWindowMaterial(process.platform, node_os.release()) ? ["--fray-window-material"] : []
+      ],
       backgroundThrottling: false
     }
   });
+  try {
+    window_settings$1.applyNativeWindowSettings(win, windowSettings.main, process.platform, node_os.release());
+  } catch (error) {
+    win.destroy();
+    throw error;
+  }
   if (process.platform === "darwin") {
-    win.setVibrancy("under-window");
     win.setWindowButtonVisibility(true);
   }
   window = win;
+  win.on("resize", () => observeWindowSize(win, "main"));
+  observeWindowSize(win, "main");
   win.once("ready-to-show", () => {
     if (window !== win || shuttingDown || rendererState === "failed" || rendererState === "gone") return;
     mainDisplayReady = true;

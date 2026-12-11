@@ -100,6 +100,10 @@ declare module 'virtual:fray-schema' {
     encode(message: object): { finish(): Uint8Array };
     decode(bytes: Uint8Array): ButtonVariantsMessage;
   }
+  interface WindowSettingsStatic {
+    fromObject(object: { settings: string }): object;
+    encode(message: object): { finish(): Uint8Array };
+  }
 
   interface SystemFontsMessage {
     families: string[];
@@ -335,6 +339,7 @@ declare module 'virtual:fray-schema' {
     const ApplicationWorkspace: ApplicationWorkspaceStatic;
     const StyleWorkbench: StyleWorkbenchStatic;
     const ButtonVariants: ButtonVariantsStatic;
+    const WindowSettings: WindowSettingsStatic;
     const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;
     const ProjectPreferenceChange: ProjectPreferenceChangeStatic;

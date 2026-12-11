@@ -7,11 +7,12 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ButtonVariants, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ButtonVariants, WindowSettings as WindowSettingsMessage, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from './style_workbench_hub';
 import { systemFontsHub } from './system_fonts_hub';
 import { buttonVariantHub, type ButtonVariantOperation } from './component_variant_hub';
+import type { WindowSettingsSet, WindowSizeVersions } from '../shared/window_settings';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
 import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
@@ -352,6 +353,7 @@ export function createMessageHandler(
   sendNotification: (report: NotificationReport) => void;
   sendApplicationPreference: (change: PreferenceChange) => void;
   sendButtonVariants: (operation: ButtonVariantOperation) => void;
+  sendWindowSettings: (settings: Readonly<WindowSettingsSet>, versions: Readonly<WindowSizeVersions>) => void;
   sendProjectPreference: (id: string, change?: ProjectChange) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
   onReady: () => void;
@@ -505,6 +507,17 @@ export function createMessageHandler(
       }));
     },
     sendButtonVariants,
+    /** Sends independent window settings to Main. @param settings Validated settings. @param versions Last observed native size counters. */
+    sendWindowSettings(settings, versions) {
+      const payload = WindowSettingsMessage.encode(WindowSettingsMessage.fromObject({
+        settings: JSON.stringify({ windows: settings, sizeVersions: versions }),
+      })).finish();
+      send(frames.build({
+        destination: ProcessKind.PROCESS_KIND_ELECTRON_MAIN, operation: Command.COMMAND_WINDOW_SETTINGS,
+        payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_WINDOW_SETTINGS,
+        flags: MESSAGE_FLAG_NO_CONSOLE,
+      }));
+    },
     /** Requests or changes the settings for one stable project. @param id Stable project identity. @param change Optional change; absent requests a snapshot. */
     sendProjectPreference(id, change) {
       const payload = change

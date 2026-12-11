@@ -20,6 +20,10 @@ if (!Number.isSafeInteger(windowId) || windowId > 0xffffffff)
 
 /** Expose the host-operating-system platform string to the renderer. */
 contextBridge.exposeInMainWorld('platform', process.platform);
+/** Expose native appearance capabilities without exposing operating-system APIs. */
+contextBridge.exposeInMainWorld('windowCapabilities', {
+  backgroundMaterial: process.argv.includes('--fray-window-material'),
+});
 
 /** Expose runtime version accessors without exposing Node.js APIs to the renderer. */
 contextBridge.exposeInMainWorld('versions', {
@@ -65,6 +69,12 @@ const frayBridge: FrayBridge = {
     const listener = (_event: unknown, frame: Uint8Array) => handler(frame);
     ipcRenderer.on('fray:frame', listener);
     return () => ipcRenderer.removeListener('fray:frame', listener);
+  },
+  /** Routes native window size observations without exposing Electron events. @param handler Size listener. @returns Unsubscribe function. */
+  onWindowSize: (handler) => {
+    const listener = (_event: unknown, report: Parameters<typeof handler>[0]) => handler(report);
+    ipcRenderer.on('fray:window-size', listener);
+    return () => ipcRenderer.removeListener('fray:window-size', listener);
   },
   /** Subscribe to the coordinated shutdown request from Main.
    * @param handler Work to invoke when shutdown is requested.

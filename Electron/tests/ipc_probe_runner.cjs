@@ -569,6 +569,52 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
             console.error(`PROBE_ERROR:${error.message}`);
             app.exit(1);
         }
+    } else if (command === 'window-size-test') {
+        try {
+            const win = BrowserWindow.fromWebContents(contents);
+            if (!win) throw new Error('Main window is missing.');
+            const deadline = Date.now() + 7000;
+            while (Date.now() < deadline && !await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ buttonVariantHub }) => buttonVariantHub.current().ready)`))
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            for (const [width, height] of [[960, 610], [980, 630], [1001, 650]]) {
+                win.setSize(width, height);
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            while (Date.now() < deadline && !await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ windowSettingsHub }) =>
+                    windowSettingsHub.current().main.width === 1001 && windowSettingsHub.current().main.height === 650)`))
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            const observed = await contents.executeJavaScript(
+                `import('/component_variant_hub.ts').then(({ windowSettingsHub }) => windowSettingsHub.current().main)`);
+            if (observed.width !== 1001 || observed.height !== 650)
+                throw new Error(`Native resize did not reach the registry: ${JSON.stringify(observed)}`);
+            console.log('WINDOW_SIZE_OBSERVED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
+    } else if (command === 'window-size-quit-test') {
+        const win = BrowserWindow.fromWebContents(contents);
+        if (!win) throw new Error('Main window is missing.');
+        win.setSize(1110, 670);
+        setTimeout(() => app.quit(), 30);
+    } else if (command === 'window-size-edit-test') {
+        try {
+            const win = BrowserWindow.fromWebContents(contents);
+            if (!win) throw new Error('Main window is missing.');
+            await contents.executeJavaScript(`import('/component_variant_hub.ts').then(({ windowSettingsHub }) =>
+                windowSettingsHub.update('main', { ...windowSettingsHub.current().main, width: 1060, height: 660 }))`);
+            const deadline = Date.now() + 7000;
+            while (Date.now() < deadline && (win.getSize()[0] !== 1060 || win.getSize()[1] !== 660))
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            if (win.getSize()[0] !== 1060 || win.getSize()[1] !== 660)
+                throw new Error(`Window did not apply edited dimensions: ${win.getSize()}`);
+            console.log('WINDOW_SIZE_EDITED');
+        } catch (error) {
+            console.error(`PROBE_ERROR:${error.message}`);
+            app.exit(1);
+        }
     } else if (command === 'scrub-history-test') {
         try {
             const until = async (script, message) => {

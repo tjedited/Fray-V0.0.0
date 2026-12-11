@@ -99,13 +99,18 @@ F_err main(
     F_err result = fray::errors::NONE;
     if (launchUI)
     {
-        result = launchElectron(argv[0], port);
+        std::string styleRegistry;
+        result = app.loadNativeButtonVariants("{\"version\":1,\"variants\":[]}", styleRegistry);
         if (result != fray::errors::NONE)
-            fray::log::engineError("%s", fray::errors::description(result));
+            fray::log::engineError("Cannot load application styles for window startup.");
         else
         {
-            ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
-                std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG));
+            result = launchElectron(argv[0], port);
+            if (result != fray::errors::NONE)
+                fray::log::engineError("%s", fray::errors::description(result));
+            else
+                ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
+                    std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG), styleRegistry);
         }
     }
 

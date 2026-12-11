@@ -4,6 +4,12 @@ Use **Panel > Style Editor** to open the built-in editor, even when no project i
 
 Use the header icon beside the panel status icon to hide or show the preview header. Drag the divider below the previews to resize their header, or focus it and use the up and down arrow keys. The divider is hidden when previews are hidden or the panel is in its short layout.
 
+## Window settings
+
+Select **Window** to preview and edit the Main or Loading window. Each variation has independent settings for width, height, resizability, size limits, shadow, and background color; a zero size limit means no configured limit. Width and height update when the corresponding window is resized and are saved for its next launch. Each observed resize is an undoable edit, so undo may step through intermediate sizes. Maximized and fullscreen sizes do not replace the normal size. Opacity is available on macOS and Windows and cannot be set below 10%.
+
+On macOS, vibrancy can be enabled or disabled and its material changed live. Vibrancy activity is applied when a window is next created. On supported Windows versions, the system background material can also be changed. Window edits are saved with application styles and participate in undo and redo. The preview is indicative and does not reproduce native materials.
+
 ## Native Icon Button variants
 
 Select **Icon Button** to edit native icon controls. Default provides a general-purpose button; Panel, Notification, Prompt, and Title Bar preserve the existing controls in those locations. The preview shows the selected state, built-in overrides can be reset, and custom copies are independent. Unknown variants are reported and fall back to Default. Placement, selected-state behavior, and icon artwork remain specific to each caller.

@@ -119,6 +119,14 @@ export interface IncomingMessage<TPayload> {
 /** The lifecycle states the renderer reports to Electron Main. */
 export type RendererState = 'starting' | 'ready' | 'stopping' | 'stopped' | 'failed';
 
+/** A native window's latest normal outer size. */
+export interface WindowSizeReport {
+  variant: 'main' | 'loading';
+  width: number;
+  height: number;
+  revision: number;
+}
+
 /** Project path and whether the selected item is an archive or a working folder. */
 export type ProjectSelection = {
   /** Selected project path. */
@@ -147,6 +155,8 @@ export interface FrayBridge {
   reportState(state: RendererState, threads: string[]): void;
   /** Subscribes to routed frames. @param handler Receives frame bytes. @returns Unsubscribe function. */
   onFrame(handler: (frame: Uint8Array) => void): () => void;
+  /** Subscribes to native window size observations. @param handler Receives a window size. @returns Unsubscribe function. */
+  onWindowSize(handler: (report: WindowSizeReport) => void): () => void;
   /** Subscribes to shutdown requests. @param handler Shutdown listener. @returns Unsubscribe function. */
   onShutdown(handler: () => void): () => void;
   /** Subscribes to the new-project menu action. @param handler Menu listener. @returns Unsubscribe function. */

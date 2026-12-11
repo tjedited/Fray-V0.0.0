@@ -9,15 +9,19 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
+import { release } from 'node:os';
 import * as log from './log_manager';
 import { IPCManager } from './ipc_manager';
 import { ThreadManager } from './thread_manager';
 import * as message from './message';
 import { createMessageHandler } from './message_handler';
 import { createFrameBuilder } from '../shared/frame_builder';
-import type { Prefix, RendererState } from '../shared/types';
+import type { Prefix, RendererState, WindowSizeReport } from '../shared/types';
 import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from '../shared/window_ids';
 import { MESSAGE_FLAG_NO_LOG, MESSAGE_FLAG_NO_CONSOLE } from '../shared/receipt';
+import { defaultWindowSettingsSet, defaultWindowSizes, windowSettingsFromRegistry,
+  type WindowSettingsSet, type WindowSizeVersions, type WindowVariant } from '../shared/window_settings';
+import { applyNativeWindowSettings, supportsWindowMaterial, windowCreationOptions } from './window_settings';
 
 /** Process identifiers used by Electron Main's routing and validation. */
 const { ProcessKind } = message;
@@ -53,6 +57,13 @@ const frames = createFrameBuilder(SELF, 1, message.buildFrame, message.processNa
 let window: BrowserWindow | null = null;
 /** Temporary window displayed while the application starts. */
 let loadingWindow: BrowserWindow | null = null;
+/** Latest locally applied settings for each native window. */
+let windowSettings: Readonly<WindowSettingsSet> = defaultWindowSettingsSet;
+/** Startup registry is consumed only once so later launches cannot overwrite live edits. */
+let windowSettingsLoaded = false;
+/** Counters and latest observations prevent older size commands from reversing a native resize. */
+const windowSizeVersions: WindowSizeVersions = { main: 0, loading: 0 };
+const latestWindowSizes = new Map<WindowVariant, WindowSizeReport>();
 /** Loading renderer lifecycle and bounded shutdown state. */
 let loadingState: RendererState | 'gone' = 'starting';
 /** Worker names most recently reported by the loading renderer. */
@@ -158,7 +169,64 @@ function reportLoadingFailure(error: string): void {
 const messages = createMessageHandler(frames, send, (frame) => {
   if (!ipc || shuttingDown) throw new Error('Cannot send prompt: IPC is not available.');
   ipc.send(frame);
-}, () => window, () => shuttingDown, beginShutdown, closeLoadingWindow, requestMainWindow, handleWindowCommand);
+}, () => window, () => shuttingDown, beginShutdown, closeLoadingWindow, requestMainWindow, handleWindowCommand,
+  applyWindowSettings);
+
+/**
+ * Applies each changed settings revision to the matching window if it exists.
+ * Loading may already have closed, so its settings are retained for its next creation.
+ * This updates the local windows without waiting on another process; see {@link handleWindowCommand}.
+ * @param settings Validated settings from the application Renderer.
+ * @param versions Last native size observations known to the Renderer.
+ */
+function applyWindowSettings(settings: WindowSettingsSet, versions: WindowSizeVersions): void {
+  const previous = windowSettings;
+  const resolved = { ...settings };
+  for (const variant of ['main', 'loading'] as const) {
+    if (versions[variant] < windowSizeVersions[variant]) {
+      const { width: _width, height: _height, ...other } = settings[variant];
+      resolved[variant] = { ...other,
+        ...(previous[variant].width === undefined ? {} : { width: previous[variant].width }),
+        ...(previous[variant].height === undefined ? {} : { height: previous[variant].height }) };
+    }
+  }
+  windowSettings = resolved;
+  for (const [variant, win] of [['main', window], ['loading', loadingWindow]] as const) {
+    if (!win || win.isDestroyed() || JSON.stringify(previous[variant]) === JSON.stringify(resolved[variant])) continue;
+    applyNativeWindowSettings(win, resolved[variant], process.platform, release());
+    const width = windowSettings[variant].width ?? defaultWindowSizes[variant].width;
+    const height = windowSettings[variant].height ?? defaultWindowSizes[variant].height;
+    const [actualWidth, actualHeight] = win.getSize();
+    if (actualWidth !== width || actualHeight !== height) win.setSize(width, height);
+    observeWindowSize(win, variant);
+  }
+}
+
+/**
+ * Records a native normal-size change and independently informs the application Renderer.
+ * Maximized and fullscreen dimensions must not replace the size restored next launch.
+ * The counter rejects delayed commands, like a newer measurement superseding an old note.
+ * See {@link applyWindowSettings} for applying editor changes.
+ * @param win Native window being measured.
+ * @param variant Matching window variation.
+ */
+function observeWindowSize(win: BrowserWindow, variant: WindowVariant): void {
+  if (win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
+  const [width, height] = win.getSize();
+  const current = windowSettings[variant];
+  if (width === (current.width ?? defaultWindowSizes[variant].width) &&
+      height === (current.height ?? defaultWindowSizes[variant].height)) return;
+  if (!Number.isInteger(width) || width < 1 || width > 100000 ||
+      !Number.isInteger(height) || height < 1 || height > 100000) {
+    log.electronError('Cannot record native window size: invalid dimensions.');
+    return;
+  }
+  windowSettings = { ...windowSettings, [variant]: { ...current, width, height } };
+  const report: WindowSizeReport = { variant, width, height, revision: ++windowSizeVersions[variant] };
+  latestWindowSizes.set(variant, report);
+  if (rendererState === 'ready' && window && !window.isDestroyed())
+    window.webContents.send('fray:window-size', report);
+}
 
 /** Finish loading-window teardown after its workers stop or its deadline expires. @returns Nothing. */
 function finishLoadingShutdown(): void {
@@ -242,9 +310,10 @@ function closeMainWindow(): void {
 /** Apply an Engine-issued operation to one of the known window instances.
  * @param operation Window lifecycle command.
  * @param windowId Loading or application window ID.
+ * @param styleRegistry Engine-owned startup registry supplied for launch.
  * @returns Nothing; window creation and teardown continue asynchronously.
  */
-function handleWindowCommand(operation: number, windowId: number): void {
+function handleWindowCommand(operation: number, windowId: number, styleRegistry: string): void {
   if (shuttingDown) {
     log.electronWarn('Cannot control window during shutdown.');
     return;
@@ -257,6 +326,10 @@ function handleWindowCommand(operation: number, windowId: number): void {
       return;
     }
     try {
+      if (!windowSettingsLoaded) {
+        windowSettings = windowSettingsFromRegistry(styleRegistry);
+        windowSettingsLoaded = true;
+      }
       if (isLoading) createLoadingWindow();
       else createMainWindow();
     } catch (error) {
@@ -626,6 +699,8 @@ ipcMain.on('fray:renderer-state', (event, report: { state: RendererState; thread
     return;
   }
   rendererState = report.state;
+  if (rendererState === 'ready' && window && !window.isDestroyed())
+    for (const size of latestWindowSizes.values()) window.webContents.send('fray:window-size', size);
   if (rendererState === 'failed') reportStartupFailure('Application Renderer messaging failed.');
   if (rendererState !== 'ready') ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
   rendererThreads = report.threads;
@@ -657,24 +732,29 @@ function createLoadingWindow(): void {
   loadingShutdownTimer = undefined;
   ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, LOADING_WINDOW_ID);
   const win = new BrowserWindow({
-    width: 576,
-    height: 336,
+    width: windowSettings.loading.width ?? defaultWindowSizes.loading.width,
+    height: windowSettings.loading.height ?? defaultWindowSizes.loading.height,
     frame: false,
-    resizable: false,
     closable: false,
     show: false,
-    transparent: process.platform === 'darwin',
-    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#000000',
-    visualEffectState: 'active',
+    ...windowCreationOptions(windowSettings.loading, process.platform),
     icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [`--fray-window-id=${LOADING_WINDOW_ID}`],
+      additionalArguments: [`--fray-window-id=${LOADING_WINDOW_ID}`,
+        ...(supportsWindowMaterial(process.platform, release()) ? ['--fray-window-material'] : [])],
       backgroundThrottling: false,
     },
   });
-  if (process.platform === 'darwin') win.setVibrancy('under-window');
+  try {
+    applyNativeWindowSettings(win, windowSettings.loading, process.platform, release());
+  } catch (error) {
+    win.destroy();
+    throw error;
+  }
   loadingWindow = win;
+  win.on('resize', () => observeWindowSize(win, 'loading'));
+  observeWindowSize(win, 'loading');
   win.webContents.on('render-process-gone', (_event, details) => {
     if (loadingWindow !== win) return;
     log.electronError('Loading renderer process exited (%s).', details.reason);
@@ -707,25 +787,31 @@ function createMainWindow(): void {
   mainDisplayReady = false;
   ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, MAIN_WINDOW_ID);
   const win = new BrowserWindow({
-    width: 1280,
-    height: 720,
+    width: windowSettings.main.width ?? defaultWindowSizes.main.width,
+    height: windowSettings.main.height ?? defaultWindowSizes.main.height,
     frame: false,
-    transparent: process.platform === 'darwin',
-    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#000000',
-    visualEffectState: 'active',
+    ...windowCreationOptions(windowSettings.main, process.platform),
     show: false,
     icon: applicationIcon.isEmpty() ? undefined : applicationIcon,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [`--fray-window-id=${MAIN_WINDOW_ID}`],
+      additionalArguments: [`--fray-window-id=${MAIN_WINDOW_ID}`,
+        ...(supportsWindowMaterial(process.platform, release()) ? ['--fray-window-material'] : [])],
       backgroundThrottling: false
     }
   })
+  try {
+    applyNativeWindowSettings(win, windowSettings.main, process.platform, release());
+  } catch (error) {
+    win.destroy();
+    throw error;
+  }
   if (process.platform === 'darwin') {
-    win.setVibrancy('under-window');
     win.setWindowButtonVisibility(true);
   }
   window = win;
+  win.on('resize', () => observeWindowSize(win, 'main'));
+  observeWindowSize(win, 'main');
   /** Mark the first frame ready; the Engine may not yet have commanded the window to appear. */
   win.once('ready-to-show', () => {
     if (window !== win || shuttingDown || rendererState === 'failed' || rendererState === 'gone') return;

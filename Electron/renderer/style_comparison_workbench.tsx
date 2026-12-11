@@ -5,6 +5,7 @@
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ComponentDraftContext, NativeComponentPreviews, nativeComponentCatalog } from './native_component_editor';
+import { NativeWindowPreview, NativeWindowSettingsEditor, nativeWindowVariants } from './native_window_editor';
 import { NativeComparisonProperties, copyComponentPropertyDrafts, type ComponentPropertyColumn } from './native_component_properties';
 import { NativeDropdown } from './native_dropdown';
 import { NativeButton } from './native_button';
@@ -19,10 +20,12 @@ import { initialStyleWorkbenchDrafts } from './style_workbench_state';
 import { usePrompts } from './prompts';
 import { PanelHeaderContext, PanelMinimumHeightContext } from './panel';
 
+type StyleComponent = ComponentKind | 'window';
+
 /** One independent preview and property column. */
 interface ComparisonColumn {
   id: string;
-  component: ComponentKind;
+  component: StyleComponent;
   variant: string;
   state: ButtonVariantState;
 }
@@ -75,12 +78,13 @@ function parseColumns(text: string): ColumnDocument {
   const columns = document.columns.map((item: unknown): ComparisonColumn => {
     if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' || !item.id ||
         ids.has(item.id) || !('component' in item) || typeof item.component !== 'string' ||
-        !Object.hasOwn(nativeComponentCatalog, item.component) || !('variant' in item) ||
+        (item.component !== 'window' && !Object.hasOwn(nativeComponentCatalog, item.component)) || !('variant' in item) ||
         typeof item.variant !== 'string' || !item.variant || !('state' in item) ||
         !buttonVariantStates.some((state) => state === item.state))
       throw new Error('Invalid comparison column.');
     ids.add(item.id);
-    const component = Object.keys(nativeComponentCatalog).find((key): key is ComponentKind => key === item.component);
+    const component: StyleComponent | undefined = item.component === 'window' ? 'window' :
+      Object.keys(nativeComponentCatalog).find((key): key is ComponentKind => key === item.component);
     const state = buttonVariantStates.find((candidate) => candidate === item.state);
     if (!component || !state) throw new Error('Invalid comparison selection.');
     return { id: item.id, component, variant: item.variant, state };
@@ -293,27 +297,30 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   const visibleIds = new Set(columns.slice(visibleStart, visibleStart + visibleCount).map((column) => column.id));
   const requestedActive = columns.find((column) => column.id === active) ?? columns[0];
   const activeColumn = requestedActive;
-  const activeCatalog = nativeComponentCatalog[activeColumn.component];
+  const activeCatalog = activeColumn.component === 'window' ? null : nativeComponentCatalog[activeColumn.component];
   const template = `repeat(${visibleCount}, minmax(0, 1fr))`;
   const nextColumnsWidth = (columns.length + 1) * columnMinWidth + columns.length * columnGap;
   const canCopy = enabled && availableWidth >= nextColumnsWidth;
   const propertyColumns: ComponentPropertyColumn[] = [];
   for (const column of columns) {
-    const catalog = nativeComponentCatalog[column.component];
+    const component = column.component;
+    if (component === 'window') continue;
+    const catalog = nativeComponentCatalog[component];
     const snapshot = catalog.hub.current();
     const variant = snapshot.variants.find((candidate) => candidate.id === column.variant);
     if (!variant) continue;
     propertyColumns.push({
-      id: column.id, component: column.component, variant, hub: catalog.hub, builtins: catalog.builtins,
+      id: column.id, component, variant, hub: catalog.hub, builtins: catalog.builtins,
       state: column.state, ready: enabled && snapshot.ready,
-      hasDraft: (id, state) => raw?.drafts[column.component]?.has(`${id}:${state}`) ?? false,
+      hasDraft: (id, state) => raw?.drafts[component]?.has(`${id}:${state}`) ?? false,
       active: column.id === activeColumn.id,
       visible: visibleIds.has(column.id),
       onPreview: () => { setActive(column.id); },
     });
   }
   const missingVariants = columns.some((column) => visibleIds.has(column.id) &&
-    !propertyColumns.some((propertyColumn) => propertyColumn.id === column.id));
+    (column.component === 'window' ? !nativeWindowVariants.some((variant) => variant.value === column.variant) :
+      !propertyColumns.some((propertyColumn) => propertyColumn.id === column.id)));
   const anyRawDraft = Object.values(raw?.drafts ?? {}).some((entries) => entries && entries.size > 0);
 
   /**
@@ -361,8 +368,13 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
    */
   function componentSelector(column: ComparisonColumn, index: number): React.JSX.Element {
     return <NativeDropdown label={`Component for column ${index + 1}`} value={column.component} disabled={!enabled}
-      options={Object.entries(nativeComponentCatalog).map(([value, entry]) => ({ value, label: entry.label }))}
+      options={[...Object.entries(nativeComponentCatalog).map(([value, entry]) => ({ value, label: entry.label })),
+        { value: 'window', label: 'Window' }]}
       onChange={(value) => {
+        if (value === 'window') {
+          changeColumn(column.id, { component: 'window', variant: 'main', state: 'default' });
+          return;
+        }
         const component = Object.keys(nativeComponentCatalog).find((key): key is ComponentKind => key === value);
         if (!component) throw new Error('Unknown comparison component.');
         changeColumn(column.id, { component, variant: nativeComponentCatalog[component].fallback });
@@ -378,6 +390,9 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
    * @returns Controlled variant dropdown.
    */
   function variantSelector(column: ComparisonColumn, index: number): React.JSX.Element {
+    if (column.component === 'window')
+      return <NativeDropdown label={`Variant for column ${index + 1}`} value={column.variant} disabled={!enabled}
+        options={nativeWindowVariants} onChange={(value) => changeColumn(column.id, { variant: value })} />;
     const snapshot = nativeComponentCatalog[column.component].hub.current();
     const variant = snapshot.variants.find((candidate) => candidate.id === column.variant);
     return <NativeDropdown label={`Variant for column ${index + 1}`} value={column.variant} disabled={!enabled || !snapshot.ready}
@@ -447,12 +462,14 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
         <div id={headerId} className="style-editor-comparison-columns" data-preview-shown={previewShown || (shortLayout && missingVariants)}
           data-missing={missingVariants} style={{ gridTemplateColumns: template }}>
           {columns.map((column, index) => {
-            const catalog = nativeComponentCatalog[column.component];
-            const snapshot = catalog.hub.current();
-            const variant = snapshot.variants.find((candidate) => candidate.id === column.variant);
-            const resettable = variant && !variant.id.startsWith('custom-') &&
+            const component = column.component;
+            const catalog = component === 'window' ? null : nativeComponentCatalog[component];
+            const snapshot = catalog?.hub.current();
+            const variant = snapshot?.variants.find((candidate) => candidate.id === column.variant);
+            const windowVariant = component === 'window' ? nativeWindowVariants.find((item) => item.value === column.variant) : undefined;
+            const resettable = component !== 'window' && snapshot && variant && !variant.id.startsWith('custom-') &&
               (snapshot.builtInOverrides.some((item) => item.id === variant.id) ||
-                [...(raw?.drafts[column.component]?.keys() ?? [])].some((key) => key.startsWith(`${variant.id}:`)) ||
+                [...(raw?.drafts[component]?.keys() ?? [])].some((key) => key.startsWith(`${variant.id}:`)) ||
                 [...drafts.keys()].some((key) => {
                   const parts: unknown = JSON.parse(key);
                   return Array.isArray(parts) && parts[1] === column.component && parts[2] === variant.id;
@@ -483,8 +500,10 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                   }}><CloseIcon viewBox="5 5 14 14" /></NativeIconButton>}
               </div>
               <div className="style-editor-comparison-preview">
-                {!variant ? <p className="style-editor-error" role="alert">Select an available variant to edit this column.</p> :
-                  <NativeComponentPreviews component={column.component} selected={[variant]} state={column.state} previewId={variant.id} />}
+                {component === 'window' && windowVariant ? <NativeWindowPreview variant={windowVariant.value} /> :
+                  component !== 'window' && variant ? <NativeComponentPreviews component={component} selected={[variant]}
+                    state={column.state} previewId={variant.id} /> :
+                    <p className="style-editor-error" role="alert">Select an available variant to edit this column.</p>}
                 {canCopy && <NativeIconButton variant="fray-icon-button-panel" className="style-editor-comparison-icon style-editor-comparison-copy"
                   aria-label={`Copy comparison column ${index + 1}`} onClick={() => {
                     try {
@@ -506,8 +525,8 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                   }}><AddIcon viewBox="5 5 14 14" /></NativeIconButton>}
               </div>
               <div className="style-editor-comparison-bottom">
-                {stateSelector(column, index)}
-              {resettable && <NativeButton type="button" variant="fray-button-text-small" className="style-editor-comparison-reset"
+                {component !== 'window' && stateSelector(column, index)}
+              {resettable && catalog && snapshot && <NativeButton type="button" variant="fray-button-text-small" className="style-editor-comparison-reset"
                 disabled={!enabled || !snapshot.ready}
                 aria-label={`Reset variant for column ${index + 1}`} onClick={() => {
                   if (!variant) return;
@@ -519,7 +538,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                       if (response !== 'reset') return;
                       try {
                         if (!raw) throw new Error('Style Editor draft management is unavailable.');
-                        raw.resetVariant(column.component, variant.id);
+                        raw.resetVariant(component, variant.id);
                         setError('');
                       } catch (problem) {
                         setError(problem instanceof Error ? problem.message : String(problem));
@@ -564,6 +583,12 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             resizeHeader((shortWide ? header.offsetWidth : header.offsetHeight) + delta);
           }} />}
         {missingVariants ? <p role="status">Select available variants in all columns to show properties.</p> :
+          activeColumn.component === 'window' ? (() => {
+            const variant = nativeWindowVariants.find((item) => item.value === activeColumn.variant);
+            return variant ? <NativeWindowSettingsEditor key={`${activeColumn.id}:${variant.value}`} ready={enabled} variant={variant.value} /> :
+              <p role="status">Select an available window variation.</p>;
+          })() :
+          activeCatalog &&
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
             setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
             ready={enabled && activeCatalog.hub.current().ready} comparison shortWide={shortWide} />}
