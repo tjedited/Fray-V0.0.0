@@ -943,6 +943,7 @@ Doxygen references in C++ descriptions link to their matching portal pages when 
 | `tests/style_clipboard_test.js` | Node | `node --experimental-strip-types --test tests/style_clipboard_test.js` |
 | `tests/system_fonts_test.cpp` | C++ | build command in the README test section |
 | `tests/typedoc_internals_test.js` | Node | `node --experimental-strip-types --test tests/typedoc_internals_test.js` |
+| `tests/window_settings_test.js` | Node | `node --experimental-strip-types --test tests/window_settings_test.js` |
 <!-- docs:tests:end -->
 
 ### Running the tests
