@@ -272,7 +272,7 @@ export const builtInTextFieldVariants: readonly ButtonVariant[] = Object.freeze(
   id, name,
   styles: Object.freeze({
     default: builtInDeclarations(`.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="${id}"]`, textFieldCss),
-    focused: id === 'fray-text-field-default' || id === 'fray-text-field-labeled'
+    focused: id === 'fray-text-field-default' || id === 'fray-text-field-css' || id === 'fray-text-field-labeled'
       ? builtInDeclarations(`.fray-native-text-field:where(:not([data-fray-custom]))[data-fray-variant="${id}"]:focus`, textFieldCss) : '',
     enabled: '', hover: '', pressed: '', keyboardFocus: '', disabled: '',
   }),

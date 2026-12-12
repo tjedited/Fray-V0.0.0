@@ -5,6 +5,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NativeButton } from './native_button';
 import { NativeContainer } from './native_container';
+import { NativeTextField } from './native_text_field';
 import postcss from 'postcss';
 import cssProperties from 'mdn-data/css/properties.json';
 import { parseColor, parseGradient } from '@orshot/colorshot';
@@ -502,7 +503,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
           !cssMode && keyword && draft === undefined ? <NativeDropdown label={componentLabel} value={value}
             options={choices} widthMode="fill" disabled={disabled}
             onChange={(next) => { onChange(name, next); }} /> :
-          <input className="style-editor-property-css-input" aria-label={componentLabel}
+          <NativeTextField variant="fray-text-field-css" className="style-editor-property-css-input" aria-label={componentLabel}
             value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
             aria-invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
             onChange={(event) => {
@@ -596,20 +597,24 @@ export function copyComponentPropertyDrafts(
 }
 
 /**
- * Finds exact declarations without treating an expanded shorthand as an independently removable property.
- * Resetting a longhand must not remove a user's shorthand or unrelated styles.
- * This checks the labels on individual notes, not their combined effect; see {@link updateVariantDeclaration}.
- * @param declarations One state's CSS.
- * @param property Property to find.
- * @returns Whether an exact declaration exists.
+ * Finds declarations belonging entirely to a selected shorthand.
+ * Whole-row reset must remove its longhands and nested shorthands without erasing unrelated CSS.
+ * Individual values still remove only their own declarations; see {@link updateVariantDeclaration}.
+ * @param declarations One state's authored CSS.
+ * @param property Selected shorthand or longhand.
+ * @returns Exact declaration names to remove.
  */
-function hasExactDeclaration(declarations: string, property: string): boolean {
+function resetDeclarationNames(declarations: string, property: string): string[] {
+  const parts = new Set(shorthandParts(property));
+  const names = new Set<string>();
   const root = postcss.parse(`x {${declarations}}`);
-  let found = false;
   root.walkDecls((declaration) => {
-    if (property.startsWith('--') ? declaration.prop === property : declaration.prop.toLowerCase() === property) found = true;
+    const name = declaration.prop.startsWith('--') ? declaration.prop : declaration.prop.toLowerCase();
+    const nested = parts.size && !name.startsWith('--') ? shorthandParts(name) : [];
+    if (name === property || parts.has(name) ||
+        (nested.length > 0 && nested.every((part) => parts.has(part)))) names.add(name);
   });
-  return found;
+  return [...names];
 }
 
 /**
@@ -791,6 +796,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const propertyPointerEvents = useRef(new WeakSet<PointerEvent>());
   const propertiesRef = useRef<HTMLElement>(null);
   const propertyMenu = useRef<{ id: string; keys: ReadonlySet<string>; targets: readonly PropertyTarget[];
+    resetTargets: readonly PropertyTarget[];
     canReset: boolean; mode: 'css' | 'graphical' } | null>(null);
   const menuAction = useRef<(id: string, action: 'paste' | 'select-all' | 'toggle-css' | 'reset', text: string) => void>(() => {});
   useEffect(() => window.frayBridge?.onStylePropertyMenuAction((id, action, text) =>
@@ -1351,7 +1357,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         const identity = JSON.stringify([column.component, column.variant.id, column.state, property.name]);
         if (seen.has(identity)) continue;
         seen.add(identity);
-        updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: property.name, value: '' });
+        const snapshot = column.hub.current();
+        const css = column.variant.id.startsWith('custom-')
+          ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
+          : snapshot.builtInOverrides.find((item) => item.id === column.variant.id)?.styles[column.state] ?? '';
+        for (const name of resetDeclarationNames(css, property.name)) {
+          updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: name, value: '' });
+        }
       }
       updateComponentProperties(updates);
       setControlResets((previous) => {
@@ -1380,10 +1392,28 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     if (action === 'select-all') setSelected(displayedKeys());
     else if (action === 'paste') pasteProperties(text, menu.keys);
     else if (action === 'reset') {
-      if (menu.canReset) resetProperties(menu.targets);
+      if (menu.canReset) resetProperties(menu.resetTargets);
       else setError('The selected properties cannot be reset.');
     }
     else if (action === 'toggle-css') {
+      if (menu.mode === 'graphical') {
+        const invalid = menu.targets.filter(({ key, property }) => {
+          const draft = drafts.get(key);
+          return draft !== undefined && !CSS.supports(property.name, draft);
+        });
+        if (invalid.length) {
+          setDrafts((previous) => {
+            const next = new Map(previous);
+            for (const { key } of invalid) next.delete(key);
+            return next;
+          });
+          setControlResets((previous) => {
+            const next = new Map(previous);
+            for (const { key } of invalid) next.set(key, (next.get(key) ?? 0) + 1);
+            return next;
+          });
+        }
+      }
       setModes((previous) => {
         const next = new Map(previous);
         for (const key of menu.keys) next.set(key, menu.mode);
@@ -1491,26 +1521,41 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           if (!textEditing)
             (cell ?? title?.querySelector<HTMLElement>('.style-editor-property-name'))?.focus({ preventScroll: true });
           const wholeShorthand = !cell && property && shorthandParts(property).length > 0;
-          const values = wholeShorthand
-            ? targets.filter((target) => !target.parent && target.property.name === property &&
-              rowKeys.some((rowKey) => {
-                const child = targets.find((candidate) => candidate.key === rowKey);
-                return child?.column.id === target.column.id;
-              }))
-            : targets.filter((target) => chosen.has(target.key) && visible.has(target.key));
+          const valueKeys = new Set([...chosen].filter((selectedKey) => visible.has(selectedKey)));
+          if (wholeShorthand) {
+            for (const rowKey of rowKeys) {
+              const child = targets.find((candidate) => candidate.key === rowKey);
+              valueKeys.delete(rowKey);
+              if (child) valueKeys.add(propertyKey(child.column, property));
+            }
+          }
+          const values = targets.filter((target) => valueKeys.has(target.key));
+          const resetKeys = new Set(valueKeys);
+          for (const target of targets) {
+            if (target.parent) continue;
+            const parts = shorthandParts(target.property.name);
+            if (!parts.length) continue;
+            const children = parts.map((part) => componentDraftKey(target.key, part));
+            if (resetKeys.has(target.key) || children.every((child) => chosen.has(child) && visible.has(child))) {
+              resetKeys.add(target.key);
+              for (const child of children) resetKeys.add(child);
+            }
+          }
+          const resetTargets = targets.filter((target) => resetKeys.has(target.key));
           const id = crypto.randomUUID();
           const editCss = values.some((target) => modes.get(target.key) !== 'css');
-          const canReset = values.length > 0 && values.every(({ column }) =>
+          const canReset = resetTargets.length > 0 && resetTargets.every(({ column }) =>
             column.ready && !column.hasDraft(column.variant.id, column.state)) &&
-            values.some(({ column, property, key }) => {
+            resetTargets.some(({ column, property, key }) => {
               const snapshot = column.hub.current();
               const css = column.variant.id.startsWith('custom-')
                 ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
                 : snapshot.builtInOverrides.find((item) => item.id === column.variant.id)?.styles[column.state] ?? '';
-              return drafts.has(key) || componentDraftKeys(drafts, key).length > 0 || hasExactDeclaration(css, property.name);
+              return drafts.has(key) || componentDraftKeys(drafts, key).length > 0 ||
+                resetDeclarationNames(css, property.name).length > 0;
             });
           propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), targets: values,
-            canReset, mode: editCss ? 'css' : 'graphical' };
+            resetTargets, canReset, mode: editCss ? 'css' : 'graphical' };
           const colorField = event.target.closest<HTMLElement>('[data-color-menu-id]');
           const format = colorField?.dataset.colorFormat;
           const colorMenu: { id: string; format: 'hex' | 'rgb' | 'hsl' } | undefined =
@@ -1837,7 +1882,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                         <span className="style-editor-keyword-control"><span className="style-editor-property-graphic-empty" role="img"
                           aria-label={`No graphical control available for ${label}`} />{keywordMenu}</span>
                       ) : (
-                        <input className="style-editor-property-css-input" aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
+                        <NativeTextField variant="fray-text-field-css" className="style-editor-property-css-input" aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
                           aria-invalid={invalid}
                           onChange={(event) => editText(key, column, property.name, event.target.value)}
                           onBlur={() => {

@@ -697,6 +697,24 @@
   padding: 0;
 }
 
+.style-editor .fray-native-container.style-editor-property-value:where(:has(> .style-editor-property-input > .style-editor-property-css-input)) {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.style-editor .style-editor-property-value > .style-editor-property-input > .style-editor-property-css-input {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
+
+.style-editor .style-editor-property-value[data-selected="true"] > .style-editor-property-input > .style-editor-property-css-input:not([aria-invalid="true"]),
+.style-editor .style-editor-property-line[data-row-selected="true"] .style-editor-property-value > .style-editor-property-input > .style-editor-property-css-input:not([aria-invalid="true"]) {
+  border-color: transparent;
+}
+
 .style-editor .style-editor-property-value[data-color-fill] > .style-editor-property-input > .fray-native-color-field {
   height: 100%;
 }
