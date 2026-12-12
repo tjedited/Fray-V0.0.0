@@ -1,7 +1,158 @@
-.fray-native-color-picker[data-colorshot] {
-  padding: var(--cs-padding);
-  font: var(--fray-color-picker-font, inherit);
-  --cs-fg: currentColor;
+.fray-color-picker-portal {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.fray-color-picker-portal .fray-native-color-picker {
+  position: fixed;
+  pointer-events: auto;
+  padding: 8px;
+  min-width: 190px;
+  width: 220px;
+  overflow: auto;
+  font: inherit;
+}
+
+.fray-color-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+.fray-color-picker-row input {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: right;
+}
+
+.fray-color-picker-row > .fray-native-dropdown {
+  flex: none;
+}
+
+.fray-color-picker-radial-geometry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fray-color-picker-row label {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+
+.fray-color-picker-row button {
+  color: inherit;
+  font: inherit;
+}
+
+.fray-color-picker-row > button:not(.fray-native-dropdown) {
+  flex: none;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fray-color-picker-row > button[aria-pressed="true"] {
+  outline: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+.fray-color-picker-plane {
+  display: flex;
+  gap: 8px;
+  height: 100px;
+}
+
+.fray-color-picker-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  touch-action: none;
+}
+
+.fray-color-picker-area > span {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 2px #000;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.fray-color-picker-hue {
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(to bottom, red, magenta, blue, cyan, lime, yellow, red);
+}
+
+.fray-color-picker-hue::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 2px #000;
+}
+
+.fray-color-picker-stops {
+  display: grid;
+  min-height: 18px;
+  margin-top: 8px;
+}
+
+.fray-color-picker-stops input {
+  appearance: none;
+  grid-area: 1 / 1;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+.fray-color-picker-stops input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: var(--fray-stop-color);
+  box-shadow: 0 0 2px #000;
+  pointer-events: auto;
+}
+
+.fray-color-picker-recent {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.fray-color-picker-recent button {
+  aspect-ratio: 1;
+  min-width: 0;
+  border: 1px solid #777;
+  border-radius: 3px;
 }
 
 .fray-native-color-field {
@@ -25,7 +176,7 @@
   color: inherit;
   font: inherit;
   font-variant-numeric: tabular-nums;
-  transition: border-color var(--cs-motion-fast), box-shadow var(--cs-motion-fast);
+  transition: border-color .1s, box-shadow .1s;
 }
 
 .fray-native-color-field[data-fray-variant] > button.fray-native-dropdown[data-fray-variant] {
@@ -43,7 +194,18 @@
   padding: 0;
   border: 0;
   background: transparent;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
+}
+
+.fray-native-color-field > button.fray-color-picker-trigger {
+  flex: 1 1 auto;
+  gap: 6px;
+}
+
+.fray-native-color-field > .fray-color-picker-trigger .fray-native-color-field-swatch {
+  flex: 1 1 auto;
 }
 
 .fray-native-color-field-swatch {
@@ -55,54 +217,14 @@
   border-radius: 4px;
 }
 
-.fray-native-color-field[data-color-keyword] > button:not(.fray-native-dropdown),
-.fray-native-color-field[data-color-keyword] .fray-native-color-field-channels,
-.fray-native-color-field[data-color-keyword] .fray-native-color-field-alpha {
+.fray-native-color-field[data-color-keyword] > button:not(.fray-native-dropdown) {
   opacity: .4;
 }
 
-.fray-native-color-field-channels {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 8px;
-}
-
-.fray-native-color-field-alpha {
-  flex: 0 0 42px;
-  margin-left: auto;
-}
-
-.fray-native-color-field :is(.fray-native-color-field-channels, .fray-native-color-field-alpha) input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-}
-
-.fray-native-color-field :is(.fray-native-color-field-channels, .fray-native-color-field-alpha) input[aria-invalid="true"] {
+.fray-color-picker-row input[aria-invalid="true"] {
   outline: 1px solid #f20505;
-}
-
-.fray-native-color-field-gradient {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .fray-native-color-field-error {
   color: #f66;
-}
-
-@container (max-width: 160px) {
-  .fray-native-color-field-channels { display: none; }
-}
-
-@container (max-width: 230px) {
-  .fray-native-color-field-alpha { display: none; }
 }

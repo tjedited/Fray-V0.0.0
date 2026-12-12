@@ -5,6 +5,7 @@
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { parseColor, parseGradient } from '@orshot/colorshot';
+import { parseRecentColors } from './color_recent';
 import { ComponentDraftContext, NativeComponentPreviews, nativeComponentCatalog } from './native_component_editor';
 import { NativeWindowPreview, NativeWindowSettingsEditor, nativeWindowVariants } from './native_window_editor';
 import { NativeComparisonProperties, copyComponentPropertyDrafts, type ComponentPropertyColumn } from './native_component_properties';
@@ -42,6 +43,7 @@ interface DraftDocument {
   version: 1;
   properties: [string, string][];
   colors?: [string, string][];
+  recentColors?: readonly string[];
 }
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -156,7 +158,9 @@ export function parseComparisonColors(text: string): ReadonlyMap<string, string>
  */
 export function serializeComparisonDrafts(drafts: ReadonlyMap<string, string>, existing = '',
   colors = parseComparisonColors(existing)): string {
-  const document: DraftDocument = { version: 1, properties: [...drafts], ...(colors.size ? { colors: [...colors] } : {}) };
+  const recentColors = parseRecentColors(existing);
+  const document: DraftDocument = { version: 1, properties: [...drafts], ...(colors.size ? { colors: [...colors] } : {}),
+    ...(recentColors.length ? { recentColors } : {}) };
   return JSON.stringify(document);
 }
 

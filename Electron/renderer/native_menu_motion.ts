@@ -19,6 +19,7 @@ import { nativeMenuFont, positionNativeMenu } from './native_menu_placement';
  * @param displayed Current displayed label or input value.
  * @param heightLimit Maximum menu height.
  * @param matchWidth Whether the list matches the field width.
+ * @param minimumWidthLimit Maximum inherited field width when the menu has its own width.
  * @returns Whether the menu must remain mounted.
  */
 export function useNativeMenuMotion(
@@ -30,6 +31,7 @@ export function useNativeMenuMotion(
   displayed: string,
   heightLimit: number,
   matchWidth: boolean,
+  minimumWidthLimit = Infinity,
 ): boolean {
   const [retained, setRetained] = React.useState(false);
   const timeline = React.useRef<gsap.core.Timeline | null>(null);
@@ -38,8 +40,8 @@ export function useNativeMenuMotion(
   const refresh = React.useRef<(() => void) | null>(null);
   const canvas = React.useRef<CanvasRenderingContext2D | null>(null);
   const measurement = React.useRef<{ labels: readonly string[]; font: string; spacing: number; widest: number } | null>(null);
-  const latest = React.useRef({ labels, displayed, widthMode, heightLimit, matchWidth, open });
-  latest.current = { labels, displayed, widthMode, heightLimit, matchWidth, open };
+  const latest = React.useRef({ labels, displayed, widthMode, heightLimit, matchWidth, minimumWidthLimit, open });
+  latest.current = { labels, displayed, widthMode, heightLimit, matchWidth, minimumWidthLimit, open };
   const shown = open || retained;
 
   React.useLayoutEffect(() => {
@@ -81,7 +83,7 @@ export function useNativeMenuMotion(
         field.style.width = `${Math.max(0, natural + Math.max(0, widest - selectedWidth) * motion.current.width - chrome)}px`;
       }
       list.style.height = '';
-      positionNativeMenu(field, list, list.scrollHeight, current.heightLimit, current.matchWidth);
+      positionNativeMenu(field, list, list.scrollHeight, current.heightLimit, current.matchWidth, current.minimumWidthLimit);
       const fullHeight = list.getBoundingClientRect().height;
       const listStyle = getComputedStyle(list);
       const verticalChrome = listStyle.boxSizing === 'border-box' ? 0 :
@@ -90,7 +92,7 @@ export function useNativeMenuMotion(
       list.style.height = `${Math.max(0, fullHeight * motion.current.height - verticalChrome)}px`;
       list.style.visibility = motion.current.height > 0 ? '' : 'hidden';
       list.style.pointerEvents = current.open && motion.current.height > 0 ? '' : 'none';
-      positionNativeMenu(field, list, list.scrollHeight, current.heightLimit, current.matchWidth);
+      positionNativeMenu(field, list, list.scrollHeight, current.heightLimit, current.matchWidth, current.minimumWidthLimit);
     }
     refresh.current = render;
 

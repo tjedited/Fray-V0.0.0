@@ -38,15 +38,16 @@ export function nativeMenuFont(style: CSSStyleDeclaration): string {
  * @param desiredHeight Height used to decide whether to flip above.
  * @param heightLimit Optional maximum list height.
  * @param matchWidth Whether to match the control width rather than fit option text.
+ * @param minimumWidthLimit Maximum width inherited from the control when matching is disabled.
  */
 export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desiredHeight: number,
-  heightLimit = Infinity, matchWidth = true): void {
+  heightLimit = Infinity, matchWidth = true, minimumWidthLimit = Infinity): void {
   const bounds = control.getBoundingClientRect();
   const below = Math.max(0, window.innerHeight - bounds.bottom - 8);
   const above = Math.max(0, bounds.top - 8);
   const topSide = below < Math.min(desiredHeight, 160) && above > below;
   const available = Math.min(heightLimit, topSide ? above : below);
-  const width = matchWidth ? bounds.width : Math.min(bounds.width, Math.max(0, window.innerWidth - 16));
+  const width = matchWidth ? bounds.width : Math.min(bounds.width, minimumWidthLimit, Math.max(0, window.innerWidth - 16));
   menu.style.maxHeight = `${available}px`;
   menu.style.boxSizing = matchWidth ? 'border-box' : '';
   menu.style.minWidth = `${width}px`;

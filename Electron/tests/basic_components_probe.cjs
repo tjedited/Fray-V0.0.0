@@ -159,6 +159,9 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testResponsiveColorField())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testSharedRecentColors())`,
+        );
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testDropdownVariants())`,
         );
         await window.webContents.executeJavaScript(
@@ -384,13 +387,14 @@ app.whenReady().then(async () => {
             await window.webContents.executeJavaScript(
                 `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorPickerContainer())`,
             );
+            await new Promise((resolve) => setTimeout(resolve, 200));
             const picker = await window.webContents.executeJavaScript(`(() => {
-                const area = document.querySelector('[data-colorshot] [data-part="area"]');
+                const area = document.querySelector('.fray-native-color-picker .fray-color-picker-area');
                 if (!area) throw new Error('Solid picker did not open');
                 const rect = area.getBoundingClientRect();
                 return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-                    tabs: document.querySelectorAll('[data-colorshot] [data-part="mode-tabs"] [role="radio"]').length,
-                    alpha: !!document.querySelector('[data-colorshot] [data-part="alpha"][data-slider]') };
+                    tabs: document.querySelectorAll('.fray-native-color-picker [aria-label="Solid probe fill type"]').length,
+                    alpha: !!document.querySelector('.fray-native-color-picker [aria-label="Solid probe opacity"]') };
             })()`);
             if (picker.tabs || !picker.alpha) throw new Error(`Solid-only picker modes/alpha: ${JSON.stringify(picker)}`);
             const mouse = (type, x, y, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
@@ -408,17 +412,101 @@ app.whenReady().then(async () => {
             const after = await window.webContents.executeJavaScript(`(() => {
                 const data = document.querySelector('#color-field-probe > div').dataset;
                 return { commits: Number(data.commits), value: data.value,
-                    alpha: document.querySelector('[data-part="alpha"] [role="slider"]').getAttribute('aria-valuenow') };
+                    alpha: document.querySelector('.fray-native-color-picker [aria-label="Solid probe opacity"]').value };
             })()`);
             if (after.commits !== 1 || after.value === '#33669980') throw new Error('Color drag did not commit once');
-            if (after.alpha !== '50') throw new Error(`Color drag changed alpha: ${JSON.stringify(after)}`);
+            if (after.alpha !== '50%') throw new Error(`Color drag changed alpha: ${JSON.stringify(after)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
-            const modes = await window.webContents.executeJavaScript(`document.querySelectorAll('[data-colorshot] [data-part="mode-tabs"] [role="radio"]').length`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
+            const modes = await window.webContents.executeJavaScript(`document.querySelectorAll('[role="listbox"] [role="option"]').length`);
             if (modes < 2) throw new Error('Gradient picker modes are missing');
-            await window.webContents.executeJavaScript(`document.querySelector('[data-part="mode-tabs"] [data-mode="radial"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="radial"]').click()`);
             const gradient = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
             if (!gradient.startsWith('radial-gradient(')) throw new Error(`Gradient mode did not commit a CSS gradient: ${gradient}`);
+            const radialLayout = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                return { width: picker.clientWidth, content: picker.scrollWidth };
+            })()`);
+            if (radialLayout.content > radialLayout.width + 1)
+                throw new Error(`Radial controls overflowed the picker: ${JSON.stringify(radialLayout)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial size"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="closest-side"]').click()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Gradient probe center x"]');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '25');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+            })()`);
+            const radial = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!radial.includes('closest-side') || !radial.includes('25%'))
+                throw new Error(`Radial size and center were not saved: ${radial}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                picker.querySelector('[aria-label="Gradient probe add stop"]').click();
+            })()`);
+            if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 3)
+                throw new Error('Adding a gradient stop failed');
+            await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Gradient probe selected stop position"]');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '30%');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+            })()`);
+            const moved = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!moved.includes('30%')) throw new Error(`Gradient stop position was not saved: ${moved}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe repeat gradient"]').click()`);
+            const repeating = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!repeating.startsWith('repeating-radial-gradient('))
+                throw new Error(`Gradient repeat did not commit: ${repeating}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                picker.querySelector('[aria-label="Gradient probe remove stop"]').click();
+            })()`);
+            if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 2)
+                throw new Error('Removing a gradient stop failed');
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="conic"]').click()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Gradient probe angle"]');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '45');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+            })()`);
+            const conic = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!conic.includes('conic-gradient(') || !conic.includes('45deg'))
+                throw new Error(`Conic angle was not saved: ${conic}`);
+            await window.webContents.executeJavaScript(`(() => {
+                Object.defineProperty(window, 'EyeDropper', { configurable: true, value: class {
+                    async open() { window.__eyeOpened = true; return { sRGBHex: '#abcdef' }; }
+                } });
+                document.querySelector('[aria-label="Gradient probe pick screen color"]').click();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const gradientPick = await window.webContents.executeJavaScript(`({
+                hex: document.querySelector('[aria-label="Gradient probe hex"]')?.value,
+                value: document.querySelector('#color-field-probe > div').dataset.gradient
+            })`);
+            if (gradientPick.hex !== '#ABCDEF' || gradientPick.value === conic)
+                throw new Error(`Eyedropper did not update the selected gradient stop: ${JSON.stringify(gradientPick)}`);
+            await window.webContents.executeJavaScript(`(() => {
+                document.querySelector('[aria-label="Solid probe pick screen color"]').click();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const picked = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.value`);
+            if (!picked.toLowerCase().includes('abcdef')) {
+                const detail = await window.webContents.executeJavaScript(`JSON.stringify({
+                    opened: window.__eyeOpened,
+                    alert: document.querySelector('[aria-label="Solid probe picker"] [role="alert"]')?.textContent,
+                    expanded: document.querySelector('[aria-label^="Solid probe:"]')?.getAttribute('aria-expanded')
+                })`);
+                throw new Error(`Eyedropper color was not applied: ${picked}; ${detail}`);
+            }
+            if (!picked.toLowerCase().endsWith('80'))
+                throw new Error(`Eyedropper did not preserve opacity: ${picked}`);
         } finally {
             window.webContents.debugger.detach();
             await window.webContents.executeJavaScript(

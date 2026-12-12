@@ -31,6 +31,7 @@ import { getStylePropertyKeywords } from '../renderer/style_property_keywords';
 import { StyleEditorFront } from '../renderer/style_editor';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from '../renderer/style_workbench_hub';
 import { parseComparisonColors, parseComparisonDrafts, serializeComparisonDrafts } from '../renderer/style_comparison_workbench';
+import { parseRecentColors } from '../renderer/color_recent';
 import { initialStyleWorkbenchColumns } from '../renderer/style_workbench_state';
 import Panel, { PanelHeaderContext, PanelMinimumHeightContext } from '../renderer/panel';
 import { panelKindOf } from '../renderer/panel_kinds';
@@ -3942,6 +3943,7 @@ export function testColorFieldVariants(): void {
       ?.closest<HTMLElement>('.fray-native-color-field');
     const propertyCell = propertyField?.closest<HTMLElement>('.style-editor-property-value');
     check(live && preview && propertyField && propertyCell, 'Color Field control or preview is missing');
+    propertyField.style.transition = 'none';
     check(getComputedStyle(live).height === '32px', 'Color Field default height changed');
     flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'default',
       'height: 43px; background: rgb(12, 34, 56); border: 2px solid rgb(78, 90, 123)'));
@@ -4025,21 +4027,17 @@ export function testResponsiveColorField(): void {
         stored = serializeComparisonDrafts(parseComparisonDrafts(document), document, colors);
         setDocument(stored);
       }}
-      onChange={(next) => { value = next; setCurrent(next); }} modes={['solid']} storageKey={null} />;
+      onChange={(next) => { value = next; setCurrent(next); }} modes={['solid']} recentEnabled={false} />;
   }
   try {
     flushSync(() => root.render(<Probe />));
     const field = host.querySelector<HTMLElement>('.fray-native-color-field');
-    const channels = field?.querySelector<HTMLElement>('.fray-native-color-field-channels');
-    const alpha = field?.querySelector<HTMLElement>('.fray-native-color-field-alpha');
-    check(field && channels && alpha && getComputedStyle(channels).display === 'none' &&
-      getComputedStyle(alpha).display === 'none', 'Narrow color fields must show only their controls and swatch');
+    const trigger = field?.querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
+    check(field && trigger && !field.querySelector('input'), 'Color fields must show a preview without inline channels');
     host.style.width = '200px';
-    check(getComputedStyle(channels).display !== 'none' && getComputedStyle(alpha).display === 'none',
-      'Intermediate color fields must show channels without opacity');
     host.style.width = '340px';
-    check(getComputedStyle(alpha).display !== 'none', 'Wide color fields must show opacity');
-    const hex = field.querySelector<HTMLInputElement>('[aria-label="Responsive color hex"]');
+    flushSync(() => trigger.click());
+    const hex = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color hex"]');
     check(hex?.value === '#336699', 'The color field must show its hexadecimal channels');
     flushSync(() => hex.focus());
     editText(hex, '#123456');
@@ -4048,21 +4046,23 @@ export function testResponsiveColorField(): void {
     flushSync(() => field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
     check(menu?.format === 'hex', 'The color format context menu did not open');
     flushSync(() => { for (const listener of listeners) listener(menu!.id, 'rgb'); });
-    const red = field.querySelector<HTMLInputElement>('[aria-label="Responsive color red"]');
+    const red = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color red"]');
     check(red?.value === '18', 'RGB format must expose the red channel');
     flushSync(() => red.focus());
     editText(red, '128');
     flushSync(() => red.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-    check(/^rgba?\(128[, ]/.test(value), `Editing an RGB channel must update the color: ${value}`);
-    const opacity = field.querySelector<HTMLInputElement>('[aria-label="Responsive color opacity"]');
+    check(value.toLowerCase().startsWith('#80') || /^rgba?\(128[, ]/.test(value), `Editing an RGB channel must update the color: ${value}`);
+    const opacity = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color opacity"]');
     check(opacity, 'Opacity input is missing');
     flushSync(() => opacity.focus());
     editText(opacity, '70%');
     flushSync(() => opacity.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-    check(value.includes('0.7'), 'Editing opacity must update the color alpha');
+    check(value.includes('0.7') || value.toLowerCase().endsWith('b3'), 'Editing opacity must update the color alpha');
     flushSync(() => { for (const listener of listeners) listener(menu!.id, 'hsl'); });
-    check(field.querySelector('[aria-label="Responsive color hue"]') && field.querySelector('[aria-label="Responsive color saturation"]'),
+    check(document.querySelector('.fray-native-color-picker [aria-label="Responsive color hue channel"]') &&
+      document.querySelector('.fray-native-color-picker [aria-label="Responsive color saturation"]'),
       'HSL format must expose hue and saturation');
+    flushSync(() => trigger.click());
     const beforeKeyword = value;
     const keywords = field.querySelector<HTMLButtonElement>('[aria-label="Responsive color keywords"]');
     check(keywords, 'Color keyword menu is missing');
@@ -4079,16 +4079,21 @@ export function testResponsiveColorField(): void {
     flushSync(() => keywords.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     selectDropdown(keywords, 'inherit');
     check(value === 'inherit' && parseComparisonColors(stored).get(key) === beforeKeyword &&
-      field.hasAttribute('data-color-keyword') &&
-      getComputedStyle(keywords).borderTopStyle === 'none' &&
-      Array.from(field.querySelectorAll<HTMLInputElement>('.fray-native-color-field-channels input, .fray-native-color-field-alpha input'))
-        .every((input) => input.disabled),
-    'Selecting a keyword must save the custom color and disable its channels and opacity');
+      field.hasAttribute('data-color-keyword') && getComputedStyle(keywords).borderTopStyle === 'none',
+    'Selecting a keyword must save the custom color');
     const savedColors = new Map(parseComparisonColors(stored));
     savedColors.set(otherKey, '#ff0000');
     stored = serializeComparisonDrafts(parseComparisonDrafts(stored), stored, savedColors);
     check(parseComparisonColors(stored).get(key) === beforeKeyword && parseComparisonColors(stored).get(otherKey) === '#ff0000',
       'Remembered colors must stay independent across property states');
+    const withRecent = JSON.stringify({ ...JSON.parse(stored), recentColors: ['#ff0000', '#12345680'] });
+    const retainedRecent = serializeComparisonDrafts(parseComparisonDrafts(withRecent), withRecent);
+    check(parseRecentColors(retainedRecent).join(',') === '#ff0000,#12345680' &&
+      parseComparisonColors(retainedRecent).get(key) === beforeKeyword,
+    'Updating property drafts must retain the shared recent palette and remembered colors');
+    let invalidRecentRejected = false;
+    try { parseRecentColors('{"version":1,"recentColors":["not-a-color"]}'); } catch { invalidRecentRejected = true; }
+    check(invalidRecentRejected, 'Malformed recent colors must be reported rather than silently discarded');
     flushSync(() => root.render(<React.Fragment />));
     flushSync(() => root.render(<Probe />));
     const restored = host.querySelector<HTMLElement>('.fray-native-color-field');
@@ -4103,6 +4108,65 @@ export function testResponsiveColorField(): void {
     host.remove();
     if (descriptor) Object.defineProperty(window, 'frayBridge', descriptor);
     else Reflect.deleteProperty(window, 'frayBridge');
+  }
+}
+
+/**
+ * Exercises the shared recent palette through the Engine-backed workbench boundary.
+ * A saved snapshot is loaded again to represent a fresh renderer session.
+ * See {@link NativeColorField} for the picker that consumes the palette.
+ */
+export function testSharedRecentColors(): void {
+  const edits: StyleWorkbenchEdit[] = [];
+  styleWorkbenchHub.initialize(initialStyleWorkbenchColumns);
+  styleWorkbenchHub.reset();
+  styleWorkbenchHub.setSender((edit) => edits.push(edit));
+  styleWorkbenchHub.announce({ columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Renders two independently controlled fields sharing the workbench palette. @returns Test fields. */
+  function Probe(): React.JSX.Element {
+    const [first, setFirst] = React.useState('#11223380');
+    const [second, setSecond] = React.useState('#ffffff');
+    return <>
+      <NativeColorField label="Recent first" value={first} modes={['solid']} onChange={setFirst} />
+      <NativeColorField label="Recent second" value={second} modes={['solid']} onChange={setSecond} />
+    </>;
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    const first = host.querySelector<HTMLButtonElement>('[aria-label^="Recent first:"]');
+    check(first, 'First recent-color field is missing');
+    flushSync(() => first.click());
+    const hex = document.querySelector<HTMLInputElement>('[aria-label="Recent first hex"]');
+    check(hex, 'Recent-color hex input is missing');
+    flushSync(() => hex.focus());
+    editText(hex, '#abcdef');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    const saved = edits.at(-1);
+    check(saved && parseRecentColors(saved.drafts)[0].toLowerCase() === '#abcdef80',
+      'Completed colors must be sent to the Engine with alpha preserved');
+    flushSync(() => styleWorkbenchHub.announce({ ...saved, error: '' }));
+    flushSync(() => root.render(<React.Fragment />));
+    styleWorkbenchHub.reset();
+    styleWorkbenchHub.announce({ columns: saved.columns, drafts: saved.drafts, epoch: 1, edit: 0, error: '' });
+    flushSync(() => root.render(<Probe />));
+    const second = host.querySelector<HTMLButtonElement>('[aria-label^="Recent second:"]');
+    check(second, 'Second recent-color field is missing');
+    flushSync(() => second.click());
+    const recent = document.querySelector<HTMLButtonElement>('[aria-label="Recent color #abcdef80"]');
+    check(recent, 'Saved recent colors must be shared with another field after reload');
+    flushSync(() => recent.click());
+    check(host.querySelector('[aria-label^="Recent second: #abcdef80"]'),
+      'Choosing a shared recent color must update the second field');
+    const last = edits.at(-1);
+    if (last && last !== saved) flushSync(() => styleWorkbenchHub.announce({ ...last, error: '' }));
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.reset();
   }
 }
 
@@ -4125,10 +4189,10 @@ export function mountColorFieldProbe(): void {
     const [commits, setCommits] = React.useState(0);
     return <div data-live={live} data-commits={commits} data-value={value} data-gradient={gradient}>
       <NativeContainer id="color-picker-list-reference" variant="fray-container-autocomplete-list">Menu</NativeContainer>
-      <NativeColorField label="Solid probe" value={value} modes={['solid']} storageKey={null}
+      <NativeColorField label="Solid probe" value={value} modes={['solid']} recentEnabled={false}
         onLiveChange={() => setLive((count) => count + 1)}
         onChange={(next) => { setValue(next); setCommits((count) => count + 1); }} />
-      <NativeColorField label="Gradient probe" value={gradient} storageKey={null} onChange={setGradient} />
+      <NativeColorField label="Gradient probe" value={gradient} recentEnabled={false} onChange={setGradient} />
     </div>;
   }
   colorFieldProbe = { host, root };
@@ -4140,7 +4204,7 @@ export function mountColorFieldProbe(): void {
  * The portaled picker should receive registry updates like a dropdown list; see {@link NativeColorField}.
  */
 export function testColorPickerContainer(): void {
-  const picker = document.querySelector<HTMLElement>('[data-colorshot].fray-native-color-picker');
+  const picker = document.querySelector<HTMLElement>('.fray-native-color-picker');
   const reference = document.querySelector<HTMLElement>('#color-picker-list-reference');
   const field = document.querySelector<HTMLElement>('#color-field-probe .fray-native-color-field');
   check(picker && reference && field, 'Color picker or menu reference is missing');
@@ -5461,11 +5525,10 @@ export async function testStyleEditor(): Promise<void> {
     const emptyImagePicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
     check(emptyImagePicker, 'Empty background image picker is missing');
     flushSync(() => emptyImagePicker.click());
-    let modes = document.querySelector<HTMLElement>('[data-colorshot] [data-part="mode-tabs"]');
-    check(modes && !modes.querySelector('[data-mode="solid"]'), 'Background images must only offer gradient modes');
-    const radial = modes.querySelector<HTMLButtonElement>('[data-mode="radial"]');
-    check(radial, 'Radial gradient mode is missing');
-    flushSync(() => radial.click());
+    let modes = document.querySelector<HTMLButtonElement>('[aria-label="Test variant background-image fill type"]');
+    check(modes, 'Background image gradient type is missing');
+    check(!dropdownOptions(modes).some((option) => option.value === 'solid'), 'Background images must only offer gradient modes');
+    selectDropdown(modes, 'radial');
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
       'background-image').startsWith('radial-gradient('), 'Creating a gradient did not save the background image');
     check(getComputedStyle(preview).backgroundImage.startsWith('radial-gradient(') &&
@@ -5492,8 +5555,8 @@ export async function testStyleEditor(): Promise<void> {
     const gradientPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-image:"]');
     check(gradientPicker, 'Existing gradient picker is missing');
     flushSync(() => gradientPicker.click());
-    modes = document.querySelector<HTMLElement>('[data-colorshot] [data-part="mode-tabs"]');
-    check(modes?.querySelector('[data-mode="linear"][aria-checked="true"]'), 'Existing gradient was not loaded into the picker');
+    modes = document.querySelector<HTMLButtonElement>('[aria-label="Test variant background-image fill type"]');
+    check(modes?.textContent?.includes('linear'), 'Existing gradient was not loaded into the picker');
     flushSync(() => gradientPicker.click());
     const shorthand = propertyCssInput(native, 'Test variant background');
     editText(shorthand, 'linear-gradient(red, blue)');
@@ -5504,7 +5567,7 @@ export async function testStyleEditor(): Promise<void> {
     check(shorthandPicker && variantOperations.length === beforeShorthandRevert,
       'Switching invalid shorthand CSS must restore its graphical controls without saving');
     flushSync(() => shorthandPicker.click());
-    check(document.querySelector('[data-colorshot] [data-part="mode-tabs"] [data-mode="linear"]'),
+    check(document.querySelector('[aria-label="Test variant background background-image fill type"]'),
       'Background image components must retain gradient controls');
     flushSync(() => shorthandPicker.click());
     editText(propertyCssInput(native, 'Test variant background-color'), 'rgb(10, 11, 12)');
@@ -5512,8 +5575,8 @@ export async function testStyleEditor(): Promise<void> {
     const colorPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-color:"]');
     check(colorPicker, 'Solid background color picker is missing');
     flushSync(() => colorPicker.click());
-    check(!document.querySelector('[data-colorshot] [data-part="mode-tabs"]') &&
-      document.querySelector('[data-colorshot] [data-part="alpha"]'),
+    check(!document.querySelector('[aria-label="Test variant background-color fill type"]') &&
+      document.querySelector('[aria-label="Test variant background-color opacity"]'),
     'Background color must retain alpha while excluding gradient modes');
     flushSync(() => colorPicker.click());
     flushSync(() => dimensionsCategory.click());
@@ -5806,7 +5869,7 @@ export async function testStyleEditor(): Promise<void> {
     const emptyColor = textEditor.querySelector<HTMLButtonElement>('[aria-label^="Fray Text Default background-color:"]');
     check(emptyColor, 'Unset background color must offer a color picker');
     flushSync(() => emptyColor.click());
-    check(document.querySelector('[data-colorshot] [data-part="alpha"]') && textCss.value === '',
+    check(document.querySelector('.fray-native-color-picker [aria-label$=" opacity"]') && textCss.value === '',
       'Opening an unset color picker must not save a value');
     flushSync(() => emptyColor.click());
     chooseTextCategory('Positioning');
