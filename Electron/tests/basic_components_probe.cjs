@@ -177,6 +177,59 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuGeometry())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuScrolling())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountNativeMenuScrollProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            for (const [label, menuSelector, fieldSelector] of [
+                ['Wheel dropdown', '[role="listbox"][aria-label="Wheel dropdown"]', null],
+                ['Wheel autocomplete', '[role="listbox"][aria-label="Wheel autocomplete"]', null],
+                ['Wheel color:', '[aria-label="Wheel color picker"]', '.fray-native-color-field'],
+            ]) {
+                await window.webContents.executeJavaScript(`(() => {
+                    document.getElementById('menu-scroll-probe').scrollTop = 0;
+                    document.querySelector(${JSON.stringify(`[aria-label^="${label}"]`)}).click();
+                })()`);
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                await window.webContents.executeJavaScript(`(() => {
+                    const trigger = document.querySelector(${JSON.stringify(`[aria-label^="${label}"]`)});
+                    const anchor = ${fieldSelector ? `trigger.closest(${JSON.stringify(fieldSelector)})` : 'trigger'};
+                    const menu = document.querySelector(${JSON.stringify(menuSelector)});
+                    window.frayScrollSamples = { active: true, frames: [] };
+                    const sample = () => {
+                        if (!window.frayScrollSamples.active) return;
+                        const field = anchor.getBoundingClientRect(), popup = menu.getBoundingClientRect();
+                        const gap = anchor.dataset.menuSide === 'above' ? popup.bottom - field.top - 1 : popup.top - field.bottom + 1;
+                        window.frayScrollSamples.frames.push({ gap, top: document.getElementById('menu-scroll-probe').scrollTop });
+                        requestAnimationFrame(sample);
+                    };
+                    requestAnimationFrame(sample);
+                })()`);
+                for (let step = 0; step < 4; step++) {
+                    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                        { type: 'mouseWheel', x: 320, y: 100, deltaX: 0, deltaY: 15 });
+                    await new Promise((resolve) => setTimeout(resolve, 35));
+                }
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const result = await window.webContents.executeJavaScript(`(() => {
+                    window.frayScrollSamples.active = false;
+                    return window.frayScrollSamples.frames;
+                })()`);
+                if (!result.some((frame) => frame.top > 0) || result.some((frame) => Math.abs(frame.gap) > 1.5))
+                    throw new Error(`${label} menu lagged during wheel scrolling: ${JSON.stringify(result)}`);
+                await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(`[aria-label^="${label}"]`)}).click()`);
+                await new Promise((resolve) => setTimeout(resolve, 200));
+            }
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountNativeMenuScrollProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAccordionVariants())`,
         );
         await window.webContents.executeJavaScript(
@@ -388,6 +441,95 @@ app.whenReady().then(async () => {
                 `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorPickerContainer())`,
             );
             await new Promise((resolve) => setTimeout(resolve, 200));
+            let narrowSlotWidth = 0;
+            for (const width of [140, 360]) {
+                await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const geometry = await window.webContents.executeJavaScript(`(() => {
+                    const field = document.querySelector('#color-field-probe .fray-native-color-field');
+                    const panel = document.querySelector('[aria-label="Solid probe picker"]');
+                    const fieldRect = field.getBoundingClientRect();
+                    const panelRect = panel.getBoundingClientRect();
+                    const side = panel.dataset.menuSide;
+                    const fieldStyle = getComputedStyle(field);
+                    const panelStyle = getComputedStyle(panel);
+                    const rows = [...panel.querySelectorAll('.fray-color-picker-swatches')].map((row) => {
+                        const children = [...row.children];
+                        const first = children[0]?.getBoundingClientRect();
+                        const last = children.at(-1)?.getBoundingClientRect();
+                        const bounds = row.getBoundingClientRect();
+                        return { label: row.getAttribute('aria-label'), count: children.length,
+                            size: first?.width, height: first?.height, start: first && Math.abs(first.left - bounds.left),
+                            end: last && Math.abs(last.right - bounds.right),
+                            labelLeft: row.previousElementSibling?.getBoundingClientRect().right <= bounds.left,
+                            placeholders: children.every((child) => child.classList.contains('fray-color-picker-empty-swatch') &&
+                                child.getAttribute('aria-hidden') === 'true') };
+                    });
+                    return { fieldWidth: fieldRect.width, panelWidth: panelRect.width,
+                        leftDifference: Math.abs(fieldRect.left - panelRect.left), side,
+                        fieldJoin: field.dataset.menuJoin, panelJoin: panel.dataset.menuJoin,
+                        fieldRadius: side === 'above' ? fieldStyle.borderTopLeftRadius : fieldStyle.borderBottomLeftRadius,
+                        panelRadius: side === 'above' ? panelStyle.borderBottomLeftRadius : panelStyle.borderTopLeftRadius, rows };
+                })()`);
+                if (Math.abs(geometry.fieldWidth - width) > 1 || Math.abs(geometry.panelWidth - geometry.fieldWidth) > 1 ||
+                    geometry.leftDifference > 1 || geometry.fieldJoin !== 'both' || geometry.panelJoin !== 'both' ||
+                    geometry.fieldRadius !== '0px' || geometry.panelRadius !== '0px')
+                    throw new Error(`Color picker must follow and join its field: ${JSON.stringify(geometry)}`);
+                if (geometry.rows.length !== 2 ||
+                    geometry.rows[0].label !== 'Solid probe recent colors' ||
+                    geometry.rows[1].label !== 'Solid probe theme colors' ||
+                    geometry.rows.some((row) => row.count !== 6 || row.height !== 16 ||
+                        row.start > 1 || row.end > 1 || !row.labelLeft || !row.placeholders))
+                    throw new Error(`Palette rows must fill the picker with six empty slots: ${JSON.stringify(geometry.rows)}`);
+                if (width === 140) narrowSlotWidth = geometry.rows[0].size;
+                else if (geometry.rows[0].size <= narrowSlotWidth)
+                    throw new Error(`Palette slots did not stretch: ${JSON.stringify(geometry.rows)}`);
+            }
+            await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '200px'`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const hexRow = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector('.fray-color-picker-channels');
+                const controls = ['channel format', 'hex', 'opacity']
+                    .map((name) => row.querySelector('[aria-label="Solid probe ' + name + '"]'));
+                const bounds = row.getBoundingClientRect();
+                const input = controls[1];
+                const style = getComputedStyle(input);
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                context.font = style.font;
+                return { controls: controls.map((control) => {
+                    const rect = control.getBoundingClientRect();
+                    return { left: rect.left - bounds.left, right: rect.right - bounds.right,
+                        top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom };
+                }), textWidth: context.measureText(input.value).width,
+                    inputWidth: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) };
+            })()`);
+            if (hexRow.controls.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1) ||
+                hexRow.textWidth > hexRow.inputWidth + 1)
+                throw new Error(`HEX and opacity must fit on one row at 200px: ${JSON.stringify(hexRow)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="rgb"]').click()`);
+            for (const width of [200, 360]) {
+                await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const channels = await window.webContents.executeJavaScript(`(() => {
+                    const row = document.querySelector('.fray-color-picker-channels');
+                    const controls = ['channel format', 'red', 'green', 'blue', 'opacity']
+                        .map((name) => row.querySelector('[aria-label="Solid probe ' + name + '"]'));
+                    const bounds = row.getBoundingClientRect();
+                    return controls.map((control) => {
+                        const rect = control.getBoundingClientRect();
+                        return { left: rect.left - bounds.left, right: rect.right - bounds.right,
+                            top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom,
+                            width: control.clientWidth, content: control.scrollWidth };
+                    });
+                })()`);
+                if (channels.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1 ||
+                    item.content > item.width + 1))
+                    throw new Error(`Channel controls must fit on one row at ${width}px: ${JSON.stringify(channels)}`);
+            }
+            await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = ''`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
             const picker = await window.webContents.executeJavaScript(`(() => {
                 const area = document.querySelector('.fray-native-color-picker .fray-color-picker-area');
                 if (!area) throw new Error('Solid picker did not open');
@@ -398,7 +540,7 @@ app.whenReady().then(async () => {
             })()`);
             if (picker.tabs || !picker.alpha) throw new Error(`Solid-only picker modes/alpha: ${JSON.stringify(picker)}`);
             const mouse = (type, x, y, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
-                { type, x, y, button: 'left', buttons });
+                { type, x, y, button: 'left', buttons, clickCount: 1 });
             await mouse('mousePressed', picker.x + picker.width * 0.3, picker.y + picker.height * 0.3, 1);
             await mouse('mouseMoved', picker.x + picker.width * 0.7, picker.y + picker.height * 0.6, 1);
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -412,10 +554,117 @@ app.whenReady().then(async () => {
             const after = await window.webContents.executeJavaScript(`(() => {
                 const data = document.querySelector('#color-field-probe > div').dataset;
                 return { commits: Number(data.commits), value: data.value,
-                    alpha: document.querySelector('.fray-native-color-picker [aria-label="Solid probe opacity"]').value };
+                    alpha: document.querySelector('.fray-native-color-picker [aria-label="Solid probe opacity"]').textContent };
             })()`);
             if (after.commits !== 1 || after.value === '#33669980') throw new Error('Color drag did not commit once');
             if (after.alpha !== '50%') throw new Error(`Color drag changed alpha: ${JSON.stringify(after)}`);
+            const red = await window.webContents.executeJavaScript(`(() => {
+                const control = document.querySelector('button[aria-label="Solid probe red"]');
+                if (!control?.classList.contains('fray-scrubbing-value')) throw new Error('Red channel is not Scrollable Text');
+                const rect = control.getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                return { x, y, endX: Math.min(innerWidth - 1, x + 150), endY: Math.max(1, y - 200) };
+            })()`);
+            await mouse('mousePressed', red.x, red.y, 1);
+            await mouse('mouseMoved', red.endX, red.endY, 1);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const channelDuring = await window.webContents.executeJavaScript(`({
+                value: document.querySelector('[aria-label="Solid probe red"]').textContent,
+                commits: Number(document.querySelector('#color-field-probe > div').dataset.commits)
+            })`);
+            if (channelDuring.value !== '255' || channelDuring.commits !== 1)
+                throw new Error(`RGB channel drag must clamp and remain live until release: ${JSON.stringify(channelDuring)}`);
+            await mouse('mouseReleased', red.endX, red.endY, 0);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const channelAfter = await window.webContents.executeJavaScript(`({
+                commits: Number(document.querySelector('#color-field-probe > div').dataset.commits),
+                alpha: document.querySelector('[aria-label="Solid probe opacity"]').textContent
+            })`);
+            if (channelAfter.commits !== 2 || channelAfter.alpha !== '50%')
+                throw new Error(`RGB channel drag must commit once and preserve alpha: ${JSON.stringify(channelAfter)}`);
+            const redMinimum = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('button[aria-label="Solid probe red"]').getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                return { x, y, endX: Math.max(1, x - 200), endY: Math.min(innerHeight - 1, y + 240) };
+            })()`);
+            await mouse('mousePressed', redMinimum.x, redMinimum.y, 1);
+            await mouse('mouseMoved', redMinimum.endX, redMinimum.endY, 1);
+            await mouse('mouseReleased', redMinimum.endX, redMinimum.endY, 0);
+            const minimum = await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe red"]').textContent`);
+            if (minimum !== '0') throw new Error(`RGB channel must clamp at zero: ${minimum}`);
+            const opacity = await window.webContents.executeJavaScript(`(() => {
+                const control = document.querySelector('button[aria-label="Solid probe opacity"]');
+                if (!control?.classList.contains('fray-scrubbing-value')) throw new Error('Opacity is not Scrollable Text');
+                const rect = control.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+                    color: document.querySelector('#color-field-probe > div').dataset.value.slice(0, 7),
+                    commits: Number(document.querySelector('#color-field-probe > div').dataset.commits) };
+            })()`);
+            await mouse('mousePressed', opacity.x, opacity.y, 1);
+            await mouse('mouseMoved', opacity.x, opacity.y - 100, 1);
+            const opacityDuring = await window.webContents.executeJavaScript(`({
+                value: document.querySelector('[aria-label="Solid probe opacity"]').textContent,
+                commits: Number(document.querySelector('#color-field-probe > div').dataset.commits)
+            })`);
+            if (opacityDuring.value !== '100%' || opacityDuring.commits !== opacity.commits)
+                throw new Error(`Opacity must clamp at 100% and remain live until release: ${JSON.stringify(opacityDuring)}`);
+            await mouse('mouseReleased', opacity.x, opacity.y - 100, 0);
+            const opacityAfter = await window.webContents.executeJavaScript(`({
+                color: document.querySelector('#color-field-probe > div').dataset.value.slice(0, 7),
+                commits: Number(document.querySelector('#color-field-probe > div').dataset.commits)
+            })`);
+            if (opacityAfter.color !== opacity.color || opacityAfter.commits !== opacity.commits + 1)
+                throw new Error(`Opacity drag must preserve color and commit once: ${JSON.stringify(opacityAfter)}`);
+            await mouse('mousePressed', opacity.x, opacity.y, 1);
+            await mouse('mouseMoved', opacity.x - 150, opacity.y, 1);
+            await mouse('mouseReleased', opacity.x - 150, opacity.y, 0);
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe opacity"]').textContent`) !== '0%')
+                throw new Error('Opacity must clamp at 0%');
+            await mouse('mousePressed', opacity.x, opacity.y, 1);
+            await mouse('mouseMoved', opacity.x, opacity.y - 50, 1);
+            await mouse('mouseReleased', opacity.x, opacity.y - 50, 0);
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe opacity"]').textContent`) !== '50%')
+                throw new Error('Opacity drag did not update to 50%');
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const option = await window.webContents.executeJavaScript(`(() => {
+                const item = document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="hsl"]');
+                if (!item) throw new Error('HSL option is missing');
+                const rect = item.getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                const hit = document.elementFromPoint(x, y);
+                return { x, y, visible: !!hit && item.contains(hit), target: hit?.outerHTML.slice(0, 200) };
+            })()`);
+            if (!option.visible) throw new Error(`Channel menu is obscured: ${JSON.stringify(option)}`);
+            await mouse('mousePressed', option.x, option.y, 1);
+            await mouse('mouseReleased', option.x, option.y, 0);
+            if (!await window.webContents.executeJavaScript(`!!document.querySelector('[aria-label="Solid probe saturation"]')`))
+                throw new Error('Clicking the visible HSL option did not change channels');
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const outsideOption = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Solid probe picker"]');
+                const item = document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="hex"]');
+                const trigger = document.querySelector('[aria-label="Solid probe channel format"]');
+                picker.style.maxHeight = (trigger.getBoundingClientRect().bottom - picker.getBoundingClientRect().top + 2) + 'px';
+                const rect = item.getBoundingClientRect();
+                const bounds = picker.getBoundingClientRect();
+                const x = rect.left + rect.width / 2;
+                const y = rect.top + rect.height / 2;
+                return { x, y, outside: x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom,
+                    visible: item.contains(document.elementFromPoint(x, y)) };
+            })()`);
+            if (!outsideOption.outside || !outsideOption.visible)
+                throw new Error(`HEX option must be visible outside the picker: ${JSON.stringify(outsideOption)}`);
+            await mouse('mousePressed', outsideOption.x, outsideOption.y, 1);
+            await mouse('mouseReleased', outsideOption.x, outsideOption.y, 0);
+            if (!await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]')?.getAttribute('aria-expanded') === 'true' &&
+                !!document.querySelector('[aria-label="Solid probe picker"] [aria-label="Solid probe hex"]')`))
+                throw new Error('Clicking an option outside the picker must select it without closing the picker');
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe picker"]').style.maxHeight = ''`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
@@ -717,15 +966,15 @@ app.whenReady().then(async () => {
             await clickPropertyElement(`${firstRow} .style-editor-short-wide-row:nth-child(2) .fray-scrubbing-value`);
             await window.webContents.executeJavaScript(`(() => {
                 const cells = document.querySelectorAll(${JSON.stringify(firstRow + ' .style-editor-property-value')});
-                if (cells[0].dataset.selected !== 'true' || cells[1].dataset.selected !== 'false')
-                    throw new Error('Editing a property control changed the selection.');
+                if (cells[0].dataset.selected !== 'false' || cells[1].dataset.selected !== 'true')
+                    throw new Error('Editing a property control must select its value.');
             })()`);
             await clickPropertyElement(`${firstRow} .style-editor-property-link`);
             await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelector(${JSON.stringify(firstRow)});
                 const cells = row.querySelectorAll('.style-editor-property-value');
                 if (row.querySelector('.style-editor-property-link').getAttribute('aria-pressed') !== 'true' ||
-                    cells[0].dataset.selected !== 'true' || cells[1].dataset.selected !== 'false')
+                    cells[0].dataset.selected !== 'false' || cells[1].dataset.selected !== 'true')
                     throw new Error('Link toggle changed the selection or failed to activate.');
             })()`);
             await clickPropertyElement(`${firstRow} .style-editor-property-name`);
@@ -1078,6 +1327,150 @@ app.whenReady().then(async () => {
                 if (focus.style !== 'solid' || focus.color !== 'rgb(255, 255, 255)')
                     throw new Error(`${id} keyboard focus is not monochrome: ${JSON.stringify(focus)}`);
             }
+            await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
+                .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = ''; })`);
+            await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            for (const index of [0, 1]) {
+                await escapeSelection();
+                const valueSelector = `#property-selection-probe [data-input-selection-probe="${index}"]`;
+                const found = await window.webContents.executeJavaScript(`(() => {
+                    const cell = document.querySelectorAll('#property-selection-probe [data-property-name="width"] .style-editor-property-value')[${index}];
+                    if (!cell) return false;
+                    cell.dataset.inputSelectionProbe = '${index}';
+                    cell.scrollIntoView({ block: 'center' });
+                    return true;
+                })()`);
+                if (!found) throw new Error(`Input-selection probe cell ${index} is missing`);
+                if (index === 1) await window.webContents.executeJavaScript(`document.querySelector(
+                    '#property-selection-probe [data-property-name="width"] .style-editor-property-name').click()`);
+                if (index === 0) await clickPropertyElement(`${valueSelector} button.fray-scrubbing-value`);
+                else await window.webContents.executeJavaScript(`(() => {
+                    const button = document.querySelector(${JSON.stringify(valueSelector + ' button.fray-scrubbing-value')});
+                    button.focus();
+                    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                })()`);
+                const inputOpen = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')})
+                    ?.getAttribute('aria-expanded') === 'true'`);
+                if (!inputOpen) {
+                    if (index === 0) await clickPropertyElement(`${valueSelector} input`);
+                    else await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')}).click()`);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                const editing = await window.webContents.executeJavaScript(`(() => {
+                    const cell = document.querySelector(${JSON.stringify(valueSelector)});
+                    const input = cell.querySelector('input');
+                    if (!input) return { error: 'Missing editing input', cell: cell.outerHTML.slice(0, 500) };
+                    const row = cell.closest('.style-editor-property-line');
+                    const menu = document.getElementById(input.getAttribute('aria-controls'));
+                    const side = input.dataset.menuSide;
+                    const style = getComputedStyle(row);
+                    const cellStyle = getComputedStyle(cell);
+                    return { selected: cell.dataset.selected, rowSelected: row.dataset.rowSelected,
+                        highlighted: getComputedStyle(cell.querySelector('.style-editor-property-input')).backgroundColor,
+                        open: input.getAttribute('aria-expanded'), right: input.hasAttribute('data-menu-row-right'),
+                        corner: side === 'above' ? style.borderTopRightRadius : style.borderBottomRightRadius,
+                        leftBorder: cellStyle.borderLeftColor, rightBorder: cellStyle.borderRightColor,
+                        innerCorner: side === 'above' ? cellStyle.borderBottomLeftRadius : cellStyle.borderTopLeftRadius,
+                        border: menu && getComputedStyle(menu).borderLeftColor };
+                })()`);
+                if (editing.selected !== 'true' || editing.open !== 'true' ||
+                    editing.highlighted === 'rgba(0, 0, 0, 0)' || editing.right !== (index === 1) ||
+                    (index === 1 && editing.rowSelected !== 'true') ||
+                    (index === 1 ? editing.corner !== '0px' : editing.corner === '0px') ||
+                    editing.leftBorder !== 'rgb(255, 255, 255)' || editing.rightBorder !== 'rgb(255, 255, 255)' ||
+                    (editing.rowSelected === 'true' && editing.innerCorner !== '0px') ||
+                    editing.border !== 'rgb(255, 255, 255)')
+                    throw new Error(`Editing must highlight the value and flatten only the joined row edge: ${JSON.stringify(editing)}`);
+                await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')})
+                    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                const closedCorners = await window.webContents.executeJavaScript(`(() => {
+                    const row = document.querySelector(${JSON.stringify(valueSelector)}).closest('.style-editor-property-line');
+                    const style = getComputedStyle(row);
+                    return [style.borderTopRightRadius, style.borderBottomRightRadius];
+                })()`);
+                if (closedCorners.some((corner) => corner !== '8px'))
+                    throw new Error(`Closing the menu must restore the row corners: ${JSON.stringify(closedCorners)}`);
+            }
+            await window.webContents.executeJavaScript(`[...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
+                .find((button) => button.textContent === 'Padding and margin').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector(
+                '#property-selection-probe [data-property-name="padding"] .style-editor-property-name').click()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelectorAll('#property-selection-probe [data-property-name="padding"] .style-editor-shorthand-component')[1];
+                cell.dataset.inputSelectionProbe = 'shorthand';
+                cell.scrollIntoView({ block: 'center' });
+                const button = cell.querySelector('button.fray-scrubbing-value');
+                button.focus();
+                button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            })()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('#property-selection-probe [data-input-selection-probe="shorthand"] input');
+                if (input.getAttribute('aria-expanded') !== 'true') input.click();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const shorthandEdges = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe [data-input-selection-probe="shorthand"]');
+                const input = cell.querySelector('input');
+                const style = getComputedStyle(cell);
+                return { selected: cell.dataset.selected, open: input.getAttribute('aria-expanded'),
+                    left: style.borderLeftColor, right: style.borderRightColor,
+                    corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius] };
+            })()`);
+            if (shorthandEdges.selected !== 'true' || shorthandEdges.open !== 'true' ||
+                shorthandEdges.left !== 'rgb(255, 255, 255)' || shorthandEdges.right !== 'rgb(255, 255, 255)' ||
+                shorthandEdges.corners.some((corner) => corner !== '0px'))
+                throw new Error(`An interior shorthand value must have highlighted square menu edges: ${JSON.stringify(shorthandEdges)}`);
+            await window.webContents.executeJavaScript(`document.querySelector(
+                '#property-selection-probe [data-input-selection-probe="shorthand"] input')
+                .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+            await window.webContents.executeJavaScript(`(() => {
+                [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
+                    .find((button) => button.textContent === 'Background').click();
+            })()`);
+            const shorthandTrigger = await window.webContents.executeJavaScript(`(() => {
+                const trigger = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger');
+                if (!trigger) return [...document.querySelectorAll('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component')]
+                    .map((item) => item.getAttribute('aria-label'));
+                trigger.scrollIntoView({ block: 'center' });
+                trigger.click();
+                return null;
+            })()`);
+            if (shorthandTrigger) throw new Error(`Background shorthand color picker is missing: ${JSON.stringify(shorthandTrigger)}`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const shorthandFormat = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('.fray-native-color-picker');
+                const format = picker.querySelector('[aria-label$="channel format"]');
+                format.click();
+                return format.getAttribute('aria-label');
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const shorthandOption = await window.webContents.executeJavaScript(`(() => {
+                const item = [...document.querySelectorAll('[role="listbox"]')].find(
+                    (list) => list.getAttribute('aria-label') === ${JSON.stringify(shorthandFormat)}).querySelector('[data-value="rgb"]');
+                const picker = document.querySelector('.fray-native-color-picker');
+                const trigger = picker.querySelector('[aria-label$="channel format"]');
+                picker.style.maxHeight = (trigger.getBoundingClientRect().bottom - picker.getBoundingClientRect().top + 2) + 'px';
+                trigger.focus();
+                const list = item.closest('[role="listbox"]');
+                list.style.top = (parseFloat(list.style.top) + picker.getBoundingClientRect().bottom + 5 -
+                    item.getBoundingClientRect().top) + 'px';
+                const rect = item.getBoundingClientRect();
+                const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+                const bounds = picker.getBoundingClientRect();
+                return { x, y, outside: x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom,
+                    visible: item.contains(document.elementFromPoint(x, y)) };
+            })()`);
+            if (!shorthandOption.outside || !shorthandOption.visible)
+                throw new Error(`Shorthand option must be visible outside the picker: ${JSON.stringify(shorthandOption)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'left', clickCount: 1, x: shorthandOption.x, y: shorthandOption.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'left', clickCount: 1, x: shorthandOption.x, y: shorthandOption.y });
+            if (!await window.webContents.executeJavaScript(`document.querySelector('.fray-native-color-picker [aria-label$=" red"]') !== null &&
+                document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger')
+                    ?.getAttribute('aria-expanded') === 'true'`))
+                throw new Error('Choosing a shorthand picker dropdown option must keep the picker open and change the format');
         } finally {
             window.webContents.debugger.detach();
             await window.webContents.executeJavaScript(

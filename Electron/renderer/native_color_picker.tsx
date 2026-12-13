@@ -8,7 +8,8 @@ import { convert, createPicker, formatColor, gradientAngle, gradientCenter, pars
   type Color, type PickerMode } from '@orshot/colorshot';
 import { NativeContainer } from './native_container';
 import { NativeDropdown } from './native_dropdown';
-import { copyNativeMenuTypography, positionNativeMenu } from './native_menu_placement';
+import { NativeScrollableText } from './native_scrollable_text';
+import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import { parseRecentColors, rememberRecentColor } from './color_recent';
 import { styleWorkbenchHub } from './style_workbench_hub';
@@ -22,30 +23,32 @@ export interface NativeColorPickerProps {
   format: 'hex' | 'rgb' | 'hsl';
   onFormatChange: (format: 'hex' | 'rgb' | 'hsl') => void;
   open: boolean;
+  anchor: React.RefObject<HTMLElement | null>;
   trigger: React.RefObject<HTMLElement | null>;
   recentEnabled: boolean;
   eyedropper: React.RefObject<(() => void) | null>;
   onClose: () => void;
   onChange: (value: string) => void;
   onComplete: (value: string) => void;
+  onRecentError: (message: string) => void;
 }
 
 /**
  * Edits one numeric or textual picker value while keeping unfinished text local.
  * Invalid input reverts on blur instead of overwriting the selected color.
  * Like a pencil note, it becomes permanent only after validation; see {@link NativeColorPicker}.
- * @param props Label, value, and validation callback.
+ * @param props Label, value, optional class, and validation callback.
  * @returns One accessible input.
  */
-function PickerInput({ label, value, onCommit }: {
-  label: string; value: string; onCommit: (value: string) => boolean;
+function PickerInput({ label, value, className, onCommit }: {
+  label: string; value: string; className?: string; onCommit: (value: string) => boolean;
 }): React.JSX.Element {
   const [draft, setDraft] = React.useState(value);
   const [editing, setEditing] = React.useState(false);
   const [invalid, setInvalid] = React.useState(false);
   const cancel = React.useRef(false);
   React.useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
-  return <input aria-label={label} value={draft} aria-invalid={invalid || undefined}
+  return <input aria-label={label} className={className} value={draft} aria-invalid={invalid || undefined}
     onFocus={() => setEditing(true)} onChange={(event) => { setDraft(event.target.value); setInvalid(false); }}
     onBlur={() => {
       if (!cancel.current && draft !== value && !onCommit(draft)) setDraft(value);
@@ -75,8 +78,8 @@ function PickerInput({ label, value, onCommit }: {
  * @param props Picker state, allowed modes, placement, and callbacks.
  * @returns The portaled picker while it is opening or visible.
  */
-export function NativeColorPicker({ label, value, modes, alpha, format, onFormatChange, open, trigger, recentEnabled, eyedropper: eyedropperAction,
-  onClose, onChange, onComplete }: NativeColorPickerProps): React.ReactPortal | null {
+export function NativeColorPicker({ label, value, modes, alpha, format, onFormatChange, open, anchor, trigger, recentEnabled, eyedropper: eyedropperAction,
+  onClose, onChange, onComplete, onRecentError }: NativeColorPickerProps): React.ReactPortal | null {
   const callbacks = React.useRef({ onChange, onComplete });
   callbacks.current = { onChange, onComplete };
   const emitted = React.useRef(value);
@@ -89,23 +92,51 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   const workbench = React.useSyncExternalStore(styleWorkbenchHub.subscribeState, styleWorkbenchHub.currentIfInitialized);
   const [error, setError] = React.useState('');
   const panel = React.useRef<HTMLDivElement>(null);
-  const shown = useNativeMenuMotion(trigger, panel, open, 'fill', [], '', Infinity, false, 220);
+  const numericGesture = React.useRef({ active: false, changed: false });
+  const recentSession = React.useRef({ open: false, color: '', pending: '' });
+  const shown = useNativeMenuMotion(anchor, panel, open, 'fill', [], '', Infinity, true);
   React.useLayoutEffect(() => { store.setOptions({ modes, ...engineCallbacks }); }, [store, modes, engineCallbacks]);
   React.useEffect(() => { if (value !== emitted.current) { emitted.current = value; store.setValue(value); } }, [store, value]);
+  React.useEffect(() => {
+    const session = recentSession.current;
+    if (open && !session.open) {
+      session.open = true;
+      session.color = formatColor(store.getState().color, 'hex');
+      session.pending = '';
+    } else if (!open && session.open) {
+      session.open = false;
+      if (recentEnabled && session.pending) {
+        try {
+          rememberRecentColor(session.pending);
+          onRecentError('');
+        } catch (problem) {
+          onRecentError(problem instanceof Error ? problem.message : String(problem));
+        }
+      }
+      session.pending = '';
+    }
+  }, [open, recentEnabled, onRecentError, store]);
   React.useLayoutEffect(() => {
-    if (!shown || !trigger.current || !panel.current) return;
-    const control = trigger.current;
+    if (!shown || !anchor.current || !panel.current) return;
+    const control = anchor.current;
     const menu = panel.current;
     const place = (): void => {
       if (!control.isConnected) { onClose(); return; }
       if (menu.parentElement) copyNativeMenuTypography(getComputedStyle(control), menu.parentElement);
-      positionNativeMenu(control, menu, menu.scrollHeight, Infinity, false, 220);
+      positionNativeMenu(control, menu, menu.scrollHeight);
     };
     place();
     window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [shown, trigger, onClose]);
+    const observer = new ResizeObserver(place);
+    observer.observe(control);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      delete control.dataset.menuSide;
+      delete control.dataset.menuJoin;
+      delete control.dataset.menuRowRight;
+    };
+  }, [shown, anchor, onClose]);
   React.useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent): void => {
@@ -119,17 +150,17 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   }, [open, onClose, trigger]);
 
   /**
-   * Completes an interaction and optionally files its color in the shared recent palette.
-   * A persistence error remains visible rather than masking a failed save.
+   * Completes an interaction and tracks changed colors for the next picker close.
+   * Geometry-only edits do not add a color; see {@link rememberRecentColor}.
    * @param remember Whether the interaction edited a color rather than gradient geometry.
    */
   function finish(remember = false): void {
     store.commit();
-    if (!recentEnabled || !remember) return;
-    try {
-      rememberRecentColor(formatColor(store.getState().color, 'hex'));
-      setError('');
-    } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+    if (!remember) return;
+    const color = formatColor(store.getState().color, 'hex');
+    const session = recentSession.current;
+    if (color !== session.color) session.pending = color;
+    session.color = color;
   }
   /**
    * Applies a pointer location to the saturation and brightness plane.
@@ -146,19 +177,31 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
    * Updates one color channel while retaining all other channels and opacity.
    * @param index Channel index.
    * @param text User-supplied channel.
-   * @returns Whether the value is valid.
    */
-  function channel(index: number, text: string): boolean {
-    if (!/^\s*(?:\d+(?:\.\d+)?|\.\d+)\s*%?\s*$/.test(text)) return false;
-    const number = Number(text.trim().replace(/%$/, ''));
-    const max = format === 'hsl' ? index === 0 ? 360 : 100 : 255;
-    if (number < 0 || number > max) return false;
-    const source = convert(state.color, format === 'hsl' ? 'hsl' : 'srgb');
+  function channel(index: number, text: string): void {
+    const number = Number(text);
+    const source = convert(store.getState().color, format === 'hsl' ? 'hsl' : 'srgb');
     const next: Color = { ...source, coords: [...source.coords] };
     next.coords[index] = format === 'hsl' ? number : number / 255;
     store.setColor(next);
-    finish(true);
-    return true;
+    colorChanged();
+  }
+  /**
+   * Completes typed edits immediately and defers drag commits until release.
+   * Scrollable Text emits live updates while its pointer is captured; see {@link finishNumericGesture}.
+   */
+  function colorChanged(): void {
+    if (numericGesture.current.active) numericGesture.current.changed = true;
+    else finish(true);
+  }
+  /**
+   * Completes a numeric drag after its final live value has been applied.
+   * The shared Scrollable Text control reports movement independently of persistence.
+   */
+  function finishNumericGesture(): void {
+    const changed = numericGesture.current.changed;
+    numericGesture.current = { active: false, changed: false };
+    if (changed) finish(true);
   }
   /**
    * Selects a color from the screen through Chromium's native eyedropper.
@@ -202,7 +245,8 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
         if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); trigger.current?.focus(); }
       }}>
       {modes.length > 1 && <div className="fray-color-picker-row">
-        <NativeDropdown label={`${label} fill type`} value={state.mode} options={modes.map((mode) => ({ value: mode, label: mode }))}
+        <NativeDropdown label={`${label} fill type`} listClassName="fray-color-picker-nested-menu"
+          value={state.mode} options={modes.map((mode) => ({ value: mode, label: mode }))}
           onChange={(next) => { const mode = modes.find((item) => item === next); if (mode) { store.setMode(mode); finish(); } }} />
       </div>}
       {state.gradient && <>
@@ -212,10 +256,10 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
               onCommit={(text) => { const n = Number(text); if (!text.trim() || !Number.isFinite(n)) return false; store.setAngle(n); finish(); return true; }} />
           </label>}
           {state.mode === 'radial' && <div className="fray-color-picker-radial-geometry">
-            <NativeDropdown label={`${label} radial shape`} value={state.gradient.shape ?? 'ellipse'}
+            <NativeDropdown label={`${label} radial shape`} listClassName="fray-color-picker-nested-menu" value={state.gradient.shape ?? 'ellipse'}
               options={['ellipse', 'circle'].map((item) => ({ value: item, label: item }))}
               onChange={(next) => { if (next === 'circle' || next === 'ellipse') { store.setShape(next); finish(); } }} />
-            <NativeDropdown label={`${label} radial size`} value={state.gradient.size ?? 'farthest-corner'}
+            <NativeDropdown label={`${label} radial size`} listClassName="fray-color-picker-nested-menu" value={state.gradient.size ?? 'farthest-corner'}
               options={['closest-side', 'closest-corner', 'farthest-side', 'farthest-corner'].map((item) => ({ value: item, label: item }))}
               onChange={(next) => { store.setSize(next); finish(); }} />
           </div>}
@@ -229,7 +273,10 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
           {state.stops.map((stop, index) => <input key={stop.id} type="range" min="0" max="100" step="1"
             style={{ '--fray-stop-color': stop.color } as React.CSSProperties}
             aria-label={`${label} stop ${index + 1} position`} value={Math.round(state.offsets[index] * 100)}
-            onFocus={() => store.selectStop(stop.id)}
+            onFocus={() => {
+              store.selectStop(stop.id);
+              recentSession.current.color = formatColor(store.getState().color, 'hex');
+            }}
             onChange={(event) => { store.selectStop(stop.id); store.moveStop(stop.id, Number(event.target.value) / 100); }}
             onPointerUp={() => finish()} onKeyUp={() => finish()} />)}
         </div>
@@ -282,35 +329,54 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
           value={Number.isFinite(state.hsva.h) ? state.hsva.h : 0}
           onChange={(event) => store.setHsva({ h: Number(event.target.value) })} onPointerUp={() => finish(true)} onKeyUp={() => finish(true)} />
       </div>
-      <div className="fray-color-picker-row">
-        <NativeDropdown label={`${label} channel format`} value={format === 'hsl' ? 'hsl' : 'rgb'}
-          options={[{ value: 'rgb', label: 'RGB' }, { value: 'hsl', label: 'HSL' }]}
-          onChange={(next) => { if (next === 'rgb' || next === 'hsl') onFormatChange(next); }} />
-        {currentChannels.map((number, index) => <PickerInput key={`${format}:${index}`}
-          label={`${label} ${format === 'hsl' ? ['hue channel', 'saturation', 'lightness'][index] : ['red', 'green', 'blue'][index]}`}
-          value={number} onCommit={(text) => channel(index, text)} />)}
-      </div>
-      <div className="fray-color-picker-row">
-        <PickerInput label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
+      <div className="fray-color-picker-row fray-color-picker-channels">
+        <NativeDropdown label={`${label} channel format`} listClassName="fray-color-picker-nested-menu" value={format}
+          options={[{ value: 'rgb', label: 'RGB' }, { value: 'hsl', label: 'HSL' }, { value: 'hex', label: 'HEX' }]}
+          onChange={(next) => { if (next === 'rgb' || next === 'hsl' || next === 'hex') onFormatChange(next); }} />
+        {format === 'hex' ? <PickerInput className="fray-color-picker-hex" label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
           onCommit={(text) => {
             if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(text.trim())) return false;
             const parsed = parseColor(text);
             if (!parsed) return false;
             store.setColor(parsed.color, { keepAlpha: true }); finish(true); return true;
-          }} />
-        {alpha && <PickerInput label={`${label} opacity`} value={`${Math.round(state.color.alpha * 100)}%`}
-          onCommit={(text) => {
-            if (!/^\s*(?:\d+(?:\.\d+)?|\.\d+)\s*%?\s*$/.test(text)) return false;
-            const n = Number(text.trim().replace(/%$/, ''));
-            if (n < 0 || n > 100) return false;
-            store.setHsva({ a: n / 100 }); finish(true); return true;
-          }} />}
+          }} /> : currentChannels.map((number, index) => <span className="fray-color-picker-scrubbable" key={`${format}:${index}`}
+          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
+          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
+          onLostPointerCapture={finishNumericGesture}>
+          <NativeScrollableText
+            aria-label={`${label} ${format === 'hsl' ? ['hue channel', 'saturation', 'lightness'][index] : ['red', 'green', 'blue'][index]}`}
+            value={number} rules={{ units: [''], min: 0, max: format === 'hsl' ? index === 0 ? 360 : 100 : 255,
+              step: 1, decimals: format === 'hsl' ? 2 : 0, strictUnits: true }}
+            onChange={(text) => channel(index, text)} />
+        </span>)}
+        {alpha && <span className="fray-color-picker-scrubbable"
+          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
+          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
+          onLostPointerCapture={finishNumericGesture}>
+          <NativeScrollableText aria-label={`${label} opacity`} value={`${Math.round(state.color.alpha * 100)}%`}
+            rules={{ units: ['%'], min: 0, max: 100, step: 1 }}
+            onChange={(text) => { store.setHsva({ a: Number.parseFloat(text) / 100 }); colorChanged(); }} />
+        </span>}
       </div>
-      {recent.length > 0 && <div className="fray-color-picker-recent" aria-label={`${label} recent colors`}>
-        {recent.map((color) => <button key={color} type="button" aria-label={`Recent color ${color}`}
-          style={{ background: color }} onClick={() => { store.applySwatch(color); finish(true); }} />)}
-      </div>}
+      <div className="fray-color-picker-palettes">
+        <div className="fray-color-picker-palette">
+          <span>Recent</span>
+          <div className="fray-color-picker-swatches" role="group" aria-label={`${label} recent colors`}>
+            {recent.slice(0, 6).map((color) => <button key={color} type="button" aria-label={`Recent color ${color}`}
+              style={{ background: color }} onClick={() => { store.applySwatch(color); finish(true); }} />)}
+            {Array.from({ length: Math.max(0, 6 - recent.length) }, (_, index) =>
+              <span className="fray-color-picker-empty-swatch" key={index} aria-hidden="true" />)}
+          </div>
+        </div>
+        <div className="fray-color-picker-palette">
+          <span>Theme</span>
+          <div className="fray-color-picker-swatches" role="group" aria-label={`${label} theme colors`}>
+            {Array.from({ length: 6 }, (_, index) =>
+              <span className="fray-color-picker-empty-swatch" key={index} aria-hidden="true" />)}
+          </div>
+        </div>
+      </div>
       {(error || recentError) && <span role="alert">{error || `Could not load recent colors: ${recentError}`}</span>}
     </NativeContainer>
-  </div>, document.body);
+  </div>, nativeMenuHost(anchor.current));
 }

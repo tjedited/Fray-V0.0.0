@@ -48,7 +48,13 @@ Individual commands and session boundaries are rendered by [renderer/console_com
 
 [renderer/native_window_editor](ref:renderer/native_window_editor) presents native settings and previews for the Main and Loading windows. It sends style edits through the settings hub while window dimensions are saved independently.
 
-[renderer/native_menu_motion](ref:renderer/native_menu_motion) coordinates the joined field and menu animation for dropdowns and autocomplete, while [renderer/native_menu_placement](ref:renderer/native_menu_placement) positions their portaled menus within the viewport.
+[renderer/native_color_picker](ref:renderer/native_color_picker) provides the color and gradient picker. [renderer/color_recent](ref:renderer/color_recent) keeps recent colors in the Engine-backed workbench scratchpad shared by pickers.
+
+[renderer/native_menu_motion](ref:renderer/native_menu_motion) coordinates the joined field and menu animation for dropdowns and autocomplete, while [renderer/native_menu_placement](ref:renderer/native_menu_placement) places menus in their control's scrolling container. Menus scroll with the content without a JavaScript scroll follower and stay underneath sticky headers; nested picker menus share that same container.
+
+Dropdown, autocomplete, and color-picker menu lists use the field's border color, width, and style by default. Their aligned edges overlap to meet the field outline without a gap or doubled border. Explicit Menu List Container border overrides remain independent.
+
+Editing a property input selects and highlights its value without disturbing an existing selection that includes it. Open value menus highlight their side edges and square their joined corners. A menu at the row's right edge also squares the joining row corner; closing it restores that corner.
 
 [renderer/style_clipboard](ref:renderer/style_clipboard) turns clipboard text into assignments. [renderer/scrubbing_value](ref:renderer/scrubbing_value) parses and constrains numeric values and units, and [renderer/system_fonts_hub](ref:renderer/system_fonts_hub) publishes font families reported by the Engine. Style changes pass through their hubs to messaging; later Engine updates or errors arrive separately.
 

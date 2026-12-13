@@ -1,5 +1,5 @@
 /**
- * Positions portaled menus against their controls without clipping at viewport edges.
+ * Positions menus in their control's scrolling container.
  * @module
  */
 
@@ -30,9 +30,26 @@ export function nativeMenuFont(style: CSSStyleDeclaration): string {
 }
 
 /**
- * Aligns a menu with its control and marks shared edges while the menu is visible.
- * Portals must flip above controls near the viewport bottom while retaining the shared outline.
- * This places the menu like a hinged lid; see {@link NativeDropdown} and {@link NativeAutocomplete}.
+ * Keeps a menu in its control's scrolling container instead of following window coordinates.
+ * Nested menus reuse their parent's host, like sharing the same sheet of paper.
+ * @param control Menu control.
+ * @returns The scrolling container, or the document body for standalone controls.
+ */
+export function nativeMenuHost(control: HTMLElement | null): HTMLElement {
+  const portal = control?.closest('.fray-native-menu-portal, .fray-color-picker-portal');
+  if (portal?.parentElement) return portal.parentElement;
+  for (let parent = control?.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    if (style.position !== 'sticky' && /auto|scroll/.test(`${style.overflowX} ${style.overflowY}`) &&
+        (parent.scrollHeight > parent.clientHeight || parent.scrollWidth > parent.clientWidth)) return parent;
+  }
+  return document.body;
+}
+
+/**
+ * Aligns a menu with its control and shares its default outline while the menu is visible.
+ * Container-local coordinates let the browser scroll menus with their controls.
+ * Menus flip when space is limited, like a hinged lid; see {@link NativeDropdown} and {@link NativeAutocomplete}.
  * @param control Dropdown trigger or autocomplete input.
  * @param menu Portaled list.
  * @param desiredHeight Height used to decide whether to flip above.
@@ -42,9 +59,24 @@ export function nativeMenuFont(style: CSSStyleDeclaration): string {
  */
 export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desiredHeight: number,
   heightLimit = Infinity, matchWidth = true, minimumWidthLimit = Infinity): void {
+  const host = menu.parentElement?.parentElement ?? document.body;
+  const local = host !== document.body;
+  if (local) host.dataset.nativeMenuHost = '';
+  const hostBounds = local ? host.getBoundingClientRect() : null;
+  const left = hostBounds ? hostBounds.left + host.clientLeft - host.scrollLeft : 0;
+  const top = hostBounds ? hostBounds.top + host.clientTop - host.scrollTop : 0;
+  menu.style.position = local ? 'absolute' : 'fixed';
   const bounds = control.getBoundingClientRect();
-  const below = Math.max(0, window.innerHeight - bounds.bottom - 8);
-  const above = Math.max(0, bounds.top - 8);
+  const outline = control.closest<HTMLElement>('.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill])') ?? control;
+  const outlineStyle = getComputedStyle(outline);
+  const selectedOutline = outline.dataset.selected === 'true' && outlineStyle.borderTopColor === 'rgba(0, 0, 0, 0)';
+  menu.style.setProperty('--fray-menu-border-color', selectedOutline ? '#fff' : outlineStyle.borderTopColor);
+  menu.style.setProperty('--fray-menu-border-width', outlineStyle.borderTopWidth);
+  menu.style.setProperty('--fray-menu-border-style', outlineStyle.borderTopStyle);
+  const bottomEdge = hostBounds ? Math.min(window.innerHeight, hostBounds.top + host.clientTop + host.clientHeight) : window.innerHeight;
+  const topEdge = hostBounds ? Math.max(0, hostBounds.top + host.clientTop) : 0;
+  const below = Math.max(0, bottomEdge - bounds.bottom - 8);
+  const above = Math.max(0, bounds.top - topEdge - 8);
   const topSide = below < Math.min(desiredHeight, 160) && above > below;
   const available = Math.min(heightLimit, topSide ? above : below);
   const width = matchWidth ? bounds.width : Math.min(bounds.width, minimumWidthLimit, Math.max(0, window.innerWidth - 16));
@@ -53,7 +85,7 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
   menu.style.minWidth = `${width}px`;
   menu.style.width = matchWidth ? `${width}px` : '';
   menu.style.maxWidth = matchWidth ? `${width}px` : `${Math.max(0, window.innerWidth - 16)}px`;
-  menu.style.left = `${matchWidth ? bounds.left : Math.max(8, Math.min(bounds.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.left = `${(matchWidth ? bounds.left : Math.max(8, Math.min(bounds.left, window.innerWidth - menu.offsetWidth - 8))) - left}px`;
   const menuBounds = menu.getBoundingClientRect();
   const leftAligned = Math.abs(menuBounds.left - bounds.left) < 1;
   const rightAligned = Math.abs(menuBounds.right - bounds.right) < 1;
@@ -64,12 +96,16 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
     menu.dataset.menuSide = side;
     control.dataset.menuJoin = join;
     menu.dataset.menuJoin = join;
+    const row = control.closest<HTMLElement>('.style-editor-property-line');
+    control.toggleAttribute('data-menu-row-right', !!row && rightAligned &&
+      Math.abs(menuBounds.right - row.getBoundingClientRect().right) < 2);
   } else {
     delete control.dataset.menuSide;
     delete menu.dataset.menuSide;
     delete control.dataset.menuJoin;
     delete menu.dataset.menuJoin;
+    delete control.dataset.menuRowRight;
   }
-  const overlap = leftAligned || rightAligned ? 1 : 0;
-  menu.style.top = `${topSide ? Math.max(8, bounds.top - menu.offsetHeight + overlap) : bounds.bottom - overlap}px`;
+  const overlap = leftAligned || rightAligned ? Math.min(parseFloat(outlineStyle.borderTopWidth), menu.clientTop) : 0;
+  menu.style.top = `${(topSide ? Math.max(topEdge + 8, bounds.top - menu.offsetHeight + overlap) : bounds.bottom - overlap) - top}px`;
 }

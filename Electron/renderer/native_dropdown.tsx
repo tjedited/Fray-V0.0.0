@@ -6,7 +6,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { containerVariantHub, dropdownVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
-import { copyNativeMenuTypography, positionNativeMenu } from './native_menu_placement';
+import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
 
@@ -38,6 +38,8 @@ export type NativeDropdownProps = {
   variant?: 'fray-dropdown-default' | (string & {});
   /** Additional class on the trigger. */
   className?: string;
+  /** Additional class on the portaled option list. */
+  listClassName?: string;
   /** Simulated trigger states for the Style Editor. */
   previewState?: { hover?: boolean; pressed?: boolean; focused?: boolean; keyboardFocus?: boolean };
 } & (
@@ -65,7 +67,7 @@ const listProperties = [
  */
 export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
   const { label, value, options, disabled = false, placeholder, iconOnly = false, widthMode = 'options',
-    variant = 'fray-dropdown-default', className, previewState } = props;
+    variant = 'fray-dropdown-default', className, listClassName, previewState } = props;
   const snapshot = React.useSyncExternalStore(dropdownVariantHub.subscribe, dropdownVariantHub.current);
   const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
@@ -116,17 +118,16 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
     }
     position();
     window.addEventListener('resize', position);
-    window.addEventListener('scroll', position, true);
     const observer = new ResizeObserver(position);
     if (trigger.current) observer.observe(trigger.current);
     const button = trigger.current;
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', position);
-      window.removeEventListener('scroll', position, true);
       if (button) {
         delete button.dataset.menuSide;
         delete button.dataset.menuJoin;
+        delete button.dataset.menuRowRight;
       }
     };
   }, [shown, snapshot, containers, previewState, options, iconOnly]);
@@ -219,8 +220,9 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
         </span>
       </span>}
     </button>
-    {shown && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
-      id={`${id}-list`} className="fray-native-dropdown-list" role="listbox" aria-label={label}
+    {shown && createPortal(<div className="fray-native-menu-portal"><NativeContainer ref={list} variant="fray-container-autocomplete-list"
+      id={`${id}-list`} className={listClassName ? `fray-native-dropdown-list ${listClassName}` : 'fray-native-dropdown-list'}
+      role="listbox" aria-label={label}
       aria-hidden={!visible || undefined} aria-multiselectable={props.multiple || undefined}>
       <div className="fray-native-menu-content">
       {options.map((option, index) => <NativeContainer key={option.value} variant="fray-container-autocomplete-option"
@@ -230,6 +232,6 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
         onPointerMove={() => { if (!option.disabled) setActive(option.value); }}
         onPointerDown={(event) => event.preventDefault()} onClick={() => choose(option)}>{option.label}</NativeContainer>)}
       </div>
-    </NativeContainer></div>, document.body)}
+    </NativeContainer></div>, nativeMenuHost(trigger.current))}
   </>;
 }

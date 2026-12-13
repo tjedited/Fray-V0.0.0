@@ -147,6 +147,7 @@ export function useNativeMenuMotion(
   React.useLayoutEffect(() => {
     if (!shown || !control.current) return;
     const observer = new ResizeObserver(() => refresh.current?.());
+    observer.observe(control.current);
     if (control.current.parentElement) observer.observe(control.current.parentElement);
     return () => observer.disconnect();
   }, [shown, control]);

@@ -4,7 +4,6 @@
  */
 import React from 'react';
 import ColorizeIcon from '@mui/icons-material/Colorize';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { parseColor, parseGradient, type PickerMode } from '@orshot/colorshot';
 import { colorFieldVariantHub } from './component_variant_hub';
 import { NativeDropdown, type DropdownOption } from './native_dropdown';
@@ -80,6 +79,7 @@ export function NativeColorField({
   const [localColor, setLocalColor] = React.useState('');
   const [format, setFormat] = React.useState<ColorInputFormat>('hex');
   const [error, setError] = React.useState('');
+  const [recentError, setRecentError] = React.useState('');
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const field = React.useRef<HTMLSpanElement>(null);
   const pickerTrigger = React.useRef<HTMLButtonElement>(null);
@@ -136,7 +136,7 @@ export function NativeColorField({
         if (open && selectedKeyword && !commit(fallback)) return;
         setPickerOpen(open);
         props.onOpenChange?.(open);
-      }}><ExpandMoreIcon aria-hidden="true" fontSize="inherit" />
+      }}><span className="fray-native-menu-indicator" aria-hidden="true" />
       <span className="fray-native-color-field-swatch" style={{ background: displayed }} /></button>
     <button type="button" className="fray-color-picker-eyedropper" disabled={props.disabled}
       aria-label={`${props.label ?? 'Color'} pick screen color`} onClick={() => {
@@ -146,11 +146,12 @@ export function NativeColorField({
       }}><ColorizeIcon aria-hidden="true" fontSize="inherit" /></button>
     <NativeColorPicker label={props.label ?? 'Color'} value={displayed}
       modes={props.modes ?? ['solid', 'linear', 'radial', 'conic']} alpha={alphaEnabled}
-      open={pickerOpen} trigger={pickerTrigger} recentEnabled={props.recentEnabled !== false} eyedropper={eyedropper}
+      open={pickerOpen} anchor={field} trigger={pickerTrigger} recentEnabled={props.recentEnabled !== false} eyedropper={eyedropper}
       format={format} onFormatChange={setFormat}
       onClose={() => { setPickerOpen(false); props.onOpenChange?.(false); }}
       onChange={(next) => { setDragged(true); setLive(next); onLiveChange?.(next); }}
-      onComplete={(next) => { setDragged(false); setLive(next); commit(next); }} />
-    {error && <span role="alert" className="fray-native-color-field-error">{error}</span>}
+      onComplete={(next) => { setDragged(false); setLive(next); commit(next); }}
+      onRecentError={setRecentError} />
+    {(error || recentError) && <span role="alert" className="fray-native-color-field-error">{error || recentError}</span>}
   </span>;
 }

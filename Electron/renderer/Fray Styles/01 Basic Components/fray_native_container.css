@@ -136,7 +136,7 @@
   box-sizing: border-box;
   background: #222;
   color: #eee;
-  border: 1px solid #555;
+  border: var(--fray-menu-border-width, 1px) var(--fray-menu-border-style, solid) var(--fray-menu-border-color, #555);
   border-radius: 4px;
   padding: 0;
   scrollbar-width: none;

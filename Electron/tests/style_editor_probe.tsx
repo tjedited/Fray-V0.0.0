@@ -2736,6 +2736,7 @@ let sliderProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } |
 let colorFieldProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let dropdownProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let autocompleteProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let menuScrollProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
 let accordionProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; closeFirst: () => void } | undefined;
 
 /**
@@ -3610,6 +3611,9 @@ export function testNativeMenuMotion(): void {
         style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === '0px' &&
         style.borderTopLeftRadius === corners[0] && style.borderTopRightRadius === corners[1],
       'An unfolding menu below must flatten the value container\'s joined corners');
+      check(getComputedStyle(list).borderLeftColor === style.borderLeftColor &&
+        getComputedStyle(list).borderLeftWidth === style.borderLeftWidth,
+      'A property menu must match its visible value-container outline, not the transparent inner field');
       host.style.top = `${innerHeight - (control.getBoundingClientRect().bottom - host.getBoundingClientRect().top) - 8}px`;
       window.dispatchEvent(new Event('resize'));
       style = getComputedStyle(cell);
@@ -3678,6 +3682,12 @@ export async function testNativeMenuGeometry(): Promise<void> {
         getComputedStyle(menu).borderTopLeftRadius === '0px' &&
         Math.abs(menu.getBoundingClientRect().top - control.getBoundingClientRect().bottom + 1) < 1,
       'An aligned menu must join both corners below its control');
+      const fieldOutline = getComputedStyle(control);
+      const menuOutline = getComputedStyle(menu);
+      check(menuOutline.borderLeftColor === fieldOutline.borderLeftColor &&
+        menuOutline.borderLeftWidth === fieldOutline.borderLeftWidth &&
+        menuOutline.borderLeftStyle === fieldOutline.borderLeftStyle,
+      'Default dropdown and autocomplete menu outlines must match their fields');
       check(option && ['font-family', 'font-size', 'font-style', 'font-weight', 'font-variant-numeric', 'line-height']
         .every((property) => getComputedStyle(option).getPropertyValue(property) === getComputedStyle(control).getPropertyValue(property)),
       'Portaled dropdown and autocomplete options must inherit the trigger typography');
@@ -3727,11 +3737,130 @@ export async function testNativeMenuGeometry(): Promise<void> {
     await settle();
     check(wideMenu.getBoundingClientRect().right <= innerWidth - 7,
       'A matched menu must remain within the viewport when its control fits');
+    dropdown.style.border = '2px solid rgb(12, 34, 56)';
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+    const changedGap = dropdown.dataset.menuSide === 'above'
+      ? wideMenu.getBoundingClientRect().bottom - dropdown.getBoundingClientRect().top
+      : dropdown.getBoundingClientRect().bottom - wideMenu.getBoundingClientRect().top;
+    check(getComputedStyle(wideMenu).borderLeftColor === 'rgb(12, 34, 56)' &&
+      getComputedStyle(wideMenu).borderLeftWidth === '2px' &&
+      Math.abs(changedGap - 2) < 1,
+    'A menu must match a changed field outline and overlap its full border width');
+    flushSync(() => containerVariantHub.updateBuiltInState(listId, 'default', 'border: 3px dotted rgb(98, 76, 54)'));
+    await settle();
+    check(getComputedStyle(wideMenu).borderLeftColor === 'rgb(98, 76, 54)' &&
+      getComputedStyle(wideMenu).borderLeftStyle === 'dotted' && getComputedStyle(wideMenu).borderLeftWidth === '3px',
+    'Explicit menu border overrides must remain independent of the default field outline');
   } finally {
     flushSync(() => containerVariantHub.updateBuiltInState(listId, 'default', previousList));
     flushSync(() => root.unmount());
     host.remove();
   }
+}
+
+/**
+ * Checks that a menu scrolls in its container without JavaScript following its control.
+ * Sticky headers cover the local menu layer like the top sheet on a desk.
+ * See {@link NativeDropdown} for one consumer of the shared scroll listener.
+ * @returns Completion after each menu has been tested.
+ */
+export async function testNativeMenuScrolling(): Promise<void> {
+  const host = document.createElement('div');
+  const unrelated = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:80px;left:40px;width:300px;height:300px;overflow:auto;z-index:999';
+  document.body.append(host, unrelated);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<><div data-scroll-header style={{ position: 'sticky', top: 0, zIndex: 1, height: 50, background: '#000' }}>Header</div><div style={{ height: 900, paddingTop: 40 }}>
+      <NativeDropdown label="Scroll dropdown" value="one" onChange={() => {}} options={[{ value: 'one', label: 'One' }]} />
+      <NativeAutocomplete label="Scroll autocomplete" value="" options={['One']} onChange={() => {}} onSelect={() => {}} />
+      <NativeColorField label="Scroll color" value="#336699" modes={['solid']} recentEnabled={false} onChange={() => {}} />
+    </div></>));
+    for (const [label, selector] of [
+      ['Scroll dropdown', '[aria-label="Scroll dropdown"][role="listbox"]'],
+      ['Scroll autocomplete', '[aria-label="Scroll autocomplete"][role="listbox"]'],
+      ['Scroll color:', '[aria-label="Scroll color picker"]'],
+    ]) {
+      host.scrollTop = 0;
+      const control = host.querySelector<HTMLElement>(`[aria-label^="${label}"]`);
+      check(control, `${label} control is missing`);
+      flushSync(() => control.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 250));
+      const menu = document.querySelector<HTMLElement>(selector);
+      check(menu, `${label} menu is missing`);
+      check(menu.parentElement?.parentElement === host && getComputedStyle(menu).position === 'absolute',
+        `${label} menu must belong to the scroll container`);
+      const anchor = label === 'Scroll color:' ? control.closest<HTMLElement>('.fray-native-color-field') : control;
+      check(anchor, `${label} anchor is missing`);
+      const originalRect = anchor.getBoundingClientRect;
+      const originalStyle = window.getComputedStyle;
+      let measurements = 0;
+      let styleReads = 0;
+      anchor.getBoundingClientRect = function (): DOMRect { measurements++; return originalRect.call(this); };
+      window.getComputedStyle = function (element, pseudo): CSSStyleDeclaration {
+        if (element === anchor || element === menu) styleReads++;
+        return originalStyle.call(window, element, pseudo);
+      };
+      try {
+        unrelated.dispatchEvent(new Event('scroll'));
+        check(measurements === 0 && styleReads === 0, `${label} reacted to an unrelated scroll`);
+        host.scrollTop = 35;
+        host.dispatchEvent(new Event('scroll'));
+        check(measurements === 0 && styleReads === 0, `${label} must scroll without measuring or restyling the control`);
+      } finally {
+        anchor.getBoundingClientRect = originalRect;
+        window.getComputedStyle = originalStyle;
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const bounds = anchor.getBoundingClientRect();
+      const menuBounds = menu.getBoundingClientRect();
+      const gap = anchor.dataset.menuSide === 'above' ? menuBounds.bottom - bounds.top : menuBounds.top - bounds.bottom;
+      check(Math.abs(gap - (anchor.dataset.menuSide === 'above' ? 1 : -1)) < 1,
+        `${label} menu did not follow its scrolling control by the next frame`);
+      const hostBounds = host.getBoundingClientRect();
+      host.scrollTop += menuBounds.top - hostBounds.top - 10;
+      const overlap = menu.getBoundingClientRect();
+      check(Math.abs(overlap.top - hostBounds.top - 10) < 1 &&
+        document.elementFromPoint(overlap.left + 5, hostBounds.top + 15)?.closest('[data-scroll-header]'),
+      `${label} menu must scroll underneath the sticky header`);
+      flushSync(() => control.click());
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    }
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    unrelated.remove();
+  }
+}
+
+/**
+ * Mounts scrollable controls for wheel-driven menu alignment checks.
+ * The real input path complements the positioning checks in {@link testNativeMenuScrolling}.
+ */
+export function mountNativeMenuScrollProbe(): void {
+  const host = document.createElement('div');
+  host.id = 'menu-scroll-probe';
+  host.style.cssText = 'position:fixed;top:80px;left:40px;width:300px;height:300px;overflow:auto;z-index:999;background:#222';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  menuScrollProbe = { host, root };
+  flushSync(() => root.render(<><div style={{ position: 'sticky', top: 0, height: 30, zIndex: 1, background: '#000' }}>Scroll here</div><div style={{ height: 900, paddingTop: 110 }}>
+    <NativeDropdown label="Wheel dropdown" value="one" onChange={() => {}} options={[{ value: 'one', label: 'One' }]} />
+    <NativeAutocomplete label="Wheel autocomplete" value="" options={['One']} onChange={() => {}} onSelect={() => {}} />
+    <NativeColorField label="Wheel color" value="#336699" modes={['solid']} recentEnabled={false} onChange={() => {}} />
+  </div></>));
+}
+
+/**
+ * Removes the wheel-driven menu fixture after its checks.
+ * The matching mount is {@link mountNativeMenuScrollProbe}.
+ */
+export function unmountNativeMenuScrollProbe(): void {
+  if (!menuScrollProbe) throw new Error('Menu scroll probe is not mounted.');
+  flushSync(() => menuScrollProbe!.root.unmount());
+  menuScrollProbe.host.remove();
+  menuScrollProbe = undefined;
 }
 
 /**
@@ -4034,11 +4163,23 @@ export function testResponsiveColorField(): void {
     const field = host.querySelector<HTMLElement>('.fray-native-color-field');
     const trigger = field?.querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
     check(field && trigger && !field.querySelector('input'), 'Color fields must show a preview without inline channels');
+    const indicator = trigger.querySelector<HTMLElement>('.fray-native-menu-indicator');
+    const keywordIndicator = field.querySelector<HTMLElement>('.fray-native-dropdown .fray-native-menu-indicator');
+    check(indicator && keywordIndicator && ['width', 'height', 'transform'].every((property) =>
+      getComputedStyle(indicator).getPropertyValue(property) === getComputedStyle(keywordIndicator).getPropertyValue(property)),
+    'Color picker chevrons must match dropdown chevrons');
+    const closedTransform = getComputedStyle(indicator).transform;
     host.style.width = '200px';
     host.style.width = '340px';
     flushSync(() => trigger.click());
+    check(getComputedStyle(indicator).transform !== closedTransform, 'The color picker chevron must reflect its open state');
     const hex = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color hex"]');
     check(hex?.value === '#336699', 'The color field must show its hexadecimal channels');
+    const formatDropdown = document.querySelector<HTMLButtonElement>('[aria-label="Responsive color channel format"]');
+    const alphaControl = document.querySelector<HTMLElement>('[aria-label="Responsive color opacity"]');
+    check(formatDropdown && alphaControl && formatDropdown.textContent?.includes('HEX') &&
+      hex.parentElement === formatDropdown.parentElement && alphaControl.closest('.fray-color-picker-row') === hex.parentElement,
+    'HEX and opacity must share the selected channel row');
     flushSync(() => hex.focus());
     editText(hex, '#123456');
     flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
@@ -4046,15 +4187,23 @@ export function testResponsiveColorField(): void {
     flushSync(() => field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
     check(menu?.format === 'hex', 'The color format context menu did not open');
     flushSync(() => { for (const listener of listeners) listener(menu!.id, 'rgb'); });
-    const red = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color red"]');
-    check(red?.value === '18', 'RGB format must expose the red channel');
-    flushSync(() => red.focus());
+    const redButton = document.querySelector<HTMLButtonElement>('.fray-native-color-picker [aria-label="Responsive color red"]');
+    check(redButton?.textContent === '18', 'RGB format must expose the red channel as Scrollable Text');
+    check(!document.querySelector('[aria-label="Responsive color hex"]') &&
+      redButton.closest('.fray-color-picker-row') === formatDropdown.parentElement &&
+      alphaControl.closest('.fray-color-picker-row') === formatDropdown.parentElement,
+    'RGB channels and opacity must replace HEX in the same row');
+    flushSync(() => redButton.click());
+    const red = document.querySelector<HTMLInputElement>('.fray-native-color-picker input[aria-label="Responsive color red"]');
+    check(red, 'RGB Scrollable Text must allow typing');
     editText(red, '128');
     flushSync(() => red.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     check(value.toLowerCase().startsWith('#80') || /^rgba?\(128[, ]/.test(value), `Editing an RGB channel must update the color: ${value}`);
-    const opacity = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color opacity"]');
+    const opacityButton = document.querySelector<HTMLButtonElement>('.fray-native-color-picker button[aria-label="Responsive color opacity"]');
+    check(opacityButton && opacityButton.classList.contains('fray-scrubbing-value'), 'Opacity must use Scrollable Text');
+    flushSync(() => opacityButton.click());
+    const opacity = document.querySelector<HTMLInputElement>('.fray-native-color-picker input[aria-label="Responsive color opacity"]');
     check(opacity, 'Opacity input is missing');
-    flushSync(() => opacity.focus());
     editText(opacity, '70%');
     flushSync(() => opacity.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     check(value.includes('0.7') || value.toLowerCase().endsWith('b3'), 'Editing opacity must update the color alpha');
@@ -4062,6 +4211,15 @@ export function testResponsiveColorField(): void {
     check(document.querySelector('.fray-native-color-picker [aria-label="Responsive color hue channel"]') &&
       document.querySelector('.fray-native-color-picker [aria-label="Responsive color saturation"]'),
       'HSL format must expose hue and saturation');
+    selectDropdown(formatDropdown, 'hex');
+    const selectedHex = document.querySelector<HTMLInputElement>('[aria-label="Responsive color hex"]');
+    check(selectedHex && formatDropdown.textContent?.includes('HEX') &&
+      !document.querySelector('[aria-label="Responsive color hue channel"]'),
+    'Selecting HEX must replace HSL channels');
+    flushSync(() => selectedHex.focus());
+    editText(selectedHex, '#fedcba');
+    flushSync(() => selectedHex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.toLowerCase() === '#fedcbab3', `HEX edits after switching formats must preserve opacity: ${value}`);
     flushSync(() => trigger.click());
     const beforeKeyword = value;
     const keywords = field.querySelector<HTMLButtonElement>('[aria-label="Responsive color keywords"]');
@@ -4115,8 +4273,9 @@ export function testResponsiveColorField(): void {
  * Exercises the shared recent palette through the Engine-backed workbench boundary.
  * A saved snapshot is loaded again to represent a fresh renderer session.
  * See {@link NativeColorField} for the picker that consumes the palette.
+ * @returns A promise that resolves after the palette interactions finish.
  */
-export function testSharedRecentColors(): void {
+export async function testSharedRecentColors(): Promise<void> {
   const edits: StyleWorkbenchEdit[] = [];
   styleWorkbenchHub.initialize(initialStyleWorkbenchColumns);
   styleWorkbenchHub.reset();
@@ -4139,14 +4298,23 @@ export function testSharedRecentColors(): void {
     const first = host.querySelector<HTMLButtonElement>('[aria-label^="Recent first:"]');
     check(first, 'First recent-color field is missing');
     flushSync(() => first.click());
+    flushSync(() => first.click());
+    check(edits.length === 0, 'Opening and closing an unchanged picker must not save a recent color');
+    flushSync(() => first.click());
     const hex = document.querySelector<HTMLInputElement>('[aria-label="Recent first hex"]');
     check(hex, 'Recent-color hex input is missing');
     flushSync(() => hex.focus());
+    editText(hex, '#445566');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(edits.length === 0, 'Changing a color must not update recent colors while the picker is open');
+    flushSync(() => hex.focus());
     editText(hex, '#abcdef');
     flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(edits.length === 0, 'Further color changes must not save intermediate recent colors');
+    flushSync(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
     const saved = edits.at(-1);
     check(saved && parseRecentColors(saved.drafts)[0].toLowerCase() === '#abcdef80',
-      'Completed colors must be sent to the Engine with alpha preserved');
+      'Closing a changed picker must send its final color to the Engine with alpha preserved');
     flushSync(() => styleWorkbenchHub.announce({ ...saved, error: '' }));
     flushSync(() => root.render(<React.Fragment />));
     styleWorkbenchHub.reset();
@@ -4155,17 +4323,59 @@ export function testSharedRecentColors(): void {
     const second = host.querySelector<HTMLButtonElement>('[aria-label^="Recent second:"]');
     check(second, 'Second recent-color field is missing');
     flushSync(() => second.click());
+    await new Promise((resolve) => setTimeout(resolve, 200));
     const recent = document.querySelector<HTMLButtonElement>('[aria-label="Recent color #abcdef80"]');
     check(recent, 'Saved recent colors must be shared with another field after reload');
+    const picker = recent.closest<HTMLElement>('.fray-native-color-picker');
+    check(picker, 'Recent color picker is missing');
+    const recentRow = picker.querySelector<HTMLElement>('[aria-label="Recent second recent colors"]');
+    const themeRow = picker.querySelector<HTMLElement>('[aria-label="Recent second theme colors"]');
+    check(recentRow && themeRow && recentRow.contains(recent) && recentRow.querySelector('.fray-color-picker-empty-swatch') &&
+      themeRow.querySelector('.fray-color-picker-empty-swatch') && !themeRow.querySelector('button') &&
+      picker.textContent?.includes('Recent') && picker.textContent?.includes('Theme'),
+    'Recent and Theme palettes must include labeled empty slots without interactive theme colors');
+    recentRow.style.width = '120px';
+    const narrow = recent.getBoundingClientRect();
+    recentRow.style.width = '360px';
+    const wide = recent.getBoundingClientRect();
+    recentRow.style.width = '';
+    check(wide.width > narrow.width && narrow.height === 16 && wide.height === 16,
+      'Recent color slots must stretch in width while retaining their height');
     flushSync(() => recent.click());
     check(host.querySelector('[aria-label^="Recent second: #abcdef80"]'),
       'Choosing a shared recent color must update the second field');
+    check(edits.at(-1) === saved, 'Selecting a recent color must not save it again before closing the picker');
     const last = edits.at(-1);
     if (last && last !== saved) flushSync(() => styleWorkbenchHub.announce({ ...last, error: '' }));
+    const manyColors = Array.from({ length: 18 }, (_, index) => `#${index.toString(16).padStart(6, '0')}`);
+    const current = styleWorkbenchHub.current();
+    const drafts = JSON.stringify({ ...JSON.parse(current.drafts), recentColors: manyColors });
+    flushSync(() => styleWorkbenchHub.update(current.columns, drafts));
+    recentRow.style.width = '120px';
+    const allRecent = recentRow.querySelectorAll<HTMLButtonElement>('button');
+    check(allRecent.length === 6 && [...allRecent].every((item, index) =>
+      item.getAttribute('aria-label') === `Recent color ${manyColors[index]}`) &&
+      parseRecentColors(styleWorkbenchHub.current().drafts).length === manyColors.length,
+    'Only the six newest recent colors should be displayed without deleting older saved colors');
+    recentRow.style.width = '';
+    const expanded = edits.at(-1);
+    if (expanded) flushSync(() => styleWorkbenchHub.announce({ ...expanded, error: '' }));
+    styleWorkbenchHub.setSender(null);
+    flushSync(() => second.click());
+    check(host.querySelector('[role="alert"]')?.textContent?.includes('Style workbench messaging is unavailable'),
+      'A recent-color save failure must remain visible after the picker closes');
+    let recovery = 0;
+    styleWorkbenchHub.setSender((edit) => edits.push(edit));
+    styleWorkbenchHub.setRequester((id = 0) => { recovery = id; });
+    flushSync(() => styleWorkbenchHub.retry());
+    const retained = styleWorkbenchHub.current();
+    flushSync(() => styleWorkbenchHub.announce({ columns: retained.columns, drafts: retained.drafts,
+      epoch: retained.epoch, edit: 0, snapshotId: recovery, error: '' }));
   } finally {
     flushSync(() => root.unmount());
     host.remove();
     styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.setRequester(null);
     styleWorkbenchHub.reset();
   }
 }
@@ -4210,6 +4420,10 @@ export function testColorPickerContainer(): void {
   check(picker && reference && field, 'Color picker or menu reference is missing');
   check(picker.dataset.frayVariant === 'fray-container-autocomplete-list',
     'Color picker must use the shared dropdown list Container variant');
+  check(getComputedStyle(picker).borderLeftColor === getComputedStyle(field).borderLeftColor &&
+    getComputedStyle(picker).borderLeftWidth === getComputedStyle(field).borderLeftWidth &&
+    getComputedStyle(picker).borderLeftStyle === getComputedStyle(field).borderLeftStyle,
+  'The default color picker outline must match its field');
   check(['font-family', 'font-size', 'font-style', 'font-weight', 'line-height'].every((property) =>
     getComputedStyle(picker).getPropertyValue(property) === getComputedStyle(field).getPropertyValue(property)) &&
     getComputedStyle(picker).backgroundColor === getComputedStyle(reference).backgroundColor &&

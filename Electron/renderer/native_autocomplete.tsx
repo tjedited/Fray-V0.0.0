@@ -6,7 +6,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { autocompleteVariantHub, containerVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
-import { copyNativeMenuTypography, positionNativeMenu } from './native_menu_placement';
+import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
 
@@ -130,7 +130,6 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     }
     position();
     window.addEventListener('resize', position);
-    window.addEventListener('scroll', position, true);
     const observer = new ResizeObserver(position);
     if (input.current) observer.observe(input.current);
     if (measure.current) observer.observe(measure.current);
@@ -139,10 +138,10 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', position);
-      window.removeEventListener('scroll', position, true);
       if (field) {
         delete field.dataset.menuSide;
         delete field.dataset.menuJoin;
+        delete field.dataset.menuRowRight;
       }
     };
   }, [shown, matches.length, snapshot, containers, previewState]);
@@ -230,7 +229,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       data-preview-keyboard-focus={previewState?.keyboardFocus ? '' : undefined} />
     <span className="fray-native-menu-indicator" aria-hidden="true" />
     </span>
-    {shown && createPortal(<div><NativeContainer ref={list} variant="fray-container-autocomplete-list"
+    {shown && createPortal(<div className="fray-native-menu-portal"><NativeContainer ref={list} variant="fray-container-autocomplete-list"
       id={`${id}-list`} className="fray-native-autocomplete-list" role="listbox"
       aria-label={label} aria-hidden={!visible || undefined} onScroll={(event) => {
         const top = event.currentTarget.scrollTop;
@@ -253,6 +252,6 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       })}
       <div role="presentation" style={{ height: (matches.length - last) * view.rowHeight }} />
       </div>
-    </NativeContainer></div>, document.body)}
+    </NativeContainer></div>, nativeMenuHost(input.current))}
   </>;
 }

@@ -448,22 +448,26 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
         data-dropdown-fill={!cssMode && !numeric && !colorField && keyword && draft === undefined ? '' : undefined}
         data-color-fill={!cssMode && colorField && draft === undefined ? '' : undefined}
         role="group" tabIndex={0} aria-label={`${componentLabel} property${selected.has(draftKey) ? ', selected' : ''}`}
-        onFocusCapture={onPreview} onMouseEnter={onPreview}
+        onFocusCapture={(event) => {
+          onPreview();
+          if (event.target instanceof HTMLInputElement && event.currentTarget.contains(event.target) && !selected.has(draftKey))
+            onSelect(draftKey, { shiftKey: false, metaKey: false, ctrlKey: false });
+        }} onMouseEnter={onPreview}
         onPointerDownCapture={(event) => {
+          if (event.button !== 0 || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
           gesture.current = Symbol('shorthand-component');
-          if (event.button !== 0 || !(event.target instanceof Element)) return;
           if ((event.metaKey || event.ctrlKey || event.shiftKey) && event.target.closest('button, input, textarea, [role="combobox"]')) {
             event.preventDefault();
             event.stopPropagation();
             const remainsSelected = onSelect(draftKey, event);
             if (remainsSelected) event.currentTarget.focus({ preventScroll: true });
-          } else if ((event.target.closest('.fray-native-dropdown[data-width-mode="fill"]') ||
+          } else if ((event.target.closest('input') || event.target.closest('.fray-native-dropdown[data-width-mode="fill"]') ||
               event.target.closest('.fray-native-color-field')) && !selected.has(draftKey)) {
             onSelect(draftKey, event);
           }
         }}
         onPointerDown={(event) => {
-          if (event.button !== 0 || !(event.target instanceof Element)) return;
+          if (event.button !== 0 || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
           if (event.target.closest('button, input, textarea, [role="combobox"]') &&
               !event.metaKey && !event.ctrlKey && !event.shiftKey) return;
           event.preventDefault();
@@ -716,6 +720,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * Renders one shared property catalog for independently selected component columns.
  * Comparison columns need the same rows while reading and editing their own registries and states.
  * It keeps drafts keyed by column and selection, like separate notes alongside a common property list.
+ * Editing an input selects its value while preserving any selection that already includes it.
  * See {@link NativeComponentProperties} for the single-component adapter.
  * @param props.columns Independent component and variation selections.
  * @param props.hasAnyDraft Whether raw CSS contains an unfinished draft.
@@ -1036,7 +1041,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
 
   /**
    * Selects a cell using the same single, toggle, and range gestures as the Console.
-   * Editing controls remain separate so ordinary editing does not clear a selection.
+   * Editing an unselected input selects its cell; an already selected input preserves its peers.
    * This moves a selection marker on the grid; see {@link clickSelection}.
    * @param key Cell identity.
    * @param event Pointer or keyboard modifiers.
@@ -1750,7 +1755,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
-                  onFocusCapture={column.onPreview}
+                  onFocusCapture={(event) => {
+                    column.onPreview();
+                    if (event.target instanceof HTMLInputElement && event.currentTarget.contains(event.target) && !selected.has(key))
+                      selectCell(key, { shiftKey: false, metaKey: false, ctrlKey: false });
+                  }}
                   onPointerDownCapture={(event) => {
                     if (event.button !== 0 || !(event.target instanceof Element)) return;
                     if ((event.metaKey || event.ctrlKey || event.shiftKey) &&
@@ -1763,6 +1772,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       (remainsSelected ? event.currentTarget : propertiesRef.current)?.focus({ preventScroll: true });
                       return;
                     }
+                    if (event.target.closest('input') && event.currentTarget.contains(event.target) && !selected.has(key))
+                      selectCell(key, event);
                     if (fullDropdown && event.target.closest('.fray-native-dropdown[data-width-mode="fill"]')) {
                       if (!selected.has(key)) selectCell(key, event);
                       return;

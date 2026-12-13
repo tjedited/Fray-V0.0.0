@@ -1,18 +1,17 @@
 .fray-color-picker-portal {
-  position: fixed;
-  inset: 0;
   pointer-events: none;
-  z-index: 10000;
 }
 
 .fray-color-picker-portal .fray-native-color-picker {
   position: fixed;
   pointer-events: auto;
   padding: 8px;
-  min-width: 190px;
-  width: 220px;
   overflow: auto;
   font: inherit;
+}
+
+.fray-native-dropdown-list.fray-color-picker-nested-menu {
+  z-index: 10001;
 }
 
 .fray-color-picker-row {
@@ -36,6 +35,32 @@
 
 .fray-color-picker-row > .fray-native-dropdown {
   flex: none;
+}
+
+.fray-color-picker-channels {
+  justify-content: flex-end;
+}
+
+.fray-color-picker-channels .fray-color-picker-scrubbable {
+  flex: 0 1 auto;
+}
+
+.fray-color-picker-row input.fray-color-picker-hex {
+  flex: 0 1 8ch;
+  width: 8ch;
+}
+
+.fray-color-picker-scrubbable {
+  display: flex;
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.fray-color-picker-scrubbable > .fray-scrubbing-value {
+  max-width: 100%;
+  min-width: 0;
+  text-align: right;
 }
 
 .fray-color-picker-radial-geometry {
@@ -142,17 +167,32 @@
   pointer-events: auto;
 }
 
-.fray-color-picker-recent {
+.fray-color-picker-palette {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: minmax(44px, 20%) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fray-color-picker-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 5px;
 }
 
-.fray-color-picker-recent button {
-  aspect-ratio: 1;
+.fray-color-picker-swatches button,
+.fray-color-picker-empty-swatch {
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
+  height: 16px;
   border: 1px solid #777;
   border-radius: 3px;
+}
+
+.fray-color-picker-empty-swatch {
+  background: #555;
 }
 
 .fray-native-color-field {
