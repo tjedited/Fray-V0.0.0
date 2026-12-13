@@ -10,6 +10,7 @@ import { nativeMenuFont, positionNativeMenu } from './native_menu_placement';
  * Keeps a closing menu mounted while its field and list reverse their opening motion.
  * A single reversible timeline prevents interrupted transitions from jumping. It acts like a
  * folding hinge: the field starts expanding, then snaps open as the list unfolds from its joined edge.
+ * Closing retains the last visible side until the reverse animation finishes.
  * See {@link positionNativeMenu} for viewport placement.
  * @param control Trigger or editable input.
  * @param menu Portaled list.
@@ -48,7 +49,12 @@ export function useNativeMenuMotion(
     const field = control.current;
     const list = menu.current;
     if (!field || !list || !shown) return;
-    if (open) setRetained(true);
+    if (open) {
+      delete list.dataset.menuClosingSide;
+      setRetained(true);
+    } else if (!list.dataset.menuClosingSide && list.dataset.menuSide) {
+      list.dataset.menuClosingSide = list.dataset.menuSide;
+    }
 
     /**
      * Applies the current timeline position to current dimensions and viewport placement.

@@ -19,6 +19,7 @@ import autocompleteCss from './Fray Styles/01 Basic Components/fray_native_autoc
 import accordionCss from './Fray Styles/01 Basic Components/fray_native_accordion.css?raw';
 import scrollableTextCss from './Fray Styles/01 Basic Components/fray_scrubbing_value.css?raw';
 import sliderCss from './Fray Styles/01 Basic Components/fray_native_slider.css?raw';
+import angleCss from './Fray Styles/01 Basic Components/fray_native_angle.css?raw';
 
 /** CSS states in stylesheet order; ordinary CSS specificity and cascade decide overlapping states. */
 export const buttonVariantStates = ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const;
@@ -337,6 +338,18 @@ export const builtInSliderVariants: readonly ButtonVariant[] = Object.freeze([Ob
     hover: builtInDeclarations('.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:hover:not(:disabled)', sliderCss),
     keyboardFocus: builtInDeclarations('.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:focus-visible', sliderCss),
     disabled: builtInDeclarations('.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:disabled', sliderCss),
+    enabled: '', pressed: '', focused: '',
+  }),
+})]);
+
+/** Packaged Angle dial appearance. */
+export const builtInAngleVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-angle-default', name: 'Fray Angle Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]', angleCss),
+    hover: builtInDeclarations('.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:hover:not(:disabled)', angleCss),
+    keyboardFocus: builtInDeclarations('.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:focus-visible', angleCss),
+    disabled: builtInDeclarations('.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:disabled', angleCss),
     enabled: '', pressed: '', focused: '',
   }),
 })]);
@@ -723,6 +736,19 @@ export function scrollableTextVariantCss(variants: readonly ButtonVariant[], pre
  */
 export function sliderVariantCss(variants: readonly ButtonVariant[], preview = false): string {
   return variantCss(variants, preview ? 'fray-native-slider-preview' : 'fray-native-slider',
+    preview ? previewSelectors : selectors);
+}
+
+/**
+ * Generates scoped Angle styles for dials or interactive previews.
+ * Button state selectors style the dial while its needle inherits its color.
+ * The stylesheet addresses each compass separately; see {@link builtInAngleVariants}.
+ * @param variants Angle variants.
+ * @param preview Whether to target editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function angleVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return variantCss(variants, preview ? 'fray-native-angle-preview' : 'fray-native-angle',
     preview ? previewSelectors : selectors);
 }
 

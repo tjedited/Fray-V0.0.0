@@ -871,7 +871,7 @@
   transition: none;
 }
 
-.style-editor .style-editor-property-line .fray-native-container.style-editor-property-value:has(
+.style-editor .style-editor-property-line .fray-native-container.style-editor-property-value[data-selected="true"]:has(
   :is(.fray-native-dropdown, .fray-native-autocomplete, .fray-native-color-field)[data-menu-side]
 ) {
   border-left-color: #fff;

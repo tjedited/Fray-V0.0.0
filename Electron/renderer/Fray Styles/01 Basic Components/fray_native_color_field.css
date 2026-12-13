@@ -8,6 +8,9 @@
   padding: 8px;
   overflow: auto;
   font: inherit;
+  container: fray-color-picker / inline-size;
+  --fray-gradient-stop-size: 9.5px;
+  --fray-color-picker-label-min-width: max(44px, calc(3ch + 27px));
 }
 
 .fray-native-dropdown-list.fray-color-picker-nested-menu {
@@ -21,7 +24,7 @@
   margin: 8px 0;
 }
 
-.fray-color-picker-row input {
+.fray-color-picker-row input:not(.fray-native-text-field) {
   box-sizing: border-box;
   flex: 1 1 0;
   width: 0;
@@ -38,16 +41,51 @@
 }
 
 .fray-color-picker-channels {
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: minmax(var(--fray-color-picker-label-min-width), 20%) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.fray-color-picker-channels > .fray-native-dropdown[data-fray-variant] {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  color: #8a8a8a;
+}
+
+.fray-color-picker-channels > .fray-native-dropdown[aria-expanded="true"] {
+  color: #fff;
+  border-color: #fff;
+}
+
+.fray-color-picker-channel-values {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.fray-color-picker-channels:not([data-format="hex"]) .fray-color-picker-channel-values {
+  flex-wrap: wrap;
 }
 
 .fray-color-picker-channels .fray-color-picker-scrubbable {
   flex: 0 1 auto;
+  justify-content: flex-start;
 }
 
-.fray-color-picker-row input.fray-color-picker-hex {
-  flex: 0 1 8ch;
-  width: 8ch;
+.fray-color-picker-channels input.fray-color-picker-hex {
+  flex: 0 1 auto;
+  width: auto;
+  height: 100%;
+  field-sizing: content;
+  color: #8a8a8a;
+  text-align: left;
+}
+
+.fray-color-picker-channels input.fray-color-picker-hex:focus {
+  color: #fff;
 }
 
 .fray-color-picker-scrubbable {
@@ -63,10 +101,12 @@
   text-align: right;
 }
 
-.fray-color-picker-radial-geometry {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+.fray-color-picker-mode {
+  justify-content: flex-start;
+}
+
+.fray-color-picker-mode > .fray-native-dropdown {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -83,7 +123,7 @@
   font: inherit;
 }
 
-.fray-color-picker-row > button:not(.fray-native-dropdown) {
+.fray-color-picker-row > button:not(.fray-native-dropdown, .fray-scrubbing-value) {
   flex: none;
   border: 0;
   padding: 2px;
@@ -96,10 +136,65 @@
   border-radius: 4px;
 }
 
+.fray-color-picker-row > button:is(.fray-color-picker-repeat, .fray-color-picker-reverse) {
+  color: #8a8a8a;
+  line-height: 1;
+}
+
+.fray-color-picker-row > button:is(.fray-color-picker-repeat, .fray-color-picker-reverse):is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: #fff;
+  outline: none;
+}
+
 .fray-color-picker-plane {
   display: flex;
   gap: 8px;
   height: 100px;
+}
+
+@container fray-color-picker (min-width: 380px) {
+  .fray-color-picker-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 12px;
+  }
+
+  .fray-color-picker-details {
+    min-width: 0;
+  }
+
+  .fray-color-picker-plane {
+    align-self: stretch;
+    height: auto;
+    min-height: 100px;
+  }
+
+  .fray-color-picker-details .fray-color-picker-channels {
+    margin-top: 0;
+    align-items: start;
+  }
+
+  .fray-color-picker-channel-values {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-channel-values {
+    display: contents;
+  }
+
+  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-hex {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-channel {
+    grid-column: 2;
+    grid-row: 2;
+  }
 }
 
 .fray-color-picker-area {
@@ -112,8 +207,9 @@
 
 .fray-color-picker-area > span {
   position: absolute;
-  width: 10px;
-  height: 10px;
+  box-sizing: border-box;
+  width: var(--fray-gradient-stop-size);
+  height: var(--fray-gradient-stop-size);
   border: 1px solid #fff;
   border-radius: 50%;
   box-shadow: 0 0 2px #000;
@@ -133,8 +229,9 @@
 
 .fray-color-picker-hue::-webkit-slider-thumb {
   appearance: none;
-  width: 12px;
-  height: 12px;
+  box-sizing: border-box;
+  width: var(--fray-gradient-stop-size);
+  height: var(--fray-gradient-stop-size);
   border: 1px solid #fff;
   border-radius: 50%;
   background: transparent;
@@ -142,37 +239,88 @@
 }
 
 .fray-color-picker-stops {
+  position: relative;
   display: grid;
   min-height: 18px;
   margin-top: 8px;
+  cursor: copy;
+}
+
+.fray-color-picker-stops::before {
+  content: "";
+  position: absolute;
+  inset: 50% calc(var(--fray-gradient-stop-size) / 2) auto;
+  height: 1px;
+  background: var(--fray-stop-gradient);
+  pointer-events: none;
 }
 
 .fray-color-picker-stops input {
   appearance: none;
+  position: relative;
+  z-index: 1;
   grid-area: 1 / 1;
   width: 100%;
   margin: 0;
   background: transparent;
   pointer-events: none;
+  --fray-stop-border: #777;
+}
+
+.fray-color-picker-stops input:hover,
+.fray-color-picker-stops input[data-selected="true"] {
+  --fray-stop-border: #fff;
 }
 
 .fray-color-picker-stops input::-webkit-slider-thumb {
   appearance: none;
-  width: 12px;
-  height: 12px;
-  border: 1px solid #fff;
+  box-sizing: border-box;
+  width: var(--fray-gradient-stop-size);
+  height: var(--fray-gradient-stop-size);
+  border: 1px solid var(--fray-stop-border);
   border-radius: 50%;
   background: var(--fray-stop-color);
   box-shadow: 0 0 2px #000;
   pointer-events: auto;
+  cursor: pointer;
+}
+
+.fray-color-picker-row > button.fray-color-picker-stop-position {
+  flex: 0 0 auto;
+  margin-right: auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.fray-color-picker-row label:is(.fray-color-picker-center, .fray-color-picker-channel) {
+  color: #8a8a8a;
+}
+
+.fray-color-picker-row label.fray-color-picker-center {
+  flex: 0 0 auto;
+}
+
+.fray-color-picker-row label:is(.fray-color-picker-center, .fray-color-picker-channel):is(:hover, :has(:focus-visible)) {
+  color: #fff;
+}
+
+.fray-color-picker-center-value {
+  flex: 0 0 auto;
+  min-width: 0;
+  text-align: right;
 }
 
 .fray-color-picker-palette {
   display: grid;
-  grid-template-columns: minmax(44px, 20%) minmax(0, 1fr);
+  grid-template-columns: minmax(var(--fray-color-picker-label-min-width), 20%) minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   margin-top: 8px;
+}
+
+.fray-color-picker-palette > span {
+  color: #8a8a8a;
+  user-select: none;
 }
 
 .fray-color-picker-swatches {

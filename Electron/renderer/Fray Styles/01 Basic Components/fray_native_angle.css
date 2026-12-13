@@ -1,0 +1,45 @@
+.fray-angle-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fray-angle-control > .fray-scrubbing-value {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"] {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: #8a8a8a;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:hover:not(:disabled) {
+  color: #fff;
+}
+
+.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:focus-visible {
+  color: #fff;
+}
+
+.fray-native-angle:where(:not([data-fray-custom]))[data-fray-variant="fray-angle-default"]:disabled {
+  cursor: default;
+}
+
+.fray-native-angle-indicator {
+  display: block;
+  width: 1px;
+  height: 100%;
+  margin: auto;
+  background: linear-gradient(to bottom, currentColor 0 42%, transparent 42%);
+  pointer-events: none;
+}

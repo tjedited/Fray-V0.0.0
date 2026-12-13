@@ -3,8 +3,8 @@
  * @module
  */
 import {
-  buttonVariantCss, iconButtonVariantCss, buttonVariantStates, builtInButtonVariants, builtInIconButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants,
-  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration, variantDeclarationValue,
+  buttonVariantCss, iconButtonVariantCss, buttonVariantStates, builtInButtonVariants, builtInIconButtonVariants, builtInTextVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInAngleVariants,
+  containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, angleVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration, variantDeclarationValue,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
@@ -38,7 +38,7 @@ export interface ButtonVariantOperation {
 }
 
 /** Component catalogs stored together in the native variant registry. */
-export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'dropdown' | 'autocomplete' | 'accordion' | 'scrollable-text' | 'slider';
+export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'dropdown' | 'autocomplete' | 'accordion' | 'scrollable-text' | 'slider' | 'angle';
 interface Catalog {
   variants: readonly ButtonVariant[];
   overrides: readonly BuiltInButtonOverride[];
@@ -58,6 +58,7 @@ const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
   accordion: builtInAccordionVariants,
   'scrollable-text': builtInScrollableTextVariants,
   slider: builtInSliderVariants,
+  angle: builtInAngleVariants,
 };
 const listeners = new Set<() => void>();
 let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
@@ -77,6 +78,7 @@ let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   accordion: { variants: builtInAccordionVariants, builtInOverrides: [], ready: false, error: '' },
   'scrollable-text': { variants: builtInScrollableTextVariants, builtInOverrides: [], ready: false, error: '' },
   slider: { variants: builtInSliderVariants, builtInOverrides: [], ready: false, error: '' },
+  angle: { variants: builtInAngleVariants, builtInOverrides: [], ready: false, error: '' },
 };
 let sender: ((operation: ButtonVariantOperation) => void) | null = null;
 let buttonStyle: HTMLStyleElement | null = null;
@@ -95,6 +97,7 @@ let autocompleteStyle: HTMLStyleElement | null = null;
 let accordionStyle: HTMLStyleElement | null = null;
 let scrollableTextStyle: HTMLStyleElement | null = null;
 let sliderStyle: HTMLStyleElement | null = null;
+let angleStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
@@ -142,7 +145,7 @@ function legacyContainerOverride(override: BuiltInButtonOverride): ButtonVariant
  * @param error Storage error, if any.
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
-  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle) throw new Error('Component variant registry is not initialized.');
+  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle || !angleStyle) throw new Error('Component variant registry is not initialized.');
   const storedWindowSettings = windowSettingsFromRegistry(contents);
   currentWindowSizes ??= {
     main: { width: storedWindowSettings.main.width ?? defaultWindowSizes.main.width,
@@ -157,7 +160,7 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   if (JSON.stringify(nextWindowSettings) !== JSON.stringify(windowSettings))
     windowSettings = Object.freeze({ main: Object.freeze(nextWindowSettings.main), loading: Object.freeze(nextWindowSettings.loading) });
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
-  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider'] as const) {
+  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider', 'angle'] as const) {
     const { variants, overrides } = catalogs[kind];
     const compatibility = kind === 'container'
       ? overrides.flatMap((override) => { const legacy = legacyContainerOverride(override); return legacy ? [legacy] : []; })
@@ -187,7 +190,8 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
     else if (kind === 'autocomplete') autocompleteStyle.textContent = autocompleteVariantCss(styled);
     else if (kind === 'accordion') accordionStyle.textContent = accordionVariantCss(styled);
     else if (kind === 'scrollable-text') scrollableTextStyle.textContent = scrollableTextVariantCss(styled);
-    else sliderStyle.textContent = sliderVariantCss(styled);
+    else if (kind === 'slider') sliderStyle.textContent = sliderVariantCss(styled);
+    else angleStyle.textContent = angleVariantCss(styled);
     next[kind] = {
       variants: Object.freeze([...builtins, ...variants]),
       builtInOverrides: Object.freeze([...overrides]), ready: true, error,
@@ -222,6 +226,7 @@ function publishError(error: string, ready = true): void {
     accordion: { ...snapshots.accordion, ready, error },
     'scrollable-text': { ...snapshots['scrollable-text'], ready, error },
     slider: { ...snapshots.slider, ready, error },
+    angle: { ...snapshots.angle, ready, error },
   };
   for (const listener of [...listeners]) listener();
 }
@@ -351,7 +356,13 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(sliderContents, builtInSliderVariants),
     overrides: parseBuiltInButtonOverrides(sliderContents, builtInSliderVariants),
   };
-  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, dropdown, autocomplete, accordion, 'scrollable-text': scrollableText, slider };
+  const angleContents = 'angle' in parsed ? JSON.stringify(parsed.angle) : initialContents;
+  if (typeof angleContents !== 'string') throw new Error('Invalid Angle variant registry.');
+  const angle = {
+    variants: parseButtonVariants(angleContents, builtInAngleVariants),
+    overrides: parseBuiltInButtonOverrides(angleContents, builtInAngleVariants),
+  };
+  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, dropdown, autocomplete, accordion, 'scrollable-text': scrollableText, slider, angle };
 }
 
 /**
@@ -392,6 +403,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
   const accordion = current('accordion');
   const scrollableText = current('scrollable-text');
   const slider = current('slider');
+  const angle = current('angle');
   const savedWindows = windowSettingsFromRegistry(contents);
   /**
    * Retains dimensions already in the historical document rather than recording current sizes.
@@ -422,6 +434,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
     accordion: { version: 1, variants: accordion.variants, builtins: accordion.overrides },
     scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
+    angle: { version: 1, variants: angle.variants, builtins: angle.overrides },
     window: parseWindowSettingsSet({ main: historyWindow('main'), loading: historyWindow('loading') }),
   });
   const checked = parseCatalogs(next);
@@ -535,11 +548,11 @@ export function updateComponentProperties(updates: readonly ComponentPropertyUpd
 function createVariantHub(kind: ComponentKind) {
   const label = kind === 'button' ? 'Button' : kind === 'icon-button' ? 'Icon Button' : kind === 'text' ? 'Text' : kind === 'container' ? 'Container' :
     kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' :
-      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'dropdown' ? 'Dropdown Menu' : kind === 'autocomplete' ? 'Autocomplete' : kind === 'accordion' ? 'Accordion Group' : kind === 'scrollable-text' ? 'Scrollable Text' : 'Slider';
+      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'dropdown' ? 'Dropdown Menu' : kind === 'autocomplete' ? 'Autocomplete' : kind === 'accordion' ? 'Accordion Group' : kind === 'scrollable-text' ? 'Scrollable Text' : kind === 'slider' ? 'Slider' : 'Angle';
   return {
     /** Installs variant stylesheets without changing existing MUI styles. */
     initialize(): void {
-      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && dropdownStyle && autocompleteStyle && accordionStyle && scrollableTextStyle && sliderStyle) return;
+      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && dropdownStyle && autocompleteStyle && accordionStyle && scrollableTextStyle && sliderStyle && angleStyle) return;
       buttonStyle = document.createElement('style');
       buttonStyle.id = 'fray-native-button-variants';
       iconButtonStyle = document.createElement('style');
@@ -572,7 +585,9 @@ function createVariantHub(kind: ComponentKind) {
       scrollableTextStyle.id = 'fray-scrollable-text-variants';
       sliderStyle = document.createElement('style');
       sliderStyle.id = 'fray-native-slider-variants';
-      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle);
+      angleStyle = document.createElement('style');
+      angleStyle.id = 'fray-native-angle-variants';
+      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle, angleStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
     current(): ButtonVariantSnapshot { return snapshots[kind]; },
@@ -889,3 +904,6 @@ export const accordionVariantHub = createVariantHub('accordion');
 export const scrollableTextVariantHub = createVariantHub('scrollable-text');
 /** Slider view of the shared component-variant registry. */
 export const sliderVariantHub = createVariantHub('slider');
+
+/** Angle view of the shared component-variant registry. */
+export const angleVariantHub = createVariantHub('angle');

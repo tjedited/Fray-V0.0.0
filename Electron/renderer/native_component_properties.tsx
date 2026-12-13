@@ -838,8 +838,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       if (pendingOutside !== undefined) window.clearTimeout(pendingOutside);
       if (event.target instanceof Element && propertiesRef.current?.contains(event.target)) {
         if (event.target.closest('.style-editor-property-row')) return;
-        clearSelection();
-        return;
       }
       pendingOutside = window.setTimeout(() => {
         pendingOutside = undefined;

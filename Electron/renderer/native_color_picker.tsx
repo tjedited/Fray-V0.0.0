@@ -4,11 +4,15 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
+import RepeatIcon from '@mui/icons-material/Repeat';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { convert, createPicker, formatColor, gradientAngle, gradientCenter, parseColor, toHexDigits, toSrgb,
   type Color, type PickerMode } from '@orshot/colorshot';
 import { NativeContainer } from './native_container';
 import { NativeDropdown } from './native_dropdown';
 import { NativeScrollableText } from './native_scrollable_text';
+import { NativeAngle } from './native_angle';
+import { NativeTextField } from './native_text_field';
 import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import { parseRecentColors, rememberRecentColor } from './color_recent';
@@ -37,21 +41,22 @@ export interface NativeColorPickerProps {
  * Edits one numeric or textual picker value while keeping unfinished text local.
  * Invalid input reverts on blur instead of overwriting the selected color.
  * Like a pencil note, it becomes permanent only after validation; see {@link NativeColorPicker}.
- * @param props Label, value, optional class, and validation callback.
+ * @param props Label, value, optional class and text-field appearance, and validation callback.
  * @returns One accessible input.
  */
-function PickerInput({ label, value, className, onCommit }: {
-  label: string; value: string; className?: string; onCommit: (value: string) => boolean;
+function PickerInput({ label, value, className, textField, onCommit }: {
+  label: string; value: string; className?: string; textField?: boolean; onCommit: (value: string) => string | null;
 }): React.JSX.Element {
   const [draft, setDraft] = React.useState(value);
   const [editing, setEditing] = React.useState(false);
   const [invalid, setInvalid] = React.useState(false);
   const cancel = React.useRef(false);
   React.useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
-  return <input aria-label={label} className={className} value={draft} aria-invalid={invalid || undefined}
+  const Input = textField ? NativeTextField : 'input';
+  return <Input aria-label={label} className={className} value={draft} aria-invalid={invalid || undefined}
     onFocus={() => setEditing(true)} onChange={(event) => { setDraft(event.target.value); setInvalid(false); }}
     onBlur={() => {
-      if (!cancel.current && draft !== value && !onCommit(draft)) setDraft(value);
+      if (!cancel.current) setDraft(draft === value ? value : onCommit(draft) ?? value);
       cancel.current = false;
       setEditing(false);
       setInvalid(false);
@@ -59,7 +64,8 @@ function PickerInput({ label, value, className, onCommit }: {
     onKeyDown={(event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        if (draft === value || onCommit(draft)) { cancel.current = true; event.currentTarget.blur(); }
+        const accepted = draft === value ? value : onCommit(draft);
+        if (accepted !== null) { setDraft(accepted); cancel.current = true; event.currentTarget.blur(); }
         else setInvalid(true);
       } else if (event.key === 'Escape') {
         event.stopPropagation();
@@ -74,6 +80,7 @@ function PickerInput({ label, value, className, onCommit }: {
  * Opens a Fray-styled color surface, preserving the engine's live/commit boundary.
  * A portal avoids clipped panels and a shared container keeps the picker consistent with menus.
  * Color and gradient controls work like a palette and its adjustable paint stops.
+ * The rail adds stops by click or Insert; a stop can be removed by right-click or Delete.
  * See {@link createPicker} for color conversion and gradient serialization.
  * @param props Picker state, allowed modes, placement, and callbacks.
  * @returns The portaled picker while it is opening or visible.
@@ -93,6 +100,9 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   const [error, setError] = React.useState('');
   const panel = React.useRef<HTMLDivElement>(null);
   const numericGesture = React.useRef({ active: false, changed: false });
+  const stopPositionGesture = React.useRef({ active: false, changed: false });
+  const stopDrag = React.useRef<{ id: string; pointerId: number; offset: number } | null>(null);
+  const [stopDragOrder, setStopDragOrder] = React.useState<string[] | null>(null);
   const recentSession = React.useRef({ open: false, color: '', pending: '' });
   const shown = useNativeMenuMotion(anchor, panel, open, 'fill', [], '', Infinity, true);
   React.useLayoutEffect(() => { store.setOptions({ modes, ...engineCallbacks }); }, [store, modes, engineCallbacks]);
@@ -163,25 +173,99 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
     session.color = color;
   }
   /**
+   * Adds a stop only when its displayed percentage is unoccupied.
+   * A single marker per position keeps the rail usable like a map with distinct pins.
+   * See {@link moveGradientStop} for moving existing markers.
+   * @param offset Requested position from zero to one.
+   */
+  function addGradientStop(offset: number): void {
+    const position = Math.round(offset * 100);
+    if (store.getState().offsets.some((item) => Math.round(item * 100) === position)) return;
+    store.addStop(position / 100);
+    finish();
+  }
+  /**
+   * Moves a stop while preserving distinct positions when only two remain.
+   * The last pair cannot merge without producing an invalid gradient.
+   * Other collisions are resolved on release; see {@link resolveStopOverlap}.
+   * @param id Stop being moved.
+   * @param offset Requested position from zero to one.
+   */
+  function moveGradientStop(id: string, offset: number): void {
+    const current = store.getState();
+    const position = Math.round(offset * 100);
+    if (current.stops.length <= 2 && current.stops.some((stop, index) =>
+      stop.id !== id && Math.round(current.offsets[index] * 100) === position)) return;
+    store.moveStop(id, position / 100);
+  }
+  /**
+   * Merges stops at a moved marker's position, retaining the moved marker.
+   * Waiting until release allows a marker to pass others without deleting them.
+   * If the last two would overlap, the moved marker returns to a nearby free percentage.
+   * See {@link moveGradientStop} for the two-stop guard.
+   * @param id Stop whose final position is being resolved.
+   */
+  function resolveStopOverlap(id: string): void {
+    let current = store.getState();
+    const selected = current.stops.findIndex((stop) => stop.id === id);
+    if (selected < 0) return;
+    const position = Math.round(current.offsets[selected] * 100);
+    const collisions = current.stops.filter((stop, index) =>
+      stop.id !== id && Math.round(current.offsets[index] * 100) === position);
+    for (const stop of collisions) {
+      if (current.stops.length <= 2) break;
+      store.removeStop(stop.id);
+      current = store.getState();
+    }
+    if (current.stops.some((stop, index) => stop.id !== id && Math.round(current.offsets[index] * 100) === position)) {
+      const occupied = new Set(current.offsets.map((offset) => Math.round(offset * 100)));
+      for (let distance = 1; distance <= 100; distance++) {
+        const available = [position - distance, position + distance].find((candidate) =>
+          candidate >= 0 && candidate <= 100 && !occupied.has(candidate));
+        if (available !== undefined) { store.moveStop(id, available / 100); break; }
+      }
+    }
+  }
+  /**
+   * Resolves a scrubbed stop position when its pointer gesture finishes.
+   * The selected marker stays authoritative through the gesture; see {@link resolveStopOverlap}.
+   */
+  function finishStopPositionGesture(): void {
+    const changed = stopPositionGesture.current.changed;
+    stopPositionGesture.current = { active: false, changed: false };
+    if (!changed) return;
+    const id = store.getState().selectedStopId;
+    if (!id) throw new Error('Cannot finish moving a gradient stop without a selection.');
+    resolveStopOverlap(id);
+    finish();
+  }
+  /**
    * Applies a pointer location to the saturation and brightness plane.
    * Coordinates are clamped to the plane, like moving a marker across a color chart.
+   * The chosen hue is retained even when the previous color was achromatic.
    * @param event Pointer interacting with the plane.
    */
   function setArea(event: React.PointerEvent<HTMLDivElement>): void {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    store.setHsva({ s: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+    store.setHsva({ h: pickerHsva.h, s: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
       v: 1 - Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) });
   }
   /**
    * Updates one color channel while retaining all other channels and opacity.
+   * Achromatic colors retain the hue and black-point saturation chosen in the picker.
    * @param index Channel index.
    * @param text User-supplied channel.
    */
   function channel(index: number, text: string): void {
     const number = Number(text);
-    const source = convert(store.getState().color, format === 'hsl' ? 'hsl' : 'srgb');
+    const current = store.getState();
+    const source = convert(current.color, format === 'hsl' ? 'hsl' : 'srgb');
     const next: Color = { ...source, coords: [...source.coords] };
+    if (format === 'hsl') {
+      if (!Number.isFinite(next.coords[0])) next.coords[0] = current.hsva.h;
+      if (current.hsva.v === 0 && current.color.space !== 'hsl') next.coords[1] = current.hsva.s * 100;
+    }
     next.coords[index] = format === 'hsl' ? number : number / 255;
     store.setColor(next);
     colorChanged();
@@ -230,7 +314,14 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   });
   if (!shown) return null;
   const rgb = toSrgb(state.color).map((part) => String(Math.round(part * 255)));
-  const hsl = convert(state.color, 'hsl').coords.map((part) => String(Math.round((Number.isFinite(part) ? part : 0) * 100) / 100));
+  const hslCoords = [...convert(state.color, 'hsl').coords];
+  if (!Number.isFinite(hslCoords[0])) hslCoords[0] = state.hsva.h;
+  if (state.hsva.v === 0 && state.color.space !== 'hsl') hslCoords[1] = state.hsva.s * 100;
+  // Black has no unique HSV saturation, so retain the chosen HSL saturation for the plane.
+  const pickerHsva = { ...state.hsva,
+    h: Number.isFinite(hslCoords[0]) ? hslCoords[0] : 0,
+    s: state.hsva.v === 0 && state.color.space === 'hsl' ? hslCoords[1] / 100 : state.hsva.s };
+  const hsl = hslCoords.map((part) => String(Math.round((Number.isFinite(part) ? part : 0) * 100) / 100));
   const currentChannels = format === 'hsl' ? hsl : rgb;
   let recent: readonly string[] = [];
   let recentError = recentEnabled ? workbench?.error ?? '' : '';
@@ -239,124 +330,190 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
     catch (problem) { recentError = problem instanceof Error ? problem.message : String(problem); }
   }
   const center = state.gradient ? gradientCenter(state.gradient) : null;
+  // Moving a range input in the DOM during its native drag interrupts the gesture.
+  const renderedStops = stopDragOrder ? [...state.stops].sort((a, b) => {
+    const aIndex = stopDragOrder.indexOf(a.id);
+    const bIndex = stopDragOrder.indexOf(b.id);
+    return (aIndex < 0 ? Infinity : aIndex) - (bIndex < 0 ? Infinity : bIndex);
+  }) : state.stops;
   return createPortal(<div className="fray-color-picker-portal">
     <NativeContainer ref={panel} variant="fray-container-autocomplete-list" className="fray-native-color-picker"
       role="dialog" aria-label={`${label} picker`} onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); trigger.current?.focus(); }
       }}>
-      {modes.length > 1 && <div className="fray-color-picker-row">
-        <NativeDropdown label={`${label} fill type`} listClassName="fray-color-picker-nested-menu"
+      {(modes.length > 1 || state.mode === 'radial') && <div className="fray-color-picker-row fray-color-picker-mode">
+        {modes.length > 1 && <NativeDropdown label={`${label} fill type`} listClassName="fray-color-picker-nested-menu"
           value={state.mode} options={modes.map((mode) => ({ value: mode, label: mode }))}
-          onChange={(next) => { const mode = modes.find((item) => item === next); if (mode) { store.setMode(mode); finish(); } }} />
+          onChange={(next) => { const mode = modes.find((item) => item === next); if (mode) { store.setMode(mode); finish(); } }} />}
+        {state.mode === 'radial' && state.gradient && <>
+          <NativeDropdown label={`${label} radial shape`} listClassName="fray-color-picker-nested-menu" value={state.gradient.shape ?? 'ellipse'}
+            options={['circle', 'ellipse'].map((item) => ({ value: item, label: item }))}
+            onChange={(next) => { if (next === 'circle' || next === 'ellipse') { store.setShape(next); finish(); } }} />
+          <NativeDropdown label={`${label} radial size`} listClassName="fray-color-picker-nested-menu" value={state.gradient.size ?? 'farthest-corner'}
+            options={['closest-side', 'closest-corner', 'farthest-side', 'farthest-corner'].map((item) => ({ value: item, label: item }))}
+            onChange={(next) => { store.setSize(next); finish(); }} />
+        </>}
       </div>}
       {state.gradient && <>
-        <div className="fray-color-picker-row">
-          {(state.mode === 'linear' || state.mode === 'conic') && <label>Angle
-            <PickerInput label={`${label} angle`} value={String(Math.round(gradientAngle(state.gradient)))}
-              onCommit={(text) => { const n = Number(text); if (!text.trim() || !Number.isFinite(n)) return false; store.setAngle(n); finish(); return true; }} />
-          </label>}
-          {state.mode === 'radial' && <div className="fray-color-picker-radial-geometry">
-            <NativeDropdown label={`${label} radial shape`} listClassName="fray-color-picker-nested-menu" value={state.gradient.shape ?? 'ellipse'}
-              options={['ellipse', 'circle'].map((item) => ({ value: item, label: item }))}
-              onChange={(next) => { if (next === 'circle' || next === 'ellipse') { store.setShape(next); finish(); } }} />
-            <NativeDropdown label={`${label} radial size`} listClassName="fray-color-picker-nested-menu" value={state.gradient.size ?? 'farthest-corner'}
-              options={['closest-side', 'closest-corner', 'farthest-side', 'farthest-corner'].map((item) => ({ value: item, label: item }))}
-              onChange={(next) => { store.setSize(next); finish(); }} />
-          </div>}
-        </div>
         <div className="fray-color-picker-stops" aria-label={`${label} gradient stops`}
-          style={{ background: `linear-gradient(90deg, ${state.stops.map((stop, index) => `${stop.color} ${state.offsets[index] * 100}%`).join(', ')})` }}
-          onDoubleClick={(event) => {
+          style={{ '--fray-stop-gradient': `linear-gradient(90deg, ${state.stops.map((stop, index) => `${stop.color} ${state.offsets[index] * 100}%`).join(', ')})` } as React.CSSProperties}
+          tabIndex={0} role="group" aria-keyshortcuts="Insert"
+          aria-description="Click the rail or press Insert to add a stop. Right-click a stop or press Delete on a focused stop to remove it."
+          onKeyDown={(event) => {
+            if (event.key === 'Insert') { event.preventDefault(); addGradientStop(.5); }
+          }}
+          onClick={(event) => {
+            if (event.target !== event.currentTarget || event.detail === 0) return;
             const rect = event.currentTarget.getBoundingClientRect();
-            if (rect.width) { store.addStop(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))); finish(); }
-          }}>
-          {state.stops.map((stop, index) => <input key={stop.id} type="range" min="0" max="100" step="1"
+            const radius = Number.parseFloat(getComputedStyle(event.currentTarget).getPropertyValue('--fray-gradient-stop-size')) / 2;
+            const trackWidth = rect.width - 2 * radius;
+            if (trackWidth > 0) {
+              addGradientStop(Math.max(0, Math.min(1, (event.clientX - rect.left - radius) / trackWidth)));
+            }
+          }}
+          onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+          {renderedStops.map((stop) => {
+            const index = state.stops.findIndex((item) => item.id === stop.id);
+            return <input key={stop.id} type="range" min="0" max="100" step="1"
             style={{ '--fray-stop-color': stop.color } as React.CSSProperties}
             aria-label={`${label} stop ${index + 1} position`} value={Math.round(state.offsets[index] * 100)}
+            data-selected={state.selectedStopId === stop.id} aria-keyshortcuts="Delete Backspace"
             onFocus={() => {
               store.selectStop(stop.id);
               recentSession.current.color = formatColor(store.getState().color, 'hex');
             }}
-            onChange={(event) => { store.selectStop(stop.id); store.moveStop(stop.id, Number(event.target.value) / 100); }}
-            onPointerUp={() => finish()} onKeyUp={() => finish()} />)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (state.stops.length > 2) { store.removeStop(stop.id); finish(); }
+            }}
+            onKeyDown={(event) => {
+              if ((event.key === 'Delete' || event.key === 'Backspace') && state.stops.length > 2) {
+                event.preventDefault();
+                event.stopPropagation();
+                store.removeStop(stop.id);
+                finish();
+              }
+            }}
+            onChange={(event) => { store.selectStop(stop.id); moveGradientStop(stop.id, Number(event.target.value) / 100); }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              stopDrag.current = { id: stop.id, pointerId: event.pointerId, offset: state.offsets[index] };
+              setStopDragOrder(state.stops.map((item) => item.id));
+            }}
+            onPointerUp={(event) => {
+              if (stopDrag.current?.id !== stop.id || stopDrag.current.pointerId !== event.pointerId) return;
+              stopDrag.current = null;
+              resolveStopOverlap(stop.id);
+              setStopDragOrder(null);
+              finish();
+            }}
+            onPointerCancel={(event) => {
+              const drag = stopDrag.current;
+              if (!drag || drag.id !== stop.id || drag.pointerId !== event.pointerId) return;
+              stopDrag.current = null;
+              moveGradientStop(drag.id, drag.offset);
+              setStopDragOrder(null);
+              finish();
+            }}
+            onKeyUp={() => { resolveStopOverlap(stop.id); finish(); }} />;
+          })}
         </div>
-        <div className="fray-color-picker-row">
-          <PickerInput label={`${label} selected stop position`}
+        <div className="fray-color-picker-row"
+          onPointerDownCapture={(event) => {
+            if (event.target instanceof Element && event.target.closest('.fray-color-picker-stop-position'))
+              stopPositionGesture.current = { active: true, changed: false };
+          }}
+          onPointerUpCapture={finishStopPositionGesture} onPointerCancelCapture={finishStopPositionGesture}
+          onLostPointerCapture={finishStopPositionGesture}>
+          <NativeScrollableText className="fray-color-picker-stop-position" aria-label={`${label} selected stop position`}
             value={`${Math.round((state.offsets[state.stops.findIndex((stop) => stop.id === state.selectedStopId)] ?? 0) * 100)}%`}
-            onCommit={(text) => {
-              if (!/^\s*(?:\d+(?:\.\d+)?|\.\d+)\s*%?\s*$/.test(text)) return false;
-              const n = Number(text.trim().replace(/%$/, ''));
-              if (n < 0 || n > 100 || !state.selectedStopId) return false;
-              store.moveStop(state.selectedStopId, n / 100); finish(); return true;
+            rules={{ units: ['%'], min: 0, max: 100, step: 1 }}
+            onChange={(text) => {
+              if (!state.selectedStopId) throw new Error('Cannot move a gradient stop without a selection.');
+              moveGradientStop(state.selectedStopId, Number.parseFloat(text) / 100);
+              if (stopPositionGesture.current.active) stopPositionGesture.current.changed = true;
+              else { resolveStopOverlap(state.selectedStopId); finish(); }
             }} />
-          <button type="button" aria-label={`${label} add stop`} onClick={() => { store.addStop(.5); finish(); }}>+</button>
-          <button type="button" aria-label={`${label} remove stop`} disabled={state.stops.length <= 2}
-            onClick={() => { store.removeStop(); finish(); }}>−</button>
-          <button type="button" aria-label={`${label} reverse gradient`} onClick={() => { store.reverse(); finish(); }}>↔</button>
-          <button type="button" aria-label={`${label} repeat gradient`} aria-pressed={state.gradient.repeating}
-            onClick={() => { store.setRepeating(!state.gradient!.repeating); finish(); }}>⟳</button>
-        </div>
-        {state.mode !== 'linear' && center && <div className="fray-color-picker-row">
-          {(['x', 'y'] as const).map((axis) => <label key={axis}>{axis.toUpperCase()}
-            <PickerInput label={`${label} center ${axis}`} value={String(Math.round(center[axis]))}
-              onCommit={(text) => {
-                const n = Number(text);
-                if (!text.trim() || !Number.isFinite(n) || n < 0 || n > 100) return false;
+          {(state.mode === 'linear' || state.mode === 'conic') && <NativeAngle label={`${label} angle`}
+            value={Math.round(gradientAngle(state.gradient))} showValue
+            onValueChange={(next) => { store.setAngle(next); finish(); }} />}
+          {state.mode !== 'linear' && center && (['x', 'y'] as const).map((axis) => <label className="fray-color-picker-center" key={axis}>{axis.toUpperCase()}
+            <NativeScrollableText className="fray-color-picker-center-value" aria-label={`${label} center ${axis}`}
+              value={`${Math.round(center[axis])}%`}
+              rules={{ units: ['%'], min: 0, max: 100, step: 1, decimals: 10 }}
+              onChange={(text) => {
+                const n = Number.parseFloat(text);
                 store.setCenter(axis === 'x' ? n : center.x, axis === 'y' ? n : center.y);
                 finish();
-                return true;
               }} />
           </label>)}
-        </div>}
+          <button type="button" className="fray-color-picker-reverse" aria-label={`${label} reverse gradient`}
+            onClick={() => { store.reverse(); finish(); }}><SwapHorizIcon fontSize="inherit" /></button>
+          <button type="button" className="fray-color-picker-repeat" aria-label={`${label} repeat gradient`} aria-pressed={state.gradient.repeating}
+            onClick={() => { store.setRepeating(!state.gradient!.repeating); finish(); }}><RepeatIcon fontSize="inherit" /></button>
+        </div>
       </>}
+      <div className="fray-color-picker-content">
       <div className="fray-color-picker-plane">
         <div className="fray-color-picker-area" role="slider" tabIndex={0} aria-label={`${label} saturation and brightness`}
-          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(state.hsva.s * 100)}
-          aria-valuetext={`${Math.round(state.hsva.s * 100)}% saturation, ${Math.round(state.hsva.v * 100)}% brightness`}
-          style={{ backgroundColor: `hsl(${Number.isFinite(state.hsva.h) ? state.hsva.h : 0} 100% 50%)` }}
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pickerHsva.s * 100)}
+          aria-valuetext={`${Math.round(pickerHsva.s * 100)}% saturation, ${Math.round(pickerHsva.v * 100)}% brightness`}
+          style={{ backgroundColor: `hsl(${pickerHsva.h} 100% 50%)` }}
           onPointerDown={(event) => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); setArea(event); }}
           onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setArea(event); }}
           onPointerUp={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) { event.currentTarget.releasePointerCapture(event.pointerId); finish(true); } }}
           onKeyDown={(event) => {
             const dx = event.key === 'ArrowRight' ? .01 : event.key === 'ArrowLeft' ? -.01 : 0;
             const dy = event.key === 'ArrowUp' ? .01 : event.key === 'ArrowDown' ? -.01 : 0;
-            if (dx || dy) { event.preventDefault(); store.setHsva({ s: Math.max(0, Math.min(1, state.hsva.s + dx)),
-              v: Math.max(0, Math.min(1, state.hsva.v + dy)) }); finish(true); }
+            if (dx || dy) { event.preventDefault(); store.setHsva({ h: pickerHsva.h, s: Math.max(0, Math.min(1, pickerHsva.s + dx)),
+              v: Math.max(0, Math.min(1, pickerHsva.v + dy)) }); finish(true); }
           }}>
-          <span style={{ left: `${state.hsva.s * 100}%`, top: `${(1 - state.hsva.v) * 100}%` }} />
+          <span style={{ left: `${pickerHsva.s * 100}%`, top: `${(1 - pickerHsva.v) * 100}%` }} />
         </div>
         <input type="range" className="fray-color-picker-hue" aria-label={`${label} hue`} min="0" max="360"
-          value={Number.isFinite(state.hsva.h) ? state.hsva.h : 0}
-          onChange={(event) => store.setHsva({ h: Number(event.target.value) })} onPointerUp={() => finish(true)} onKeyUp={() => finish(true)} />
+          value={pickerHsva.h}
+          onChange={(event) => store.setHsva({ h: Number(event.target.value), s: pickerHsva.s })} onPointerUp={() => finish(true)} onKeyUp={() => finish(true)} />
       </div>
-      <div className="fray-color-picker-row fray-color-picker-channels">
+      <div className="fray-color-picker-details">
+      <div className="fray-color-picker-row fray-color-picker-channels" data-format={format}>
         <NativeDropdown label={`${label} channel format`} listClassName="fray-color-picker-nested-menu" value={format}
           options={[{ value: 'rgb', label: 'RGB' }, { value: 'hsl', label: 'HSL' }, { value: 'hex', label: 'HEX' }]}
           onChange={(next) => { if (next === 'rgb' || next === 'hsl' || next === 'hex') onFormatChange(next); }} />
-        {format === 'hex' ? <PickerInput className="fray-color-picker-hex" label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
+        <div className="fray-color-picker-channel-values">
+        {format === 'hex' ? <PickerInput textField className="fray-color-picker-hex" label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
           onCommit={(text) => {
-            if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(text.trim())) return false;
-            const parsed = parseColor(text);
-            if (!parsed) return false;
-            store.setColor(parsed.color, { keepAlpha: true }); finish(true); return true;
-          }} /> : currentChannels.map((number, index) => <span className="fray-color-picker-scrubbable" key={`${format}:${index}`}
+            const input = text.trim();
+            const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(input);
+            const rgba = /^rgba\s*\([^)]*\)$/i.test(input) || /^rgb\s*\([^)]*\/[^)]*\)$/i.test(input);
+            if (!hex && !rgba) return null;
+            const hasAlpha = rgba || (hex && (input.length === 5 || input.length === 9));
+            if (hasAlpha && !alpha) return null;
+            const parsed = parseColor(input);
+            if (!parsed) return null;
+            store.setColor(parsed.color, { keepAlpha: !hasAlpha }); finish(true);
+            return `#${toHexDigits(parsed.color)}`;
+          }} /> : currentChannels.map((number, index) => <label className="fray-color-picker-scrubbable fray-color-picker-channel" key={`${format}:${index}`}
           onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
           onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
           onLostPointerCapture={finishNumericGesture}>
+          {(format === 'hsl' ? ['H', 'S', 'L'] : ['R', 'G', 'B'])[index]}
           <NativeScrollableText
             aria-label={`${label} ${format === 'hsl' ? ['hue channel', 'saturation', 'lightness'][index] : ['red', 'green', 'blue'][index]}`}
             value={number} rules={{ units: [''], min: 0, max: format === 'hsl' ? index === 0 ? 360 : 100 : 255,
               step: 1, decimals: format === 'hsl' ? 2 : 0, strictUnits: true }}
             onChange={(text) => channel(index, text)} />
-        </span>)}
-        {alpha && <span className="fray-color-picker-scrubbable"
+        </label>)}
+        {alpha && <label className="fray-color-picker-scrubbable fray-color-picker-channel"
           onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
           onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
           onLostPointerCapture={finishNumericGesture}>
+          A
           <NativeScrollableText aria-label={`${label} opacity`} value={`${Math.round(state.color.alpha * 100)}%`}
             rules={{ units: ['%'], min: 0, max: 100, step: 1 }}
-            onChange={(text) => { store.setHsva({ a: Number.parseFloat(text) / 100 }); colorChanged(); }} />
-        </span>}
+            onChange={(text) => { store.setHsva({ h: pickerHsva.h, s: pickerHsva.s, a: Number.parseFloat(text) / 100 }); colorChanged(); }} />
+        </label>}
+        </div>
       </div>
       <div className="fray-color-picker-palettes">
         <div className="fray-color-picker-palette">
@@ -375,6 +532,8 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
               <span className="fray-color-picker-empty-swatch" key={index} aria-hidden="true" />)}
           </div>
         </div>
+      </div>
+      </div>
       </div>
       {(error || recentError) && <span role="alert">{error || `Could not load recent colors: ${recentError}`}</span>}
     </NativeContainer>

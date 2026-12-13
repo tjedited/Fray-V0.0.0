@@ -26,11 +26,11 @@ export interface ScrubbingParts {
 
 /**
  * Splits text into a number and unit without judging whether the unit is allowed.
- * @param text Text such as "10", "10px" or "50%".
+ * @param text Text such as "10", "10px", "50%" or "90°".
  * @returns The parts, or null when the text is not numeric.
  */
 export function splitScrubbingText(text: string): ScrubbingParts | null {
-  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*([a-z%]*)\s*$/i.exec(text);
+  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*([a-z%°]*)\s*$/i.exec(text);
   return match ? { number: Number(match[1]), unit: match[2].toLowerCase() } : null;
 }
 

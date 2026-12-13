@@ -18,9 +18,10 @@ import { NativeAutocomplete } from './native_autocomplete';
 import { NativeAccordion } from './native_accordion';
 import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
+import { NativeAngle } from './native_angle';
 import { processName } from './console_filter';
-import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
-import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, textVariantCss, hasContainerArrivalFlash, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
+import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, angleVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
+import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInAngleVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, angleVariantCss, textVariantCss, hasContainerArrivalFlash, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { usePrompts } from './prompts';
 
 const stateLabels: Record<ButtonVariantState, string> = {
@@ -66,6 +67,8 @@ export const nativeComponentCatalog = {
     fallbackName: 'Fray Scrollable Text Default', label: 'Scrollable Text', visible: ['fray-scrollable-text-default'] },
   slider: { hub: sliderVariantHub, builtins: builtInSliderVariants, fallback: 'fray-slider-default',
     fallbackName: 'Fray Slider Default', label: 'Slider', visible: ['fray-slider-default'] },
+  angle: { hub: angleVariantHub, builtins: builtInAngleVariants, fallback: 'fray-angle-default',
+    fallbackName: 'Fray Angle Default', label: 'Angle', visible: ['fray-angle-default'] },
 } satisfies Record<ComponentKind, {
   hub: typeof buttonVariantHub; builtins: readonly ButtonVariant[]; fallback: string;
   fallbackName: string; label: string; visible: readonly string[];
@@ -110,6 +113,7 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
   const [previewText, setPreviewText] = useState<Record<string, string>>({});
   const [previewSlider, setPreviewSlider] = useState<Record<string, number>>({});
   const [previewStrip, setPreviewStrip] = useState(true);
+  const [previewAngleValue, setPreviewAngleValue] = useState(true);
   const previewVariant = selected.find((variant) => variant.id === previewId) ?? selected[0];
   return (
       <div className="style-editor-native-preview" aria-label="Variant previews" data-preview-shown={showPreview}>
@@ -127,7 +131,8 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
           component === 'dropdown' ? dropdownVariantCss(selected, true) :
           component === 'autocomplete' ? autocompleteVariantCss(selected, true) :
           component === 'accordion' ? accordionVariantCss(selected, true) :
-          component === 'scrollable-text' ? scrollableTextVariantCss(selected, true) : sliderVariantCss(selected, true)}</style>
+          component === 'scrollable-text' ? scrollableTextVariantCss(selected, true) :
+          component === 'slider' ? sliderVariantCss(selected, true) : angleVariantCss(selected, true)}</style>
         <button type="button" className="style-editor-native-preview-toggle"
           aria-expanded={showPreview} onClick={() => setShowPreview((previous) => !previous)}>
           {showPreview ? 'Hide preview' : 'Show preview'}
@@ -152,6 +157,8 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
         </div>}
         {component === 'slider' && <label><input type="checkbox" checked={previewStrip}
           onChange={(event) => setPreviewStrip(event.target.checked)} /> <NativeText>Highlighted strip</NativeText></label>}
+        {component === 'angle' && <label><input type="checkbox" checked={previewAngleValue}
+          onChange={(event) => setPreviewAngleValue(event.target.checked)} /> <NativeText>Show value</NativeText></label>}
         <div className="style-editor-native-preview-items">
           {selected.map((variant) => {
             const genericPreview = <div className={`fray-native-${component}-preview`} data-fray-variant={variant.id}
@@ -204,6 +211,13 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                     keyboardFocus: state === 'keyboardFocus', disabled: state === 'disabled', enabled: state === 'enabled' }}>
                   <button type="button">First</button><button type="button">Second</button>
                 </NativeStatusIconMenu> :
+                component === 'angle' ?
+                <NativeAngle className="fray-native-angle-preview" variant={variant.id}
+                  label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
+                  value={previewSlider[variant.id] ?? 90} showValue={previewAngleValue}
+                  onValueChange={(value) => setPreviewSlider((previous) => ({ ...previous, [variant.id]: value }))}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed',
+                    focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }} /> :
                 component === 'slider' ?
                 <NativeSlider className="fray-native-slider-preview" variant={variant.id}
                   aria-label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}

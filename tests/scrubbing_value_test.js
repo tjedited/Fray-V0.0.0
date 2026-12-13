@@ -20,6 +20,14 @@ test('fields with units reject other units and default a missing one', () => {
   assert.deepEqual(parseScrubbingText('10px', either), { number: 10, unit: 'px' });
 });
 
+test('angle values accept and display degrees', () => {
+  const angle = { units: ['°'], step: 1 };
+  assert.deepEqual(parseScrubbingText('45°', angle), { number: 45, unit: '°' });
+  assert.deepEqual(parseScrubbingText('45', angle), { number: 45, unit: '°' });
+  assert.equal(normalizeScrubbingText('45', angle), '45°');
+  assert.equal(parseScrubbingText('45px', angle), null);
+});
+
 test('values are clamped and rounded to the step', () => {
   assert.equal(constrainScrubbingNumber(0.1 + 0.2, plain), 0.3);
   assert.equal(parseScrubbingText('5', plain).number, 1);

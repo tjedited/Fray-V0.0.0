@@ -48,7 +48,11 @@ export function nativeMenuHost(control: HTMLElement | null): HTMLElement {
 
 /**
  * Aligns a menu with its control and shares its default outline while the menu is visible.
+ * Color fields use their own outline and bounds until the property selection replaces them.
  * Container-local coordinates let the browser scroll menus with their controls.
+ * A closing menu keeps its last side and height even if scrolling changes available space.
+ * Color pickers stay full-height and choose a side within existing scroll content when possible.
+ * Other menus flip for their usual minimum visible space.
  * Menus flip when space is limited, like a hinged lid; see {@link NativeDropdown} and {@link NativeAutocomplete}.
  * @param control Dropdown trigger or autocomplete input.
  * @param menu Portaled list.
@@ -61,13 +65,18 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
   heightLimit = Infinity, matchWidth = true, minimumWidthLimit = Infinity): void {
   const host = menu.parentElement?.parentElement ?? document.body;
   const local = host !== document.body;
+  const colorPicker = menu.classList.contains('fray-native-color-picker');
+  if (local && colorPicker && !menu.dataset.menuContentHeight)
+    menu.dataset.menuContentHeight = String(host.scrollHeight);
   if (local) host.dataset.nativeMenuHost = '';
   const hostBounds = local ? host.getBoundingClientRect() : null;
   const left = hostBounds ? hostBounds.left + host.clientLeft - host.scrollLeft : 0;
   const top = hostBounds ? hostBounds.top + host.clientTop - host.scrollTop : 0;
   menu.style.position = local ? 'absolute' : 'fixed';
-  const bounds = control.getBoundingClientRect();
-  const outline = control.closest<HTMLElement>('.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill])') ?? control;
+  const propertyOutline = control.closest<HTMLElement>('.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill], [data-color-fill])');
+  const outline = propertyOutline?.hasAttribute('data-color-fill') &&
+    getComputedStyle(control).borderTopColor !== 'rgba(0, 0, 0, 0)' ? control : propertyOutline ?? control;
+  const bounds = (propertyOutline?.hasAttribute('data-color-fill') ? outline : control).getBoundingClientRect();
   const outlineStyle = getComputedStyle(outline);
   const selectedOutline = outline.dataset.selected === 'true' && outlineStyle.borderTopColor === 'rgba(0, 0, 0, 0)';
   menu.style.setProperty('--fray-menu-border-color', selectedOutline ? '#fff' : outlineStyle.borderTopColor);
@@ -77,10 +86,20 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
   const topEdge = hostBounds ? Math.max(0, hostBounds.top + host.clientTop) : 0;
   const below = Math.max(0, bottomEdge - bounds.bottom - 8);
   const above = Math.max(0, bounds.top - topEdge - 8);
-  const topSide = below < Math.min(desiredHeight, 160) && above > below;
-  const available = Math.min(heightLimit, topSide ? above : below);
+  const closingSide = menu.dataset.menuClosingSide;
+  const closing = closingSide === 'above' || closingSide === 'below';
+  const desiredSpace = colorPicker
+    ? Math.max(desiredHeight, menu.scrollHeight + menu.offsetHeight - menu.clientHeight)
+    : Math.min(desiredHeight, 160);
+  const contentTop = hostBounds ? hostBounds.top + host.clientTop - host.scrollTop : 0;
+  const contentAbove = bounds.top - contentTop;
+  const contentBelow = Number(menu.dataset.menuContentHeight) - (bounds.bottom - contentTop);
+  const topSide = closing ? closingSide === 'above' : colorPicker && local
+    ? contentBelow < desiredSpace && contentAbove >= desiredSpace
+    : below < desiredSpace && above > below;
+  const available = closing ? Number.parseFloat(menu.style.maxHeight) : Math.min(heightLimit, topSide ? above : below);
   const width = matchWidth ? bounds.width : Math.min(bounds.width, minimumWidthLimit, Math.max(0, window.innerWidth - 16));
-  menu.style.maxHeight = `${available}px`;
+  menu.style.maxHeight = colorPicker ? 'none' : `${available}px`;
   menu.style.boxSizing = matchWidth ? 'border-box' : '';
   menu.style.minWidth = `${width}px`;
   menu.style.width = matchWidth ? `${width}px` : '';
@@ -107,5 +126,6 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
     delete control.dataset.menuRowRight;
   }
   const overlap = leftAligned || rightAligned ? Math.min(parseFloat(outlineStyle.borderTopWidth), menu.clientTop) : 0;
-  menu.style.top = `${(topSide ? Math.max(topEdge + 8, bounds.top - menu.offsetHeight + overlap) : bounds.bottom - overlap) - top}px`;
+  const aboveTop = bounds.top - menu.offsetHeight + overlap;
+  menu.style.top = `${(topSide ? closing || (colorPicker && local) ? aboveTop : Math.max(topEdge + 8, aboveTop) : bounds.bottom - overlap) - top}px`;
 }

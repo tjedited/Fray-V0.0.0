@@ -177,6 +177,9 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuGeometry())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorPickerContentPlacement())`,
+        );
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuScrolling())`,
         );
         await window.webContents.executeJavaScript(
@@ -432,10 +435,99 @@ app.whenReady().then(async () => {
             );
         }
         await window.webContents.executeJavaScript(
-            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountColorFieldProbe())`,
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountColorFieldProbe('linear-gradient(#000000, #ffffff)'))`,
         );
         window.webContents.debugger.attach('1.3');
         try {
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe channel format"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Gradient probe channel format"] [data-value="hsl"]').click()`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe hue channel"]').click()`);
+            const editingLabel = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('input[aria-label="Gradient probe hue channel"]');
+                return { focused: input === document.activeElement, color: getComputedStyle(input.parentElement).color };
+            })()`);
+            if (!editingLabel.focused || editingLabel.color !== 'rgb(255, 255, 255)')
+                throw new Error(`An edited channel label must stay bright: ${JSON.stringify(editingLabel)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('input[aria-label="Gradient probe hue channel"]').blur()`);
+            for (const [channel, amount] of [['hue channel', 120], ['saturation', 50]]) {
+                const point = await window.webContents.executeJavaScript(`(() => {
+                    const input = document.querySelector('[aria-label="Gradient probe ${channel}"]');
+                    input.scrollIntoView({ block: 'center' });
+                    const rect = input.getBoundingClientRect();
+                    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+                })()`);
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                    { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                    { type: 'mouseMoved', button: 'left', buttons: 1, x: point.x + amount, y: point.y });
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                    { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: point.x + amount, y: point.y });
+                const labelState = await window.webContents.executeJavaScript(`(() => {
+                    const control = document.querySelector('[aria-label="Gradient probe ${channel}"]');
+                    const label = control.parentElement;
+                    return { color: getComputedStyle(label).color, hovered: label.matches(':hover'),
+                        focused: control.matches(':focus'), focusVisible: control.matches(':focus-visible') };
+                })()`);
+                if (labelState.hovered || labelState.color !== 'rgb(138, 138, 138)')
+                    throw new Error(`Released ${channel} label must dim after dragging away: ${JSON.stringify(labelState)}`);
+            }
+            const blackHsl = await window.webContents.executeJavaScript(`(() => {
+                const area = document.querySelector('[aria-label="Gradient probe saturation and brightness"]');
+                const marker = area.querySelector('span');
+                const rect = area.getBoundingClientRect();
+                return { hue: document.querySelector('[aria-label="Gradient probe hue"]').value,
+                    color: getComputedStyle(area).backgroundColor, left: marker.style.left, top: marker.style.top,
+                    x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            if (blackHsl.hue !== '120' || blackHsl.color !== 'rgb(0, 255, 0)' ||
+                blackHsl.left !== '50%' || blackHsl.top !== '100%')
+                throw new Error(`HSL edits must move the black stop's hue and saturation indicators: ${JSON.stringify(blackHsl)}`);
+            const alphaPoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Gradient probe opacity"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...alphaPoint });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseMoved', button: 'left', buttons: 1, x: alphaPoint.x - 10, y: alphaPoint.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: alphaPoint.x - 10, y: alphaPoint.y });
+            const blackAlpha = await window.webContents.executeJavaScript(`({
+                hue: document.querySelector('[aria-label="Gradient probe hue channel"]').textContent,
+                saturation: document.querySelector('[aria-label="Gradient probe saturation"]').textContent,
+                opacity: document.querySelector('[aria-label="Gradient probe opacity"]').textContent
+            })`);
+            if (Number(blackAlpha.hue) !== 120 || Number(blackAlpha.saturation) !== 50 || blackAlpha.opacity !== '90%')
+                throw new Error(`Opacity must preserve the black stop's HSL values: ${JSON.stringify(blackAlpha)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe hue"]').focus()`);
+            for (const [key, expected] of [['ArrowRight', 121], ['ArrowLeft', 120]]) {
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                    { type: 'keyDown', key, code: key, windowsVirtualKeyCode: key === 'ArrowRight' ? 39 : 37 });
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                    { type: 'keyUp', key, code: key, windowsVirtualKeyCode: key === 'ArrowRight' ? 39 : 37 });
+                const channels = await window.webContents.executeJavaScript(`({
+                    hue: document.querySelector('[aria-label="Gradient probe hue channel"]').textContent,
+                    saturation: document.querySelector('[aria-label="Gradient probe saturation"]').textContent
+                })`);
+                if (Number(channels.hue) !== expected || Number(channels.saturation) !== 50)
+                    throw new Error(`Hue slider must retain the black stop's HSL values: ${JSON.stringify(channels)}`);
+            }
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: blackHsl.x, y: blackHsl.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: blackHsl.x, y: blackHsl.y });
+            const lifted = await window.webContents.executeJavaScript(`({
+                hue: document.querySelector('[aria-label="Gradient probe hue channel"]').textContent,
+                gradient: document.querySelector('#color-field-probe > div').dataset.gradient
+            })`);
+            if (Number(lifted.hue) !== 120 || !lifted.gradient.includes('#408040'))
+                throw new Error(`Moving the plane off black must retain the chosen hue: ${JSON.stringify(lifted)}`);
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => { probe.unmountColorFieldProbe(); probe.mountColorFieldProbe(); })`,
+            );
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
             await window.webContents.executeJavaScript(
                 `import(${JSON.stringify(editorPath)}).then((probe) => probe.testColorPickerContainer())`,
@@ -462,6 +554,8 @@ app.whenReady().then(async () => {
                             size: first?.width, height: first?.height, start: first && Math.abs(first.left - bounds.left),
                             end: last && Math.abs(last.right - bounds.right),
                             labelLeft: row.previousElementSibling?.getBoundingClientRect().right <= bounds.left,
+                            labelColor: getComputedStyle(row.previousElementSibling).color,
+                            labelSelection: getComputedStyle(row.previousElementSibling).userSelect,
                             placeholders: children.every((child) => child.classList.contains('fray-color-picker-empty-swatch') &&
                                 child.getAttribute('aria-hidden') === 'true') };
                     });
@@ -479,11 +573,36 @@ app.whenReady().then(async () => {
                     geometry.rows[0].label !== 'Solid probe recent colors' ||
                     geometry.rows[1].label !== 'Solid probe theme colors' ||
                     geometry.rows.some((row) => row.count !== 6 || row.height !== 16 ||
-                        row.start > 1 || row.end > 1 || !row.labelLeft || !row.placeholders))
+                        row.start > 1 || row.end > 1 || !row.labelLeft || !row.placeholders ||
+                        row.labelColor !== 'rgb(138, 138, 138)' || row.labelSelection !== 'none'))
                     throw new Error(`Palette rows must fill the picker with six empty slots: ${JSON.stringify(geometry.rows)}`);
                 if (width === 140) narrowSlotWidth = geometry.rows[0].size;
                 else if (geometry.rows[0].size <= narrowSlotWidth)
                     throw new Error(`Palette slots did not stretch: ${JSON.stringify(geometry.rows)}`);
+            }
+            for (const width of [390, 420, 600, 390]) {
+                await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const layout = await window.webContents.executeJavaScript(`(() => {
+                    const picker = document.querySelector('[aria-label="Solid probe picker"]');
+                    const rect = (selector) => {
+                        const box = picker.querySelector(selector).getBoundingClientRect();
+                        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width };
+                    };
+                    return { picker: picker.getBoundingClientRect().width, plane: rect('.fray-color-picker-plane'),
+                        channels: rect('.fray-color-picker-channels'), palettes: rect('.fray-color-picker-palettes'),
+                        details: rect('.fray-color-picker-details'), hex: rect('[aria-label="Solid probe hex"]'),
+                        opacity: rect('[aria-label="Solid probe opacity"]'),
+                        format: rect('[aria-label="Solid probe channel format"]') };
+                })()`);
+                const wide = width >= 420;
+                if (Math.abs(layout.picker - width) > 1 ||
+                    (wide && (layout.plane.right > layout.details.left || layout.channels.left !== layout.palettes.left ||
+                        Math.abs(layout.plane.bottom - layout.details.bottom) > 1 ||
+                        layout.hex.bottom > layout.opacity.top + 1 ||
+                        Math.abs((layout.hex.bottom - layout.hex.top) - (layout.format.bottom - layout.format.top)) > 1)) ||
+                    (!wide && (layout.plane.bottom > layout.channels.top || layout.channels.bottom > layout.palettes.top)))
+                    throw new Error(`Picker must adapt its lower layout at ${width}px: ${JSON.stringify(layout)}`);
             }
             await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '200px'`);
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -499,7 +618,7 @@ app.whenReady().then(async () => {
                 context.font = style.font;
                 return { controls: controls.map((control) => {
                     const rect = control.getBoundingClientRect();
-                    return { left: rect.left - bounds.left, right: rect.right - bounds.right,
+                    return { height: rect.height, left: rect.left - bounds.left, right: rect.right - bounds.right,
                         top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom };
                 }), textWidth: context.measureText(input.value).width,
                     inputWidth: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) };
@@ -507,9 +626,42 @@ app.whenReady().then(async () => {
             if (hexRow.controls.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1) ||
                 hexRow.textWidth > hexRow.inputWidth + 1)
                 throw new Error(`HEX and opacity must fit on one row at 200px: ${JSON.stringify(hexRow)}`);
+            if (Math.abs(hexRow.controls[0].height - hexRow.controls[1].height) > 1)
+                throw new Error(`HEX field must match the channel dropdown height: ${JSON.stringify(hexRow)}`);
+            const hexAlphaLabel = await window.webContents.executeJavaScript(`(() => {
+                const wrapper = document.querySelector('[aria-label="Solid probe opacity"]').parentElement;
+                return { text: wrapper.firstChild.textContent.trim(), color: getComputedStyle(wrapper).color };
+            })()`);
+            if (hexAlphaLabel.text !== 'A' || hexAlphaLabel.color !== 'rgb(138, 138, 138)')
+                throw new Error(`HEX opacity must have a dim A label: ${JSON.stringify(hexAlphaLabel)}`);
+            const closedFormatColor = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[aria-label="Solid probe channel format"]')).color`);
+            if (closedFormatColor !== 'rgb(138, 138, 138)')
+                throw new Error(`Closed channel dropdown must be dim: ${closedFormatColor}`);
+            const formatPoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Solid probe channel format"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...formatPoint });
+            const hoveredFormat = await window.webContents.executeJavaScript(`(() => {
+                const control = document.querySelector('[aria-label="Solid probe channel format"]');
+                const style = getComputedStyle(control);
+                return { hovered: control.matches(':hover'), color: style.color, border: style.borderColor };
+            })()`);
+            if (!hoveredFormat.hovered || hoveredFormat.color !== 'rgb(138, 138, 138)' || hoveredFormat.border === 'rgb(255, 255, 255)')
+                throw new Error(`Hovering a closed channel dropdown must not brighten it: ${JSON.stringify(hoveredFormat)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
+            const openFormatStyle = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector('[aria-label="Solid probe channel format"]'));
+                return { color: style.color, border: style.borderColor };
+            })()`);
+            if (openFormatStyle.color !== 'rgb(255, 255, 255)' || openFormatStyle.border !== 'rgb(255, 255, 255)')
+                throw new Error(`Open channel dropdown must brighten: ${JSON.stringify(openFormatStyle)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="rgb"]').click()`);
-            for (const width of [200, 360]) {
+            if (await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[aria-label="Solid probe channel format"]')).color`) !== 'rgb(138, 138, 138)')
+                throw new Error('Closing a hovered channel dropdown must restore its dim appearance');
+            for (const width of [200, 360, 420]) {
                 await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
                 await new Promise((resolve) => setTimeout(resolve, 100));
                 const channels = await window.webContents.executeJavaScript(`(() => {
@@ -517,17 +669,58 @@ app.whenReady().then(async () => {
                     const controls = ['channel format', 'red', 'green', 'blue', 'opacity']
                         .map((name) => row.querySelector('[aria-label="Solid probe ' + name + '"]'));
                     const bounds = row.getBoundingClientRect();
-                    return controls.map((control) => {
+                    return { alignment: row.querySelector('.fray-color-picker-channel-values').getBoundingClientRect().left -
+                        document.querySelector('.fray-color-picker-swatches').getBoundingClientRect().left,
+                        labels: controls.slice(1).map((control) => ({
+                            text: control.parentElement.firstChild.textContent.trim(),
+                            color: getComputedStyle(control.parentElement).color,
+                            left: control.parentElement.getBoundingClientRect().left - bounds.left,
+                            right: control.parentElement.getBoundingClientRect().right - bounds.right,
+                            top: control.parentElement.getBoundingClientRect().top,
+                            bottom: control.parentElement.getBoundingClientRect().bottom
+                        })),
+                        firstColumn: row.querySelector('.fray-color-picker-channel-values').getBoundingClientRect().left - bounds.left - 6,
+                        controls: controls.map((control) => {
                         const rect = control.getBoundingClientRect();
                         return { left: rect.left - bounds.left, right: rect.right - bounds.right,
                             top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom,
                             width: control.clientWidth, content: control.scrollWidth };
-                    });
+                    }) };
                 })()`);
-                if (channels.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1 ||
+                if (Math.abs(channels.alignment) > 0.1 ||
+                    (width === 360 && channels.controls[0].width >= channels.firstColumn - 1) ||
+                    channels.labels.map((item) => item.text).join('') !== 'RGBA' ||
+                    (width === 420 && channels.labels.some((item, index) => index > 0 &&
+                        (Math.abs(item.left - channels.labels[0].left) > 1 ||
+                        item.top < channels.labels[index - 1].bottom - 1))) ||
+                    channels.labels.some((item) => item.color !== 'rgb(138, 138, 138)' || item.left < -1 || item.right > 1) ||
+                    channels.controls.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1 ||
                     item.content > item.width + 1))
-                    throw new Error(`Channel controls must fit on one row at ${width}px: ${JSON.stringify(channels)}`);
+                    throw new Error(`Channel controls must fit without clipping at ${width}px: ${JSON.stringify(channels)}`);
             }
+            const redLabelPoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Solid probe red"]').parentElement.getBoundingClientRect();
+                return { x: rect.left + 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...redLabelPoint });
+            const hoveredChannelColor = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[aria-label="Solid probe red"]').parentElement).color`);
+            if (hoveredChannelColor !== 'rgb(255, 255, 255)')
+                throw new Error(`A hovered channel label must brighten: ${hoveredChannelColor}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...formatPoint });
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').focus()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            const focusedChannel = await window.webContents.executeJavaScript(`(() => {
+                const control = document.querySelector('[aria-label="Solid probe red"]');
+                const result = { focused: control.matches(':focus-visible'), color: getComputedStyle(control.parentElement).color };
+                control.blur();
+                return result;
+            })()`);
+            if (!focusedChannel.focused || focusedChannel.color !== 'rgb(255, 255, 255)')
+                throw new Error(`A keyboard-focused channel label must brighten: ${JSON.stringify(focusedChannel)}`);
             await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = ''`);
             await new Promise((resolve) => setTimeout(resolve, 100));
             const picker = await window.webContents.executeJavaScript(`(() => {
@@ -643,6 +836,9 @@ app.whenReady().then(async () => {
             await mouse('mouseReleased', option.x, option.y, 0);
             if (!await window.webContents.executeJavaScript(`!!document.querySelector('[aria-label="Solid probe saturation"]')`))
                 throw new Error('Clicking the visible HSL option did not change channels');
+            const hslLabels = await window.webContents.executeJavaScript(`['hue channel', 'saturation', 'lightness', 'opacity']
+                .map((name) => document.querySelector('[aria-label="Solid probe ' + name + '"]').parentElement.firstChild.textContent.trim()).join('')`);
+            if (hslLabels !== 'HSLA') throw new Error(`HSL channel labels are incorrect: ${hslLabels}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
             await new Promise((resolve) => setTimeout(resolve, 200));
             const outsideOption = await window.webContents.executeJavaScript(`(() => {
@@ -667,6 +863,53 @@ app.whenReady().then(async () => {
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe picker"]').style.maxHeight = ''`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const linearAngle = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                const position = picker.querySelector('[aria-label="Gradient probe selected stop position"]');
+                const angle = picker.querySelector('[aria-label="Gradient probe angle"]');
+                const reverse = picker.querySelector('[aria-label="Gradient probe reverse gradient"]');
+                angle.scrollIntoView({ block: 'center' });
+                const rect = angle.getBoundingClientRect();
+                return { button: angle.tagName, row: angle.closest('.fray-color-picker-row') === position.parentElement,
+                    beforeReverse: rect.right <= reverse.getBoundingClientRect().left,
+                    width: rect.width, rowWidth: position.parentElement.clientWidth, cursor: getComputedStyle(angle).cursor,
+                    x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            if (linearAngle.button !== 'BUTTON' || !linearAngle.row || !linearAngle.beforeReverse ||
+                linearAngle.width > linearAngle.rowWidth / 4 || linearAngle.cursor !== 'ew-resize')
+                throw new Error(`Linear angle must be a compact scrollable value beside gradient actions: ${JSON.stringify(linearAngle)}`);
+            await mouse('mousePressed', linearAngle.x, linearAngle.y, 1);
+            await mouse('mouseMoved', linearAngle.x + 10, linearAngle.y, 1);
+            await mouse('mouseReleased', linearAngle.x + 10, linearAngle.y, 0);
+            const scrubbedAngle = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!scrubbedAngle.includes('100deg')) throw new Error(`Scrubbing the linear angle failed: ${scrubbedAngle}`);
+            const dial = await window.webContents.executeJavaScript(`(() => {
+                const dial = document.querySelector('[aria-label="Gradient probe angle dial"]');
+                const rect = dial.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+                    radius: rect.width / 2 - 2, role: dial.getAttribute('role') };
+            })()`);
+            if (dial.role !== 'slider') throw new Error('Angle dial must expose slider semantics');
+            await mouse('mousePressed', dial.x, dial.y - dial.radius, 1);
+            await mouse('mouseMoved', dial.x + dial.radius, dial.y, 1);
+            await mouse('mouseReleased', dial.x + dial.radius, dial.y, 0);
+            const dialGradient = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!dialGradient.includes('90deg'))
+                throw new Error(`Dragging the angle dial clockwise to the right must set 90 degrees: ${dialGradient}; ${JSON.stringify(dial)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe angle dial"]')
+                .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))`);
+            if (!await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient.includes('91deg')`))
+                throw new Error('Angle dial keyboard arrows must adjust the gradient');
+            const dropdownPadding = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                return ['fill type', 'channel format'].map((name) => {
+                    const style = getComputedStyle(picker.querySelector('[aria-label="Gradient probe ' + name + '"]'));
+                    return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft];
+                });
+            })()`);
+            if (dropdownPadding[0].join(',') !== dropdownPadding[1].join(','))
+                throw new Error(`Channel and gradient dropdowns must have matching padding: ${JSON.stringify(dropdownPadding)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
             const modes = await window.webContents.executeJavaScript(`document.querySelectorAll('[role="listbox"] [role="option"]').length`);
             if (modes < 2) throw new Error('Gradient picker modes are missing');
@@ -675,14 +918,86 @@ app.whenReady().then(async () => {
             if (!gradient.startsWith('radial-gradient(')) throw new Error(`Gradient mode did not commit a CSS gradient: ${gradient}`);
             const radialLayout = await window.webContents.executeJavaScript(`(() => {
                 const picker = document.querySelector('[aria-label="Gradient probe picker"]');
-                return { width: picker.clientWidth, content: picker.scrollWidth };
+                const controls = ['fill type', 'radial shape', 'radial size'].map(
+                    (label) => picker.querySelector('[aria-label="Gradient probe ' + label + '"]'));
+                const row = controls[0].parentElement.getBoundingClientRect();
+                return { width: picker.clientWidth, content: picker.scrollWidth,
+                    controls: controls.map((control) => {
+                        const rect = control.getBoundingClientRect();
+                        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+                    }), rowLeft: row.left };
             })()`);
-            if (radialLayout.content > radialLayout.width + 1)
+            if (radialLayout.content > radialLayout.width + 1 ||
+                radialLayout.controls.some((rect) => Math.abs(rect.top - radialLayout.controls[0].top) > 1 ||
+                    Math.abs(rect.bottom - radialLayout.controls[0].bottom) > 1) ||
+                radialLayout.controls[0].right > radialLayout.controls[1].left ||
+                radialLayout.controls[1].right > radialLayout.controls[2].left ||
+                Math.abs(radialLayout.controls[0].left - radialLayout.rowLeft) > 1)
                 throw new Error(`Radial controls overflowed the picker: ${JSON.stringify(radialLayout)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial shape"]').click()`);
+            const shapeOptions = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[role="listbox"][aria-label="Gradient probe radial shape"] [role="option"]'),
+                (option) => option.dataset.value)`);
+            if (shapeOptions.join(',') !== 'circle,ellipse')
+                throw new Error(`Radial shapes must list circle first: ${shapeOptions}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Gradient probe radial shape"] [data-value="ellipse"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial size"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="closest-side"]').click()`);
+            const centerValues = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                const x = picker.querySelector('[aria-label="Gradient probe center x"]');
+                const y = picker.querySelector('[aria-label="Gradient probe center y"]');
+                y.scrollIntoView({ block: 'center' });
+                const rect = y.getBoundingClientRect();
+                const position = picker.querySelector('[aria-label="Gradient probe selected stop position"]');
+                const reverse = picker.querySelector('[aria-label="Gradient probe reverse gradient"]');
+                const repeat = picker.querySelector('[aria-label="Gradient probe repeat gradient"]');
+                const row = position.parentElement.getBoundingClientRect();
+                return { tags: [x.tagName, y.tagName],
+                    cursors: [x, y, picker.querySelector('[aria-label="Gradient probe selected stop position"]'),
+                        picker.querySelector('[aria-label="Gradient probe opacity"]')].map((item) => getComputedStyle(item).cursor),
+                    row: [position, x, y, reverse, repeat].map((item) => {
+                        const bounds = item.getBoundingClientRect();
+                        return { top: bounds.top, bottom: bounds.bottom, left: bounds.left, right: bounds.right, width: bounds.width };
+                    }), rowWidth: row.width, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            if (centerValues.tags.some((tag) => tag !== 'BUTTON') ||
+                centerValues.cursors.some((cursor) => cursor !== 'ew-resize') ||
+                centerValues.row.some((item) => item.top < centerValues.row[0].top - 10 ||
+                    item.bottom > centerValues.row[0].bottom + 10) ||
+                centerValues.row[1].right > centerValues.row[2].left ||
+                centerValues.row[2].right > centerValues.row[3].left ||
+                centerValues.row[1].width > centerValues.rowWidth / 4 ||
+                centerValues.row[2].width > centerValues.rowWidth / 4)
+                throw new Error(`Gradient values must use scrollable controls and resize cursors: ${JSON.stringify(centerValues)}`);
+            const centerText = await window.webContents.executeJavaScript(`['x', 'y'].map((axis) =>
+                document.querySelector('[aria-label="Gradient probe center ' + axis + '"]').textContent)`);
+            if (centerText.join(',') !== '50%,50%')
+                throw new Error(`Gradient centers must display percentages: ${centerText}`);
+            await mouse('mouseMoved', centerValues.row[0].left, centerValues.row[0].top, 0);
+            const centerColors = () => window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                return ['x', 'y'].map((axis) => getComputedStyle(
+                    picker.querySelector('[aria-label="Gradient probe center ' + axis + '"]').closest('label')).color);
+            })()`);
+            const dimCenters = await centerColors();
+            if (dimCenters.some((color) => color !== 'rgb(138, 138, 138)'))
+                throw new Error(`Center labels must be dim by default: ${dimCenters}`);
+            await mouse('mouseMoved', centerValues.x, centerValues.y, 0);
+            const hoveredCenters = await centerColors();
+            if (hoveredCenters[0] !== 'rgb(138, 138, 138)' || hoveredCenters[1] !== 'rgb(255, 255, 255)')
+                throw new Error(`Hovering a center value must brighten only its label: ${hoveredCenters}`);
+            await mouse('mousePressed', centerValues.x, centerValues.y, 1);
+            await mouse('mouseMoved', centerValues.x + 30, centerValues.y + 20, 1);
+            await mouse('mouseReleased', centerValues.x + 30, centerValues.y + 20, 0);
+            const releasedCenters = await centerColors();
+            if (releasedCenters[1] !== 'rgb(138, 138, 138)')
+                throw new Error(`A center label must dim after dragging away: ${releasedCenters}`);
+            const scrubbedCenter = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!scrubbedCenter.includes('60%')) throw new Error(`Scrubbing the gradient center failed: ${scrubbedCenter}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe center x"]').click()`);
             await window.webContents.executeJavaScript(`(() => {
-                const input = document.querySelector('[aria-label="Gradient probe center x"]');
+                const input = document.querySelector('input[aria-label="Gradient probe center x"]');
                 input.focus();
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '25');
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -691,14 +1006,79 @@ app.whenReady().then(async () => {
             const radial = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
             if (!radial.includes('closest-side') || !radial.includes('25%'))
                 throw new Error(`Radial size and center were not saved: ${radial}`);
-            await window.webContents.executeJavaScript(`(() => {
-                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
-                picker.querySelector('[aria-label="Gradient probe add stop"]').click();
+            /**
+             * Edits a gradient center through its actual Scrollable Text input.
+             * @param {string} axis Center axis.
+             * @param {string} value Typed value.
+             * @returns {Promise<void>} Completed edit.
+             */
+            const editCenter = async (axis, value) => {
+                await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe center ${axis}"]').click()`);
+                await window.webContents.executeJavaScript(`(() => {
+                    const input = document.querySelector('input[aria-label="Gradient probe center ${axis}"]');
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+                })()`);
+            };
+            await editCenter('x', '200');
+            await editCenter('y', '-40%');
+            const clampedRadial = await window.webContents.executeJavaScript(`({
+                x: document.querySelector('[aria-label="Gradient probe center x"]').textContent,
+                y: document.querySelector('[aria-label="Gradient probe center y"]').textContent,
+                gradient: document.querySelector('#color-field-probe > div').dataset.gradient
+            })`);
+            if (clampedRadial.x !== '100%' || clampedRadial.y !== '0%' || !clampedRadial.gradient.includes('at 100% 0%'))
+                throw new Error(`Radial center entries must clamp to percentages: ${JSON.stringify(clampedRadial)}`);
+            const emptyRail = await window.webContents.executeJavaScript(`(() => {
+                const rail = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops');
+                rail.scrollIntoView({ block: 'center' });
+                const rect = rail.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+                    cursor: getComputedStyle(rail).cursor,
+                    target: document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === rail };
             })()`);
+            if (emptyRail.cursor !== 'copy' || !emptyRail.target)
+                throw new Error(`Empty gradient rail must show the add cursor: ${JSON.stringify(emptyRail)}`);
+            await mouse('mousePressed', emptyRail.x, emptyRail.y, 1);
+            await mouse('mouseReleased', emptyRail.x, emptyRail.y, 0);
             if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 3)
                 throw new Error('Adding a gradient stop failed');
+            const addedStop = await window.webContents.executeJavaScript(`document.querySelector(
+                '[aria-label="Gradient probe picker"] .fray-color-picker-stops input[data-selected="true"]').value`);
+            if (addedStop !== '50') throw new Error(`A click must add a stop at its position: ${addedStop}`);
+            const stopStyles = await window.webContents.executeJavaScript(`(() => {
+                const stops = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops');
+                const inputs = [...stops.querySelectorAll('input')];
+                const selected = inputs.find((input) => input.dataset.selected === 'true');
+                const other = inputs.find((input) => input.dataset.selected === 'false');
+                return { track: getComputedStyle(stops, '::before').height,
+                    selected: getComputedStyle(selected).getPropertyValue('--fray-stop-border').trim(),
+                    other: getComputedStyle(other).getPropertyValue('--fray-stop-border').trim(),
+                    stopLayer: getComputedStyle(selected).zIndex,
+                    trackLayer: getComputedStyle(stops, '::before').zIndex,
+                    position: document.querySelector('[aria-label="Gradient probe selected stop position"]').tagName };
+            })()`);
+            if (stopStyles.track !== '1px' || stopStyles.selected !== '#fff' || stopStyles.other !== '#777' ||
+                Number(stopStyles.stopLayer) <= (Number(stopStyles.trackLayer) || 0) || stopStyles.position !== 'BUTTON')
+                throw new Error(`Gradient stops must have a thin track and selected-only bright thumb: ${JSON.stringify(stopStyles)}`);
+            const hoverStop = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops input[data-selected="false"]');
+                const rect = input.getBoundingClientRect();
+                return { x: rect.left + 4.75 + Number(input.value) / 100 * (rect.width - 9.5),
+                    y: rect.top + rect.height / 2 };
+            })()`);
+            await mouse('mouseMoved', hoverStop.x, hoverStop.y, 0);
+            const hoveredBorder = await window.webContents.executeJavaScript(`(() => {
+                const inputs = [...document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input')];
+                const hovered = inputs.find((input) => input.matches(':hover'));
+                return hovered && { selected: hovered.dataset.selected, border: getComputedStyle(hovered).getPropertyValue('--fray-stop-border').trim() };
+            })()`);
+            if (!hoveredBorder || hoveredBorder.selected !== 'false' || hoveredBorder.border !== '#fff')
+                throw new Error(`Hovering an unselected gradient stop must brighten its border: ${JSON.stringify(hoveredBorder)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe selected stop position"]').click()`);
             await window.webContents.executeJavaScript(`(() => {
-                const input = document.querySelector('[aria-label="Gradient probe selected stop position"]');
+                const input = document.querySelector('input[aria-label="Gradient probe selected stop position"]');
                 input.focus();
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '30%');
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -706,18 +1086,206 @@ app.whenReady().then(async () => {
             })()`);
             const moved = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
             if (!moved.includes('30%')) throw new Error(`Gradient stop position was not saved: ${moved}`);
-            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe repeat gradient"]').click()`);
-            const repeating = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
-            if (!repeating.startsWith('repeating-radial-gradient('))
-                throw new Error(`Gradient repeat did not commit: ${repeating}`);
-            await window.webContents.executeJavaScript(`(() => {
-                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
-                picker.querySelector('[aria-label="Gradient probe remove stop"]').click();
+            const stopPosition = await window.webContents.executeJavaScript(`(() => {
+                const button = document.querySelector('button[aria-label="Gradient probe selected stop position"]');
+                const bounds = button.getBoundingClientRect();
+                return { x: bounds.left + 8, y: bounds.top + bounds.height / 2,
+                    left: bounds.left - button.parentElement.getBoundingClientRect().left,
+                    align: getComputedStyle(button).textAlign, width: bounds.width,
+                    parentWidth: button.parentElement.clientWidth };
             })()`);
+            if (Math.abs(stopPosition.left) > 0.1 || stopPosition.align !== 'left' || stopPosition.width > stopPosition.parentWidth / 2)
+                throw new Error(`Gradient stop position must be left-aligned: ${JSON.stringify(stopPosition)}`);
+            await mouse('mousePressed', stopPosition.x, stopPosition.y, 1);
+            await mouse('mouseMoved', stopPosition.x + 10, stopPosition.y, 1);
+            await mouse('mouseReleased', stopPosition.x + 10, stopPosition.y, 0);
+            const scrubbedStop = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            if (!scrubbedStop.includes('40%')) throw new Error(`Scrubbing the gradient stop position failed: ${scrubbedStop}`);
+            const repeatState = await window.webContents.executeJavaScript(`(() => {
+                const button = document.querySelector('[aria-label="Gradient probe repeat gradient"]');
+                const rect = button.getBoundingClientRect();
+                return { color: getComputedStyle(button).color, pressed: button.getAttribute('aria-pressed'),
+                    icon: !!button.querySelector('[data-testid="RepeatIcon"]'), x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            if (repeatState.color !== 'rgb(138, 138, 138)' || repeatState.pressed !== 'false' || !repeatState.icon)
+                throw new Error(`Repeat button must start dim with the Repeat icon: ${JSON.stringify(repeatState)}`);
+            await mouse('mouseMoved', repeatState.x, repeatState.y, 0);
+            if (await window.webContents.executeJavaScript(`getComputedStyle(document.querySelector('[aria-label="Gradient probe repeat gradient"]')).color`) !== 'rgb(255, 255, 255)')
+                throw new Error('Hovering the repeat button must brighten it');
+            await mouse('mousePressed', repeatState.x, repeatState.y, 1);
+            await mouse('mouseReleased', repeatState.x, repeatState.y, 0);
+            await mouse('mouseMoved', emptyRail.x, emptyRail.y, 0);
+            const repeating = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
+            const activeRepeat = await window.webContents.executeJavaScript(`(() => {
+                const button = document.querySelector('[aria-label="Gradient probe repeat gradient"]');
+                return { color: getComputedStyle(button).color, pressed: button.getAttribute('aria-pressed') };
+            })()`);
+            if (!repeating.startsWith('repeating-radial-gradient(') || activeRepeat.color !== 'rgb(255, 255, 255)' ||
+                activeRepeat.pressed !== 'true')
+                throw new Error(`Gradient repeat did not commit: ${repeating}`);
+            const targetStop = await window.webContents.executeJavaScript(`(() => {
+                const stop = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops input[data-selected="false"]');
+                const rect = stop.getBoundingClientRect();
+                return { x: rect.left + 4.75 + Number(stop.value) / 100 * (rect.width - 9.5),
+                    y: rect.top + rect.height / 2, value: stop.value };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1, x: targetStop.x, y: targetStop.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1, x: targetStop.x, y: targetStop.y });
+            const remainingStops = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input'),
+                (item) => ({ value: item.value, selected: item.dataset.selected }))`);
+            if (remainingStops.length !== 2 || remainingStops.some((stop) => stop.value === targetStop.value) ||
+                !remainingStops.some((stop) => stop.value === '40' && stop.selected === 'true'))
+                throw new Error(`Right-click must remove only the hovered stop: ${JSON.stringify({ targetStop, remainingStops })}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'right', buttons: 2, clickCount: 1, x: emptyRail.x, y: emptyRail.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'right', buttons: 0, clickCount: 1, x: emptyRail.x, y: emptyRail.y });
             if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 2)
-                throw new Error('Removing a gradient stop failed');
+                throw new Error('Right-clicking empty rail must not remove a stop');
+            await window.webContents.executeJavaScript(`(() => {
+                const rail = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops');
+                rail.querySelector('input').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+                if (rail.querySelectorAll('input').length !== 2) throw new Error('A gradient must retain at least two stops');
+                rail.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Insert' }));
+            })()`);
+            const keyboardAdded = await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`);
+            if (keyboardAdded !== 3) throw new Error('Insert must add a gradient stop for keyboard users');
+            await window.webContents.executeJavaScript(`(() => {
+                const rail = document.querySelector('[aria-label="Gradient probe picker"] .fray-color-picker-stops');
+                rail.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Insert' }));
+                const rect = rail.getBoundingClientRect();
+                rail.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1,
+                    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+            })()`);
+            if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 3)
+                throw new Error('Adding a stop at an occupied percentage must be ignored');
+            await window.webContents.executeJavaScript(`document.querySelector(
+                '[aria-label="Gradient probe picker"] .fray-color-picker-stops input[data-selected="true"]')
+                .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Delete' }))`);
+            if (await window.webContents.executeJavaScript(`document.querySelectorAll('[aria-label="Gradient probe picker"] .fray-color-picker-stops input').length`) !== 2)
+                throw new Error('Delete must remove the focused gradient stop for keyboard users');
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe gradient stops"]')
+                .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Insert' }))`);
+            const crossing = await window.webContents.executeJavaScript(`(() => {
+                const rail = document.querySelector('[aria-label="Gradient probe gradient stops"]');
+                const dragged = [...rail.querySelectorAll('input')].find((item) => item.value === '40');
+                const crossed = [...rail.querySelectorAll('input')].find((item) => item.value === '50');
+                if (!dragged || !crossed) throw new Error('Crossing fixture is missing its stops');
+                window.__crossingGradientStop = dragged;
+                window.__crossedGradientStop = crossed;
+                const rect = dragged.getBoundingClientRect();
+                return { left: rect.left + 4.75, width: rect.width - 9.5, y: rect.top + rect.height / 2 };
+            })()`);
+            await mouse('mousePressed', crossing.left + crossing.width * .4, crossing.y, 1);
+            await mouse('mouseMoved', crossing.left + crossing.width * .6, crossing.y, 1);
+            await mouse('mouseMoved', crossing.left + crossing.width * .7, crossing.y, 1);
+            const crossingState = await window.webContents.executeJavaScript(`({
+                value: window.__crossingGradientStop.value,
+                selected: window.__crossingGradientStop.dataset.selected,
+                crossed: window.__crossedGradientStop.isConnected && window.__crossedGradientStop.value === '50',
+                count: document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input').length
+            })`);
+            if (crossingState.value !== '70' || crossingState.selected !== 'true' || !crossingState.crossed || crossingState.count !== 3)
+                throw new Error(`Dragging must continue after crossing another stop: ${JSON.stringify(crossingState)}`);
+            await mouse('mouseReleased', crossing.left + crossing.width * .7, crossing.y, 0);
+            const reorderedStops = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input'), (item) => item.value)`);
+            if (reorderedStops.join(',') !== '50,70,100')
+                throw new Error(`Stop tab order must follow positions after release: ${reorderedStops}`);
+            await mouse('mousePressed', crossing.left + crossing.width * .7, crossing.y, 1);
+            await mouse('mouseMoved', crossing.left + crossing.width * .45, crossing.y, 1);
+            await mouse('mouseMoved', crossing.left + crossing.width * .4, crossing.y, 1);
+            if (await window.webContents.executeJavaScript(`window.__crossingGradientStop.value`) !== '40')
+                throw new Error('Dragging must also continue after crossing a stop leftward');
+            await mouse('mouseReleased', crossing.left + crossing.width * .4, crossing.y, 0);
+            await window.webContents.executeJavaScript(`window.__crossingGradientStop.addEventListener('pointerdown',
+                (event) => { window.__gradientPointerId = event.pointerId; }, { once: true })`);
+            await mouse('mousePressed', crossing.left + crossing.width * .4, crossing.y, 1);
+            await mouse('mouseMoved', crossing.left + crossing.width * .5, crossing.y, 1);
+            await window.webContents.executeJavaScript(`window.__crossingGradientStop.dispatchEvent(
+                new PointerEvent('pointercancel', { bubbles: true, pointerId: window.__gradientPointerId }))`);
+            await mouse('mouseReleased', crossing.left + crossing.width * .5, crossing.y, 0);
+            const cancelledStops = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input'), (item) => item.value)`);
+            if (cancelledStops.join(',') !== '40,50,100')
+                throw new Error(`Cancelling an overlapping drag must restore its position without merging: ${cancelledStops}`);
+            await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input'))
+                .find((item) => item.value === '50').focus()`);
+            const stopDrag = await window.webContents.executeJavaScript(`(() => {
+                const rail = document.querySelector('[aria-label="Gradient probe gradient stops"]');
+                const selected = rail.querySelector('input[data-selected="true"]');
+                const target = [...rail.querySelectorAll('input')].find((item) => item !== selected && Number(item.value) === 100);
+                if (!selected || !target) throw new Error('Gradient collision test stops are missing');
+                window.__draggedGradientStop = selected;
+                window.__targetGradientStop = target;
+                const rect = selected.getBoundingClientRect();
+                return { x: rect.left + 4.75 + Number(selected.value) / 100 * (rect.width - 9.5),
+                    targetX: rect.left + rect.width - 4.75, y: rect.top + rect.height / 2 };
+            })()`);
+            await mouse('mousePressed', stopDrag.x, stopDrag.y, 1);
+            await mouse('mouseMoved', stopDrag.targetX, stopDrag.y, 1);
+            const duringStopDrag = await window.webContents.executeJavaScript(`({
+                count: document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input').length,
+                value: window.__draggedGradientStop.value,
+                target: window.__targetGradientStop.isConnected
+            })`);
+            if (duringStopDrag.count !== 3 || duringStopDrag.value !== '100' || !duringStopDrag.target)
+                throw new Error(`Stops must remain separate until release: ${JSON.stringify(duringStopDrag)}`);
+            await mouse('mouseReleased', stopDrag.targetX, stopDrag.y, 0);
+            const mergedStops = await window.webContents.executeJavaScript(`({
+                count: document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input').length,
+                dragged: window.__draggedGradientStop.isConnected && window.__draggedGradientStop.dataset.selected === 'true',
+                target: window.__targetGradientStop.isConnected,
+                values: Array.from(document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input'), (item) => item.value)
+            })`);
+            if (mergedStops.count !== 2 || !mergedStops.dragged || mergedStops.target || new Set(mergedStops.values).size !== 2)
+                throw new Error(`Releasing an overlapping stop must keep the dragged stop: ${JSON.stringify(mergedStops)}`);
+            const twoStopDrag = await window.webContents.executeJavaScript(`(() => {
+                const selected = window.__draggedGradientStop;
+                const other = [...selected.parentElement.querySelectorAll('input')].find((item) => item !== selected);
+                const rect = selected.getBoundingClientRect();
+                return { x: rect.left + 4.75 + Number(selected.value) / 100 * (rect.width - 9.5),
+                    targetX: rect.left + 4.75 + Number(other.value) / 100 * (rect.width - 9.5),
+                    y: rect.top + rect.height / 2 };
+            })()`);
+            await mouse('mousePressed', twoStopDrag.x, twoStopDrag.y, 1);
+            await mouse('mouseMoved', twoStopDrag.targetX, twoStopDrag.y, 1);
+            await mouse('mouseReleased', twoStopDrag.targetX, twoStopDrag.y, 0);
+            const protectedStops = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[aria-label="Gradient probe gradient stops"] input'), (item) => item.value)`);
+            if (protectedStops.length !== 2 || new Set(protectedStops).size !== 2)
+                throw new Error(`The last two stops must remain distinct: ${protectedStops}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="conic"]').click()`);
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial size"]') !== null ||
+                CSS.supports('background-image', 'conic-gradient(closest-side, red, blue)')`))
+                throw new Error('Conic gradients must not expose radial extent controls');
+            const conicLayout = await window.webContents.executeJavaScript(`(() => {
+                const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                const position = picker.querySelector('[aria-label="Gradient probe selected stop position"]');
+                const angle = picker.querySelector('.fray-angle-control');
+                const x = picker.querySelector('[aria-label="Gradient probe center x"]').closest('label');
+                const y = picker.querySelector('[aria-label="Gradient probe center y"]').closest('label');
+                const reverse = picker.querySelector('[aria-label="Gradient probe reverse gradient"]');
+                const repeat = picker.querySelector('[aria-label="Gradient probe repeat gradient"]');
+                const row = position.parentElement;
+                const rects = [position, angle, x, y, reverse, repeat].map((element) => {
+                    const rect = element.getBoundingClientRect();
+                    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+                });
+                return { sameRow: [angle, x, y, reverse, repeat].every((element) => element.parentElement === row),
+                    ordered: rects.every((rect, index) => !index || rects[index - 1].right <= rect.left + 1),
+                    withinRow: rects[0].left >= row.getBoundingClientRect().left - 1 &&
+                        rects[rects.length - 1].right <= row.getBoundingClientRect().right + 1,
+                    rects };
+            })()`);
+            if (!conicLayout.sameRow || !conicLayout.ordered || !conicLayout.withinRow)
+                throw new Error(`Conic angle and center controls must fit on the action row: ${JSON.stringify(conicLayout)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe angle"]').click()`);
             await window.webContents.executeJavaScript(`(() => {
                 const input = document.querySelector('[aria-label="Gradient probe angle"]');
                 input.focus();
@@ -728,6 +1296,31 @@ app.whenReady().then(async () => {
             const conic = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
             if (!conic.includes('conic-gradient(') || !conic.includes('45deg'))
                 throw new Error(`Conic angle was not saved: ${conic}`);
+            if (await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe angle"]').textContent`) !== '45°')
+                throw new Error('Unitless angle entry must display a degree symbol');
+            await editCenter('x', '200');
+            await editCenter('y', '-40%');
+            const clampedConic = await window.webContents.executeJavaScript(`({
+                x: document.querySelector('[aria-label="Gradient probe center x"]').textContent,
+                y: document.querySelector('[aria-label="Gradient probe center y"]').textContent,
+                gradient: document.querySelector('#color-field-probe > div').dataset.gradient
+            })`);
+            if (clampedConic.x !== '100%' || clampedConic.y !== '0%' || !clampedConic.gradient.includes('at 100% 0%'))
+                throw new Error(`Conic center entries must clamp to percentages: ${JSON.stringify(clampedConic)}`);
+            await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Gradient probe hex"]');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '#11223300');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+            })()`);
+            const rgbaGradient = await window.webContents.executeJavaScript(`({
+                hex: document.querySelector('[aria-label="Gradient probe hex"]').value,
+                alpha: document.querySelector('[aria-label="Gradient probe opacity"]').textContent,
+                gradient: document.querySelector('#color-field-probe > div').dataset.gradient
+            })`);
+            if (rgbaGradient.hex !== '#112233' || rgbaGradient.alpha !== '0%' || rgbaGradient.gradient === clampedConic.gradient)
+                throw new Error(`RGBA HEX must update the selected gradient stop: ${JSON.stringify(rgbaGradient)}`);
             await window.webContents.executeJavaScript(`(() => {
                 Object.defineProperty(window, 'EyeDropper', { configurable: true, value: class {
                     async open() { window.__eyeOpened = true; return { sRGBHex: '#abcdef' }; }
@@ -739,7 +1332,7 @@ app.whenReady().then(async () => {
                 hex: document.querySelector('[aria-label="Gradient probe hex"]')?.value,
                 value: document.querySelector('#color-field-probe > div').dataset.gradient
             })`);
-            if (gradientPick.hex !== '#ABCDEF' || gradientPick.value === conic)
+            if (gradientPick.hex !== '#ABCDEF' || gradientPick.value === rgbaGradient.gradient)
                 throw new Error(`Eyedropper did not update the selected gradient stop: ${JSON.stringify(gradientPick)}`);
             await window.webContents.executeJavaScript(`(() => {
                 document.querySelector('[aria-label="Solid probe pick screen color"]').click();
@@ -1428,6 +2021,40 @@ app.whenReady().then(async () => {
                 [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
                     .find((button) => button.textContent === 'Background').click();
             })()`);
+            await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector('#property-selection-probe [data-property-name="background"]');
+                row.scrollIntoView({ block: 'start' });
+                const cell = row.querySelector('.style-editor-shorthand-component[data-dropdown-fill]');
+                if (!cell) throw new Error('Background shorthand dropdown is missing');
+                cell.dataset.deselectionProbe = '';
+                cell.style.transition = 'none';
+            })()`);
+            await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-property-name');
+            await clickPropertyElement('#property-selection-probe [data-deselection-probe] .fray-native-dropdown-value');
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const selectedMenuEdge = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe [data-deselection-probe]');
+                const control = cell.querySelector('.fray-native-dropdown');
+                const style = getComputedStyle(cell);
+                return { selected: cell.dataset.selected, side: control.dataset.menuSide,
+                    left: style.borderLeftColor, right: style.borderRightColor };
+            })()`);
+            if (selectedMenuEdge.selected !== 'true' || !selectedMenuEdge.side ||
+                selectedMenuEdge.left !== 'rgb(255, 255, 255)' || selectedMenuEdge.right !== 'rgb(255, 255, 255)')
+                throw new Error(`Selected open dropdown edges must be bright: ${JSON.stringify(selectedMenuEdge)}`);
+            await clickPropertyElement('#property-selection-probe [data-property-name="background-color"] .style-editor-property-name');
+            const deselectedMenuEdge = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe [data-deselection-probe]');
+                const control = cell.querySelector('.fray-native-dropdown');
+                const style = getComputedStyle(cell);
+                return { selected: cell.dataset.selected, side: control.dataset.menuSide,
+                    top: style.borderTopColor, left: style.borderLeftColor, right: style.borderRightColor };
+            })()`);
+            if (deselectedMenuEdge.selected !== 'false' || !deselectedMenuEdge.side ||
+                deselectedMenuEdge.left !== deselectedMenuEdge.top || deselectedMenuEdge.right !== deselectedMenuEdge.top ||
+                deselectedMenuEdge.left === 'rgb(255, 255, 255)')
+                throw new Error(`Deselected dropdown edges must dim during closing: ${JSON.stringify(deselectedMenuEdge)}`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
             const shorthandTrigger = await window.webContents.executeJavaScript(`(() => {
                 const trigger = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger');
                 if (!trigger) return [...document.querySelectorAll('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component')]
@@ -1471,6 +2098,38 @@ app.whenReady().then(async () => {
                 document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger')
                     ?.getAttribute('aria-expanded') === 'true'`))
                 throw new Error('Choosing a shorthand picker dropdown option must keep the picker open and change the format');
+            await window.webContents.executeJavaScript(`document.querySelector('.fray-native-color-picker').style.maxHeight = ''`);
+            await window.webContents.executeJavaScript(`document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger').click()`);
+            await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"] .fray-color-picker-trigger');
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const gradientField = await window.webContents.executeJavaScript(`(() => {
+                const field = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"]');
+                const picker = document.querySelector('.fray-native-color-picker');
+                picker.querySelector('.fray-color-picker-stops').scrollIntoView({ block: 'center' });
+                const stop = picker.querySelector('.fray-color-picker-stops input[data-selected="false"]');
+                stop.dataset.stopProbe = 'target';
+                stop.addEventListener('pointerdown', () => { stop.dataset.stopProbeHit = 'true'; }, { once: true });
+                const rect = stop.getBoundingClientRect();
+                const before = field.getBoundingClientRect();
+                return { selected: field.dataset.selected, left: before.left, width: before.width, stop: !!rect.width,
+                    x: rect.left + 4.75 + Number(stop.value) / 100 * (rect.width - 9.5), y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, x: gradientField.x, y: gradientField.y });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+                { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: gradientField.x, y: gradientField.y });
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            const afterGradient = await window.webContents.executeJavaScript(`(() => {
+                const field = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"]');
+                const rect = field.getBoundingClientRect();
+                const stop = document.querySelector('.fray-native-color-picker [data-stop-probe="target"]');
+                return { selected: field.dataset.selected, left: rect.left, width: rect.width,
+                    stopHit: stop?.dataset.stopProbeHit, stopSelected: stop?.dataset.selected };
+            })()`);
+            if (!gradientField.stop || gradientField.selected !== 'true' || afterGradient.selected !== 'true' ||
+                afterGradient.stopHit !== 'true' || afterGradient.stopSelected !== 'true' ||
+                Math.abs(gradientField.left - afterGradient.left) > 0.1 || Math.abs(gradientField.width - afterGradient.width) > 0.1)
+                throw new Error(`Clicking a gradient stop must preserve the selected color field and its geometry: ${JSON.stringify({ gradientField, afterGradient })}`);
         } finally {
             window.webContents.debugger.detach();
             await window.webContents.executeJavaScript(

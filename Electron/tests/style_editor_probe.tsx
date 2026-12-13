@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, windowSettingsHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
+import { buttonVariantHub, windowSettingsHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, angleVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
 import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, processIndicatorPresets, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
@@ -3542,10 +3542,14 @@ export function testNativeMenuMotion(): void {
       'Resizing during motion must keep the menu flush and constrain the field');
       host.style.width = '400px';
       animation.time(widthDuration + segment);
+      host.style.top = '160px';
       flushSync(() => control.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
       check(control.getAttribute('aria-expanded') === 'false' && list.getAttribute('aria-hidden') === 'true',
         'A closing menu must immediately stop being accessible');
       animation.pause().time(widthDuration + segment / 2);
+      check(control.dataset.menuSide === 'above' &&
+        Math.abs(list.getBoundingClientRect().bottom - control.getBoundingClientRect().top - 1) < 1,
+      'A menu opened above must close above after its field moves into space below');
       check(Math.abs(list.getBoundingClientRect().height - interruptedHeight) < 1 &&
         getComputedStyle(content).opacity === '1' && getComputedStyle(option).opacity === '1' &&
         getComputedStyle(list).pointerEvents === 'none',
@@ -3559,6 +3563,7 @@ export function testNativeMenuMotion(): void {
         'The menu must snap shut and the field regain its rounded corners before shrinking');
         animation.time(widthDuration + segment / 2);
       }
+      host.style.top = `${innerHeight - (control.getBoundingClientRect().bottom - host.getBoundingClientRect().top) - 8}px`;
       flushSync(() => control.click());
       check(control.getAttribute('aria-expanded') === 'true' && Math.abs(list.getBoundingClientRect().height - interruptedHeight) < 1,
         'Reopening must continue from the interrupted position');
@@ -3566,15 +3571,70 @@ export function testNativeMenuMotion(): void {
       flushSync(() => { animation.pause().time(0); });
       host.style.top = '50px';
     }
+    host.style.top = `${innerHeight - 40}px`;
+    host.style.width = '200px';
+    flushSync(() => root.render(<NativeColorField label="Motion color" value="#336699"
+      modes={['solid']} recentEnabled={false} onChange={() => {}} />));
+    const colorTrigger = host.querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
+    const colorField = colorTrigger?.closest<HTMLElement>('.fray-native-color-field');
+    check(colorTrigger && colorField, 'Motion color field is missing');
+    flushSync(() => colorTrigger.click());
+    const colorPicker = document.querySelector<HTMLElement>('[aria-label="Motion color picker"]');
+    const colorAnimation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === colorPicker);
+    check(colorPicker && colorAnimation, 'Motion color picker timeline is missing');
+    colorAnimation.pause().progress(1);
+    check(colorField.dataset.menuSide === 'above', 'Color picker must open above near the bottom edge');
+    host.style.top = '160px';
+    flushSync(() => colorTrigger.click());
+    colorAnimation.pause().progress(0.5);
+    check(colorField.dataset.menuSide === 'above' &&
+      Math.abs(colorPicker.getBoundingClientRect().bottom - colorField.getBoundingClientRect().top - 1) < 1,
+    'A color picker opened above must close above after its field moves into space below');
+    flushSync(() => { colorAnimation.time(0); });
+    host.style.top = '50px';
+    flushSync(() => colorTrigger.click());
+    const fullPicker = document.querySelector<HTMLElement>('[aria-label="Motion color picker"]');
+    const fullAnimation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === fullPicker);
+    check(fullPicker && fullAnimation, 'Content-sized color picker is missing');
+    fullAnimation.pause().progress(1);
+    const pickerHeight = fullPicker.scrollHeight + fullPicker.offsetHeight - fullPicker.clientHeight;
+    check(colorField.getAttribute('data-menu-side') === 'below' && fullPicker.clientHeight >= fullPicker.scrollHeight - 1,
+      'A color picker with room below must open down at its full content height');
+    host.style.top = `${innerHeight - colorField.getBoundingClientRect().height - pickerHeight - 20}px`;
+    check(colorField.getBoundingClientRect().top > innerHeight - colorField.getBoundingClientRect().bottom,
+      'Color picker placement fixture must have more room above than below');
+    window.dispatchEvent(new Event('resize'));
+    check(colorField.getAttribute('data-menu-side') === 'below' && fullPicker.clientHeight >= fullPicker.scrollHeight - 1,
+      'A color picker must prefer below when its full contents fit, even if there is more room above');
+    host.style.top = `${innerHeight - colorField.getBoundingClientRect().height - pickerHeight + 30}px`;
+    const belowSpace = innerHeight - colorField.getBoundingClientRect().bottom - 8;
+    check(belowSpace > 160 && belowSpace < pickerHeight &&
+      colorField.getBoundingClientRect().top - 8 >= pickerHeight,
+    `Color picker placement fixture must have only partial space below: ${belowSpace}, ${pickerHeight}`);
+    window.dispatchEvent(new Event('resize'));
+    check(colorField.dataset.menuSide === 'above' && fullPicker.clientHeight >= fullPicker.scrollHeight - 1,
+      'The picker must open above when its full contents fit above but not below');
+    flushSync(() => colorTrigger.click());
+    flushSync(() => { fullAnimation.time(0); });
+    host.style.top = '50px';
+    host.style.width = '400px';
+    flushSync(() => root.render(<>
+      <NativeDropdown label="Motion dropdown" value="short" options={options} onChange={() => {}} />
+      <NativeDropdown label="Motion fill" value="short" widthMode="fill" options={options} onChange={() => {}} />
+      <NativeAutocomplete label="Motion autocomplete" value="Short" options={options.map((option) => option.label)}
+        onChange={() => {}} onSelect={() => {}} />
+    </>));
+    const reducedDropdown = host.querySelector<HTMLButtonElement>('[aria-label="Motion dropdown"]');
+    check(reducedDropdown, 'Reduced-motion dropdown is missing');
     window.matchMedia = (query) => query === '(prefers-reduced-motion: reduce)'
       ? Object.create(originalMatchMedia.call(window, query), { matches: { value: true } }) : originalMatchMedia.call(window, query);
-    flushSync(() => dropdown.click());
-    const reduced = document.getElementById(dropdown.getAttribute('aria-controls') ?? '');
+    flushSync(() => reducedDropdown.click());
+    const reduced = document.getElementById(reducedDropdown.getAttribute('aria-controls') ?? '');
     check(reduced && getComputedStyle(reduced).visibility !== 'hidden' &&
       Number(getComputedStyle(reduced.querySelector<HTMLElement>('.fray-native-menu-content')!).opacity) === 1,
     'Reduced motion must show the finished menu immediately');
-    flushSync(() => dropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    check(!dropdown.dataset.menuSide, 'Reduced motion must close the menu immediately');
+    flushSync(() => reducedDropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    check(!reducedDropdown.dataset.menuSide, 'Reduced motion must close the menu immediately');
     window.matchMedia = originalMatchMedia;
     flushSync(() => root.render(<div className="style-editor">
       {[false, true].map((shorthand) => <React.Fragment key={String(shorthand)}>
@@ -3630,6 +3690,35 @@ export function testNativeMenuMotion(): void {
         style.borderBottomRightRadius].every((corner, index) => corner === corners[index]),
       'The value container must restore its original corners when the menu closes');
     }
+    flushSync(() => root.render(<div className="style-editor">
+      <div className="style-editor-property-line" data-row-selected="true">
+        <NativeContainer className="style-editor-property-value" data-dropdown-fill="" data-selected="true">
+          <div className="style-editor-property-input">
+            <NativeDropdown label="Selection edge dropdown" value="short" widthMode="fill" options={options} onChange={() => {}} />
+          </div>
+        </NativeContainer>
+      </div>
+    </div>));
+    host.style.top = '50px';
+    const edgeControl = host.querySelector<HTMLButtonElement>('[aria-label="Selection edge dropdown"]');
+    const edgeCell = edgeControl?.closest<HTMLElement>('.style-editor-property-value');
+    const edgeRow = edgeCell?.closest<HTMLElement>('.style-editor-property-line');
+    check(edgeControl && edgeCell && edgeRow, 'Selected dropdown edge fixture is missing');
+    edgeCell.style.transition = 'none';
+    flushSync(() => edgeControl.click());
+    const edgeList = document.getElementById(edgeControl.getAttribute('aria-controls') ?? '');
+    const edgeAnimation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === edgeList);
+    check(edgeList && edgeAnimation, 'Selected dropdown animation is missing');
+    edgeAnimation.pause().time(0.06);
+    check(edgeControl.dataset.menuSide && getComputedStyle(edgeCell).borderLeftColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(edgeCell).borderRightColor === 'rgb(255, 255, 255)', 'Selected open dropdown edges must be bright');
+    edgeCell.dataset.selected = 'false';
+    edgeRow.dataset.rowSelected = 'false';
+    const deselectedEdges = getComputedStyle(edgeCell);
+    check(edgeControl.dataset.menuSide && deselectedEdges.borderLeftColor === deselectedEdges.borderTopColor &&
+      deselectedEdges.borderRightColor === deselectedEdges.borderTopColor &&
+      deselectedEdges.borderLeftColor !== 'rgb(255, 255, 255)',
+    'Deselecting must dim both dropdown edges without waiting for the menu to close');
   } finally {
     window.matchMedia = originalMatchMedia;
     flushSync(() => root.unmount());
@@ -3835,6 +3924,58 @@ export async function testNativeMenuScrolling(): Promise<void> {
 }
 
 /**
+ * Verifies that a full-height color picker uses existing panel content for its placement.
+ * The picker scrolls with the panel without adding space at its content edge.
+ * Like a note attached to a page, it flips when the page ends; see {@link NativeColorField}.
+ */
+export function testColorPickerContentPlacement(): void {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:50px;left:40px;width:300px;height:250px;overflow:auto;z-index:999';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<div style={{ position: 'relative', height: 1000 }}>
+      {[70, 900].map((top) => <div key={top} style={{ position: 'absolute', top, width: '100%' }}>
+        <NativeColorField label={`Content color ${top}`} value="linear-gradient(90deg, red, blue)"
+          recentEnabled={false} onChange={() => {}} />
+      </div>)}
+    </div>));
+    const originalHeight = host.scrollHeight;
+    for (const [top, expected] of [[70, 'below'], [900, 'above']] as const) {
+      host.scrollTop = top === 70 ? 0 : 700;
+      const trigger = host.querySelector<HTMLButtonElement>(`[aria-label^="Content color ${top}:"]`);
+      const field = trigger?.closest<HTMLElement>('.fray-native-color-field');
+      check(trigger && field, 'Content placement color field is missing');
+      flushSync(() => trigger.click());
+      const picker = document.querySelector<HTMLElement>(`[aria-label="Content color ${top} picker"]`);
+      const animation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === picker);
+      check(picker && animation, 'Content placement picker is missing');
+      animation.pause().progress(1);
+      const bounds = picker.getBoundingClientRect();
+      const contentTop = host.getBoundingClientRect().top + host.clientTop - host.scrollTop;
+      check(field.dataset.menuSide === expected && picker.clientHeight >= picker.scrollHeight - 1 &&
+        bounds.height > host.clientHeight && host.scrollHeight === originalHeight &&
+        bounds.top >= contentTop - 1 && bounds.bottom <= contentTop + originalHeight + 1,
+      `Full-height picker must open ${expected} without extending panel content: ${JSON.stringify({
+        side: field.dataset.menuSide, height: picker.clientHeight, content: picker.scrollHeight,
+        panel: host.clientHeight, scrollHeight: host.scrollHeight, originalHeight,
+        top: bounds.top - contentTop, bottom: bounds.bottom - contentTop,
+      })}`);
+      const before = picker.getBoundingClientRect().height;
+      host.scrollTop += top === 70 ? 100 : -100;
+      check(Math.abs(picker.getBoundingClientRect().height - before) < 0.1 &&
+        picker.clientHeight >= picker.scrollHeight - 1,
+      'Scrolling the panel must not crop the color picker');
+      flushSync(() => trigger.click());
+      flushSync(() => { animation.time(0); });
+    }
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
+/**
  * Mounts scrollable controls for wheel-driven menu alignment checks.
  * The real input path complements the positioning checks in {@link testNativeMenuScrolling}.
  */
@@ -4034,7 +4175,7 @@ export function testDropdownVariants(): void {
 }
 
 /**
- * Verifies Color Field variants, persistence, reset, and the interactive editor preview.
+ * Verifies Color Field variants, matching picker outlines, persistence, reset, and the interactive editor preview.
  * The editable trigger and actual property controls share one registry.
  * This compares both surfaces like two uses of one style card; see {@link NativeColorField}.
  */
@@ -4088,6 +4229,31 @@ export function testColorFieldVariants(): void {
       getComputedStyle(propertyField).borderTopColor === 'rgba(0, 0, 0, 0)' &&
       getComputedStyle(propertyCell).borderTopColor === 'rgb(255, 255, 255)',
     'Selecting a color property must preserve its background and show only the selection border');
+    for (const selected of [false, true]) {
+      propertyCell.dataset.selected = String(selected);
+      flushSync(() => propertyField.querySelector<HTMLButtonElement>('.fray-color-picker-trigger')!.click());
+      const picker = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Property color picker"]');
+      const animation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === picker);
+      check(picker && animation, 'Property color picker timeline is missing');
+      animation.pause().time(0.06);
+      const outline = getComputedStyle(selected ? propertyCell : propertyField);
+      const pickerStyle = getComputedStyle(picker);
+      check(pickerStyle.borderTopColor === outline.borderTopColor &&
+        pickerStyle.borderTopWidth === outline.borderTopWidth && pickerStyle.borderTopStyle === outline.borderTopStyle,
+      'The color picker must match the visible field or selected-property outline');
+      const outlineBounds = (selected ? propertyCell : propertyField).getBoundingClientRect();
+      const pickerBounds = picker.getBoundingClientRect();
+      const overlap = propertyField.dataset.menuSide === 'above'
+        ? pickerBounds.bottom - outlineBounds.top : outlineBounds.bottom - pickerBounds.top;
+      check(Math.abs(pickerBounds.left - outlineBounds.left) < 0.1 &&
+        Math.abs(pickerBounds.right - outlineBounds.right) < 0.1 &&
+        Math.abs(overlap - Number.parseFloat(outline.borderTopWidth)) < 1,
+      `Color picker edges must align with the visible outline: ${JSON.stringify({
+        selected, left: pickerBounds.left - outlineBounds.left, right: pickerBounds.right - outlineBounds.right, overlap,
+      })}`);
+      flushSync(() => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      flushSync(() => { animation.time(0); });
+    }
     flushSync(() => colorFieldVariantHub.updateBuiltInState('fray-color-field-default', 'hover', 'opacity: 0.4'));
     const state = host.querySelector<HTMLButtonElement>('[aria-label="Color Field variant state"]');
     check(state, 'Color Field state selector is missing');
@@ -4175,15 +4341,44 @@ export function testResponsiveColorField(): void {
     check(getComputedStyle(indicator).transform !== closedTransform, 'The color picker chevron must reflect its open state');
     const hex = document.querySelector<HTMLInputElement>('.fray-native-color-picker [aria-label="Responsive color hex"]');
     check(hex?.value === '#336699', 'The color field must show its hexadecimal channels');
+    check(hex.dataset.frayVariant === 'fray-text-field-default' && getComputedStyle(hex).color === 'rgb(138, 138, 138)' &&
+      getComputedStyle(hex).borderTopStyle === 'solid', 'HEX must use a dim default Text Field');
+    const marker = document.querySelector<HTMLElement>('.fray-color-picker-area > span');
+    const picker = hex.closest<HTMLElement>('.fray-native-color-picker');
+    check(marker && picker && getComputedStyle(marker).width === getComputedStyle(picker).getPropertyValue('--fray-gradient-stop-size').trim() &&
+      getComputedStyle(marker).height === getComputedStyle(marker).width && getComputedStyle(marker).borderTopWidth === '1px',
+    'The saturation marker must match the gradient stop outline size');
     const formatDropdown = document.querySelector<HTMLButtonElement>('[aria-label="Responsive color channel format"]');
     const alphaControl = document.querySelector<HTMLElement>('[aria-label="Responsive color opacity"]');
     check(formatDropdown && alphaControl && formatDropdown.textContent?.includes('HEX') &&
-      hex.parentElement === formatDropdown.parentElement && alphaControl.closest('.fray-color-picker-row') === hex.parentElement,
+      hex.closest('.fray-color-picker-row') === formatDropdown.parentElement &&
+      alphaControl.closest('.fray-color-picker-row') === formatDropdown.parentElement,
     'HEX and opacity must share the selected channel row');
+    const pickerAnimation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === picker);
+    check(pickerAnimation, 'Color picker animation is missing');
+    pickerAnimation.progress(1);
+    hex.style.transition = 'none';
     flushSync(() => hex.focus());
+    check(getComputedStyle(hex).color === 'rgb(255, 255, 255)' && getComputedStyle(hex).borderTopColor === 'rgb(255, 255, 255)',
+      `The HEX field must brighten when focused: ${getComputedStyle(hex).color}, ${getComputedStyle(hex).borderTopColor}, ${hex.matches(':focus')}`);
     editText(hex, '#123456');
     flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     check(value.toLowerCase() === '#12345680', `Hex edits must preserve opacity: ${value}`);
+    flushSync(() => hex.focus());
+    editText(hex, '#12345640');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.toLowerCase() === '#12345640' && String(alphaControl.textContent) === '25%',
+      `Eight-digit HEX must update opacity: ${value}, ${alphaControl.textContent}, ${hex.value}`);
+    flushSync(() => hex.focus());
+    editText(hex, '#abc8');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.toLowerCase() === '#aabbcc88' && String(alphaControl.textContent) === '53%',
+      `Four-digit HEX must update opacity: ${value}, ${alphaControl.textContent}, ${hex.value}`);
+    flushSync(() => hex.focus());
+    editText(hex, 'rgba(18, 52, 86, 0.5)');
+    flushSync(() => hex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(value.toLowerCase() === '#12345680' && String(alphaControl.textContent) === '50%',
+      `RGBA input must update color and opacity: ${value}, ${alphaControl.textContent}, ${hex.value}`);
     flushSync(() => field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
     check(menu?.format === 'hex', 'The color format context menu did not open');
     flushSync(() => { for (const listener of listeners) listener(menu!.id, 'rgb'); });
@@ -4384,8 +4579,9 @@ export async function testSharedRecentColors(): Promise<void> {
  * Mounts color fields for pointer and picker-mode interaction.
  * The recorded callbacks distinguish live movement from completed changes.
  * See {@link NativeColorField} for the controlled value contract.
+ * @param initialGradient Initial gradient value.
  */
-export function mountColorFieldProbe(): void {
+export function mountColorFieldProbe(initialGradient = 'linear-gradient(90deg, red, blue)'): void {
   const host = document.createElement('div');
   host.id = 'color-field-probe';
   host.style.cssText = 'position:fixed;inset:0;z-index:999;background:#000;padding:40px;font:italic 15px/1.6 monospace';
@@ -4394,7 +4590,7 @@ export function mountColorFieldProbe(): void {
   /** Holds color values and callback counts for the interaction probe. @returns Test fields. */
   function Probe(): React.JSX.Element {
     const [value, setValue] = React.useState('#33669980');
-    const [gradient, setGradient] = React.useState('linear-gradient(90deg, red, blue)');
+    const [gradient, setGradient] = React.useState(initialGradient);
     const [live, setLive] = React.useState(0);
     const [commits, setCommits] = React.useState(0);
     return <div data-live={live} data-commits={commits} data-value={value} data-gradient={gradient}>
@@ -6916,7 +7112,7 @@ export async function testStyleEditor(): Promise<void> {
     const sliderPreview = sliderEditor?.querySelector<HTMLInputElement>('.fray-native-slider-preview');
     check(sliderEditor && !sliderEditor.hidden && sliderPicker && sliderCss && sliderPreview && sliderPreview.value === '50',
       'Slider editor and interactive preview are missing');
-    check(getComputedStyle(sliderPreview).getPropertyValue('--fray-slider-rail-height').trim() === '2px' &&
+    check(getComputedStyle(sliderPreview).getPropertyValue('--fray-slider-rail-height').trim() === '1px' &&
       getComputedStyle(sliderPreview).getPropertyValue('--fray-slider-thumb-size').trim() === '9.5px',
     'Slider preview must retain the packaged rail and thumb dimensions');
     editText(sliderPreview, '65');
@@ -6983,7 +7179,34 @@ export async function testStyleEditor(): Promise<void> {
       flushSync(() => sliderRoot.unmount());
       sliderHost.remove();
     }
-    selectDropdown(sliderPicker, 'link');
+    selectDropdown(sliderPicker, 'angle');
+    const angleEditor = panel.querySelector<HTMLElement>('[data-component-editor="angle"]');
+    const anglePicker = angleEditor?.querySelector<HTMLButtonElement>('[aria-label="Style component"]');
+    const angleCss = angleEditor?.querySelector<HTMLTextAreaElement>('[aria-label="Fray Angle Default Default CSS"]');
+    const anglePreview = angleEditor?.querySelector<HTMLButtonElement>('.fray-native-angle-preview');
+    check(angleEditor && anglePicker && angleCss && anglePreview && anglePreview.getAttribute('aria-valuenow') === '90',
+      'Angle editor and interactive preview are missing');
+    flushSync(() => anglePreview.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })));
+    check(anglePreview.getAttribute('aria-valuenow') === '91', 'Angle preview keyboard input must update the dial');
+    const showValue = angleEditor.querySelector<HTMLInputElement>('.style-editor-native-preview > label input[type="checkbox"]');
+    check(showValue?.checked && angleEditor.querySelector('.fray-angle-control .fray-scrubbing-value')?.textContent === '91°',
+      'Angle preview must offer its optional value');
+    flushSync(() => showValue.click());
+    check(!angleEditor.querySelector('.fray-angle-control .fray-scrubbing-value'),
+      'Angle preview must allow hiding its value');
+    editText(angleCss, 'color: rgb(7, 8, 9)');
+    check(getComputedStyle(anglePreview).color === 'rgb(7, 8, 9)', 'Angle variant edits must reach its preview');
+    let angleCopy = '';
+    flushSync(() => { angleCopy = angleVariantHub.copy('fray-angle-default', 'Custom angle'); });
+    const angleOperation = variantOperations[variantOperations.length - 1];
+    const angleSaved = JSON.parse(angleOperation.contents);
+    check(angleSaved.angle.variants.some((item: { id: string }) => item.id === angleCopy) && angleSaved.slider,
+      'Angle saves must preserve other component catalogs');
+    angleVariantHub.receive({ ...angleOperation, error: '' });
+    angleVariantHub.receive({ ...angleOperation, save: false, error: '' });
+    check(angleVariantHub.current().variants.some((item) => item.id === angleCopy), 'Angle copy must survive reload');
+    flushSync(() => { angleVariantHub.resetBuiltIn('fray-angle-default'); angleVariantHub.remove(angleCopy); });
+    selectDropdown(anglePicker, 'link');
     for (const [editor, name, id] of [
       [containerEditor, 'Fray Container Notification', 'fray-container-notification'],
       [textEditor, 'Fray Text Notification Title', 'fray-text-notification-title'],
