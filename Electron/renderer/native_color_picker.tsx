@@ -24,8 +24,8 @@ export interface NativeColorPickerProps {
   value: string;
   modes: readonly PickerMode[];
   alpha: boolean;
-  format: 'hex' | 'rgb' | 'hsl';
-  onFormatChange: (format: 'hex' | 'rgb' | 'hsl') => void;
+  format: 'rgb' | 'hsl';
+  onFormatChange: (format: 'rgb' | 'hsl') => void;
   open: boolean;
   anchor: React.RefObject<HTMLElement | null>;
   trigger: React.RefObject<HTMLElement | null>;
@@ -37,24 +37,37 @@ export interface NativeColorPickerProps {
   onRecentError: (message: string) => void;
 }
 
+/** Unprefixed hexadecimal colors accepted by the picker. */
+const unprefixedHex = /^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
 /**
- * Edits one numeric or textual picker value while keeping unfinished text local.
+ * Edits a hexadecimal color while keeping unfinished text local.
  * Invalid input reverts on blur instead of overwriting the selected color.
  * Like a pencil note, it becomes permanent only after validation; see {@link NativeColorPicker}.
- * @param props Label, value, optional class and text-field appearance, and validation callback.
+ * @param props Label, value, and validation callback.
  * @returns One accessible input.
  */
-function PickerInput({ label, value, className, textField, onCommit }: {
-  label: string; value: string; className?: string; textField?: boolean; onCommit: (value: string) => string | null;
+function PickerHexInput({ label, value, onCommit }: {
+  label: string; value: string; onCommit: (value: string) => string | null;
 }): React.JSX.Element {
   const [draft, setDraft] = React.useState(value);
   const [editing, setEditing] = React.useState(false);
   const [invalid, setInvalid] = React.useState(false);
   const cancel = React.useRef(false);
   React.useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
-  const Input = textField ? NativeTextField : 'input';
-  return <Input aria-label={label} className={className} value={draft} aria-invalid={invalid || undefined}
-    onFocus={() => setEditing(true)} onChange={(event) => { setDraft(event.target.value); setInvalid(false); }}
+  return <NativeTextField aria-label={label} className="fray-color-picker-hex" value={draft} aria-invalid={invalid || undefined}
+    onFocus={(event) => { setEditing(true); event.currentTarget.select(); }}
+    onClick={(event) => event.currentTarget.select()}
+    onPaste={(event) => {
+      const input = event.currentTarget;
+      const text = event.clipboardData.getData('text/plain').trim();
+      if (input.selectionStart === 0 && input.selectionEnd === input.value.length && unprefixedHex.test(text)) {
+        event.preventDefault();
+        setDraft(`#${text}`);
+        setInvalid(false);
+      }
+    }}
+    onChange={(event) => { setDraft(event.target.value); setInvalid(false); }}
     onBlur={() => {
       if (!cancel.current) setDraft(draft === value ? value : onCommit(draft) ?? value);
       cancel.current = false;
@@ -476,45 +489,6 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
           onChange={(event) => store.setHsva({ h: Number(event.target.value), s: pickerHsva.s })} onPointerUp={() => finish(true)} onKeyUp={() => finish(true)} />
       </div>
       <div className="fray-color-picker-details">
-      <div className="fray-color-picker-row fray-color-picker-channels" data-format={format}>
-        <NativeDropdown label={`${label} channel format`} listClassName="fray-color-picker-nested-menu" value={format}
-          options={[{ value: 'rgb', label: 'RGB' }, { value: 'hsl', label: 'HSL' }, { value: 'hex', label: 'HEX' }]}
-          onChange={(next) => { if (next === 'rgb' || next === 'hsl' || next === 'hex') onFormatChange(next); }} />
-        <div className="fray-color-picker-channel-values">
-        {format === 'hex' ? <PickerInput textField className="fray-color-picker-hex" label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
-          onCommit={(text) => {
-            const input = text.trim();
-            const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(input);
-            const rgba = /^rgba\s*\([^)]*\)$/i.test(input) || /^rgb\s*\([^)]*\/[^)]*\)$/i.test(input);
-            if (!hex && !rgba) return null;
-            const hasAlpha = rgba || (hex && (input.length === 5 || input.length === 9));
-            if (hasAlpha && !alpha) return null;
-            const parsed = parseColor(input);
-            if (!parsed) return null;
-            store.setColor(parsed.color, { keepAlpha: !hasAlpha }); finish(true);
-            return `#${toHexDigits(parsed.color)}`;
-          }} /> : currentChannels.map((number, index) => <label className="fray-color-picker-scrubbable fray-color-picker-channel" key={`${format}:${index}`}
-          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
-          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
-          onLostPointerCapture={finishNumericGesture}>
-          {(format === 'hsl' ? ['H', 'S', 'L'] : ['R', 'G', 'B'])[index]}
-          <NativeScrollableText
-            aria-label={`${label} ${format === 'hsl' ? ['hue channel', 'saturation', 'lightness'][index] : ['red', 'green', 'blue'][index]}`}
-            value={number} rules={{ units: [''], min: 0, max: format === 'hsl' ? index === 0 ? 360 : 100 : 255,
-              step: 1, decimals: format === 'hsl' ? 2 : 0, strictUnits: true }}
-            onChange={(text) => channel(index, text)} />
-        </label>)}
-        {alpha && <label className="fray-color-picker-scrubbable fray-color-picker-channel"
-          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
-          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
-          onLostPointerCapture={finishNumericGesture}>
-          A
-          <NativeScrollableText aria-label={`${label} opacity`} value={`${Math.round(state.color.alpha * 100)}%`}
-            rules={{ units: ['%'], min: 0, max: 100, step: 1 }}
-            onChange={(text) => { store.setHsva({ h: pickerHsva.h, s: pickerHsva.s, a: Number.parseFloat(text) / 100 }); colorChanged(); }} />
-        </label>}
-        </div>
-      </div>
       <div className="fray-color-picker-palettes">
         <div className="fray-color-picker-palette">
           <span>Recent</span>
@@ -532,6 +506,50 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
               <span className="fray-color-picker-empty-swatch" key={index} aria-hidden="true" />)}
           </div>
         </div>
+      </div>
+      <div className="fray-color-picker-row fray-color-picker-channels" data-format={format}>
+        <NativeDropdown label={`${label} channel format`} listClassName="fray-color-picker-nested-menu" value={format}
+          options={[{ value: 'rgb', label: 'RGB' }, { value: 'hsl', label: 'HSL' }]}
+          onChange={(next) => { if (next === 'rgb' || next === 'hsl') onFormatChange(next); }} />
+        <div className="fray-color-picker-channel-values">
+        {currentChannels.map((number, index) => <label className="fray-color-picker-scrubbable fray-color-picker-channel" key={`${format}:${index}`}
+          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
+          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
+          onLostPointerCapture={finishNumericGesture}>
+          <span>{(format === 'hsl' ? ['Hue', 'Saturation', 'Lightness'] : ['Red', 'Green', 'Blue'])[index]}</span>
+          <NativeScrollableText
+            aria-label={`${label} ${format === 'hsl' ? ['hue channel', 'saturation', 'lightness'][index] : ['red', 'green', 'blue'][index]}`}
+            value={number} rules={{ units: [''], min: 0, max: format === 'hsl' ? index === 0 ? 360 : 100 : 255,
+              step: 1, decimals: format === 'hsl' ? 2 : 0, strictUnits: true }}
+            onChange={(text) => channel(index, text)} />
+        </label>)}
+        {alpha && <label className="fray-color-picker-scrubbable fray-color-picker-channel fray-color-picker-opacity"
+          onPointerDownCapture={() => { numericGesture.current = { active: true, changed: false }; }}
+          onPointerUpCapture={finishNumericGesture} onPointerCancelCapture={finishNumericGesture}
+          onLostPointerCapture={finishNumericGesture}>
+          <span>Alpha</span>
+          <NativeScrollableText aria-label={`${label} opacity`} value={`${Math.round(state.color.alpha * 100)}%`}
+            rules={{ units: ['%'], min: 0, max: 100, step: 1 }}
+            onChange={(text) => { store.setHsva({ h: pickerHsva.h, s: pickerHsva.s, a: Number.parseFloat(text) / 100 }); colorChanged(); }} />
+        </label>}
+        </div>
+      </div>
+      <div className="fray-color-picker-hex-row">
+        <span>HEX</span>
+        <PickerHexInput label={`${label} hex`} value={`#${toHexDigits(state.color)}`}
+          onCommit={(text) => {
+            const trimmed = text.trim();
+            const input = unprefixedHex.test(trimmed) ? `#${trimmed}` : trimmed;
+            const hex = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(input);
+            const rgba = /^rgba\s*\([^)]*\)$/i.test(input) || /^rgb\s*\([^)]*\/[^)]*\)$/i.test(input);
+            if (!hex && !rgba) return null;
+            const hasAlpha = rgba || (hex && (input.length === 5 || input.length === 9));
+            if (hasAlpha && !alpha) return null;
+            const parsed = parseColor(input);
+            if (!parsed) return null;
+            store.setColor(parsed.color, { keepAlpha: !hasAlpha }); finish(true);
+            return `#${toHexDigits(parsed.color)}`;
+          }} />
       </div>
       </div>
       </div>

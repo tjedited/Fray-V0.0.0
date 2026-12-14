@@ -215,7 +215,7 @@ const frayBridge: FrayBridge = {
   /** Receives color format choices. @param handler Selection listener. @returns Listener cleanup. */
   onColorFieldFormat: (handler) => {
     /** Routes a format choice to its color field. @param event IPC event. @param id Field identity. @param format Chosen format. */
-    const listener = (_event: unknown, id: string, format: 'hex' | 'rgb' | 'hsl') => handler(id, format);
+    const listener = (_event: unknown, id: string, format: 'rgb' | 'hsl') => handler(id, format);
     ipcRenderer.on('fray:color-field-format', listener);
     return () => ipcRenderer.removeListener('fray:color-field-format', listener);
   },

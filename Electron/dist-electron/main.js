@@ -514,10 +514,10 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
   ]).popup({ window: owner });
 });
 function validColorFormatMenu(value) {
-  return !!value && typeof value === "object" && "id" in value && typeof value.id === "string" && value.id.length > 0 && value.id.length <= 128 && "format" in value && (value.format === "hex" || value.format === "rgb" || value.format === "hsl");
+  return !!value && typeof value === "object" && "id" in value && typeof value.id === "string" && value.id.length > 0 && value.id.length <= 128 && "format" in value && (value.format === "rgb" || value.format === "hsl");
 }
 function colorFormatMenu(owner, request) {
-  return { label: "Color format", submenu: ["hex", "rgb", "hsl"].map((format) => ({
+  return { label: "Color format", submenu: ["rgb", "hsl"].map((format) => ({
     label: format.toUpperCase(),
     type: "radio",
     checked: format === request.format,

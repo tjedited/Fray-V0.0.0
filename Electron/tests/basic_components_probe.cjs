@@ -440,7 +440,37 @@ app.whenReady().then(async () => {
         window.webContents.debugger.attach('1.3');
         try {
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').click()`);
-            await new Promise((resolve) => setTimeout(resolve, 150));
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            for (const width of [360, 600]) {
+                await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').closest('.fray-native-color-field').style.width = '${width}px'`);
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const spacing = await window.webContents.executeJavaScript(`(() => {
+                    const picker = document.querySelector('[aria-label="Gradient probe picker"]');
+                    const bounds = (element) => { const r = element.getBoundingClientRect();
+                        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+                    const children = [...picker.children].map((element) => ({ name: element.className, ...bounds(element) }));
+                    const plane = bounds(picker.querySelector('.fray-color-picker-plane'));
+                    const palettes = [...picker.querySelectorAll('.fray-color-picker-palette')].map(bounds);
+                    const channels = bounds(picker.querySelector('.fray-color-picker-channels'));
+                    const opacity = bounds(picker.querySelector('.fray-color-picker-opacity'));
+                    const hex = bounds(picker.querySelector('.fray-color-picker-hex-row'));
+                    const panel = bounds(picker);
+                    return { children, plane, palettes, channels, opacity, hex, panel };
+                })()`);
+                const tolerance = 0.1;
+                if (Math.abs(spacing.children[0].top - spacing.panel.top - 9) > tolerance ||
+                    Math.abs(spacing.panel.bottom - spacing.children.at(-1).bottom - 9) > tolerance ||
+                    spacing.children.slice(1).some((item, index) =>
+                        Math.abs(item.top - spacing.children[index].bottom - 8) > tolerance) ||
+                    Math.abs(spacing.palettes[1].top - spacing.palettes[0].bottom - 8) > tolerance ||
+                    Math.abs(spacing.channels.top - spacing.palettes[1].bottom - 8) > tolerance ||
+                    Math.abs(spacing.channels.bottom - spacing.opacity.bottom) > tolerance ||
+                    Math.abs(spacing.hex.top - spacing.channels.bottom - 8) > tolerance ||
+                    (width < 420 && Math.abs(spacing.palettes[0].top - spacing.plane.bottom - 8) > tolerance) ||
+                    (width >= 420 && Math.abs(spacing.plane.bottom - spacing.opacity.bottom) > tolerance))
+                    throw new Error(`Picker elements must have consistent visible spacing at ${width}px: ${JSON.stringify(spacing)}`);
+            }
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').closest('.fray-native-color-field').style.width = ''`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe channel format"]').click()`);
             await new Promise((resolve) => setTimeout(resolve, 150));
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Gradient probe channel format"] [data-value="hsl"]').click()`);
@@ -563,11 +593,16 @@ app.whenReady().then(async () => {
                         leftDifference: Math.abs(fieldRect.left - panelRect.left), side,
                         fieldJoin: field.dataset.menuJoin, panelJoin: panel.dataset.menuJoin,
                         fieldRadius: side === 'above' ? fieldStyle.borderTopLeftRadius : fieldStyle.borderBottomLeftRadius,
-                        panelRadius: side === 'above' ? panelStyle.borderBottomLeftRadius : panelStyle.borderTopLeftRadius, rows };
+                        panelRadius: side === 'above' ? panelStyle.borderBottomLeftRadius : panelStyle.borderTopLeftRadius,
+                        fieldOuter: side === 'above' ? [fieldStyle.borderBottomLeftRadius, fieldStyle.borderBottomRightRadius] :
+                            [fieldStyle.borderTopLeftRadius, fieldStyle.borderTopRightRadius],
+                        panelOuter: side === 'above' ? [panelStyle.borderTopLeftRadius, panelStyle.borderTopRightRadius] :
+                            [panelStyle.borderBottomLeftRadius, panelStyle.borderBottomRightRadius], rows };
                 })()`);
                 if (Math.abs(geometry.fieldWidth - width) > 1 || Math.abs(geometry.panelWidth - geometry.fieldWidth) > 1 ||
                     geometry.leftDifference > 1 || geometry.fieldJoin !== 'both' || geometry.panelJoin !== 'both' ||
-                    geometry.fieldRadius !== '0px' || geometry.panelRadius !== '0px')
+                    geometry.fieldRadius !== '0px' || geometry.panelRadius !== '0px' ||
+                    geometry.fieldOuter.join(',') !== geometry.panelOuter.join(','))
                     throw new Error(`Color picker must follow and join its field: ${JSON.stringify(geometry)}`);
                 if (geometry.rows.length !== 2 ||
                     geometry.rows[0].label !== 'Solid probe recent colors' ||
@@ -593,24 +628,44 @@ app.whenReady().then(async () => {
                         channels: rect('.fray-color-picker-channels'), palettes: rect('.fray-color-picker-palettes'),
                         details: rect('.fray-color-picker-details'), hex: rect('[aria-label="Solid probe hex"]'),
                         opacity: rect('[aria-label="Solid probe opacity"]'),
+                        swatches: rect('.fray-color-picker-swatches'), hexRow: rect('.fray-color-picker-hex-row'),
+                        spacing: {
+                            padding: getComputedStyle(picker).padding,
+                            plane: getComputedStyle(picker.querySelector('.fray-color-picker-plane')).gap,
+                            columns: getComputedStyle(picker.querySelector('.fray-color-picker-details')).columnGap,
+                            palettes: getComputedStyle(picker.querySelector('.fray-color-picker-palette')).gap,
+                            swatches: getComputedStyle(picker.querySelector('.fray-color-picker-swatches')).gap,
+                            content: getComputedStyle(picker.querySelector('.fray-color-picker-content')).columnGap
+                        },
+                        order: !!(picker.querySelector('.fray-color-picker-palettes').compareDocumentPosition(
+                            picker.querySelector('.fray-color-picker-channels')) & Node.DOCUMENT_POSITION_FOLLOWING),
+                        labelFits: (() => { const text = picker.querySelector('[aria-label="Solid probe channel format"] .fray-native-dropdown-value');
+                            return text.scrollWidth <= text.clientWidth; })(),
                         format: rect('[aria-label="Solid probe channel format"]') };
                 })()`);
                 const wide = width >= 420;
-                if (Math.abs(layout.picker - width) > 1 ||
+                if (Math.abs(layout.picker - width) > 1 || !layout.order || !layout.labelFits ||
+                    Math.abs(layout.hex.left - layout.swatches.left) > 1 ||
+                    Math.abs(layout.hex.right - layout.swatches.right) > 1 ||
+                    Math.abs(layout.hexRow.top - layout.channels.bottom - 8) > 1 ||
+                    layout.spacing.padding !== '8px' || layout.spacing.plane !== '8px' ||
+                    layout.spacing.columns !== '16px' || layout.spacing.palettes !== '8px 16px' ||
+                    layout.spacing.swatches !== '8px' || (wide && layout.spacing.content !== '16px') ||
+                    layout.swatches.left - layout.format.right < 15.9 ||
                     (wide && (layout.plane.right > layout.details.left || layout.channels.left !== layout.palettes.left ||
-                        Math.abs(layout.plane.bottom - layout.details.bottom) > 1 ||
-                        layout.hex.bottom > layout.opacity.top + 1 ||
-                        Math.abs((layout.hex.bottom - layout.hex.top) - (layout.format.bottom - layout.format.top)) > 1)) ||
-                    (!wide && (layout.plane.bottom > layout.channels.top || layout.channels.bottom > layout.palettes.top)))
+                        Math.abs(layout.plane.top - layout.palettes.top) > 1 ||
+                        layout.palettes.bottom > layout.channels.top ||
+                        Math.abs(layout.plane.bottom - layout.channels.bottom) > 1)) ||
+                    (!wide && (layout.plane.bottom > layout.palettes.top || layout.palettes.bottom > layout.channels.top)))
                     throw new Error(`Picker must adapt its lower layout at ${width}px: ${JSON.stringify(layout)}`);
             }
             await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '200px'`);
             await new Promise((resolve) => setTimeout(resolve, 100));
             const hexRow = await window.webContents.executeJavaScript(`(() => {
-                const row = document.querySelector('.fray-color-picker-channels');
+                const picker = document.querySelector('[aria-label="Solid probe picker"]');
                 const controls = ['channel format', 'hex', 'opacity']
-                    .map((name) => row.querySelector('[aria-label="Solid probe ' + name + '"]'));
-                const bounds = row.getBoundingClientRect();
+                    .map((name) => picker.querySelector('[aria-label="Solid probe ' + name + '"]'));
+                const bounds = picker.getBoundingClientRect();
                 const input = controls[1];
                 const style = getComputedStyle(input);
                 const canvas = document.createElement('canvas');
@@ -619,21 +674,35 @@ app.whenReady().then(async () => {
                 return { controls: controls.map((control) => {
                     const rect = control.getBoundingClientRect();
                     return { height: rect.height, left: rect.left - bounds.left, right: rect.right - bounds.right,
-                        top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom };
+                        top: rect.top - bounds.top, bottom: rect.bottom - bounds.bottom,
+                        absoluteTop: rect.top, absoluteBottom: rect.bottom };
                 }), textWidth: context.measureText(input.value).width,
                     inputWidth: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) };
             })()`);
             if (hexRow.controls.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1) ||
-                hexRow.textWidth > hexRow.inputWidth + 1)
-                throw new Error(`HEX and opacity must fit on one row at 200px: ${JSON.stringify(hexRow)}`);
-            if (Math.abs(hexRow.controls[0].height - hexRow.controls[1].height) > 1)
-                throw new Error(`HEX field must match the channel dropdown height: ${JSON.stringify(hexRow)}`);
+                hexRow.textWidth > hexRow.inputWidth + 1 || hexRow.controls[1].absoluteTop < hexRow.controls[2].absoluteBottom ||
+                Math.abs(hexRow.controls[1].right + 9) > 1)
+                throw new Error(`HEX must fit beneath the channels at 200px: ${JSON.stringify(hexRow)}`);
+            const hexPoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Solid probe hex"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...hexPoint });
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...hexPoint });
+            const hexSelection = await window.webContents.executeJavaScript(`(() => {
+                const input = document.querySelector('[aria-label="Solid probe hex"]');
+                return { focused: document.activeElement === input, start: input.selectionStart, end: input.selectionEnd, length: input.value.length };
+            })()`);
+            if (!hexSelection.focused || hexSelection.start !== 0 || hexSelection.end !== hexSelection.length)
+                throw new Error(`Clicking HEX must select its entire value: ${JSON.stringify(hexSelection)}`);
+            await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe hex"]').blur()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
             const hexAlphaLabel = await window.webContents.executeJavaScript(`(() => {
                 const wrapper = document.querySelector('[aria-label="Solid probe opacity"]').parentElement;
-                return { text: wrapper.firstChild.textContent.trim(), color: getComputedStyle(wrapper).color };
+                return { text: wrapper.firstElementChild.innerText.trim(), color: getComputedStyle(wrapper).color };
             })()`);
-            if (hexAlphaLabel.text !== 'A' || hexAlphaLabel.color !== 'rgb(138, 138, 138)')
-                throw new Error(`HEX opacity must have a dim A label: ${JSON.stringify(hexAlphaLabel)}`);
+            if (hexAlphaLabel.text !== 'Alpha' || hexAlphaLabel.color !== 'rgb(138, 138, 138)')
+                throw new Error(`HEX opacity must have a dim Alpha label: ${JSON.stringify(hexAlphaLabel)}`);
             const closedFormatColor = await window.webContents.executeJavaScript(`getComputedStyle(
                 document.querySelector('[aria-label="Solid probe channel format"]')).color`);
             if (closedFormatColor !== 'rgb(138, 138, 138)')
@@ -657,10 +726,15 @@ app.whenReady().then(async () => {
             })()`);
             if (openFormatStyle.color !== 'rgb(255, 255, 255)' || openFormatStyle.border !== 'rgb(255, 255, 255)')
                 throw new Error(`Open channel dropdown must brighten: ${JSON.stringify(openFormatStyle)}`);
+            const channelOptions = await window.webContents.executeJavaScript(`Array.from(
+                document.querySelectorAll('[role="listbox"][aria-label="Solid probe channel format"] [role="option"]'),
+                (option) => option.dataset.value).join(',')`);
+            if (channelOptions !== 'rgb,hsl') throw new Error(`Channel menu must offer RGB and HSL: ${channelOptions}`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="rgb"]').click()`);
             if (await window.webContents.executeJavaScript(`getComputedStyle(
                 document.querySelector('[aria-label="Solid probe channel format"]')).color`) !== 'rgb(138, 138, 138)')
                 throw new Error('Closing a hovered channel dropdown must restore its dim appearance');
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
             for (const width of [200, 360, 420]) {
                 await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
                 await new Promise((resolve) => setTimeout(resolve, 100));
@@ -671,15 +745,21 @@ app.whenReady().then(async () => {
                     const bounds = row.getBoundingClientRect();
                     return { alignment: row.querySelector('.fray-color-picker-channel-values').getBoundingClientRect().left -
                         document.querySelector('.fray-color-picker-swatches').getBoundingClientRect().left,
+                        formatFits: (() => { const text = controls[0].querySelector('.fray-native-dropdown-value');
+                            return text.scrollWidth <= text.clientWidth; })(),
                         labels: controls.slice(1).map((control) => ({
-                            text: control.parentElement.firstChild.textContent.trim(),
+                            text: [...control.parentElement.children].find((child) =>
+                                child.tagName === 'SPAN' && getComputedStyle(child).display !== 'none').textContent.trim(),
                             color: getComputedStyle(control.parentElement).color,
                             left: control.parentElement.getBoundingClientRect().left - bounds.left,
                             right: control.parentElement.getBoundingClientRect().right - bounds.right,
+                            absoluteLeft: control.parentElement.getBoundingClientRect().left,
+                            absoluteRight: control.parentElement.getBoundingClientRect().right,
+                            valueGap: control.getBoundingClientRect().left -
+                                control.parentElement.querySelector('span').getBoundingClientRect().right,
                             top: control.parentElement.getBoundingClientRect().top,
                             bottom: control.parentElement.getBoundingClientRect().bottom
                         })),
-                        firstColumn: row.querySelector('.fray-color-picker-channel-values').getBoundingClientRect().left - bounds.left - 6,
                         controls: controls.map((control) => {
                         const rect = control.getBoundingClientRect();
                         return { left: rect.left - bounds.left, right: rect.right - bounds.right,
@@ -687,13 +767,16 @@ app.whenReady().then(async () => {
                             width: control.clientWidth, content: control.scrollWidth };
                     }) };
                 })()`);
-                if (Math.abs(channels.alignment) > 0.1 ||
-                    (width === 360 && channels.controls[0].width >= channels.firstColumn - 1) ||
-                    channels.labels.map((item) => item.text).join('') !== 'RGBA' ||
-                    (width === 420 && channels.labels.some((item, index) => index > 0 &&
+                if (Math.abs(channels.alignment) > 0.1 || !channels.formatFits ||
+                    channels.labels.map((item) => item.text).join(',') !== 'Red,Green,Blue,Alpha' ||
+                    channels.labels[3].top < channels.labels[2].bottom - 1 ||
+                    Math.abs(channels.labels[3].right) > 1 ||
+                    (channels.labels.some((item, index) => index > 0 &&
                         (Math.abs(item.left - channels.labels[0].left) > 1 ||
-                        item.top < channels.labels[index - 1].bottom - 1))) ||
-                    channels.labels.some((item) => item.color !== 'rgb(138, 138, 138)' || item.left < -1 || item.right > 1) ||
+                        Math.abs(item.top - channels.labels[index - 1].bottom - 4) > 0.1)) ||
+                        channels.controls.slice(1).some((item) => Math.abs(item.right) > 1)) ||
+                    channels.labels.some((item) => item.color !== 'rgb(138, 138, 138)' || item.left < -1 ||
+                        item.right > 1 || item.valueGap < 15.9) ||
                     channels.controls.some((item) => item.left < -1 || item.right > 1 || item.top < -1 || item.bottom > 1 ||
                     item.content > item.width + 1))
                     throw new Error(`Channel controls must fit without clipping at ${width}px: ${JSON.stringify(channels)}`);
@@ -705,8 +788,24 @@ app.whenReady().then(async () => {
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...redLabelPoint });
             const hoveredChannelColor = await window.webContents.executeJavaScript(`getComputedStyle(
                 document.querySelector('[aria-label="Solid probe red"]').parentElement).color`);
-            if (hoveredChannelColor !== 'rgb(255, 255, 255)')
-                throw new Error(`A hovered channel label must brighten: ${hoveredChannelColor}`);
+            if (hoveredChannelColor !== 'rgb(138, 138, 138)')
+                throw new Error(`A hovered channel label must stay dim: ${hoveredChannelColor}`);
+            const redValuePoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Solid probe red"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...redValuePoint });
+            if (await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[aria-label="Solid probe red"]')).color`) !== 'rgb(138, 138, 138)')
+                throw new Error('A hovered channel value must stay dim');
+            const alphaValuePoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Solid probe opacity"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...alphaValuePoint });
+            if (await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('[aria-label="Solid probe opacity"]')).color`) !== 'rgb(138, 138, 138)')
+                throw new Error('A hovered Alpha value must stay dim');
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...formatPoint });
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').focus()`);
             await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
@@ -837,13 +936,35 @@ app.whenReady().then(async () => {
             if (!await window.webContents.executeJavaScript(`!!document.querySelector('[aria-label="Solid probe saturation"]')`))
                 throw new Error('Clicking the visible HSL option did not change channels');
             const hslLabels = await window.webContents.executeJavaScript(`['hue channel', 'saturation', 'lightness', 'opacity']
-                .map((name) => document.querySelector('[aria-label="Solid probe ' + name + '"]').parentElement.firstChild.textContent.trim()).join('')`);
-            if (hslLabels !== 'HSLA') throw new Error(`HSL channel labels are incorrect: ${hslLabels}`);
+                .map((name) => [...document.querySelector('[aria-label="Solid probe ' + name + '"]').parentElement.children]
+                    .find((child) => child.tagName === 'SPAN' && getComputedStyle(child).display !== 'none').textContent.trim()).join(',')`);
+            if (hslLabels !== 'Hue,Saturation,Lightness,Alpha') throw new Error(`HSL channel labels are incorrect: ${hslLabels}`);
+            for (const width of [200, 420]) {
+                await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = '${width}px'`);
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const hslSpacing = await window.webContents.executeJavaScript(`['hue channel', 'saturation', 'lightness', 'opacity']
+                    .map((name) => {
+                        const value = document.querySelector('[aria-label="Solid probe ' + name + '"]');
+                        const label = value.parentElement.querySelector('span');
+                        return { gap: value.getBoundingClientRect().left - label.getBoundingClientRect().right,
+                            valueWidth: value.clientWidth, valueContent: value.scrollWidth,
+                            labelWidth: label.clientWidth, labelContent: label.scrollWidth };
+                    })`);
+                if (hslSpacing.some((item) => item.gap < 15.9 || item.valueContent > item.valueWidth + 1 ||
+                    item.labelContent > item.labelWidth + 1))
+                    throw new Error(`HSL labels and values must fit with at least 16px between them at ${width}px: ${JSON.stringify(hslSpacing)}`);
+            }
+            await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe .fray-native-color-field').style.width = ''`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            if (!await window.webContents.executeJavaScript(`(() => {
+                const text = document.querySelector('[aria-label="Solid probe channel format"] .fray-native-dropdown-value');
+                return text.scrollWidth <= text.clientWidth;
+            })()`)) throw new Error('The HSL format label must not be truncated');
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe channel format"]').click()`);
             await new Promise((resolve) => setTimeout(resolve, 200));
             const outsideOption = await window.webContents.executeJavaScript(`(() => {
                 const picker = document.querySelector('[aria-label="Solid probe picker"]');
-                const item = document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="hex"]');
+                const item = document.querySelector('[role="listbox"][aria-label="Solid probe channel format"] [data-value="rgb"]');
                 const trigger = document.querySelector('[aria-label="Solid probe channel format"]');
                 picker.style.maxHeight = (trigger.getBoundingClientRect().bottom - picker.getBoundingClientRect().top + 2) + 'px';
                 const rect = item.getBoundingClientRect();
@@ -854,10 +975,11 @@ app.whenReady().then(async () => {
                     visible: item.contains(document.elementFromPoint(x, y)) };
             })()`);
             if (!outsideOption.outside || !outsideOption.visible)
-                throw new Error(`HEX option must be visible outside the picker: ${JSON.stringify(outsideOption)}`);
+                throw new Error(`RGB option must be visible outside the picker: ${JSON.stringify(outsideOption)}`);
             await mouse('mousePressed', outsideOption.x, outsideOption.y, 1);
             await mouse('mouseReleased', outsideOption.x, outsideOption.y, 0);
             if (!await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Solid probe:"]')?.getAttribute('aria-expanded') === 'true' &&
+                !!document.querySelector('[aria-label="Solid probe picker"] [aria-label="Solid probe red"]') &&
                 !!document.querySelector('[aria-label="Solid probe picker"] [aria-label="Solid probe hex"]')`))
                 throw new Error('Clicking an option outside the picker must select it without closing the picker');
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Solid probe picker"]').style.maxHeight = ''`);
@@ -910,16 +1032,38 @@ app.whenReady().then(async () => {
             })()`);
             if (dropdownPadding[0].join(',') !== dropdownPadding[1].join(','))
                 throw new Error(`Channel and gradient dropdowns must have matching padding: ${JSON.stringify(dropdownPadding)}`);
+            const modePoint = await window.webContents.executeJavaScript(`(() => {
+                const rect = document.querySelector('[aria-label="Gradient probe fill type"]').getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...modePoint });
+            /** Reads a gradient dropdown's appearance. @param {string} name Accessible name suffix. @returns {Promise<object>} Rendered state. */
+            const modeStyle = (name = 'fill type') => window.webContents.executeJavaScript(`(() => {
+                const button = document.querySelector('[aria-label="Gradient probe ' + ${JSON.stringify(name)} + '"]');
+                const style = getComputedStyle(button);
+                return { color: style.color, border: style.borderColor, expanded: button.getAttribute('aria-expanded'),
+                    hovered: button.matches(':hover') };
+            })()`);
+            const closedMode = await modeStyle();
+            if (closedMode.color !== 'rgb(138, 138, 138)' || closedMode.border === 'rgb(255, 255, 255)' || closedMode.expanded !== 'false')
+                throw new Error(`A closed gradient mode dropdown must stay dim on hover: ${JSON.stringify(closedMode)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe fill type"]').click()`);
+            const openMode = await modeStyle();
+            if (openMode.color !== 'rgb(255, 255, 255)' || openMode.border !== 'rgb(255, 255, 255)' || openMode.expanded !== 'true')
+                throw new Error(`An open gradient mode dropdown must brighten: ${JSON.stringify(openMode)}`);
             const modes = await window.webContents.executeJavaScript(`document.querySelectorAll('[role="listbox"] [role="option"]').length`);
             if (modes < 2) throw new Error('Gradient picker modes are missing');
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="radial"]').click()`);
+            const chosenMode = await modeStyle();
+            if (chosenMode.color !== 'rgb(138, 138, 138)' || chosenMode.border === 'rgb(255, 255, 255)' || chosenMode.expanded !== 'false')
+                throw new Error(`Selecting a gradient mode must dim the dropdown: ${JSON.stringify(chosenMode)}`);
             const gradient = await window.webContents.executeJavaScript(`document.querySelector('#color-field-probe > div').dataset.gradient`);
             if (!gradient.startsWith('radial-gradient(')) throw new Error(`Gradient mode did not commit a CSS gradient: ${gradient}`);
             const radialLayout = await window.webContents.executeJavaScript(`(() => {
                 const picker = document.querySelector('[aria-label="Gradient probe picker"]');
                 const controls = ['fill type', 'radial shape', 'radial size'].map(
                     (label) => picker.querySelector('[aria-label="Gradient probe ' + label + '"]'));
+                controls[0].scrollIntoView({ block: 'center' });
                 const row = controls[0].parentElement.getBoundingClientRect();
                 return { width: picker.clientWidth, content: picker.scrollWidth,
                     controls: controls.map((control) => {
@@ -934,15 +1078,37 @@ app.whenReady().then(async () => {
                 radialLayout.controls[1].right > radialLayout.controls[2].left ||
                 Math.abs(radialLayout.controls[0].left - radialLayout.rowLeft) > 1)
                 throw new Error(`Radial controls overflowed the picker: ${JSON.stringify(radialLayout)}`);
+            for (const [index, name] of [[1, 'radial shape'], [2, 'radial size']]) {
+                const bounds = radialLayout.controls[index];
+                await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+                    type: 'mouseMoved', x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2
+                });
+                const state = await modeStyle(name);
+                if (!state.hovered || state.color !== 'rgb(138, 138, 138)' ||
+                    state.border === 'rgb(255, 255, 255)' || state.expanded !== 'false')
+                    throw new Error(`A closed ${name} dropdown must remain dim on hover: ${JSON.stringify(state)}`);
+            }
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial shape"]').click()`);
+            const openShape = await modeStyle('radial shape');
+            if (openShape.color !== 'rgb(255, 255, 255)' || openShape.border !== 'rgb(255, 255, 255)' || openShape.expanded !== 'true')
+                throw new Error(`An open radial shape dropdown must brighten: ${JSON.stringify(openShape)}`);
             const shapeOptions = await window.webContents.executeJavaScript(`Array.from(
                 document.querySelectorAll('[role="listbox"][aria-label="Gradient probe radial shape"] [role="option"]'),
                 (option) => option.dataset.value)`);
             if (shapeOptions.join(',') !== 'circle,ellipse')
                 throw new Error(`Radial shapes must list circle first: ${shapeOptions}`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"][aria-label="Gradient probe radial shape"] [data-value="ellipse"]').click()`);
+            const chosenShape = await modeStyle('radial shape');
+            if (chosenShape.color !== 'rgb(138, 138, 138)' || chosenShape.border === 'rgb(255, 255, 255)' || chosenShape.expanded !== 'false')
+                throw new Error(`Selecting a radial shape must dim its dropdown: ${JSON.stringify(chosenShape)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label="Gradient probe radial size"]').click()`);
+            const openSize = await modeStyle('radial size');
+            if (openSize.color !== 'rgb(255, 255, 255)' || openSize.border !== 'rgb(255, 255, 255)' || openSize.expanded !== 'true')
+                throw new Error(`An open radial size dropdown must brighten: ${JSON.stringify(openSize)}`);
             await window.webContents.executeJavaScript(`document.querySelector('[role="listbox"] [data-value="closest-side"]').click()`);
+            const chosenSize = await modeStyle('radial size');
+            if (chosenSize.color !== 'rgb(138, 138, 138)' || chosenSize.border === 'rgb(255, 255, 255)' || chosenSize.expanded !== 'false')
+                throw new Error(`Selecting a radial size must dim its dropdown: ${JSON.stringify(chosenSize)}`);
             const centerValues = await window.webContents.executeJavaScript(`(() => {
                 const picker = document.querySelector('[aria-label="Gradient probe picker"]');
                 const x = picker.querySelector('[aria-label="Gradient probe center x"]');
@@ -2071,17 +2237,21 @@ app.whenReady().then(async () => {
                 format.click();
                 return format.getAttribute('aria-label');
             })()`);
-            await new Promise((resolve) => setTimeout(resolve, 200));
-            const shorthandOption = await window.webContents.executeJavaScript(`(() => {
-                const item = [...document.querySelectorAll('[role="listbox"]')].find(
-                    (list) => list.getAttribute('aria-label') === ${JSON.stringify(shorthandFormat)}).querySelector('[data-value="rgb"]');
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            await window.webContents.executeJavaScript(`(() => {
                 const picker = document.querySelector('.fray-native-color-picker');
                 const trigger = picker.querySelector('[aria-label$="channel format"]');
                 picker.style.maxHeight = (trigger.getBoundingClientRect().bottom - picker.getBoundingClientRect().top + 2) + 'px';
                 trigger.focus();
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const shorthandOption = await window.webContents.executeJavaScript(`(() => {
+                const item = [...document.querySelectorAll('[role="listbox"]')].find(
+                    (list) => list.getAttribute('aria-label') === ${JSON.stringify(shorthandFormat)}).querySelector('[data-value="hsl"]');
+                const picker = document.querySelector('.fray-native-color-picker');
                 const list = item.closest('[role="listbox"]');
-                list.style.top = (parseFloat(list.style.top) + picker.getBoundingClientRect().bottom + 5 -
-                    item.getBoundingClientRect().top) + 'px';
+                list.style.transform = 'translateY(' + (picker.getBoundingClientRect().top - 5 -
+                    item.getBoundingClientRect().bottom) + 'px)';
                 const rect = item.getBoundingClientRect();
                 const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
                 const bounds = picker.getBoundingClientRect();
@@ -2094,10 +2264,15 @@ app.whenReady().then(async () => {
                 { type: 'mousePressed', button: 'left', clickCount: 1, x: shorthandOption.x, y: shorthandOption.y });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
                 { type: 'mouseReleased', button: 'left', clickCount: 1, x: shorthandOption.x, y: shorthandOption.y });
-            if (!await window.webContents.executeJavaScript(`document.querySelector('.fray-native-color-picker [aria-label$=" red"]') !== null &&
-                document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger')
-                    ?.getAttribute('aria-expanded') === 'true'`))
-                throw new Error('Choosing a shorthand picker dropdown option must keep the picker open and change the format');
+            const shorthandResult = await window.webContents.executeJavaScript(`({
+                hsl: document.querySelector('.fray-native-color-picker [aria-label$=" saturation"]') !== null,
+                expanded: document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger')
+                    ?.getAttribute('aria-expanded'),
+                format: document.querySelector('.fray-native-color-picker [aria-label$="channel format"]')?.textContent,
+                hit: document.elementFromPoint(${shorthandOption.x}, ${shorthandOption.y})?.outerHTML.slice(0, 250)
+            })`);
+            if (!shorthandResult.hsl || shorthandResult.expanded !== 'true')
+                throw new Error(`Choosing a shorthand picker dropdown option must keep the picker open and change the format: ${JSON.stringify(shorthandResult)}`);
             await window.webContents.executeJavaScript(`document.querySelector('.fray-native-color-picker').style.maxHeight = ''`);
             await window.webContents.executeJavaScript(`document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger').click()`);
             await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"] .fray-color-picker-trigger');

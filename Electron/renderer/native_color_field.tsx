@@ -10,8 +10,8 @@ import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeColorPicker } from './native_color_picker';
 import * as log from './log_manager';
 
-/** Inline representations available for a solid color. */
-export type ColorInputFormat = 'hex' | 'rgb' | 'hsl';
+/** Channel representations available alongside the hexadecimal field. */
+export type ColorInputFormat = 'rgb' | 'hsl';
 
 /** Fray picker options and its independently editable trigger appearance. */
 export type NativeColorFieldProps = {
@@ -45,6 +45,8 @@ export type NativeColorFieldProps = {
   previewState?: { hover?: boolean; pressed?: boolean; focused?: boolean; keyboardFocus?: boolean };
   /** Keywords supported by the edited property. */
   keywords?: readonly DropdownOption[];
+  /** Whether to show the keyword dropdown alongside the picker. */
+  showKeywords?: boolean;
   /** Last custom value retained for a selected keyword. */
   rememberedColor?: string;
   /** Persists the custom value before a keyword replaces it. */
@@ -64,7 +66,7 @@ export type NativeColorFieldProps = {
  */
 export function NativeColorField({
   value, onChange, onLiveChange, variant = 'fray-color-field-default',
-  className, previewState, keywords = [], rememberedColor, onRememberColor, implicit = false,
+  className, previewState, keywords = [], showKeywords = true, rememberedColor, onRememberColor, implicit = false,
   ...props
 }: NativeColorFieldProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(colorFieldVariantHub.subscribe, colorFieldVariantHub.current);
@@ -77,7 +79,7 @@ export function NativeColorField({
   const [live, setLive] = React.useState(value);
   const [dragged, setDragged] = React.useState(false);
   const [localColor, setLocalColor] = React.useState('');
-  const [format, setFormat] = React.useState<ColorInputFormat>('hex');
+  const [format, setFormat] = React.useState<ColorInputFormat>('rgb');
   const [error, setError] = React.useState('');
   const [recentError, setRecentError] = React.useState('');
   const [pickerOpen, setPickerOpen] = React.useState(false);
@@ -120,7 +122,7 @@ export function NativeColorField({
       if (!window.frayBridge?.showColorFieldFormatMenu) { setError('Color format menu is unavailable.'); return; }
       window.frayBridge.showColorFieldFormatMenu(menuId.current, format);
     }}>
-    {keywords.length > 0 && <NativeDropdown label={`${props.label ?? 'Color'} keywords`} iconOnly={!selectedKeyword}
+    {showKeywords && keywords.length > 0 && <NativeDropdown label={`${props.label ?? 'Color'} keywords`} iconOnly={!selectedKeyword}
       value={matchingKeyword?.value ?? ''} notifyOnReselect={implicit} options={keywords} disabled={props.disabled}
       onChange={(next) => {
         try {

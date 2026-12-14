@@ -5,12 +5,25 @@
 .fray-color-picker-portal .fray-native-color-picker {
   position: fixed;
   pointer-events: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  row-gap: 8px;
   padding: 8px;
   overflow: auto;
   font: inherit;
   container: fray-color-picker / inline-size;
   --fray-gradient-stop-size: 9.5px;
-  --fray-color-picker-label-min-width: max(44px, calc(3ch + 27px));
+}
+
+.fray-color-picker-portal .fray-native-color-picker[data-menu-side="below"] {
+  border-bottom-left-radius: var(--fray-color-picker-outer-left-radius);
+  border-bottom-right-radius: var(--fray-color-picker-outer-right-radius);
+}
+
+.fray-color-picker-portal .fray-native-color-picker[data-menu-side="above"] {
+  border-top-left-radius: var(--fray-color-picker-outer-left-radius);
+  border-top-right-radius: var(--fray-color-picker-outer-right-radius);
 }
 
 .fray-native-dropdown-list.fray-color-picker-nested-menu {
@@ -20,8 +33,8 @@
 .fray-color-picker-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin: 8px 0;
+  gap: 8px;
+  margin: 0;
 }
 
 .fray-color-picker-row input:not(.fray-native-text-field) {
@@ -42,8 +55,10 @@
 
 .fray-color-picker-channels {
   display: grid;
-  grid-template-columns: minmax(var(--fray-color-picker-label-min-width), 20%) minmax(0, 1fr);
-  gap: 6px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  gap: 8px 16px;
 }
 
 .fray-color-picker-channels > .fray-native-dropdown[data-fray-variant] {
@@ -60,31 +75,48 @@
 
 .fray-color-picker-channel-values {
   display: flex;
-  align-self: stretch;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   min-width: 0;
 }
 
-.fray-color-picker-channels:not([data-format="hex"]) .fray-color-picker-channel-values {
-  flex-wrap: wrap;
+.fray-color-picker-channels .fray-color-picker-channel {
+  flex: 0 0 auto;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
 }
 
-.fray-color-picker-channels .fray-color-picker-scrubbable {
-  flex: 0 1 auto;
-  justify-content: flex-start;
+.fray-color-picker-channel > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.fray-color-picker-channels input.fray-color-picker-hex {
-  flex: 0 1 auto;
-  width: auto;
-  height: 100%;
-  field-sizing: content;
+.fray-color-picker-channel > .fray-scrubbing-value {
+  flex: none;
+}
+
+.fray-color-picker-hex-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.fray-color-picker-hex-row > span {
+  color: #8a8a8a;
+  user-select: none;
+}
+
+.fray-color-picker-hex-row input.fray-color-picker-hex {
+  width: 100%;
+  min-width: 0;
   color: #8a8a8a;
   text-align: left;
 }
 
-.fray-color-picker-channels input.fray-color-picker-hex:focus {
+.fray-color-picker-hex-row input.fray-color-picker-hex:focus {
   color: #fff;
 }
 
@@ -110,12 +142,21 @@
   min-width: 0;
 }
 
+.fray-color-picker-mode > .fray-native-dropdown[data-fray-variant] {
+  color: #8a8a8a;
+}
+
+.fray-color-picker-mode > .fray-native-dropdown[aria-expanded="true"] {
+  color: #fff;
+  border-color: #fff;
+}
+
 .fray-color-picker-row label {
   display: flex;
   flex: 1 1 0;
   align-items: center;
   min-width: 0;
-  gap: 3px;
+  gap: 8px;
 }
 
 .fray-color-picker-row button {
@@ -152,48 +193,48 @@
   height: 100px;
 }
 
+.fray-color-picker-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+}
+
+.fray-color-picker-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.fray-color-picker-palettes {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 8px;
+}
+
 @container fray-color-picker (min-width: 380px) {
   .fray-color-picker-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: end;
-    gap: 12px;
-  }
-
-  .fray-color-picker-details {
-    min-width: 0;
+    grid-template-rows: auto auto auto;
+    align-items: start;
+    column-gap: 16px;
   }
 
   .fray-color-picker-plane {
+    grid-column: 1;
+    grid-row: 1 / span 2;
     align-self: stretch;
     height: auto;
     min-height: 100px;
   }
 
-  .fray-color-picker-details .fray-color-picker-channels {
-    margin-top: 0;
-    align-items: start;
-  }
-
-  .fray-color-picker-channel-values {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-  }
-
-  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-channel-values {
-    display: contents;
-  }
-
-  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-hex {
+  .fray-color-picker-details {
     grid-column: 2;
-    grid-row: 1;
-    min-width: 0;
-  }
-
-  .fray-color-picker-channels[data-format="hex"] .fray-color-picker-channel {
-    grid-column: 2;
-    grid-row: 2;
+    grid-row: 1 / span 3;
+    grid-template-rows: subgrid;
+    align-self: stretch;
   }
 }
 
@@ -242,7 +283,7 @@
   position: relative;
   display: grid;
   min-height: 18px;
-  margin-top: 8px;
+  margin: 0;
   cursor: copy;
 }
 
@@ -300,8 +341,13 @@
   flex: 0 0 auto;
 }
 
-.fray-color-picker-row label:is(.fray-color-picker-center, .fray-color-picker-channel):is(:hover, :has(:focus-visible)) {
+.fray-color-picker-row label.fray-color-picker-center:is(:hover, :has(:focus-visible)),
+.fray-color-picker-row label.fray-color-picker-channel:has(:focus-visible) {
   color: #fff;
+}
+
+.fray-color-picker-channel > .fray-scrubbing-value[data-fray-variant]:hover:not(:disabled):not(:focus-visible) {
+  color: inherit;
 }
 
 .fray-color-picker-center-value {
@@ -312,10 +358,11 @@
 
 .fray-color-picker-palette {
   display: grid;
-  grid-template-columns: minmax(var(--fray-color-picker-label-min-width), 20%) minmax(0, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 8px 16px;
+  margin: 0;
 }
 
 .fray-color-picker-palette > span {
@@ -326,7 +373,7 @@
 .fray-color-picker-swatches {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 5px;
+  gap: 8px;
 }
 
 .fray-color-picker-swatches button,
@@ -335,7 +382,7 @@
   width: 100%;
   min-width: 0;
   height: 16px;
-  border: 1px solid #777;
+  border: 0;
   border-radius: 3px;
 }
 

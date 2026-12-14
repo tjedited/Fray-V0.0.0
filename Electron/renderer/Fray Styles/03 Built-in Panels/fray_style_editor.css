@@ -705,7 +705,10 @@
   padding: 0;
 }
 
-.style-editor .fray-native-container.style-editor-property-value:where(:has(> .style-editor-property-input > .style-editor-property-css-input)) {
+.style-editor .fray-native-container.style-editor-property-value:where(
+  :has(> .style-editor-property-input > .style-editor-property-css-input),
+  :has(> .style-editor-property-input > .fray-native-autocomplete-control > .style-editor-property-css-input)
+) {
   padding: 0;
   border-color: transparent;
   background: transparent;
@@ -718,8 +721,21 @@
   height: 100%;
 }
 
+.style-editor .style-editor-property-value > .style-editor-property-input > .fray-native-autocomplete-control:has(> .style-editor-property-css-input) {
+  flex: 1 1 100%;
+  max-width: none;
+  height: 100%;
+}
+
+.style-editor .style-editor-property-value .fray-native-autocomplete-control > .style-editor-property-css-input {
+  height: 100%;
+  padding-left: 24px;
+}
+
 .style-editor .style-editor-property-value[data-selected="true"] > .style-editor-property-input > .style-editor-property-css-input:not([aria-invalid="true"]),
-.style-editor .style-editor-property-line[data-row-selected="true"] .style-editor-property-value > .style-editor-property-input > .style-editor-property-css-input:not([aria-invalid="true"]) {
+.style-editor .style-editor-property-line[data-row-selected="true"] .style-editor-property-value > .style-editor-property-input > .style-editor-property-css-input:not([aria-invalid="true"]),
+.style-editor .style-editor-property-value[data-selected="true"] .fray-native-autocomplete-control > .style-editor-property-css-input:not([aria-invalid="true"]),
+.style-editor .style-editor-property-line[data-row-selected="true"] .fray-native-autocomplete-control > .style-editor-property-css-input:not([aria-invalid="true"]) {
   border-color: transparent;
 }
 

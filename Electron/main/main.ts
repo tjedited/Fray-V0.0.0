@@ -681,10 +681,10 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
  * @param value Untrusted request.
  * @returns Whether the request is valid.
  */
-function validColorFormatMenu(value: unknown): value is { id: string; format: 'hex' | 'rgb' | 'hsl' } {
+function validColorFormatMenu(value: unknown): value is { id: string; format: 'rgb' | 'hsl' } {
   return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' &&
     value.id.length > 0 && value.id.length <= 128 && 'format' in value &&
-    (value.format === 'hex' || value.format === 'rgb' || value.format === 'hsl');
+    (value.format === 'rgb' || value.format === 'hsl');
 }
 
 /**
@@ -695,8 +695,8 @@ function validColorFormatMenu(value: unknown): value is { id: string; format: 'h
  * @param request Validated identity and current format.
  * @returns Native submenu.
  */
-function colorFormatMenu(owner: Electron.BrowserWindow, request: { id: string; format: 'hex' | 'rgb' | 'hsl' }): Electron.MenuItemConstructorOptions {
-  return { label: 'Color format', submenu: (['hex', 'rgb', 'hsl'] as const).map((format) => ({
+function colorFormatMenu(owner: Electron.BrowserWindow, request: { id: string; format: 'rgb' | 'hsl' }): Electron.MenuItemConstructorOptions {
+  return { label: 'Color format', submenu: (['rgb', 'hsl'] as const).map((format) => ({
     label: format.toUpperCase(), type: 'radio' as const, checked: format === request.format,
     click: () => { if (!owner.isDestroyed()) owner.webContents.send('fray:color-field-format', request.id, format); },
   })) };

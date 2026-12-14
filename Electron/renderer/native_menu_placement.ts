@@ -52,6 +52,7 @@ export function nativeMenuHost(control: HTMLElement | null): HTMLElement {
  * Container-local coordinates let the browser scroll menus with their controls.
  * A closing menu keeps its last side and height even if scrolling changes available space.
  * Color pickers stay full-height and choose a side within existing scroll content when possible.
+ * Their exposed corners match the field's opposite corners.
  * Other menus flip for their usual minimum visible space.
  * Menus flip when space is limited, like a hinged lid; see {@link NativeDropdown} and {@link NativeAutocomplete}.
  * @param control Dropdown trigger or autocomplete input.
@@ -115,6 +116,13 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
     menu.dataset.menuSide = side;
     control.dataset.menuJoin = join;
     menu.dataset.menuJoin = join;
+    if (colorPicker) {
+      const joinedStyle = getComputedStyle(control);
+      menu.style.setProperty('--fray-color-picker-outer-left-radius',
+        topSide ? joinedStyle.borderBottomLeftRadius : joinedStyle.borderTopLeftRadius);
+      menu.style.setProperty('--fray-color-picker-outer-right-radius',
+        topSide ? joinedStyle.borderBottomRightRadius : joinedStyle.borderTopRightRadius);
+    }
     const row = control.closest<HTMLElement>('.style-editor-property-line');
     control.toggleAttribute('data-menu-row-right', !!row && rightAligned &&
       Math.abs(menuBounds.right - row.getBoundingClientRect().right) < 2);

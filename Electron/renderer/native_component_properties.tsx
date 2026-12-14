@@ -440,12 +440,32 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
       const draftKey = componentDraftKey(cellKey, name);
       const draft = drafts[name] ?? savedDrafts.get(draftKey);
       const cssMode = modes.get(draftKey) === 'css';
+      /**
+       * Applies a valid component edit or retains an unfinished CSS draft.
+       * Color keywords preserve the custom color like a bookmark; see {@link onRememberColor}.
+       * @param next Typed or selected CSS value.
+       */
+      function updateDraft(next: string): void {
+        setDrafts((previous) => ({ ...previous, [name]: next }));
+        if (next && CSS.supports(name, next)) {
+          if (colorField && choices.some((option) => option.value === next)) onRememberColor(name, value);
+          if (onChange(name, next)) {
+            setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
+            return;
+          }
+        }
+        setSavedDrafts((previous) => new Map(previous).set(draftKey, next));
+      }
+      /** Discards the local component draft when editing ends. */
+      function blurDraft(): void {
+        setDrafts((previous) => { const updated = { ...previous }; delete updated[name]; return updated; });
+        setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
+      }
       return <NativeContainer className={`style-editor-property-value style-editor-shorthand-component${!currentState.declared && draft === undefined ? ' is-inherited' : ''}`}
         key={`${name}:${controlResets.get(draftKey) ?? 0}`}
         data-active={active} data-comparison-visible={visible}
         data-property-key={draftKey} data-selected={selected.has(draftKey)} data-property-mode={cssMode ? 'css' : 'graphical'}
-        data-property-draft={savedDrafts.has(draftKey)} data-autocomplete-fill={!cssMode && numeric && draft === undefined ? '' : undefined}
-        data-dropdown-fill={!cssMode && !numeric && !colorField && keyword && draft === undefined ? '' : undefined}
+        data-property-draft={savedDrafts.has(draftKey)}
         data-color-fill={!cssMode && colorField && draft === undefined ? '' : undefined}
         role="group" tabIndex={0} aria-label={`${componentLabel} property${selected.has(draftKey) ? ', selected' : ''}`}
         onFocusCapture={(event) => {
@@ -492,35 +512,30 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
         <div className="style-editor-property-input">
         {!cssMode && colorField && draft === undefined ? <NativeColorField label={componentLabel}
           value={value} modes={name === 'background-image' ? ['linear', 'radial', 'conic'] : ['solid']} disabled={disabled}
-          keywords={choices} implicit={!currentState.declared}
+          keywords={choices} showKeywords={false} implicit={!currentState.declared}
           rememberedColor={rememberedColor(name)} onRememberColor={(next) => onRememberColor(name, next)}
           onChange={(next) => { if (!onChange(name, next)) throw new Error('Could not update the color property.'); }} /> :
         !cssMode && numeric && rules && draft === undefined ? <FraySlider variant="value" aria-label={componentLabel}
           value={value} rules={rules} disabled={disabled}
-          keywords={choices} widthMode="fill"
+          implicit={!currentState.declared || keyword}
           validate={(next) => CSS.supports(name, next)}
           onUncommittedDraft={(next) => preserveDraft(name, next)}
           onValueChange={(next) => {
             if (onChange(name, next, gesture.current ?? undefined))
               setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
           }} /> :
-          !cssMode && keyword && draft === undefined ? <NativeDropdown label={componentLabel} value={value}
-            options={choices} widthMode="fill" disabled={disabled}
-            onChange={(next) => { onChange(name, next); }} /> :
+          !cssMode && draft === undefined && !unresolved ? <span className="style-editor-property-graphic-empty"
+            role={keyword ? undefined : 'img'} aria-label={keyword ? undefined : `No graphical control available for ${componentLabel}`}>
+            {keyword ? value : null}</span> :
+          cssMode ? <NativeAutocomplete label={componentLabel} textFieldVariant="fray-text-field-css"
+            className="style-editor-property-css-input" widthMode="fill" options={choices.map((option) => option.value)}
+            value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
+            invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
+            onChange={updateDraft} onSelect={updateDraft} onBlur={blurDraft} /> :
           <NativeTextField variant="fray-text-field-css" className="style-editor-property-css-input" aria-label={componentLabel}
             value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
             aria-invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
-            onChange={(event) => {
-              const next = event.target.value;
-              setDrafts((previous) => ({ ...previous, [name]: next }));
-              if (next && CSS.supports(name, next) && onChange(name, next)) {
-                setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
-              } else setSavedDrafts((previous) => new Map(previous).set(draftKey, next));
-            }}
-            onBlur={() => {
-              setDrafts((previous) => { const updated = { ...previous }; delete updated[name]; return updated; });
-              setSavedDrafts((previous) => { const updated = new Map(previous); updated.delete(draftKey); return updated; });
-            }} />}
+            onChange={(event) => updateDraft(event.target.value)} onBlur={blurDraft} />}
         </div>
       </NativeContainer>;
     })}
@@ -1561,8 +1576,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             resetTargets, canReset, mode: editCss ? 'css' : 'graphical' };
           const colorField = event.target.closest<HTMLElement>('[data-color-menu-id]');
           const format = colorField?.dataset.colorFormat;
-          const colorMenu: { id: string; format: 'hex' | 'rgb' | 'hsl' } | undefined =
-            colorField?.dataset.colorMenuId && (format === 'hex' || format === 'rgb' || format === 'hsl')
+          const colorMenu: { id: string; format: 'rgb' | 'hsl' } | undefined =
+            colorField?.dataset.colorMenuId && (format === 'rgb' || format === 'hsl')
             ? { id: colorField.dataset.colorMenuId, format } : undefined;
           window.frayBridge.showStylePropertyMenu(id, values.map(targetValue).join('\n'), values.length > 0 &&
             values.every(({ column, key }) => column.ready && !column.hasDraft(column.variant.id, column.state) &&
@@ -1733,21 +1748,19 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const emptyNumeric = !!property.rules && !value;
               const canVisualize = !drafts.has(key) && !!(numeric || colorField || (property.rules && (keyword || implicit)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
-              const fullDropdown = graphical && !blurRadius && property.name !== 'font-family' &&
-                !(canVisualize && property.rules) && !(canVisualize && colorField) &&
-                !drafts.has(key) && (keyword || implicit || !value);
-              const numericAutocomplete = graphical && !blurRadius && canVisualize && !!property.rules && choices.length > 0;
-              const keywordMenu = <NativeDropdown label={`${label} keywords`} value={blurRadius ? 'blur(4px)' : keyword ? value : ''}
-                options={choices} iconOnly className="style-editor-keyword-menu" disabled={disabled} notifyOnReselect={implicit}
-                onChange={(next) => {
-                  if (applyLinked(column, property.name, next))
-                    setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
-                }} />;
+              /**
+               * Applies CSS text or a chosen keyword while preserving a custom color.
+               * Linked cells share the existing edit path like neighboring cards; see {@link editText}.
+               * @param next Typed or selected CSS value.
+               */
+              function updateCss(next: string): void {
+                if (isColorProperty && choices.some((option) => option.value === next))
+                  rememberColor(column, property.name, explicitValue || defaultValue || stylePropertyDefault(property.name));
+                editText(key, column, property.name, next);
+              }
               const cell = (
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
-                  data-dropdown-fill={fullDropdown && !shorthandControl ? '' : undefined}
-                  data-autocomplete-fill={numericAutocomplete && !shorthandControl ? '' : undefined}
                   data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
                   data-shorthand={shorthandControl ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
@@ -1772,10 +1785,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     }
                     if (event.target.closest('input') && event.currentTarget.contains(event.target) && !selected.has(key))
                       selectCell(key, event);
-                    if (fullDropdown && event.target.closest('.fray-native-dropdown[data-width-mode="fill"]')) {
-                      if (!selected.has(key)) selectCell(key, event);
-                      return;
-                    }
                     if (colorField && event.target.closest('.fray-native-color-field') && !selected.has(key))
                       selectCell(key, event);
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.target.closest('.style-editor-shorthand-components') ||
@@ -1821,7 +1830,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   }}>
                     <div className="style-editor-property-input">
                       {graphical && blurRadius ? (
-                        <span className="style-editor-keyword-control">
                           <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
                             variant="value" aria-label={`${label} blur radius`} value={blurRadius} rules={blurLengths} disabled={disabled}
                             validate={(next) => CSS.supports(property.name, `blur(${next})`)}
@@ -1832,11 +1840,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                                 setDrafts((previous) => new Map(previous).set(key, `blur(${normalizeScrubbingText(draft, blurLengths)})`));
                             }}
                             onValueChange={(next) => { applyLinked(column, property.name, `blur(${next})`); }} />
-                          {keywordMenu}
-                        </span>
                       ) : graphical && property.name === 'font-family' ? (
                         <span className="style-editor-keyword-control"><NativeAutocomplete label={label} widthMode="fill"
-                          value={drafts.has(key) ? value : fontDisplay} options={fonts} disabled={disabled}
+                          value={drafts.has(key) ? value : fontDisplay}
+                          options={fonts.filter((font) => !choices.some((option) => option.value.toLowerCase() === font.toLowerCase()))} disabled={disabled}
                           className="style-editor-property-font-input"
                           invalid={invalid} placeholder="No value shown"
                           onChange={(next) => {
@@ -1856,13 +1863,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                             else if (invalid)
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                          }} />{keywordMenu}</span>
+                          }} /></span>
                       ) : graphical && canVisualize && property.rules ? (
                         <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
                           variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
                           placeholder={emptyNumeric ? 'Not available' : undefined}
                           validate={(next) => CSS.supports(property.name, next)}
-                          keywords={choices} widthMode="fill" implicit={implicit}
+                          implicit={implicit || keyword}
                           onUncommittedDraft={(draft) => {
                             const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
                             const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
@@ -1875,25 +1882,18 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           modes={isSolidColorProperty ? ['solid'] :
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
-                          keywords={choices} implicit={implicit}
+                          keywords={choices} showKeywords={false} implicit={implicit}
                           rememberedColor={(rememberedColors ?? localColors).get(colorMemoryKey(column, property.name))}
                           onRememberColor={(next) => rememberColor(column, property.name, next)}
                           onChange={(next) => { if (!applyLinked(column, property.name, next)) throw new Error('Could not update the color property.'); }} />
-                      ) : fullDropdown ? (
-                        <NativeDropdown label={label} value={implicit && !keyword ? '' : value} disabled={disabled}
-                          notifyOnReselect={implicit} widthMode="fill"
-                          placeholder={implicit && value ? choices.find((option) => option.value === value)?.label ?? value : 'Not available'}
-                          options={choices} onChange={(next) => {
-                            if (applyLinked(column, property.name, next))
-                              setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
-                          }} />
                       ) : graphical ? (
-                        <span className="style-editor-keyword-control"><span className="style-editor-property-graphic-empty" role="img"
-                          aria-label={`No graphical control available for ${label}`} />{keywordMenu}</span>
+                        <span className="style-editor-property-graphic-empty" role={keyword ? undefined : 'img'}
+                          aria-label={keyword ? undefined : `No graphical control available for ${label}`}>{keyword ? value : null}</span>
                       ) : (
-                        <NativeTextField variant="fray-text-field-css" className="style-editor-property-css-input" aria-label={label} value={value} placeholder="No value shown" disabled={disabled}
-                          aria-invalid={invalid}
-                          onChange={(event) => editText(key, column, property.name, event.target.value)}
+                        <NativeAutocomplete textFieldVariant="fray-text-field-css" className="style-editor-property-css-input"
+                          label={label} value={value} options={choices.map((option) => option.value)} widthMode="fill"
+                          placeholder="No value shown" disabled={disabled} invalid={invalid}
+                          onChange={updateCss} onSelect={updateCss}
                           onBlur={() => {
                             if (drafts.get(key) === '' && apply(column, property.name, ''))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });

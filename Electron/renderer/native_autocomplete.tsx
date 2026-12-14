@@ -6,6 +6,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { autocompleteVariantHub, containerVariantHub } from './component_variant_hub';
 import { NativeContainer } from './native_container';
+import { NativeTextField, type NativeTextFieldVariant } from './native_text_field';
 import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
 import * as log from './log_manager';
@@ -42,6 +43,8 @@ export interface NativeAutocompleteProps {
   variant?: 'fray-autocomplete-default' | (string & {});
   /** Additional input class. */
   className?: string;
+  /** Optional Text Field appearance for the editable input. */
+  textFieldVariant?: NativeTextFieldVariant;
   /** Simulated interaction states for the Style Editor. */
   previewState?: { hover?: boolean; pressed?: boolean; focused?: boolean; keyboardFocus?: boolean };
 }
@@ -64,7 +67,7 @@ const overscan = 6;
  * @returns An editable combobox and its suggestion list.
  */
 export function NativeAutocomplete({ label, value, options, onChange, onSelect, onBlur, onFocus, onKeyDown, autoFocus, disabled = false,
-  invalid, placeholder, widthMode = 'options', variant = 'fray-autocomplete-default', className, previewState }: NativeAutocompleteProps): React.JSX.Element {
+  invalid, placeholder, widthMode = 'options', variant = 'fray-autocomplete-default', className, textFieldVariant, previewState }: NativeAutocompleteProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(autocompleteVariantHub.subscribe, autocompleteVariantHub.current);
   const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
@@ -130,13 +133,18 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     }
     position();
     window.addEventListener('resize', position);
-    const observer = new ResizeObserver(position);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    });
     if (input.current) observer.observe(input.current);
     if (measure.current) observer.observe(measure.current);
     if (list.current) observer.observe(list.current);
     const field = input.current;
     return () => {
       observer.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener('resize', position);
       if (field) {
         delete field.dataset.menuSide;
@@ -197,9 +205,10 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     }
   }
 
+  const Input = textFieldVariant ? NativeTextField : 'input';
   return <>
     <span className="fray-native-autocomplete-control" data-width-mode={widthMode}>
-    <input ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={visible}
+    <Input {...(textFieldVariant ? { variant: textFieldVariant } : {})} ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={visible}
       aria-controls={visible ? `${id}-list` : undefined}
       aria-activedescendant={visible && active >= first && active < last ? `${id}-option-${active}` : undefined}
       aria-invalid={invalid} value={value} disabled={disabled} placeholder={placeholder} autoComplete="off" autoFocus={autoFocus}
@@ -218,7 +227,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
         setActive(-1);
         if (list.current) list.current.scrollTop = 0;
         setView((old) => ({ ...old, top: 0 }));
-        setOpen(true);
+        if (document.activeElement === event.currentTarget) setOpen(true);
       }}
       onKeyDown={(event) => { keyDown(event); onKeyDown?.(event); }} onBlur={() => { setOpen(false); onBlur?.(); }}
       className={className ? `fray-native-autocomplete ${className}` : 'fray-native-autocomplete'}

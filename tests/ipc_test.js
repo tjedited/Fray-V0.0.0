@@ -1696,12 +1696,12 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
         const formats = nativeMenu.at(-1);
         assert.equal(formats.label, 'Color format');
         assert.deepEqual(formats.submenu.map((item) => [item.label, item.checked]),
-            [['HEX', false], ['RGB', true], ['HSL', false]]);
-        formats.submenu[2].click();
+            [['RGB', true], ['HSL', false]]);
+        formats.submenu[1].click();
         assert.deepEqual(sent.at(-1), ['fray:color-field-format', 'color-field', 'hsl']);
-        ipcMain.emit('fray:color-field-format-menu', event, 'window-color', 'hex');
+        ipcMain.emit('fray:color-field-format-menu', event, 'window-color', 'hsl');
         assert.equal(nativeMenu[0].label, 'Color format');
-        nativeMenu[0].submenu[1].click();
+        nativeMenu[0].submenu[0].click();
         assert.deepEqual(sent.at(-1), ['fray:color-field-format', 'window-color', 'rgb']);
         const previousMenu = nativeMenu;
         const previousLog = log.electronError;
@@ -1716,9 +1716,10 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
             ipcMain.emit('fray:style-property-menu', event, 'bad', 'text', true, true, false, true,
                 { id: 'color-field', format: 'invalid' });
             ipcMain.emit('fray:color-field-format-menu', { sender: {} }, 'color-field', 'hex');
+            ipcMain.emit('fray:color-field-format-menu', event, 'color-field', 'hex');
             ipcMain.emit('fray:color-field-format-menu', event, 'color-field', 'invalid');
             assert.equal(nativeMenu, previousMenu);
-            assert.equal(errors.length, 8);
+            assert.equal(errors.length, 9);
         } finally { log.electronError = previousLog; }
     } finally {
         delete require.cache[mainPath];
