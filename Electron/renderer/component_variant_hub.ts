@@ -8,6 +8,7 @@ import {
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
 import * as log from './log_manager';
+import { builtInSegmentedControlVariants, segmentedControlVariantCss } from './component_variants';
 import { defaultWindowSettingsSet, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
   type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
@@ -38,7 +39,7 @@ export interface ButtonVariantOperation {
 }
 
 /** Component catalogs stored together in the native variant registry. */
-export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'dropdown' | 'autocomplete' | 'accordion' | 'scrollable-text' | 'slider' | 'angle';
+export type ComponentKind = 'button' | 'icon-button' | 'text' | 'container' | 'panel' | 'status-icon' | 'status-icon-menu' | 'process-indicator' | 'link' | 'text-field' | 'color-field' | 'dropdown' | 'autocomplete' | 'accordion' | 'scrollable-text' | 'slider' | 'angle' | 'segmented-control';
 interface Catalog {
   variants: readonly ButtonVariant[];
   overrides: readonly BuiltInButtonOverride[];
@@ -59,6 +60,7 @@ const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
   'scrollable-text': builtInScrollableTextVariants,
   slider: builtInSliderVariants,
   angle: builtInAngleVariants,
+  'segmented-control': builtInSegmentedControlVariants,
 };
 const listeners = new Set<() => void>();
 let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
@@ -79,6 +81,7 @@ let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   'scrollable-text': { variants: builtInScrollableTextVariants, builtInOverrides: [], ready: false, error: '' },
   slider: { variants: builtInSliderVariants, builtInOverrides: [], ready: false, error: '' },
   angle: { variants: builtInAngleVariants, builtInOverrides: [], ready: false, error: '' },
+  'segmented-control': { variants: builtInSegmentedControlVariants, builtInOverrides: [], ready: false, error: '' },
 };
 let sender: ((operation: ButtonVariantOperation) => void) | null = null;
 let buttonStyle: HTMLStyleElement | null = null;
@@ -98,6 +101,7 @@ let accordionStyle: HTMLStyleElement | null = null;
 let scrollableTextStyle: HTMLStyleElement | null = null;
 let sliderStyle: HTMLStyleElement | null = null;
 let angleStyle: HTMLStyleElement | null = null;
+let segmentedControlStyle: HTMLStyleElement | null = null;
 let edit = 0;
 let dirty = false;
 let contents = initialContents;
@@ -145,7 +149,7 @@ function legacyContainerOverride(override: BuiltInButtonOverride): ButtonVariant
  * @param error Storage error, if any.
  */
 function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
-  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle || !angleStyle) throw new Error('Component variant registry is not initialized.');
+  if (!buttonStyle || !iconButtonStyle || !textStyle || !containerStyle || !panelStyle || !statusIconStyle || !statusIconMenuStyle || !processIndicatorStyle || !linkStyle || !textFieldStyle || !colorFieldStyle || !dropdownStyle || !autocompleteStyle || !accordionStyle || !scrollableTextStyle || !sliderStyle || !angleStyle || !segmentedControlStyle) throw new Error('Component variant registry is not initialized.');
   const storedWindowSettings = windowSettingsFromRegistry(contents);
   currentWindowSizes ??= {
     main: { width: storedWindowSettings.main.width ?? defaultWindowSizes.main.width,
@@ -160,7 +164,7 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   if (JSON.stringify(nextWindowSettings) !== JSON.stringify(windowSettings))
     windowSettings = Object.freeze({ main: Object.freeze(nextWindowSettings.main), loading: Object.freeze(nextWindowSettings.loading) });
   const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
-  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider', 'angle'] as const) {
+  for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider', 'angle', 'segmented-control'] as const) {
     const { variants, overrides } = catalogs[kind];
     const compatibility = kind === 'container'
       ? overrides.flatMap((override) => { const legacy = legacyContainerOverride(override); return legacy ? [legacy] : []; })
@@ -191,7 +195,8 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
     else if (kind === 'accordion') accordionStyle.textContent = accordionVariantCss(styled);
     else if (kind === 'scrollable-text') scrollableTextStyle.textContent = scrollableTextVariantCss(styled);
     else if (kind === 'slider') sliderStyle.textContent = sliderVariantCss(styled);
-    else angleStyle.textContent = angleVariantCss(styled);
+    else if (kind === 'angle') angleStyle.textContent = angleVariantCss(styled);
+    else segmentedControlStyle.textContent = segmentedControlVariantCss(styled);
     next[kind] = {
       variants: Object.freeze([...builtins, ...variants]),
       builtInOverrides: Object.freeze([...overrides]), ready: true, error,
@@ -227,6 +232,7 @@ function publishError(error: string, ready = true): void {
     'scrollable-text': { ...snapshots['scrollable-text'], ready, error },
     slider: { ...snapshots.slider, ready, error },
     angle: { ...snapshots.angle, ready, error },
+    'segmented-control': { ...snapshots['segmented-control'], ready, error },
   };
   for (const listener of [...listeners]) listener();
 }
@@ -362,7 +368,13 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
     variants: parseButtonVariants(angleContents, builtInAngleVariants),
     overrides: parseBuiltInButtonOverrides(angleContents, builtInAngleVariants),
   };
-  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, dropdown, autocomplete, accordion, 'scrollable-text': scrollableText, slider, angle };
+  const segmentedControlContents = 'segmentedControl' in parsed ? JSON.stringify(parsed.segmentedControl) : initialContents;
+  if (typeof segmentedControlContents !== 'string') throw new Error('Invalid Segmented Control variant registry.');
+  const segmentedControl = {
+    variants: parseButtonVariants(segmentedControlContents, builtInSegmentedControlVariants),
+    overrides: parseBuiltInButtonOverrides(segmentedControlContents, builtInSegmentedControlVariants),
+  };
+  return { button, 'icon-button': iconButton, text, container, panel, 'status-icon': statusIcon, 'status-icon-menu': statusIconMenu, 'process-indicator': processIndicator, link, 'text-field': textField, 'color-field': colorField, dropdown, autocomplete, accordion, 'scrollable-text': scrollableText, slider, angle, 'segmented-control': segmentedControl };
 }
 
 /**
@@ -404,6 +416,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
   const scrollableText = current('scrollable-text');
   const slider = current('slider');
   const angle = current('angle');
+  const segmentedControl = current('segmented-control');
   const savedWindows = windowSettingsFromRegistry(contents);
   /**
    * Retains dimensions already in the historical document rather than recording current sizes.
@@ -435,6 +448,7 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
     scrollableText: { version: 1, variants: scrollableText.variants, builtins: scrollableText.overrides },
     slider: { version: 1, variants: slider.variants, builtins: slider.overrides },
     angle: { version: 1, variants: angle.variants, builtins: angle.overrides },
+    segmentedControl: { version: 1, variants: segmentedControl.variants, builtins: segmentedControl.overrides },
     window: parseWindowSettingsSet({ main: historyWindow('main'), loading: historyWindow('loading') }),
   });
   const checked = parseCatalogs(next);
@@ -548,11 +562,11 @@ export function updateComponentProperties(updates: readonly ComponentPropertyUpd
 function createVariantHub(kind: ComponentKind) {
   const label = kind === 'button' ? 'Button' : kind === 'icon-button' ? 'Icon Button' : kind === 'text' ? 'Text' : kind === 'container' ? 'Container' :
     kind === 'panel' ? 'Panel' : kind === 'status-icon' ? 'Status Icon' :
-      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'dropdown' ? 'Dropdown Menu' : kind === 'autocomplete' ? 'Autocomplete' : kind === 'accordion' ? 'Accordion Group' : kind === 'scrollable-text' ? 'Scrollable Text' : kind === 'slider' ? 'Slider' : 'Angle';
+      kind === 'status-icon-menu' ? 'Status Icon Menu' : kind === 'process-indicator' ? 'Process Indicator' : kind === 'link' ? 'Link' : kind === 'text-field' ? 'Text Field' : kind === 'color-field' ? 'Color Field' : kind === 'dropdown' ? 'Dropdown Menu' : kind === 'autocomplete' ? 'Autocomplete' : kind === 'accordion' ? 'Accordion Group' : kind === 'scrollable-text' ? 'Scrollable Text' : kind === 'slider' ? 'Slider' : kind === 'angle' ? 'Angle' : 'Segmented Control';
   return {
     /** Installs variant stylesheets without changing existing MUI styles. */
     initialize(): void {
-      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && dropdownStyle && autocompleteStyle && accordionStyle && scrollableTextStyle && sliderStyle && angleStyle) return;
+      if (buttonStyle && iconButtonStyle && textStyle && containerStyle && panelStyle && statusIconStyle && statusIconMenuStyle && processIndicatorStyle && linkStyle && textFieldStyle && colorFieldStyle && dropdownStyle && autocompleteStyle && accordionStyle && scrollableTextStyle && sliderStyle && angleStyle && segmentedControlStyle) return;
       buttonStyle = document.createElement('style');
       buttonStyle.id = 'fray-native-button-variants';
       iconButtonStyle = document.createElement('style');
@@ -587,7 +601,9 @@ function createVariantHub(kind: ComponentKind) {
       sliderStyle.id = 'fray-native-slider-variants';
       angleStyle = document.createElement('style');
       angleStyle.id = 'fray-native-angle-variants';
-      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle, angleStyle);
+      segmentedControlStyle = document.createElement('style');
+      segmentedControlStyle.id = 'fray-native-segmented-control-variants';
+      document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle, angleStyle, segmentedControlStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
     current(): ButtonVariantSnapshot { return snapshots[kind]; },
@@ -714,18 +730,25 @@ function createVariantHub(kind: ComponentKind) {
       save(kind, { variants: snapshot.variants.filter((variant) => variant.id.startsWith('custom-')), overrides });
     },
     /**
-     * Removes all user-authored declarations for one packaged variant.
+     * Removes user-authored declarations for one packaged variant or a single state.
      * The packaged defaults stay separate and become active again.
      * This clears the annotations from a card; see {@link updateBuiltInState}.
      * @param id Built-in variant identifier.
+     * @param state Optional interaction state; omitting it restores the whole variant.
      */
-    resetBuiltIn(id: string): void {
+    resetBuiltIn(id: string, state?: ButtonVariantState): void {
       const snapshot = snapshots[kind];
       if (!snapshot.ready) throw new Error(`${label} variants have not loaded.`);
       if (!packaged[kind].some((variant) => variant.id === id)) throw new Error(`Unknown built-in ${kind} variant: ${id}`);
+      const overrides = snapshot.builtInOverrides.filter((item) => item.id !== id);
+      const current = snapshot.builtInOverrides.find((item) => item.id === id);
+      if (state !== undefined && current) {
+        const styles = { ...current.styles, [state]: '' };
+        if (buttonVariantStates.some((key) => styles[key].trim())) overrides.push({ id, styles });
+      }
       save(kind, {
         variants: snapshot.variants.filter((variant) => variant.id.startsWith('custom-')),
-        overrides: snapshot.builtInOverrides.filter((item) => item.id !== id),
+        overrides,
       });
     },
     /**
@@ -907,3 +930,6 @@ export const sliderVariantHub = createVariantHub('slider');
 
 /** Angle view of the shared component-variant registry. */
 export const angleVariantHub = createVariantHub('angle');
+
+/** Segmented Control view of the shared component-variant registry. */
+export const segmentedControlVariantHub = createVariantHub('segmented-control');

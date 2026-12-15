@@ -20,6 +20,7 @@ import accordionCss from './Fray Styles/01 Basic Components/fray_native_accordio
 import scrollableTextCss from './Fray Styles/01 Basic Components/fray_scrubbing_value.css?raw';
 import sliderCss from './Fray Styles/01 Basic Components/fray_native_slider.css?raw';
 import angleCss from './Fray Styles/01 Basic Components/fray_native_angle.css?raw';
+import segmentedControlCss from './Fray Styles/01 Basic Components/fray_native_segmented_control.css?raw';
 
 /** CSS states in stylesheet order; ordinary CSS specificity and cascade decide overlapping states. */
 export const buttonVariantStates = ['default', 'enabled', 'hover', 'pressed', 'focused', 'keyboardFocus', 'disabled'] as const;
@@ -339,6 +340,16 @@ export const builtInSliderVariants: readonly ButtonVariant[] = Object.freeze([Ob
     keyboardFocus: builtInDeclarations('.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:focus-visible', sliderCss),
     disabled: builtInDeclarations('.fray-native-slider:where(:not([data-fray-custom]))[data-fray-variant="fray-slider-default"]:disabled', sliderCss),
     enabled: '', pressed: '', focused: '',
+  }),
+})]);
+
+/** Packaged single-selection segmented control appearance. */
+export const builtInSegmentedControlVariants: readonly ButtonVariant[] = Object.freeze([Object.freeze({
+  id: 'fray-segmented-control-default', name: 'Fray Segmented Control Default',
+  styles: Object.freeze({
+    default: builtInDeclarations('.fray-native-segmented-control:where(:not([data-fray-custom]))[data-fray-variant="fray-segmented-control-default"]', segmentedControlCss),
+    disabled: builtInDeclarations('.fray-native-segmented-control:where(:not([data-fray-custom]))[data-fray-variant="fray-segmented-control-default"][aria-disabled="true"]', segmentedControlCss),
+    hover: '', keyboardFocus: '', enabled: '', pressed: '', focused: '',
   }),
 })]);
 
@@ -750,6 +761,18 @@ export function sliderVariantCss(variants: readonly ButtonVariant[], preview = f
 export function angleVariantCss(variants: readonly ButtonVariant[], preview = false): string {
   return variantCss(variants, preview ? 'fray-native-angle-preview' : 'fray-native-angle',
     preview ? previewSelectors : selectors);
+}
+
+/**
+ * Scopes segmented-control variants to their group or interactive preview.
+ * Group styles and custom properties keep every segment consistent, like keys on one keyboard.
+ * See {@link builtInSegmentedControlVariants} for the packaged appearance.
+ * @param variants Validated control variants.
+ * @param preview Whether to target Style Editor previews.
+ * @returns Scoped stylesheet text.
+ */
+export function segmentedControlVariantCss(variants: readonly ButtonVariant[], preview = false): string {
+  return nonButtonVariantCss(variants, preview ? 'fray-native-segmented-control-preview' : 'fray-native-segmented-control', preview);
 }
 
 /**

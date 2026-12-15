@@ -149,6 +149,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       if (field) {
         delete field.dataset.menuSide;
         delete field.dataset.menuJoin;
+        delete field.dataset.menuOutlineJoin;
         delete field.dataset.menuRowRight;
       }
     };

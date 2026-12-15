@@ -1615,6 +1615,15 @@ app.whenReady().then(async () => {
             if (escaped.selected !== 'false' || escaped.focused || !escaped.gridFocused ||
                 escaped.gridOutline !== 'none' || escaped.outline !== 'none' || escaped.border !== 'solid')
                 throw new Error(`Escape must deselect without leaving a container focus border: ${JSON.stringify(escaped)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            for (const [states, expected] of [[[], 'rgb(138, 138, 138)'], [['hover'], 'rgb(255, 255, 255)'], [[], 'rgb(138, 138, 138)']]) {
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId: selectedNode, forcedPseudoClasses: states,
+                });
+                const color = await window.webContents.executeJavaScript(`getComputedStyle(document.querySelector(
+                    '#property-selection-probe .style-editor-property-value .fray-scrubbing-value')).color`);
+                if (color !== expected) throw new Error(`Property scrollable hover appearance failed: ${color}, expected ${expected}`);
+            }
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
             const secondPoint = await window.webContents.executeJavaScript(`(() => {
@@ -2133,18 +2142,22 @@ app.whenReady().then(async () => {
                     const side = input.dataset.menuSide;
                     const style = getComputedStyle(row);
                     const cellStyle = getComputedStyle(cell);
+                    const reachesRight = menu && Math.abs(menu.getBoundingClientRect().right - row.getBoundingClientRect().right) < 2;
                     return { selected: cell.dataset.selected, rowSelected: row.dataset.rowSelected,
                         background: getComputedStyle(cell.querySelector('.style-editor-property-input')).backgroundColor,
                         open: input.getAttribute('aria-expanded'), right: input.hasAttribute('data-menu-row-right'),
+                        reachesRight,
                         corner: side === 'above' ? style.borderTopRightRadius : style.borderBottomRightRadius,
                         leftBorder: cellStyle.borderLeftColor, rightBorder: cellStyle.borderRightColor,
+                        outerCorner: side === 'above' ? cellStyle.borderTopRightRadius : cellStyle.borderBottomRightRadius,
                         innerCorner: side === 'above' ? cellStyle.borderBottomLeftRadius : cellStyle.borderTopLeftRadius,
                         border: menu && getComputedStyle(menu).borderLeftColor };
                 })()`);
                 if (editing.selected !== 'true' || editing.open !== 'true' ||
-                    editing.background !== 'rgba(0, 0, 0, 0)' || editing.right !== (index === 1) ||
+                    editing.background !== 'rgba(0, 0, 0, 0)' || editing.right !== editing.reachesRight ||
                     (index === 1 && editing.rowSelected !== 'true') ||
-                    (index === 1 ? editing.corner !== '0px' : editing.corner === '0px') ||
+                    (editing.reachesRight ? editing.corner !== '0px' : editing.corner === '0px') ||
+                    (index === 1 && !editing.reachesRight && editing.outerCorner === '0px') ||
                     editing.leftBorder !== 'rgb(255, 255, 255)' || editing.rightBorder !== 'rgb(255, 255, 255)' ||
                     (editing.rowSelected === 'true' && editing.innerCorner !== '0px') ||
                     editing.border !== 'rgb(255, 255, 255)')

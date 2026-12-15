@@ -505,11 +505,11 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
             const variant = snapshot?.variants.find((candidate) => candidate.id === column.variant);
             const windowVariant = component === 'window' ? nativeWindowVariants.find((item) => item.value === column.variant) : undefined;
             const resettable = component !== 'window' && snapshot && variant && !variant.id.startsWith('custom-') &&
-              (snapshot.builtInOverrides.some((item) => item.id === variant.id) ||
-                [...(raw?.drafts[component]?.keys() ?? [])].some((key) => key.startsWith(`${variant.id}:`)) ||
+              (snapshot.builtInOverrides.some((item) => item.id === variant.id && item.styles[column.state].trim()) ||
+                raw?.drafts[component]?.has(`${variant.id}:${column.state}`) ||
                 [...drafts.keys()].some((key) => {
                   const parts: unknown = JSON.parse(key);
-                  return Array.isArray(parts) && parts[1] === column.component && parts[2] === variant.id;
+                  return Array.isArray(parts) && parts[1] === column.component && parts[2] === variant.id && parts[3] === column.state;
                 }));
             return <section className="style-editor-comparison-column" key={column.id}
               aria-label={`Comparison column ${index + 1}`}
@@ -568,14 +568,14 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                 aria-label={`Reset variant for column ${index + 1}`} onClick={() => {
                   if (!variant) return;
                   showPrompt({
-                    title: `Reset ${catalog.label} variant?`,
-                    description: `Reset "${variant.name}" to Fray defaults? Its edits and unfinished drafts across all columns will be discarded.`,
+                    title: `Reset ${catalog.label} state?`,
+                    description: `Reset "${variant.name}" ${column.state} state to Fray defaults? Only this state's edits and unfinished drafts across matching columns will be discarded.`,
                     buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Reset', value: 'reset' }],
                     onResponse: (response) => {
                       if (response !== 'reset') return;
                       try {
                         if (!raw) throw new Error('Style Editor draft management is unavailable.');
-                        raw.resetVariant(component, variant.id);
+                        raw.resetVariant(component, variant.id, column.state);
                         setError('');
                       } catch (problem) {
                         setError(problem instanceof Error ? problem.message : String(problem));
@@ -627,7 +627,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
           })() :
           activeCatalog &&
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
-            setDrafts={setDrafts} resetSignal={null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
+            setDrafts={setDrafts} resetSignal={raw?.resets[activeColumn.component] ?? null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
             rememberedColors={parsed.colors} onRememberColor={(key, color) => {
               const current = styleWorkbenchHub.current();
               const colors = new Map(parseComparisonColors(current.drafts));

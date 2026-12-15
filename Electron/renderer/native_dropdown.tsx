@@ -127,6 +127,7 @@ export function NativeDropdown(props: NativeDropdownProps): React.JSX.Element {
       if (button) {
         delete button.dataset.menuSide;
         delete button.dataset.menuJoin;
+        delete button.dataset.menuOutlineJoin;
         delete button.dataset.menuRowRight;
       }
     };

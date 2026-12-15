@@ -19,6 +19,9 @@ import { NativeAccordion } from './native_accordion';
 import { NativeScrollableText } from './native_scrollable_text';
 import { NativeSlider } from './native_slider';
 import { NativeAngle } from './native_angle';
+import { NativeSegmentedControl } from './native_segmented_control';
+import { segmentedControlVariantHub } from './component_variant_hub';
+import { builtInSegmentedControlVariants, segmentedControlVariantCss } from './component_variants';
 import { processName } from './console_filter';
 import { buttonVariantHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, angleVariantHub, textVariantHub, type ComponentKind } from './component_variant_hub';
 import { builtInButtonVariants, builtInIconButtonVariants, builtInContainerVariants, builtInPanelVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInProcessIndicatorVariants, builtInLinkVariants, builtInTextFieldVariants, builtInColorFieldVariants, builtInDropdownVariants, builtInAutocompleteVariants, builtInAccordionVariants, builtInScrollableTextVariants, builtInSliderVariants, builtInAngleVariants, builtInTextVariants, buttonVariantPreviewCss, iconButtonVariantCss, buttonVariantStates, containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, angleVariantCss, textVariantCss, hasContainerArrivalFlash, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
@@ -69,6 +72,8 @@ export const nativeComponentCatalog = {
     fallbackName: 'Fray Slider Default', label: 'Slider', visible: ['fray-slider-default'] },
   angle: { hub: angleVariantHub, builtins: builtInAngleVariants, fallback: 'fray-angle-default',
     fallbackName: 'Fray Angle Default', label: 'Angle', visible: ['fray-angle-default'] },
+  'segmented-control': { hub: segmentedControlVariantHub, builtins: builtInSegmentedControlVariants, fallback: 'fray-segmented-control-default',
+    fallbackName: 'Fray Segmented Control Default', label: 'Segmented Control', visible: ['fray-segmented-control-default'] },
 } satisfies Record<ComponentKind, {
   hub: typeof buttonVariantHub; builtins: readonly ButtonVariant[]; fallback: string;
   fallbackName: string; label: string; visible: readonly string[];
@@ -86,8 +91,8 @@ export interface Draft {
 export const ComponentDraftContext = createContext<{
   drafts: Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>;
   setDrafts: React.Dispatch<React.SetStateAction<Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>>>;
-  resets: Partial<Record<ComponentKind, { id: string; revision: number }>>;
-  resetVariant: (component: ComponentKind, variantId: string) => void;
+  resets: Partial<Record<ComponentKind, { id: string; state?: ButtonVariantState; revision: number }>>;
+  resetVariant: (component: ComponentKind, variantId: string, state?: ButtonVariantState) => void;
 } | null>(null);
 
 /**
@@ -132,7 +137,8 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
           component === 'autocomplete' ? autocompleteVariantCss(selected, true) :
           component === 'accordion' ? accordionVariantCss(selected, true) :
           component === 'scrollable-text' ? scrollableTextVariantCss(selected, true) :
-          component === 'slider' ? sliderVariantCss(selected, true) : angleVariantCss(selected, true)}</style>
+          component === 'slider' ? sliderVariantCss(selected, true) :
+          component === 'segmented-control' ? segmentedControlVariantCss(selected, true) : angleVariantCss(selected, true)}</style>
         <button type="button" className="style-editor-native-preview-toggle"
           aria-expanded={showPreview} onClick={() => setShowPreview((previous) => !previous)}>
           {showPreview ? 'Hide preview' : 'Show preview'}
@@ -211,6 +217,14 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                     keyboardFocus: state === 'keyboardFocus', disabled: state === 'disabled', enabled: state === 'enabled' }}>
                   <button type="button">First</button><button type="button">Second</button>
                 </NativeStatusIconMenu> :
+                component === 'segmented-control' ?
+                <NativeSegmentedControl className="fray-native-segmented-control-preview" variant={variant.id}
+                  label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}
+                  options={[{ value: 'design', label: 'Design' }, { value: 'code', label: 'Code' }, { value: 'docs', label: 'Docs' }]}
+                  value={previewText[variant.id] ?? 'design'}
+                  onChange={(value) => setPreviewText((previous) => ({ ...previous, [variant.id]: value }))}
+                  previewState={{ hover: state === 'hover', pressed: state === 'pressed',
+                    focused: state === 'focused' || state === 'keyboardFocus', keyboardFocus: state === 'keyboardFocus' }} /> :
                 component === 'angle' ?
                 <NativeAngle className="fray-native-angle-preview" variant={variant.id}
                   label={`${variant.name}, ${stateLabels[state]} preview`} disabled={state === 'disabled'}

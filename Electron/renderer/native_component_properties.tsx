@@ -13,6 +13,7 @@ import { FraySlider } from './basic_components';
 import { NativeColorField } from './native_color_field';
 import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeAutocomplete } from './native_autocomplete';
+import { NativeSegmentedControl } from './native_segmented_control';
 import { NativeAccordion } from './native_accordion';
 import LinkIcon from '@mui/icons-material/Link';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
@@ -414,12 +415,9 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
   const controls = <div className="style-editor-shorthand-components">
     {parts.map((name) => {
       const current = variantDeclarationValue(variant.styles[state], name);
-      const fallback = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, name);
       const currentState = componentDeclarationState(variant.styles[state], name);
-      const fallbackState = state === 'default' || currentState.declared
-        ? currentState : componentDeclarationState(variant.styles.default, name);
-      const unresolved = fallbackState.unresolved;
-      const value = unresolved ? '' : current || (currentState.declared ? '' : fallback) || stylePropertyDefault(name);
+      const unresolved = currentState.unresolved;
+      const value = unresolved ? '' : current || stylePropertyDefault(name);
       const rules = shorthandRules(name);
       const choices = [...propertyKeywordOptions(name)];
       for (const option of propertyKeywordOptions(property)) {
@@ -705,7 +703,7 @@ function displayFontFamily(value: string): string {
  * @param props.ready Whether the registry is loaded.
  * @param props.hasDraft Whether a variant has unfinished raw CSS in this state.
  * @param props.hasAnyDraft Whether any raw CSS draft is unfinished.
- * @param props.resetSignal Identifies a built-in variant whose drafts should be discarded.
+ * @param props.resetSignal Identifies a built-in variant and optional state whose drafts should be discarded.
  * @param props.previewId Currently previewed variant.
  * @param props.onPreviewVariant Changes the preview without changing edited variants.
  * @returns Native property editor.
@@ -719,7 +717,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
   ready: boolean;
   hasDraft: (variantId: string, state: ButtonVariantState) => boolean;
   hasAnyDraft: boolean;
-  resetSignal: { id: string; revision: number } | null;
+  resetSignal: { id: string; state?: ButtonVariantState; revision: number } | null;
   previewId: string;
   onPreviewVariant: (variantId: string) => void;
 }): React.JSX.Element {
@@ -742,7 +740,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.hasAnyDraft Whether raw CSS contains an unfinished draft.
  * @param props.drafts Unfinished property values owned by the workbench.
  * @param props.setDrafts Updates the workbench's unfinished property values.
- * @param props.resetSignal Built-in variant whose drafts should be discarded.
+ * @param props.resetSignal Built-in variant and optional state whose drafts should be discarded.
  * @param props.component Component for custom-property management.
  * @param props.hub Registry for custom-property management.
  * @param props.builtins Packaged variants for custom-property management.
@@ -759,7 +757,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
   setDrafts: React.Dispatch<React.SetStateAction<ReadonlyMap<string, string>>>;
-  resetSignal: { id: string; revision: number } | null;
+  resetSignal: { id: string; state?: ButtonVariantState; revision: number } | null;
   component: ComponentKind;
   hub: typeof buttonVariantHub;
   builtins: readonly ButtonVariant[];
@@ -827,8 +825,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [controlResets, setControlResets] = useState<ReadonlyMap<string, number>>(new Map());
   const controlResetsRef = useRef(controlResets);
   controlResetsRef.current = controlResets;
-  const resetSignalRef = useRef(resetSignal);
-  resetSignalRef.current = resetSignal;
   const [error, setError] = useState('');
   const unfinishedDrafts = useRef(false);
   unfinishedDrafts.current = hasAnyDraft || drafts.size > 0;
@@ -883,13 +879,19 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }, []);
   useEffect(() => {
     if (!resetSignal) return;
-    /** Checks whether a draft belongs to the reset component and variant. @param key Serialized draft key. @returns Whether to discard it. */
+    /** Checks whether a draft belongs to the reset component, variant, and optional state. @param key Serialized draft key. @returns Whether to discard it. */
     const matchesReset = (key: string): boolean => {
       const parts: unknown = JSON.parse(key);
-      return Array.isArray(parts) && parts[1] === component && parts[2] === resetSignal.id;
+      return Array.isArray(parts) && parts[1] === component && parts[2] === resetSignal.id &&
+        (resetSignal.state === undefined || parts[3] === resetSignal.state);
     };
     setDrafts((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
     setModes((previous) => new Map([...previous].filter(([key]) => !matchesReset(key))));
+    setControlResets((previous) => {
+      const next = new Map(previous);
+      for (const { key } of targets) if (matchesReset(key)) next.set(key, (next.get(key) ?? 0) + 1);
+      return next;
+    });
   }, [component, resetSignal, setDrafts]);
   /**
    * Derives whole-property selections from the currently displayed cells.
@@ -1038,7 +1040,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
-   * Reads a cell's latest authored value or its context-independent CSS default.
+   * Reads the selected state's latest authored value or the property's context-independent CSS default.
+   * Other states do not supply editing values, even when they affect the preview through the cascade.
    * Current registry snapshots avoid stale edits during successive linked changes.
    * This reads the latest card rather than an old photograph; see {@link apply}.
    * @param target Property cell.
@@ -1048,9 +1051,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const { column, property, key } = target;
     const current = column.hub.current().variants.find((variant) => variant.id === column.variant.id);
     if (!current) throw new Error('The selected variant is no longer available.');
-    return drafts.get(key) ?? (variantDeclarationValue(current.styles[column.state], property.name) ||
-      (column.state === 'default' ? '' : variantDeclarationValue(current.styles.default, property.name)) ||
-      stylePropertyDefault(property.name));
+    return drafts.get(key) ?? (variantDeclarationValue(current.styles[column.state], property.name) || stylePropertyDefault(property.name));
   }
 
   /**
@@ -1691,9 +1692,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const { variant, state, hub } = column;
               const key = propertyKey(column, property.name);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
-              const defaultValue = state === 'default' ? '' : variantDeclarationValue(variant.styles.default, property.name);
               const implicit = !drafts.has(key) && !explicitValue;
-              const value = drafts.get(key) ?? (explicitValue || defaultValue || stylePropertyDefault(property.name));
+              const value = drafts.get(key) ?? (explicitValue || stylePropertyDefault(property.name));
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
               const disabled = !column.ready || column.hasDraft(variant.id, state);
               const numericValue = property.name === 'aspect-ratio'
@@ -1717,6 +1717,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const blurRadius = blur && parseScrubbingText(blur, blurLengths, true) ? blur : undefined;
               const mode = modes.get(key);
               const graphical = mode !== 'css';
+              const segmentedControl = graphical && property.name === 'box-sizing' && !drafts.has(key);
               const parts = shorthandParts(property.name);
               const shorthandControl = graphical && !drafts.has(key) && parts.length > 0;
               if (shorthandControl) {
@@ -1724,7 +1725,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   data-column-id={column.id}>
                   <div className="style-editor-shorthand-group" data-shorthand data-active={column.active} data-comparison-visible={column.visible}
                     role="group" aria-label={`${variant.name} ${property.name} property`}>
-                    <ShorthandControls key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                    <ShorthandControls key={controlResets.get(key) ?? 0}
                       label={`${variant.name} ${property.name}`} property={property.name} parts={parts} variant={variant} state={state} disabled={disabled}
                       active={column.active} visible={column.visible}
                       cellKey={key} savedDrafts={drafts} setSavedDrafts={setDrafts} selected={selected} modes={modes} controlResets={controlResets}
@@ -1735,9 +1736,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                         selectionDrag.current = { kind: 'cell', pointerId, anchor: cellKey, target: cellKey };
                       }}
                       preserveDraft={(part, next) => {
-                        const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
-                        const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
-                        if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key) &&
+                        if (controlResetsRef.current.get(key) === controlResets.get(key) &&
                             controlResetsRef.current.get(componentDraftKey(key, part)) === controlResets.get(componentDraftKey(key, part)))
                           setDrafts((previous) => new Map(previous).set(componentDraftKey(key, part), next));
                       }}
@@ -1756,7 +1755,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                */
               function updateCss(next: string): void {
                 if (isColorProperty && choices.some((option) => option.value === next))
-                  rememberColor(column, property.name, explicitValue || defaultValue || stylePropertyDefault(property.name));
+                  rememberColor(column, property.name, explicitValue || stylePropertyDefault(property.name));
                 editText(key, column, property.name, next);
               }
               const cell = (
@@ -1764,13 +1763,15 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
                   data-autocomplete-fill={!graphical ? '' : undefined}
+                  data-segmented-fill={segmentedControl ? '' : undefined}
                   data-shorthand={shorthandControl ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
                   onFocusCapture={(event) => {
                     column.onPreview();
-                    if (event.target instanceof HTMLInputElement && event.currentTarget.contains(event.target) && !selected.has(key))
+                    if ((event.target instanceof HTMLInputElement || event.target instanceof Element && event.target.matches('[role="radio"]')) &&
+                        event.currentTarget.contains(event.target) && !selected.has(key))
                       selectCell(key, { shiftKey: false, metaKey: false, ctrlKey: false });
                   }}
                   onPointerDownCapture={(event) => {
@@ -1788,6 +1789,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     if (event.target.closest('input') && event.currentTarget.contains(event.target) && !selected.has(key))
                       selectCell(key, event);
                     if (colorField && event.target.closest('.fray-native-color-field') && !selected.has(key))
+                      selectCell(key, event);
+                    if (segmentedControl && event.target.closest('.fray-native-segmented-control') && !selected.has(key))
                       selectCell(key, event);
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.target.closest('.style-editor-shorthand-components') ||
                         !event.target.closest('button.fray-scrubbing-value')) return;
@@ -1831,14 +1834,16 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     }
                   }}>
                     <div className="style-editor-property-input">
-                      {graphical && blurRadius ? (
-                          <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                      {segmentedControl ? (
+                        <NativeSegmentedControl label={label} value={value} widthMode="fill" disabled={disabled}
+                          options={[{ value: 'border-box', label: 'border-box' }, { value: 'content-box', label: 'content-box' }]}
+                          onChange={(next) => { applyLinked(column, property.name, next); }} />
+                      ) : graphical && blurRadius ? (
+                          <FraySlider key={controlResets.get(key) ?? 0}
                             variant="value" aria-label={`${label} blur radius`} value={blurRadius} rules={blurLengths} disabled={disabled}
                             validate={(next) => CSS.supports(property.name, `blur(${next})`)}
                             onUncommittedDraft={(draft) => {
-                              const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
-                              const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
-                              if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key))
+                              if (controlResetsRef.current.get(key) === controlResets.get(key))
                                 setDrafts((previous) => new Map(previous).set(key, `blur(${normalizeScrubbingText(draft, blurLengths)})`));
                             }}
                             onValueChange={(next) => { applyLinked(column, property.name, `blur(${next})`); }} />
@@ -1867,15 +1872,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }} /></span>
                       ) : graphical && canVisualize && property.rules ? (
-                        <FraySlider key={`${resetSignal?.id === variant.id ? resetSignal.revision : 0}:${controlResets.get(key) ?? 0}`}
+                        <FraySlider key={controlResets.get(key) ?? 0}
                           variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
                           placeholder={emptyNumeric ? 'Not available' : undefined}
                           validate={(next) => CSS.supports(property.name, next)}
                           implicit={implicit || keyword}
                           onUncommittedDraft={(draft) => {
-                            const currentReset = resetSignalRef.current?.id === variant.id ? resetSignalRef.current.revision : 0;
-                            const renderedReset = resetSignal?.id === variant.id ? resetSignal.revision : 0;
-                            if (currentReset === renderedReset && controlResetsRef.current.get(key) === controlResets.get(key))
+                            if (controlResetsRef.current.get(key) === controlResets.get(key))
                               setDrafts((previous) => new Map(previous).set(key, draft));
                           }}
                           onValueChange={(next) => { applyLinked(column, property.name, next); }} />

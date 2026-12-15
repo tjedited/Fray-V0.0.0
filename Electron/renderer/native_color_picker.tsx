@@ -157,6 +157,7 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
       window.removeEventListener('resize', place);
       delete control.dataset.menuSide;
       delete control.dataset.menuJoin;
+      delete control.dataset.menuOutlineJoin;
       delete control.dataset.menuRowRight;
     };
   }, [shown, anchor, onClose]);

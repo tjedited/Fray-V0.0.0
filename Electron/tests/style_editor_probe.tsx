@@ -23,6 +23,7 @@ import { NativeAccordion } from '../renderer/native_accordion';
 import { systemFontsHub } from '../renderer/system_fonts_hub';
 import { NativeScrollableText } from '../renderer/native_scrollable_text';
 import { NativeSlider } from '../renderer/native_slider';
+import { segmentedControlVariantHub } from '../renderer/component_variant_hub';
 import { FraySlider } from '../renderer/basic_components';
 import { ComponentDraftContext, NativeComponentEditor, NativeComponentPreviews, nativeComponentCatalog, type Draft } from '../renderer/native_component_editor';
 import { copyComponentPropertyDrafts, NativeComparisonProperties, type ComponentPropertyColumn } from '../renderer/native_component_properties';
@@ -500,8 +501,19 @@ async function testResponsiveWorkbench(): Promise<void> {
       }
     }
     const boxCell = host.querySelector<HTMLElement>('.style-editor-property-row[data-property-name="box-sizing"] .style-editor-property-value');
-    check(boxCell && !boxCell.querySelector('[role="combobox"]') && boxCell.textContent?.includes('border-box'),
-      'Keyword-only properties must show their value without a graphical dropdown');
+    check(boxCell && !boxCell.querySelector('[role="combobox"]') && boxCell.querySelectorAll('[role="radio"]').length === 2 &&
+      boxCell.querySelector('[aria-checked="true"]')?.textContent === 'border-box',
+      'Dimension calculation method must show its current value in a two-option segmented control');
+    const checkedSegment = boxCell.querySelector<HTMLElement>('[aria-checked="true"]')!.getBoundingClientRect();
+    const boxBounds = boxCell.getBoundingClientRect();
+    check(Math.abs(checkedSegment.top - boxBounds.top - boxCell.clientTop) < 1 &&
+      Math.abs(checkedSegment.bottom - boxBounds.bottom + boxCell.clientTop) < 1 &&
+      Math.abs(checkedSegment.left - boxBounds.left - boxCell.clientLeft) < 1,
+    'The selected segment fill must touch the property container inner edges without an inset gap');
+    const boxControl = boxCell.querySelector<HTMLElement>('.style-editor-property-input')!;
+    boxCell.classList.remove('is-inherited');
+    check(getComputedStyle(boxControl).opacity === '0.55', 'An authored segmented value must also be dim when idle');
+    boxCell.classList.add('is-inherited');
     const widthCell = host.querySelector<HTMLElement>('.style-editor-property-row[data-property-name="width"] .style-editor-property-value');
     check(widthCell && getComputedStyle(boxCell).borderTopColor === getComputedStyle(widthCell).borderTopColor &&
       getComputedStyle(boxCell).opacity === getComputedStyle(widthCell).opacity &&
@@ -511,16 +523,47 @@ async function testResponsiveWorkbench(): Promise<void> {
       flushSync(() => cell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
       const input = cell.querySelector<HTMLElement>('.style-editor-property-input')!;
       check(cell.dataset.selected === 'true' && getComputedStyle(cell).boxShadow === 'none' &&
-        getComputedStyle(input).backgroundColor === 'rgba(0, 0, 0, 0)',
+        getComputedStyle(input).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+        getComputedStyle(input).opacity === '1',
       'Selecting a graphical value must not add a background fill');
       flushSync(() => cell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+      check(getComputedStyle(input).opacity === '0.55', 'Deselecting an idle graphical value must restore its dim appearance');
     }
     const widthScrubber = widthCell.querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
     check(widthScrubber && !widthScrubber.querySelector('.fray-native-menu-indicator'),
       'Graphical numeric values must not offer keyword suggestions');
+    const widthAppearance = getComputedStyle(widthScrubber);
+    check(widthAppearance.borderTopWidth === '0px' && widthAppearance.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      widthAppearance.padding === '0px' && widthAppearance.textDecorationLine === 'none',
+    `Property scrollable values must remain plain text without button boxes or underlines: ${widthAppearance.cssText}`);
+    check(widthAppearance.color === 'rgb(138, 138, 138)', 'Unselected property scrollable values must be dim');
+    flushSync(() => widthCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    check(getComputedStyle(widthScrubber).color === 'rgb(255, 255, 255)',
+      'Selecting a property must brighten its scrollable value');
+    flushSync(() => widthCell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    check(getComputedStyle(widthScrubber).color === 'rgb(138, 138, 138)',
+      'Deselecting a property must dim its scrollable value again');
     flushSync(() => widthScrubber.click());
     const widthInput = widthCell.querySelector<HTMLInputElement>('input');
     check(widthInput && widthInput.getAttribute('role') !== 'combobox', 'Graphical numeric editing must use plain text');
+    let shortWidth = 0;
+    for (const text of ['1', '123456789012345', '1'.repeat(100), '1']) {
+      editText(widthInput, text);
+      const bounds = widthInput.getBoundingClientRect();
+      const container = widthCell.getBoundingClientRect();
+      const style = getComputedStyle(widthCell);
+      const right = container.right - Number.parseFloat(style.borderRightWidth) - Number.parseFloat(style.paddingRight);
+      const available = widthCell.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      check(getComputedStyle(widthInput).textAlign === 'right' && Math.abs(bounds.right - right) < 1 &&
+        bounds.width <= available + 1,
+      'Numeric editing must stay right-aligned within its property container');
+      if (text.length === 1) {
+        if (shortWidth) check(Math.abs(bounds.width - shortWidth) < 1, 'Numeric fields must shrink when text is removed');
+        shortWidth = bounds.width;
+      } else if (text.length === 100) {
+        check(Math.abs(bounds.width - available) < 1, 'Long numeric drafts must stop growing at the available width');
+      } else check(bounds.width > shortWidth + 20, 'Numeric fields must grow with the typed text');
+    }
     flushSync(() => widthInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     const previousContainer = containerVariantHub.current().builtInOverrides
       .find((item) => item.id === 'fray-container-default')?.styles.default ?? '';
@@ -1323,6 +1366,50 @@ async function testResponsiveWorkbench(): Promise<void> {
       'Reset did not restore the packaged variant');
     check(!host.querySelector('[aria-label="Reset variant for column 1"]'),
       'Reset must disappear after restoring the built-in and clearing drafts');
+    const resetStatePicker = host.querySelector<HTMLButtonElement>('[aria-label="State for column 1"]');
+    check(resetStatePicker, 'State selector is missing for state-scoped reset');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'hover', 'width: 33px'));
+    check(!host.querySelector('[aria-label="Reset variant for column 1"]'),
+      'Editing Hover must not show Reset in an unchanged Default state');
+    selectDropdown(resetStatePicker, 'hover');
+    acknowledge();
+    check(host.querySelector('[aria-label="Reset variant for column 1"]'),
+      'The edited Hover state must offer Reset');
+    flushSync(() => buttonVariantHub.updateBuiltInState('fray-button-medium', 'default', 'min-width: 41px'));
+    const stateDocument = styleWorkbenchHub.current();
+    const stateDrafts = new Map(parseComparisonDrafts(stateDocument.drafts));
+    const defaultDraftKey = JSON.stringify([firstColumnId, 'button', 'fray-button-medium', 'default', 'width']);
+    const hoverDraftKey = JSON.stringify([firstColumnId, 'button', 'fray-button-medium', 'hover', 'width']);
+    stateDrafts.set(defaultDraftKey, 'invalid-default-width');
+    stateDrafts.set(hoverDraftKey, 'invalid-hover-width');
+    flushSync(() => styleWorkbenchHub.update(stateDocument.columns, serializeComparisonDrafts(stateDrafts, stateDocument.drafts)));
+    acknowledge();
+    /** Confirms the first column's state-only reset. @returns No value. */
+    function confirmStateReset(): void {
+      const control = host.querySelector<HTMLButtonElement>('[aria-label="Reset variant for column 1"]');
+      check(control, 'The changed state must offer Reset');
+      flushSync(() => control.click());
+      const prompt = host.querySelector<HTMLElement>('[role="dialog"]');
+      check(prompt && prompt.textContent?.includes("Only this state's edits"), 'Reset confirmation must describe its state-only scope');
+      const confirm = Array.from(prompt.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === 'Reset');
+      check(confirm, 'State reset confirmation is missing');
+      flushSync(() => confirm.click());
+      acknowledge();
+    }
+    confirmStateReset();
+    const afterStateReset = buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium');
+    const afterStateDrafts = parseComparisonDrafts(styleWorkbenchHub.current().drafts);
+    check(afterStateReset?.styles.hover === '' && afterStateReset.styles.default.includes('41px') &&
+      !afterStateDrafts.has(hoverDraftKey) && afterStateDrafts.get(defaultDraftKey) === 'invalid-default-width',
+    'Resetting Hover must preserve Default edits and unfinished drafts');
+    check(!host.querySelector('[aria-label="Reset variant for column 1"]'),
+      'A clean Hover state must not show Reset because Default still has changes');
+    selectDropdown(resetStatePicker, 'default');
+    acknowledge();
+    confirmStateReset();
+    check(!buttonVariantHub.current().builtInOverrides.some((item) => item.id === 'fray-button-medium') &&
+      !parseComparisonDrafts(styleWorkbenchHub.current().drafts).has(defaultDraftKey),
+    'Resetting the last edited state must remove its override and matching drafts');
     let custom = '';
     flushSync(() => { custom = buttonVariantHub.copy('fray-button-medium', 'Comparison reset test'); });
     const variant = host.querySelector<HTMLButtonElement>('[aria-label="Variant for column 1"]');
@@ -1721,15 +1808,38 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const originalDefault = textBefore.styles.default;
     const originalHover = textBefore.styles.hover;
     flushSync(() => {
-      textVariantHub.updateBuiltInState('fray-text-default', 'default', `${originalDefault}; box-sizing: border-box`);
+      textVariantHub.updateBuiltInState('fray-text-default', 'default',
+        `${originalDefault}; box-sizing: border-box; width: 35.25px; padding: 12px`);
       textVariantHub.updateBuiltInState('fray-text-default', 'hover', '');
     });
-    const inheritedBox = propertyCell(host, 'Fray Text Default box-sizing');
-    check(inheritedBox.classList.contains('is-inherited') && inheritedBox.textContent?.includes('border-box'),
-      'Hover property must inherit the Default-state declaration');
-    selectCssKeyword(host, 'Fray Text Default box-sizing', 'border-box');
+    const unsetWidth = propertyCell(host, 'Fray Text Default width');
+    check(unsetWidth.classList.contains('is-inherited') && unsetWidth.querySelector('.fray-scrubbing-value')?.textContent === 'auto',
+      'An unset Hover width must show auto, not the Default-state pixel value');
+    const hoverWidthField = propertyCssInput(host, 'Fray Text Default width');
+    check(hoverWidthField.value === 'auto', 'CSS mode must also show the selected state default');
+    editText(hoverWidthField, '48px');
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.hover,
-      'box-sizing') === 'border-box', 'Reselecting a Default-state value must save it for the current state');
+      'width') === '48px', 'An explicit Hover width must be saved in Hover');
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'default',
+      `${originalDefault}; box-sizing: border-box; width: 70px; padding: 12px`));
+    check(String(hoverWidthField.value) === '48px', 'Default-state edits must not replace an explicit Hover width');
+    togglePropertyMode(host, 'Fray Text Default width');
+    const paddingCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Padding and margin')!;
+    flushSync(() => paddingCategory.click());
+    check(propertyCell(host, 'Fray Text Default padding padding-top').querySelector('.fray-scrubbing-value')?.textContent === '0px',
+      'Unset Hover shorthand components must show their CSS defaults instead of Default-state declarations');
+    const stateDimensionsCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Dimensions')!;
+    flushSync(() => stateDimensionsCategory.click());
+    const inheritedBox = propertyCell(host, 'Fray Text Default box-sizing');
+    check(inheritedBox.classList.contains('is-inherited'),
+      'An undeclared Hover property must retain its dim implicit appearance');
+    const inheritedSegment = inheritedBox.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]');
+    check(inheritedSegment?.textContent === 'content-box', 'The segmented control must show the CSS default for the selected state');
+    flushSync(() => inheritedSegment.click());
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.hover,
+      'box-sizing') === 'content-box', 'Reselecting an implicit value must save it for the current state');
     flushSync(() => {
       textVariantHub.updateBuiltInState('fray-text-default', 'default', originalDefault);
       textVariantHub.updateBuiltInState('fray-text-default', 'hover', originalHover);
@@ -1744,6 +1854,9 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const widthCells = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row[data-current="true"] .style-editor-property-value'));
     check(widthCells.length === 3 && widthCells.every((cell) => cell.classList.contains('fray-native-container')),
       'Every property value must have a selectable native container');
+    host.classList.add('style-editor');
+    const graphicalWidth = widthCells[0].getBoundingClientRect().width;
+    host.classList.remove('style-editor');
     flushSync(() => widthCells[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
     flushSync(() => widthCells[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, metaKey: true })));
     check(widthCells[0].dataset.selected === 'true' && widthCells[1].dataset.selected === 'false' &&
@@ -1763,12 +1876,33 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       getComputedStyle(cssField).paddingLeft === '24px' && getComputedStyle(cssField).borderRadius === '8px' &&
       getComputedStyle(cssField).fontFamily.includes('monospace') &&
       getComputedStyle(cssField).borderTopColor === 'rgba(0, 0, 0, 0)' &&
-      Math.abs(cssField.getBoundingClientRect().width - widthCells[0].getBoundingClientRect().width) <= 2,
-    `Selected CSS inputs must use the CSS Text Field and fill a single selectable outline: ${cssField && JSON.stringify({
+      getComputedStyle(cssField).textAlign === 'left' &&
+      cssField.getBoundingClientRect().width <= widthCells[0].getBoundingClientRect().width &&
+      Math.abs(cssField.getBoundingClientRect().left - widthCells[0].getBoundingClientRect().left) <= 2,
+    `Selected CSS inputs must use a left-aligned CSS Text Field within a single selectable outline: ${cssField && JSON.stringify({
       variant: cssField.dataset.frayVariant, padding: getComputedStyle(cssField).paddingLeft,
       radius: getComputedStyle(cssField).borderRadius, border: getComputedStyle(cssField).borderTopColor,
       width: cssField.getBoundingClientRect().width, cellWidth: widthCells[0].getBoundingClientRect().width,
     })}`);
+    check(Math.abs(widthCells[0].getBoundingClientRect().width - graphicalWidth) < 1,
+      `Switching to CSS mode must preserve the property container width: ${graphicalWidth}, ${widthCells[0].getBoundingClientRect().width}`);
+    const originalCssValue = cssField.value;
+    let shortCssWidth = 0;
+    for (const text of ['x', 'x'.repeat(20), 'x'.repeat(150), 'x']) {
+      editText(cssField, text);
+      const bounds = cssField.getBoundingClientRect();
+      const container = widthCells[0].getBoundingClientRect();
+      check(getComputedStyle(cssField).textAlign === 'left' && Math.abs(bounds.left - container.left) <= 2 &&
+        bounds.width <= widthCells[0].clientWidth + 1 && Math.abs(container.width - graphicalWidth) < 1,
+      'CSS drafts must resize only the left-aligned input, not its outer property container');
+      if (text.length === 1) {
+        if (shortCssWidth) check(Math.abs(bounds.width - shortCssWidth) < 1, 'CSS fields must shrink with their text');
+        shortCssWidth = bounds.width;
+      } else if (text.length === 150) {
+        check(Math.abs(bounds.width - widthCells[0].clientWidth) < 1, 'Long CSS drafts must fill, but not overflow, their container');
+      } else check(bounds.width > shortCssWidth + 20, 'CSS fields must grow with their text');
+    }
+    editText(cssField, originalCssValue);
     const previousCssFieldOverride = textFieldVariantHub.current().builtInOverrides
       .find((item) => item.id === 'fray-text-field-css')?.styles.default ?? '';
     flushSync(() => textFieldVariantHub.updateBuiltInState('fray-text-field-css', 'default', 'background-color: rgb(7, 8, 9)'));
@@ -1782,12 +1916,12 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     check(unselectedCssField, 'Unselected CSS field is missing');
     unselectedCssField.style.transition = 'none';
     widthCells[2].style.transition = 'none';
-    check(getComputedStyle(widthCells[2]).borderTopColor === 'rgba(0, 0, 0, 0)' &&
-      getComputedStyle(unselectedCssField).borderTopColor === 'rgba(255, 255, 255, 0.12)',
-    `An unselected CSS input must show only the default Text Field border: ${getComputedStyle(widthCells[2]).borderTopColor}, ${getComputedStyle(unselectedCssField).borderTopColor}`);
-    unselectedCssField.focus();
-    check(getComputedStyle(unselectedCssField).borderTopColor === 'rgb(255, 255, 255)',
-      'The default Text Field focus border must remain visible');
+    check(getComputedStyle(widthCells[2]).borderTopColor === getComputedStyle(widthCells[1]).borderTopColor &&
+      getComputedStyle(unselectedCssField).borderTopColor === 'rgba(0, 0, 0, 0)',
+    'An unselected CSS value must retain its outer container border without an extra text field border');
+    flushSync(() => unselectedCssField.focus());
+    check(getComputedStyle(widthCells[2]).borderTopColor === 'rgb(255, 255, 255)',
+      'Focusing CSS text must highlight the full property container');
     unselectedCssField.blur();
     host.classList.remove('style-editor');
     togglePropertyMode(host, 'Fray Button Medium width');
@@ -1979,10 +2113,12 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const boxLink = host.querySelector<HTMLButtonElement>('[aria-label="Link Dimension calculation method values"]');
     check(boxLink, 'Keyword property link toggle is missing');
     flushSync(() => boxLink.click());
-    const boxInput = propertyCssInput(host, 'Fray Button Medium box-sizing');
-    const boxChoice = boxInput.value === 'border-box' ? 'content-box' : 'border-box';
+    const boxGroup = propertyCell(host, 'Fray Button Medium box-sizing');
+    const boxOption = boxGroup.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="false"]');
+    check(boxOption, 'Linked box sizing must offer its other segment');
+    const boxChoice = boxOption.textContent!;
     const beforeKeywordEdit = operations.length;
-    selectCssKeyword(host, 'Fray Button Medium box-sizing', boxChoice);
+    flushSync(() => boxOption.click());
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.hover, 'box-sizing') === boxChoice &&
       operations.length === beforeKeywordEdit + 1, 'Linked nonnumeric values must match across components in one operation');
     flushSync(() => boxLink.click());
@@ -3578,10 +3714,11 @@ export function testNativeMenuMotion(): void {
       check(list && animation, 'Style Editor menu timeline is missing');
       animation.pause().time(0.06);
       let style = getComputedStyle(cell);
+      const joinsRight = Math.abs(list.getBoundingClientRect().right - cell.getBoundingClientRect().right) < 2;
       check(control.dataset.menuSide === 'below' && control.dataset.menuJoin === 'both' &&
-        style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === '0px' &&
+        style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === (joinsRight ? '0px' : corners[3]) &&
         style.borderTopLeftRadius === corners[0] && style.borderTopRightRadius === corners[1],
-      'An unfolding menu below must flatten the value container\'s joined corners');
+      'An unfolding menu below must flatten only the value-container corners it actually touches');
       check(getComputedStyle(list).borderLeftColor === style.borderLeftColor &&
         getComputedStyle(list).borderLeftWidth === style.borderLeftWidth,
       'A property menu must match its visible value-container outline, not the transparent inner field');
@@ -3589,7 +3726,7 @@ export function testNativeMenuMotion(): void {
       window.dispatchEvent(new Event('resize'));
       style = getComputedStyle(cell);
       check(control.getAttribute('data-menu-side') === 'above' && control.dataset.menuJoin === 'both' &&
-        style.borderTopLeftRadius === '0px' && style.borderTopRightRadius === '0px' &&
+        style.borderTopLeftRadius === '0px' && style.borderTopRightRadius === (joinsRight ? '0px' : corners[1]) &&
         style.borderBottomLeftRadius === corners[2] && style.borderBottomRightRadius === corners[3],
       'Repositioning an unfolding menu above must flatten only the value container\'s upper corners');
       flushSync(() => control.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
@@ -3597,7 +3734,7 @@ export function testNativeMenuMotion(): void {
       check(getComputedStyle(cell).borderTopLeftRadius === '0px', 'Joined corners must remain flat while the menu closes');
       flushSync(() => { animation.time(0); });
       style = getComputedStyle(cell);
-      check([style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius,
+      check(!control.dataset.menuOutlineJoin && [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius,
         style.borderBottomRightRadius].every((corner, index) => corner === corners[index]),
       'The value container must restore its original corners when the menu closes');
     }
@@ -5486,6 +5623,11 @@ export async function testStyleEditor(): Promise<void> {
     check(sideCells.length === 4 && !shorthandCell.classList.contains('fray-native-container') &&
       sideCells.every((cell) => cell.classList.contains('fray-native-container')),
     'Shorthand controls must be separate containers without an enclosing container');
+    check(sideCells.every((cell) => {
+      const style = getComputedStyle(cell.querySelector('button.fray-scrubbing-value')!);
+      return style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+        style.padding === '0px' && style.textDecorationLine === 'none';
+    }), 'Shorthand scrollable values must remain plain text without button boxes or underlines');
     flushSync(() => sideCells[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
     await new Promise<void>((resolve) => setTimeout(resolve, 150));
     check(sideCells[0].dataset.selected === 'true' && sideCells.slice(1).every((cell) => cell.dataset.selected === 'false') &&
@@ -5525,8 +5667,10 @@ export async function testStyleEditor(): Promise<void> {
       if (input) input.style.transition = 'none';
       return input?.dataset.frayVariant === 'fray-text-field-css' &&
         getComputedStyle(input).borderTopColor === 'rgba(0, 0, 0, 0)' &&
-        Math.abs(input.getBoundingClientRect().width - cell.getBoundingClientRect().width) <= 2;
-    }), 'Shorthand CSS inputs must use the CSS Text Field without an extra border');
+        getComputedStyle(input).textAlign === 'left' &&
+        input.getBoundingClientRect().width <= cell.getBoundingClientRect().width &&
+        Math.abs(input.getBoundingClientRect().left - cell.getBoundingClientRect().left) <= 2;
+    }), 'Shorthand CSS inputs must fit their text at the left edge without an extra border');
     flushSync(() => sideCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
     const graphicalMenu = menuRequests.at(-1);
     check(graphicalMenu, 'Selected component graphical-mode menu is missing');
@@ -5857,9 +6001,12 @@ export async function testStyleEditor(): Promise<void> {
       buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default, 'outline-width'),
     `Resetting a property must discard its unfinished graphical draft: ${resetOutlineValue}`);
     flushSync(() => dimensionsCategory.click());
-    selectCssKeyword(native, 'Test variant box-sizing', 'content-box');
+    const boxSegment = Array.from(propertyCell(native, 'Test variant box-sizing')
+      .querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((button) => button.textContent === 'content-box');
+    check(boxSegment, 'Dimension calculation segments are missing');
+    flushSync(() => boxSegment.click());
     check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
-      'box-sizing') === 'content-box', 'Dropdown selection did not save box sizing');
+      'box-sizing') === 'content-box', 'Segment selection did not save box sizing');
     let width: HTMLInputElement | null = propertyCssInput(native, 'Test variant width');
     check(width, 'Width control is missing');
     editText(width, '71px');
@@ -5956,9 +6103,9 @@ export async function testStyleEditor(): Promise<void> {
     selectDropdown(state, 'hover');
     const inheritedWidth = native.querySelector<HTMLElement>('[aria-label="Test variant width"]')?.closest('.style-editor-property-value');
     check(inheritedWidth?.classList.contains('is-inherited') && !inheritedWidth.hasAttribute('title'),
-      'An absent state value should show the dimmed Default-state declaration');
+      'An absent state value should show a dimmed CSS default');
     const hoverWidth = propertyCssInput(native, 'Test variant width');
-    check(hoverWidth.value === '100px', 'Default width was not shown in the hover state');
+    check(hoverWidth.value === 'auto', 'An unconfigured Hover width must not display the Default-state width');
     editText(hoverWidth, '110px');
     const afterHover = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!;
     check(variantDeclarationValue(afterHover.styles.hover, 'width') === '110px' &&
@@ -6034,8 +6181,9 @@ export async function testStyleEditor(): Promise<void> {
       'width') === 'auto', 'Selecting the displayed implicit value must create an explicit declaration');
     resetProperty(textEditor, 'Fray Text Default width');
     const textBox = propertyCell(textEditor, 'Fray Text Default box-sizing');
-    check(textBox.textContent === 'content-box' && !textBox.querySelector('[role="combobox"]') && textCss.value === '',
-      'Unset box sizing must show its value without a graphical dropdown or override');
+    check(textBox.querySelector('[aria-checked="true"]')?.textContent === 'content-box' &&
+      !textBox.querySelector('[role="combobox"]') && textCss.value === '',
+      'Unset box sizing must show the implicit segment without saving an override');
     const boxCss = propertyCssInput(textEditor, 'Fray Text Default box-sizing');
     check(boxCss.value === 'content-box' && textCss.value === '', 'CSS mode must show the implicit value without saving');
     selectCssKeyword(textEditor, 'Fray Text Default box-sizing', 'content-box');

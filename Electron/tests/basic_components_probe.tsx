@@ -11,6 +11,7 @@ import { NativeLabeledTextField } from '../renderer/native_text_field';
 import { NativeText } from '../renderer/native_text';
 import { NativeAutocomplete } from '../renderer/native_autocomplete';
 import { NativeAccordion } from '../renderer/native_accordion';
+import { NativeSegmentedControl } from '../renderer/native_segmented_control';
 import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
 import { builtInButtonVariants, buttonVariantCss, parseButtonVariants } from '../renderer/component_variants';
 import {
@@ -420,8 +421,65 @@ export function testNativeButtonPresetDefaults(): void {
   }
 }
 
+/**
+ * Exercises multi-option selection, keyboard navigation, disabled states, and constrained layout.
+ * The controlled sample acts like a row of preset keys; see {@link NativeSegmentedControl}.
+ * @returns No value.
+ */
+function testSegmentedControl(): void {
+  const host = document.createElement('div');
+  host.style.width = '200px';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let changes = 0;
+  /** Renders a controlled four-choice fixture. @param props.disabled Disables the entire group. @returns Test control. */
+  function Probe({ disabled = false }: { disabled?: boolean }): React.JSX.Element {
+    const [value, setValue] = React.useState('design');
+    return <NativeSegmentedControl label="Workspace mode" value={value} disabled={disabled} widthMode="fill"
+      options={[{ value: 'design', label: 'Design' }, { value: 'unavailable', label: 'Unavailable', disabled: true },
+        { value: 'code', label: 'Code' }, { value: 'docs', label: 'Documentation with a long label' }]}
+      onChange={(next) => { changes++; setValue(next); }} />;
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    const group = host.querySelector<HTMLElement>('[role="radiogroup"]')!;
+    const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    check(buttons.length === 4 && buttons[0].getAttribute('aria-checked') === 'true' &&
+      buttons[0].tabIndex === 0 && buttons.slice(1).every((button) => button.tabIndex === -1),
+    'Segmented controls must support more than two options with one tab stop');
+    flushSync(() => buttons[2].click());
+    check(buttons[2].getAttribute('aria-checked') === 'true' && buttons[0].getAttribute('aria-checked') === 'false',
+      'Clicking a segment must change the controlled selection');
+    for (const [key, index] of [['ArrowLeft', 0], ['ArrowLeft', 3], ['Home', 0], ['End', 3], ['ArrowRight', 0]] as const) {
+      const current = buttons.find((button) => button.getAttribute('aria-checked') === 'true')!;
+      flushSync(() => current.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })));
+      check(buttons[index].getAttribute('aria-checked') === 'true' && document.activeElement === buttons[index] &&
+        buttons[index].tabIndex === 0, 'Segment keyboard navigation must wrap, skip disabled choices, and move focus');
+    }
+    const beforeDisabled = changes;
+    flushSync(() => buttons[1].click());
+    check(changes === beforeDisabled, 'Disabled segments must not change the selection');
+    check(Math.abs(group.getBoundingClientRect().width - host.clientWidth) < 1 &&
+      buttons.every((button) => button.getBoundingClientRect().right <= group.getBoundingClientRect().right) &&
+      getComputedStyle(buttons[3]).textOverflow === 'ellipsis',
+    'Segmented choices must stay within narrow containers and clip long labels');
+    check(getComputedStyle(buttons[0]).backgroundColor === 'rgb(102, 102, 102)' &&
+      getComputedStyle(buttons[0]).color === 'rgb(255, 255, 255)' &&
+      getComputedStyle(buttons[2]).backgroundColor === 'rgba(0, 0, 0, 0)',
+    'Only the checked segment must have the filled reference appearance');
+    flushSync(() => root.render(<Probe disabled />));
+    flushSync(() => buttons[2].click());
+    check(changes === beforeDisabled && buttons.every((button) => button.disabled && button.tabIndex === -1),
+      'Disabling the group must disable all segments and remove its tab stop');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+  }
+}
+
 /** Tests defaults, props, refs and stylesheet hooks in a real renderer. @returns A promise that resolves when the probe completes. */
 export async function testBasicComponents(): Promise<void> {
+  testSegmentedControl();
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);

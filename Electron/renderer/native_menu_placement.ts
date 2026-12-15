@@ -49,6 +49,7 @@ export function nativeMenuHost(control: HTMLElement | null): HTMLElement {
 /**
  * Aligns a menu with its control and shares its default outline while the menu is visible.
  * Color fields use their own outline and bounds until the property selection replaces them.
+ * Property-container joins are measured separately from text-sized triggers so only touching corners flatten.
  * Container-local coordinates let the browser scroll menus with their controls.
  * A closing menu keeps its last side and height even if scrolling changes available space.
  * Color pickers stay full-height and choose a side within existing scroll content when possible.
@@ -116,6 +117,12 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
     menu.dataset.menuSide = side;
     control.dataset.menuJoin = join;
     menu.dataset.menuJoin = join;
+    const outlineBounds = outline.getBoundingClientRect();
+    const outlineLeft = Math.abs(menuBounds.left - outlineBounds.left) < 2;
+    const outlineRight = Math.abs(menuBounds.right - outlineBounds.right) < 2;
+    if (outlineLeft || outlineRight)
+      control.dataset.menuOutlineJoin = outlineLeft && outlineRight ? 'both' : outlineLeft ? 'left' : 'right';
+    else delete control.dataset.menuOutlineJoin;
     if (colorPicker) {
       const joinedStyle = getComputedStyle(control);
       menu.style.setProperty('--fray-color-picker-outer-left-radius',
@@ -130,6 +137,7 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
     delete control.dataset.menuSide;
     delete menu.dataset.menuSide;
     delete control.dataset.menuJoin;
+    delete control.dataset.menuOutlineJoin;
     delete menu.dataset.menuJoin;
     delete control.dataset.menuRowRight;
   }

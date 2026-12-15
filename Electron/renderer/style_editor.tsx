@@ -9,6 +9,7 @@ import { NativeButton } from './native_button';
 import { usePrompts } from './prompts';
 import { styleWorkbenchHub } from './style_workbench_hub';
 import type { ComponentKind } from './component_variant_hub';
+import type { ButtonVariantState } from './component_variants';
 
 /**
  * Keeps one comparison workbench mounted as the panel changes size.
@@ -18,35 +19,36 @@ import type { ComponentKind } from './component_variant_hub';
  */
 export function StyleEditorFront(): React.JSX.Element {
   const [rawDrafts, setRawDrafts] = useState<Partial<Record<ComponentKind, ReadonlyMap<string, Draft>>>>({});
-  const [resetSignals, setResetSignals] = useState<Partial<Record<ComponentKind, { id: string; revision: number }>>>({});
+  const [resetSignals, setResetSignals] = useState<Partial<Record<ComponentKind, { id: string; state?: ButtonVariantState; revision: number }>>>({});
   const workbench = useSyncExternalStore(styleWorkbenchHub.subscribeState, styleWorkbenchHub.currentIfInitialized);
   const showPrompt = usePrompts();
   const [recoveryError, setRecoveryError] = useState('');
   /**
-   * Resets a built-in variant and discards its unfinished notes in both editor modes.
+   * Resets a built-in variant or state and discards only its matching unfinished notes.
    * All columns must agree about reset scope so a hidden draft cannot restore old edits.
    * This clears the shared card and its notes; see {@link StyleComparisonWorkbench}.
    * @param kind Component catalog containing the variant.
    * @param id Built-in variant identifier.
+   * @param state Optional interaction state to reset without disturbing other states.
    */
-  function resetVariant(kind: ComponentKind, id: string): void {
+  function resetVariant(kind: ComponentKind, id: string, state?: ButtonVariantState): void {
     const workbench = styleWorkbenchHub.currentIfInitialized();
     const drafts = workbench ? parseComparisonDrafts(workbench.drafts) : new Map<string, string>();
     const retained = new Map([...drafts].filter(([key]) => {
       const parts: unknown = JSON.parse(key);
-      return !Array.isArray(parts) || parts[1] !== kind || parts[2] !== id;
+      return !Array.isArray(parts) || parts[1] !== kind || parts[2] !== id || (state !== undefined && parts[3] !== state);
     }));
     if (retained.size !== drafts.size && (!workbench?.epoch || workbench.error || workbench.recovery))
       throw new Error('Synchronize the comparison workbench before resetting its unfinished drafts.');
-    nativeComponentCatalog[kind].hub.resetBuiltIn(id);
+    nativeComponentCatalog[kind].hub.resetBuiltIn(id, state);
     if (workbench && retained.size !== drafts.size)
       styleWorkbenchHub.update(workbench.columns, serializeComparisonDrafts(retained, workbench.drafts));
     setRawDrafts((previous) => {
       const next = new Map(previous[kind] ?? []);
-      for (const key of next.keys()) if (key.startsWith(`${id}:`)) next.delete(key);
+      for (const key of next.keys()) if (state === undefined ? key.startsWith(`${id}:`) : key === `${id}:${state}`) next.delete(key);
       return { ...previous, [kind]: next };
     });
-    setResetSignals((previous) => ({ ...previous, [kind]: { id, revision: (previous[kind]?.revision ?? 0) + 1 } }));
+    setResetSignals((previous) => ({ ...previous, [kind]: { id, state, revision: (previous[kind]?.revision ?? 0) + 1 } }));
   }
 
   /**
