@@ -507,6 +507,14 @@ async function testResponsiveWorkbench(): Promise<void> {
       getComputedStyle(boxCell).opacity === getComputedStyle(widthCell).opacity &&
       getComputedStyle(widthCell.querySelector<HTMLElement>('.style-editor-property-input')!).opacity === '0.55',
     'Property values must retain their inherited appearance');
+    for (const cell of [boxCell, widthCell]) {
+      flushSync(() => cell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+      const input = cell.querySelector<HTMLElement>('.style-editor-property-input')!;
+      check(cell.dataset.selected === 'true' && getComputedStyle(cell).boxShadow === 'none' &&
+        getComputedStyle(input).backgroundColor === 'rgba(0, 0, 0, 0)',
+      'Selecting a graphical value must not add a background fill');
+      flushSync(() => cell.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    }
     const widthScrubber = widthCell.querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
     check(widthScrubber && !widthScrubber.querySelector('.fray-native-menu-indicator'),
       'Graphical numeric values must not offer keyword suggestions');
@@ -2350,7 +2358,7 @@ function testSeverityVariantProperties(operations: ButtonVariantOperation[]): vo
   }
 }
 
-let propertySelectionProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot> } | undefined;
+let propertySelectionProbe: { host: HTMLDivElement; root: ReturnType<typeof createRoot>; restoreBridge: () => void } | undefined;
 
 /**
  * Compares property rows with a real single-line Console log across control types.
@@ -2494,13 +2502,14 @@ async function testPropertyContainerHeights(): Promise<void> {
  * It provides a small workbench; see {@link NativeComparisonProperties}.
  */
 export function mountPropertySelectionProbe(): void {
+  const restoreBridge = installPropertyMenuProbe();
   const host = document.createElement('div');
   host.id = 'property-selection-probe';
   host.className = 'style-editor';
   host.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;width:800px;height:600px;overflow:auto';
   document.body.appendChild(host);
   const root = createRoot(host);
-  propertySelectionProbe = { host, root };
+  propertySelectionProbe = { host, root, restoreBridge };
   /** Renders two independently selectable columns. @returns Test property grid. */
   function Probe(): React.JSX.Element {
     const [drafts, setDrafts] = React.useState<ReadonlyMap<string, string>>(new Map());
@@ -2517,6 +2526,17 @@ export function mountPropertySelectionProbe(): void {
 }
 
 /**
+ * Switches a selection probe property between CSS and graphical modes.
+ * The simulated native menu preserves the actual selection; see {@link togglePropertyMode}.
+ * @param label Property label.
+ * @param index Matching column index.
+ */
+export function togglePropertySelectionProbeMode(label: string, index = 0): void {
+  if (!propertySelectionProbe) throw new Error('Property selection probe is not mounted.');
+  togglePropertyMode(propertySelectionProbe.host, label, index);
+}
+
+/**
  * Removes the isolated property selection workbench.
  * No fixture or focus should leak into subsequent interaction tests.
  * This clears the test desk; see {@link mountPropertySelectionProbe}.
@@ -2525,6 +2545,7 @@ export function unmountPropertySelectionProbe(): void {
   if (!propertySelectionProbe) throw new Error('Property selection probe is not mounted.');
   flushSync(() => propertySelectionProbe!.root.unmount());
   propertySelectionProbe.host.remove();
+  propertySelectionProbe.restoreBridge();
   propertySelectionProbe = undefined;
 }
 
@@ -4234,6 +4255,31 @@ export function testResponsiveColorField(): void {
     const field = host.querySelector<HTMLElement>('.fray-native-color-field');
     const trigger = field?.querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
     check(field && trigger && !field.querySelector('input'), 'Color fields must show a preview without inline channels');
+    const additionalHost = document.createElement('div');
+    document.body.appendChild(additionalHost);
+    const additionalRoot = createRoot(additionalHost);
+    try {
+      flushSync(() => additionalRoot.render(<>{Array.from({ length: 12 }, (_, index) =>
+        <NativeColorField key={index} label={`Additional color ${index}`} value="#123456" onChange={() => {}} />)}</>));
+      const fields = Array.from(additionalHost.querySelectorAll<HTMLElement>('.fray-native-color-field'));
+      check(fields.length === 12 && listeners.size === 1,
+        `Color fields must share one format listener, not ${listeners.size}`);
+      const target = fields[5];
+      flushSync(() => { for (const listener of listeners) listener(target.dataset.colorMenuId!, 'hsl'); });
+      check(target.dataset.colorFormat === 'hsl' && field.dataset.colorFormat === 'rgb' &&
+        fields.filter((item) => item !== target).every((item) => item.dataset.colorFormat === 'rgb'),
+      'A format response must update only its matching field');
+      flushSync(() => additionalRoot.render(<>{Array.from({ length: 6 }, (_, index) =>
+        <NativeColorField key={index} label={`Additional color ${index}`} value="#123456" onChange={() => {}} />)}</>));
+      check(listeners.size === 1, 'Unmounting some color fields must retain the shared listener');
+      flushSync(() => { for (const listener of listeners) listener(fields[8].dataset.colorMenuId!, 'hsl'); });
+      check(target.dataset.colorFormat === 'hsl' && field.dataset.colorFormat === 'rgb',
+        'A response for an unmounted field must not affect surviving fields');
+    } finally {
+      flushSync(() => additionalRoot.unmount());
+      additionalHost.remove();
+    }
+    check(listeners.size === 1, 'The format listener must remain while a field is mounted');
     const indicator = trigger.querySelector<HTMLElement>('.fray-native-menu-indicator');
     const keywordIndicator = field.querySelector<HTMLElement>('.fray-native-dropdown .fray-native-menu-indicator');
     check(indicator && keywordIndicator && ['width', 'height', 'transform'].every((property) =>
@@ -4386,6 +4432,10 @@ export function testResponsiveColorField(): void {
     flushSync(() => swatch.click());
     check(value === beforeKeyword && !restored?.hasAttribute('data-color-keyword'),
       'Clicking the dimmed swatch must restore the remembered custom color');
+    flushSync(() => root.render(null));
+    check(Number(listeners.size) === 0, 'The shared format listener must be removed after the last field unmounts');
+    flushSync(() => root.render(<Probe />));
+    check(listeners.size === 1, 'A later color field must reinstall the format listener');
   } finally {
     flushSync(() => root.unmount());
     host.remove();
@@ -5489,6 +5539,9 @@ export async function testStyleEditor(): Promise<void> {
       sideCells.every((cell) => getComputedStyle(cell).borderColor === 'rgba(0, 0, 0, 0)') &&
       getComputedStyle(sideCells[0].querySelector('button')!).borderColor === 'rgba(0, 0, 0, 0)',
     'Selecting the shorthand must select all components and hide their individual outlines');
+    check(sideCells.every((cell) => getComputedStyle(cell).boxShadow === 'none' &&
+      getComputedStyle(cell.querySelector<HTMLElement>('.style-editor-property-input')!).backgroundColor === 'rgba(0, 0, 0, 0)'),
+    'Selected shorthand values must not add a background fill');
     flushSync(() => sideCells[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     flushSync(() => sideCells[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
     const componentReset = menuRequests.at(-1);

@@ -13,6 +13,35 @@ import * as log from './log_manager';
 /** Channel representations available alongside the hexadecimal field. */
 export type ColorInputFormat = 'rgb' | 'hsl';
 
+/** Color fields awaiting independently addressed format choices. */
+const formatFields = new Map<string, (format: ColorInputFormat) => void>();
+/** Releases the shared preload subscription when no fields remain. */
+let unsubscribeFormat: (() => void) | undefined;
+
+/**
+ * Shares one IPC subscription among mounted fields and routes choices by field ID.
+ * A single dispatcher avoids an EventEmitter listener per field, like a shared switchboard.
+ * The last unmount releases the subscription; see {@link NativeColorField}.
+ * @param id Identity used by the native menu.
+ * @param handler Receives this field's chosen format.
+ * @returns A function that unregisters the field.
+ */
+function subscribeColorFormat(id: string, handler: (format: ColorInputFormat) => void): () => void {
+  if (!formatFields.size) {
+    unsubscribeFormat = window.frayBridge?.onColorFieldFormat?.((fieldId, format) => {
+      formatFields.get(fieldId)?.(format);
+    });
+  }
+  formatFields.set(id, handler);
+  return () => {
+    formatFields.delete(id);
+    if (!formatFields.size) {
+      unsubscribeFormat?.();
+      unsubscribeFormat = undefined;
+    }
+  };
+}
+
 /** Fray picker options and its independently editable trigger appearance. */
 export type NativeColorFieldProps = {
   /** Accessible control name. */
@@ -94,9 +123,7 @@ export function NativeColorField({
     ? props.defaultGradient || 'linear-gradient(#000000, #ffffff)' : props.defaultColor || '#ffffff');
   const displayed = selectedKeyword || (!parseColor(live) && !parseGradient(live)) ? fallback : live;
   const alphaEnabled = props.alpha !== false;
-  React.useEffect(() => window.frayBridge?.onColorFieldFormat?.((id, next) => {
-    if (id === menuId.current) setFormat(next);
-  }), []);
+  React.useEffect(() => subscribeColorFormat(menuId.current, setFormat), []);
   /**
    * Saves a valid picker value and clears any prior local failure.
    * Errors remain visible instead of pretending the property was updated; see {@link onChange}.

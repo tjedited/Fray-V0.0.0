@@ -224,7 +224,7 @@
 
   .fray-color-picker-plane {
     grid-column: 1;
-    grid-row: 1 / span 2;
+    grid-row: 1 / span 3;
     align-self: stretch;
     height: auto;
     min-height: 100px;

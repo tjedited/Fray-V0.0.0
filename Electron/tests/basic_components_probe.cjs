@@ -467,7 +467,7 @@ app.whenReady().then(async () => {
                     Math.abs(spacing.channels.bottom - spacing.opacity.bottom) > tolerance ||
                     Math.abs(spacing.hex.top - spacing.channels.bottom - 8) > tolerance ||
                     (width < 420 && Math.abs(spacing.palettes[0].top - spacing.plane.bottom - 8) > tolerance) ||
-                    (width >= 420 && Math.abs(spacing.plane.bottom - spacing.opacity.bottom) > tolerance))
+                    (width >= 420 && Math.abs(spacing.plane.bottom - spacing.hex.bottom) > tolerance))
                     throw new Error(`Picker elements must have consistent visible spacing at ${width}px: ${JSON.stringify(spacing)}`);
             }
             await window.webContents.executeJavaScript(`document.querySelector('[aria-label^="Gradient probe:"]').closest('.fray-native-color-field').style.width = ''`);
@@ -625,6 +625,7 @@ app.whenReady().then(async () => {
                         return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width };
                     };
                     return { picker: picker.getBoundingClientRect().width, plane: rect('.fray-color-picker-plane'),
+                        area: rect('.fray-color-picker-area'), hue: rect('.fray-color-picker-hue'),
                         channels: rect('.fray-color-picker-channels'), palettes: rect('.fray-color-picker-palettes'),
                         details: rect('.fray-color-picker-details'), hex: rect('[aria-label="Solid probe hex"]'),
                         opacity: rect('[aria-label="Solid probe opacity"]'),
@@ -655,7 +656,9 @@ app.whenReady().then(async () => {
                     (wide && (layout.plane.right > layout.details.left || layout.channels.left !== layout.palettes.left ||
                         Math.abs(layout.plane.top - layout.palettes.top) > 1 ||
                         layout.palettes.bottom > layout.channels.top ||
-                        Math.abs(layout.plane.bottom - layout.channels.bottom) > 1)) ||
+                        Math.abs(layout.plane.bottom - layout.hexRow.bottom) > 1 ||
+                        Math.abs(layout.area.bottom - layout.hexRow.bottom) > 1 ||
+                        Math.abs(layout.hue.bottom - layout.hexRow.bottom) > 1)) ||
                     (!wide && (layout.plane.bottom > layout.palettes.top || layout.palettes.bottom > layout.channels.top)))
                     throw new Error(`Picker must adapt its lower layout at ${width}px: ${JSON.stringify(layout)}`);
             }
@@ -1748,6 +1751,11 @@ app.whenReady().then(async () => {
                         shadow: getComputedStyle(line).boxShadow, borders: [...cells].map((cell) => getComputedStyle(cell).borderColor),
                     }));
             })()`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            const selectedRowBackground = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')})).backgroundColor`);
+            if (selectedRowBackground !== 'rgba(0, 0, 0, 0)')
+                throw new Error(`Selected rows must not add a background fill: ${selectedRowBackground}`);
             const rowPoints = await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelector(${JSON.stringify(firstRow)});
                 const title = row.querySelector('.style-editor-property-title').getBoundingClientRect();
@@ -1985,16 +1993,25 @@ app.whenReady().then(async () => {
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
                 throw new Error(`Keyboard activation did not select the property row: ${JSON.stringify(rows)}`);
-            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value button.fray-scrubbing-value .fray-native-menu-indicator');
+            await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                probe.togglePropertySelectionProbeMode('Fray Button Medium width'))`);
+            await clickPropertyElement('#property-selection-probe .style-editor-property-row[data-property-name="width"] .style-editor-property-value input');
             await window.webContents.executeJavaScript(`document.querySelector('.fray-native-autocomplete-list').style.zIndex = '10001'`);
             await new Promise((resolve) => setTimeout(resolve, 300));
             await clickPropertyElement('.fray-native-autocomplete-list [role="option"]');
             rows = await propertySelection();
             if (rows[0].some((selected) => selected !== 'true'))
                 throw new Error(`A portaled property autocomplete cleared its selection: ${JSON.stringify(rows)}`);
+            await window.webContents.executeJavaScript(`document.querySelector(
+                '#property-selection-probe [data-property-name="width"] .style-editor-property-value').focus()`);
             await escapeSelection();
             if ((await propertySelection()).some((row) => row.some((value) => value === 'true')))
                 throw new Error(`Escape failed after autocomplete selection; focus: ${await window.webContents.executeJavaScript('document.activeElement?.outerHTML')}`);
+            for (const index of [0, 1]) {
+                await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                    probe.togglePropertySelectionProbeMode('Fray Button Medium width', ${index}))`);
+                await escapeSelection();
+            }
             await window.webContents.executeJavaScript(`document.querySelectorAll('#property-selection-probe .style-editor-property-row')
                 .forEach((row) => { row.querySelectorAll('.style-editor-property-value')[1].style.display = 'none'; })`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowDragPoints[0].name });
@@ -2100,20 +2117,12 @@ app.whenReady().then(async () => {
                     return true;
                 })()`);
                 if (!found) throw new Error(`Input-selection probe cell ${index} is missing`);
+                await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                    probe.togglePropertySelectionProbeMode('Fray Button Medium width', ${index}))`);
                 if (index === 1) await window.webContents.executeJavaScript(`document.querySelector(
                     '#property-selection-probe [data-property-name="width"] .style-editor-property-name').click()`);
-                if (index === 0) await clickPropertyElement(`${valueSelector} button.fray-scrubbing-value`);
-                else await window.webContents.executeJavaScript(`(() => {
-                    const button = document.querySelector(${JSON.stringify(valueSelector + ' button.fray-scrubbing-value')});
-                    button.focus();
-                    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-                })()`);
-                const inputOpen = await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')})
-                    ?.getAttribute('aria-expanded') === 'true'`);
-                if (!inputOpen) {
-                    if (index === 0) await clickPropertyElement(`${valueSelector} input`);
-                    else await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')}).click()`);
-                }
+                if (index === 0) await clickPropertyElement(`${valueSelector} input`);
+                else await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')}).click()`);
                 await new Promise((resolve) => setTimeout(resolve, 300));
                 const editing = await window.webContents.executeJavaScript(`(() => {
                     const cell = document.querySelector(${JSON.stringify(valueSelector)});
@@ -2125,7 +2134,7 @@ app.whenReady().then(async () => {
                     const style = getComputedStyle(row);
                     const cellStyle = getComputedStyle(cell);
                     return { selected: cell.dataset.selected, rowSelected: row.dataset.rowSelected,
-                        highlighted: getComputedStyle(cell.querySelector('.style-editor-property-input')).backgroundColor,
+                        background: getComputedStyle(cell.querySelector('.style-editor-property-input')).backgroundColor,
                         open: input.getAttribute('aria-expanded'), right: input.hasAttribute('data-menu-row-right'),
                         corner: side === 'above' ? style.borderTopRightRadius : style.borderBottomRightRadius,
                         leftBorder: cellStyle.borderLeftColor, rightBorder: cellStyle.borderRightColor,
@@ -2133,13 +2142,13 @@ app.whenReady().then(async () => {
                         border: menu && getComputedStyle(menu).borderLeftColor };
                 })()`);
                 if (editing.selected !== 'true' || editing.open !== 'true' ||
-                    editing.highlighted === 'rgba(0, 0, 0, 0)' || editing.right !== (index === 1) ||
+                    editing.background !== 'rgba(0, 0, 0, 0)' || editing.right !== (index === 1) ||
                     (index === 1 && editing.rowSelected !== 'true') ||
                     (index === 1 ? editing.corner !== '0px' : editing.corner === '0px') ||
                     editing.leftBorder !== 'rgb(255, 255, 255)' || editing.rightBorder !== 'rgb(255, 255, 255)' ||
                     (editing.rowSelected === 'true' && editing.innerCorner !== '0px') ||
                     editing.border !== 'rgb(255, 255, 255)')
-                    throw new Error(`Editing must highlight the value and flatten only the joined row edge: ${JSON.stringify(editing)}`);
+                    throw new Error(`Editing must preserve the selection outline without a fill and flatten only the joined row edge: ${JSON.stringify(editing)}`);
                 await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(valueSelector + ' input')})
                     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
                 await new Promise((resolve) => setTimeout(resolve, 250));
@@ -2150,18 +2159,23 @@ app.whenReady().then(async () => {
                 })()`);
                 if (closedCorners.some((corner) => corner !== '8px'))
                     throw new Error(`Closing the menu must restore the row corners: ${JSON.stringify(closedCorners)}`);
+                await escapeSelection();
+                await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                    probe.togglePropertySelectionProbeMode('Fray Button Medium width', ${index}))`);
+                await escapeSelection();
             }
             await window.webContents.executeJavaScript(`[...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
                 .find((button) => button.textContent === 'Padding and margin').click()`);
+            await escapeSelection();
+            await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                probe.togglePropertySelectionProbeMode('Fray Button Medium padding padding-right'))`);
             await window.webContents.executeJavaScript(`document.querySelector(
                 '#property-selection-probe [data-property-name="padding"] .style-editor-property-name').click()`);
             await window.webContents.executeJavaScript(`(() => {
                 const cell = document.querySelectorAll('#property-selection-probe [data-property-name="padding"] .style-editor-shorthand-component')[1];
                 cell.dataset.inputSelectionProbe = 'shorthand';
                 cell.scrollIntoView({ block: 'center' });
-                const button = cell.querySelector('button.fray-scrubbing-value');
-                button.focus();
-                button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                cell.querySelector('input').click();
             })()`);
             await window.webContents.executeJavaScript(`(() => {
                 const input = document.querySelector('#property-selection-probe [data-input-selection-probe="shorthand"] input');
@@ -2187,20 +2201,23 @@ app.whenReady().then(async () => {
                 [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
                     .find((button) => button.textContent === 'Background').click();
             })()`);
+            await escapeSelection();
+            await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
+                probe.togglePropertySelectionProbeMode('Fray Button Medium background background-attachment'))`);
             await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelector('#property-selection-probe [data-property-name="background"]');
                 row.scrollIntoView({ block: 'start' });
-                const cell = row.querySelector('.style-editor-shorthand-component[data-dropdown-fill]');
-                if (!cell) throw new Error('Background shorthand dropdown is missing');
+                const cell = row.querySelector('.style-editor-shorthand-component[data-property-mode="css"]');
+                if (!cell) throw new Error('Background shorthand CSS field is missing');
                 cell.dataset.deselectionProbe = '';
                 cell.style.transition = 'none';
             })()`);
             await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-property-name');
-            await clickPropertyElement('#property-selection-probe [data-deselection-probe] .fray-native-dropdown-value');
+            await clickPropertyElement('#property-selection-probe [data-deselection-probe] input');
             await new Promise((resolve) => setTimeout(resolve, 200));
             const selectedMenuEdge = await window.webContents.executeJavaScript(`(() => {
                 const cell = document.querySelector('#property-selection-probe [data-deselection-probe]');
-                const control = cell.querySelector('.fray-native-dropdown');
+                const control = cell.querySelector('input');
                 const style = getComputedStyle(cell);
                 return { selected: cell.dataset.selected, side: control.dataset.menuSide,
                     left: style.borderLeftColor, right: style.borderRightColor };
@@ -2211,7 +2228,7 @@ app.whenReady().then(async () => {
             await clickPropertyElement('#property-selection-probe [data-property-name="background-color"] .style-editor-property-name');
             const deselectedMenuEdge = await window.webContents.executeJavaScript(`(() => {
                 const cell = document.querySelector('#property-selection-probe [data-deselection-probe]');
-                const control = cell.querySelector('.fray-native-dropdown');
+                const control = cell.querySelector('input');
                 const style = getComputedStyle(cell);
                 return { selected: cell.dataset.selected, side: control.dataset.menuSide,
                     top: style.borderTopColor, left: style.borderLeftColor, right: style.borderRightColor };

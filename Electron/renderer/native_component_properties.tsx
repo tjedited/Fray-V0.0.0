@@ -467,6 +467,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
         data-property-key={draftKey} data-selected={selected.has(draftKey)} data-property-mode={cssMode ? 'css' : 'graphical'}
         data-property-draft={savedDrafts.has(draftKey)}
         data-color-fill={!cssMode && colorField && draft === undefined ? '' : undefined}
+        data-autocomplete-fill={cssMode ? '' : undefined}
         role="group" tabIndex={0} aria-label={`${componentLabel} property${selected.has(draftKey) ? ', selected' : ''}`}
         onFocusCapture={(event) => {
           onPreview();
@@ -1762,6 +1763,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
+                  data-autocomplete-fill={!graphical ? '' : undefined}
                   data-shorthand={shorthandControl ? '' : undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
