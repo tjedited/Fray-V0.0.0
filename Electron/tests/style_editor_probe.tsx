@@ -580,11 +580,14 @@ async function testResponsiveWorkbench(): Promise<void> {
     const boxInput = propertyCssInput(host, 'Fray Button Medium box-sizing');
     check(boxInput.getAttribute('role') === 'combobox' && boxInput.dataset.frayVariant === 'fray-text-field-css',
       'CSS mode must combine the CSS Text Field with keyword suggestions');
+    const boxValueCell = boxInput.closest<HTMLElement>('.style-editor-property-value');
+    check(boxValueCell && Math.abs(boxInput.getBoundingClientRect().width - boxValueCell.clientWidth) < 1,
+      'CSS-mode text fields must fill their value containers');
     flushSync(() => boxInput.click());
     const boxList = document.getElementById(boxInput.getAttribute('aria-controls') ?? '');
-    check(boxList && Math.abs(boxList.getBoundingClientRect().width - boxInput.getBoundingClientRect().width) < 1 &&
+    check(boxList && Math.abs(boxList.getBoundingClientRect().width - boxValueCell.getBoundingClientRect().width) < 1 &&
       Array.from(boxList.querySelectorAll('[role="option"]')).some((option) => option.textContent === 'content-box'),
-    `CSS keyword suggestions must align with the field and contain supported values: ${boxInput.getBoundingClientRect().width}, ${boxList?.getBoundingClientRect().width}, ${boxList?.textContent}`);
+    `CSS keyword suggestions must match the value container and contain supported values: ${boxValueCell.getBoundingClientRect().width}, ${boxList?.getBoundingClientRect().width}, ${boxList?.textContent}`);
     flushSync(() => boxInput.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
     togglePropertyMode(host, 'Fray Button Medium box-sizing');
     dimensions.style.transition = 'none';
@@ -1827,7 +1830,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     const paddingCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
       .find((button) => button.textContent === 'Padding and margin')!;
     flushSync(() => paddingCategory.click());
-    check(propertyCell(host, 'Fray Text Default padding padding-top').querySelector('.fray-scrubbing-value')?.textContent === '0px',
+    check(propertyCell(host, 'Fray Text Default padding-top').querySelector('.fray-scrubbing-value')?.textContent === '0px',
       'Unset Hover shorthand components must show their CSS defaults instead of Default-state declarations');
     const stateDimensionsCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
       .find((button) => button.textContent === 'Dimensions')!;
@@ -1887,20 +1890,13 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     check(Math.abs(widthCells[0].getBoundingClientRect().width - graphicalWidth) < 1,
       `Switching to CSS mode must preserve the property container width: ${graphicalWidth}, ${widthCells[0].getBoundingClientRect().width}`);
     const originalCssValue = cssField.value;
-    let shortCssWidth = 0;
     for (const text of ['x', 'x'.repeat(20), 'x'.repeat(150), 'x']) {
       editText(cssField, text);
       const bounds = cssField.getBoundingClientRect();
       const container = widthCells[0].getBoundingClientRect();
       check(getComputedStyle(cssField).textAlign === 'left' && Math.abs(bounds.left - container.left) <= 2 &&
-        bounds.width <= widthCells[0].clientWidth + 1 && Math.abs(container.width - graphicalWidth) < 1,
-      'CSS drafts must resize only the left-aligned input, not its outer property container');
-      if (text.length === 1) {
-        if (shortCssWidth) check(Math.abs(bounds.width - shortCssWidth) < 1, 'CSS fields must shrink with their text');
-        shortCssWidth = bounds.width;
-      } else if (text.length === 150) {
-        check(Math.abs(bounds.width - widthCells[0].clientWidth) < 1, 'Long CSS drafts must fill, but not overflow, their container');
-      } else check(bounds.width > shortCssWidth + 20, 'CSS fields must grow with their text');
+        Math.abs(bounds.width - widthCells[0].clientWidth) < 1 && Math.abs(container.width - graphicalWidth) < 1,
+      'CSS fields must fill their left-aligned value container without resizing it as text changes');
     }
     editText(cssField, originalCssValue);
     const previousCssFieldOverride = textFieldVariantHub.current().builtInOverrides
@@ -2140,9 +2136,10 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       const rows = Array.from(group.querySelectorAll<HTMLElement>('.style-editor-property-row'), (row) => row.dataset.propertyName);
       check(heading?.textContent === (base === 'padding' ? 'Padding' : 'Margin') &&
         heading.getAttribute('aria-expanded') === String(base === 'padding') &&
-        JSON.stringify(rows) === JSON.stringify(suffixes.map((suffix) => `${base}${suffix}`)) &&
+        JSON.stringify(rows) === JSON.stringify(suffixes.filter((suffix) =>
+          suffix !== '' && suffix !== '-inline' && suffix !== '-block').map((suffix) => `${base}${suffix}`)) &&
         !!group.querySelector('[inert]') === (base === 'margin'),
-      `The ${base} group must have the expected properties and initial expansion`);
+      `The ${base} group must show individual sides only and retain its initial expansion`);
     }
     const paddingHeading = spacingGroups[0].querySelector<HTMLButtonElement>('.fray-native-accordion-title')!;
     const marginHeading = spacingGroups[1].querySelector<HTMLButtonElement>('.fray-native-accordion-title')!;
@@ -2162,8 +2159,8 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
       restoredHeadings[1]?.getAttribute('aria-expanded') === 'true',
     'Spacing groups must retain independent expansion across category changes');
     flushSync(() => restoredHeadings[0].click());
-    const paddingLink = host.querySelector<HTMLButtonElement>('[aria-label="Link padding values"]');
-    const paddingTop = host.querySelector<HTMLButtonElement>('button[aria-label="Fray Button Medium padding padding-top"]');
+    const paddingLink = host.querySelector<HTMLButtonElement>('[aria-label="Link padding-top values"]');
+    const paddingTop = host.querySelector<HTMLButtonElement>('button[aria-label="Fray Button Medium padding-top"]');
     check(paddingLink && paddingTop, 'Linked padding component controls are missing');
     flushSync(() => paddingLink.click());
     paddingTop.setPointerCapture = () => {};
@@ -2445,12 +2442,12 @@ function testSeverityVariantProperties(operations: ButtonVariantOperation[]): vo
     check(hover, 'Hover state selector is missing');
     flushSync(() => hover.click());
     category('Borders');
-    const borderRow = host.querySelector<HTMLElement>('[data-property-name="border-color"]');
+    const borderRow = host.querySelector<HTMLElement>('[data-property-name="border-top-color"]');
     check(borderRow?.querySelector('.fray-native-color-field'), 'Hover border must have a graphical color control');
-    editText(propertyCssInput(host, 'Fray Container Warning border-color'), 'rgb(10, 11, 12)');
+    editText(propertyCssInput(host, 'Fray Container Warning border-top-color'), 'rgb(10, 11, 12)');
     const previewStyle = getComputedStyle(preview);
-    check(previewStyle.borderColor === 'rgb(10, 11, 12)' && previewStyle.color === 'rgb(7, 8, 9)',
-      `Hover border edits must not change the severity color: ${previewStyle.borderColor}, ${previewStyle.color}`);
+    check(previewStyle.borderTopColor === 'rgb(10, 11, 12)' && previewStyle.color === 'rgb(7, 8, 9)',
+      `Hover border edits must not change the severity color: ${previewStyle.borderTopColor}, ${previewStyle.color}`);
     flushSync(() => containerVariantHub.resetBuiltIn('fray-container-warning'));
     const legacy = '--fray-container-severity-color: rgb(21, 22, 23); --fray-container-severity-border: rgb(24, 25, 26); --command-fill: 100%';
     flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default', legacy));
@@ -2589,6 +2586,7 @@ async function testPropertyContainerHeights(): Promise<void> {
     } finally {
       flushSync(() => containerVariantHub.updateBuiltInState('fray-container-warning', 'default', previousWarning));
     }
+    const multiValueProperties = new Set(['background-repeat', 'mask-position']);
     for (const width of [800, 480]) {
       host.style.width = `${width}px`;
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -2601,8 +2599,8 @@ async function testPropertyContainerHeights(): Promise<void> {
             const name = row.dataset.propertyName!;
             const style = document.createElement('span').style;
             style.setProperty(name, 'initial');
-            if (style.length > 1)
-              check(row.querySelector('[data-shorthand]'), `Browser shorthand ${name} is missing component controls`);
+            check(style.length <= 1 || multiValueProperties.has(name),
+              `Shorthand ${name} must not appear as a Style Editor row`);
           }
         }
         const cells = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-value'))
@@ -3072,7 +3070,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
     check(getComputedStyle(list).scrollbarWidth === 'none' && getComputedStyle(dropdownList).scrollbarWidth === 'none',
       'Resetting the scrollbar override must restore the shared default');
     category('Background');
-    editText(propertyCssInput(host, 'Fray Container Menu List background'), 'rgb(11, 12, 13)');
+    editText(propertyCssInput(host, 'Fray Container Menu List background-color'), 'rgb(11, 12, 13)');
     check(getComputedStyle(list).backgroundColor === 'rgb(11, 12, 13)' &&
       getComputedStyle(dropdownList).backgroundColor === 'rgb(11, 12, 13)',
     'List property edits must reach both open popups');
@@ -3101,7 +3099,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
       const current = containerVariantHub.current().builtInOverrides.find((item) => item.id === optionId)?.styles.default ?? '';
       containerVariantHub.updateBuiltInState(optionId, 'default', updateVariantDeclaration(current, 'background', 'rgb(14, 15, 16)'));
     });
-    editText(propertyCssInput(host, 'Fray Container Menu Option background'), 'rgb(14, 15, 16)');
+    editText(propertyCssInput(host, 'Fray Container Menu Option background-color'), 'rgb(14, 15, 16)');
     check(getComputedStyle(list.querySelector<HTMLElement>('[role="option"]')!).backgroundColor === 'rgb(14, 15, 16)' &&
       getComputedStyle(dropdownList.querySelector<HTMLElement>('[data-value="two"]')!).backgroundColor === 'rgb(14, 15, 16)',
     'Default option background edits must reach both menus');
@@ -3137,7 +3135,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
     flushSync(() => hoverButton.click());
     category('Background');
     flushSync(() => containerVariantHub.updateBuiltInState(optionId, 'hover', 'background: rgb(21, 22, 23)'));
-    editText(propertyCssInput(host, 'Fray Container Menu Option background'), 'rgb(21, 22, 23)');
+    editText(propertyCssInput(host, 'Fray Container Menu Option background-color'), 'rgb(21, 22, 23)');
     flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })));
     await settle();
     option = list.querySelector<HTMLElement>('[role="option"][data-active]');
@@ -3693,6 +3691,7 @@ export function testNativeMenuMotion(): void {
         <NativeContainer className={`style-editor-property-value${shorthand ? ' style-editor-shorthand-component' : ''}`} data-autocomplete-fill="">
           <div className="style-editor-property-input">
             <NativeAutocomplete label={`Cell autocomplete ${shorthand}`} value="Short" widthMode="fill"
+              className="style-editor-property-css-input" textFieldVariant="fray-text-field-css"
               options={options.map((option) => option.label)} onChange={() => {}} onSelect={() => {}} />
           </div>
         </NativeContainer>
@@ -3704,6 +3703,12 @@ export function testNativeMenuMotion(): void {
       host.style.top = '50px';
       const cell = control.closest<HTMLElement>('.style-editor-property-value');
       check(cell, 'Menu control has no value container');
+      if (control.classList.contains('style-editor-property-css-input')) {
+        const fieldWidth = control.getBoundingClientRect().width;
+        const cellWidth = cell.clientWidth;
+        check(Math.abs(fieldWidth - cellWidth) < 1,
+          `CSS autocomplete fields must fill their property value container: ${fieldWidth}, ${cellWidth}`);
+      }
       const closed = getComputedStyle(cell);
       const corners = [closed.borderTopLeftRadius, closed.borderTopRightRadius,
         closed.borderBottomLeftRadius, closed.borderBottomRightRadius];
@@ -3713,6 +3718,9 @@ export function testNativeMenuMotion(): void {
       const animation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === list);
       check(list && animation, 'Style Editor menu timeline is missing');
       animation.pause().time(0.06);
+      if (control.classList.contains('style-editor-property-css-input'))
+        check(Math.abs(list.getBoundingClientRect().width - cell.getBoundingClientRect().width) < 1,
+          'CSS autocomplete suggestions must match their property value container width');
       let style = getComputedStyle(cell);
       const joinsRight = Math.abs(list.getBoundingClientRect().right - cell.getBoundingClientRect().right) < 2;
       check(control.dataset.menuSide === 'below' && control.dataset.menuJoin === 'both' &&
@@ -5598,213 +5606,49 @@ export async function testStyleEditor(): Promise<void> {
     togglePropertyMode(native, 'Test variant padding-left');
     check(native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding-left"]')?.textContent === '12px',
       'Returning to graphical mode must preserve the edited value');
-    const shorthandCell = propertyCell(native, 'Test variant padding');
-    const shorthandSides = ['top', 'right', 'bottom', 'left'].map((side) =>
-      shorthandCell.querySelector<HTMLButtonElement>(`button[aria-label="Test variant padding padding-${side}"]`));
-    check(shorthandSides.every(Boolean) && shorthandSides.map((side) => side?.textContent).join(',') === '2px,4px,2px,12px',
-      'Padding components must show the four independently resolved sides in clockwise order');
-    const sideLayout = shorthandCell.querySelector<HTMLElement>('.style-editor-shorthand-components')!;
-    sideLayout.style.width = '75px';
-    const sideRows = new Set(Array.from(sideLayout.children, (element) => element.getBoundingClientRect().top));
-    check(sideRows.size > 1, 'Shorthand component controls must wrap when the cell is narrow');
-    sideLayout.style.width = '';
-    flushSync(() => shorthandSides[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-    const topInput = shorthandCell.querySelector<HTMLInputElement>('input[aria-label="Test variant padding padding-top"]');
-    check(topInput, 'Padding top component did not open its numeric editor');
-    editText(topInput, '8px');
-    flushSync(() => topInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(!native.querySelector('[data-property-name="padding"]') &&
+      !native.querySelector('[data-property-name="margin"]') &&
+      !native.querySelector('[data-property-name="border"]') &&
+      !native.querySelector('[data-property-name="background"]'),
+    'Shorthand properties must not be shown as Style Editor rows');
+    editText(customCss, `${defaultCss}; padding: 2px 4px; padding-left: 9px;`);
+    check(propertyCssInput(native, 'Test variant padding-left').value === '9px',
+      'A later longhand must win when shorthand and longhand declarations have equal priority');
+    editText(customCss, `${defaultCss}; padding-left: 9px; padding: 2px 4px;`);
+    check(propertyCssInput(native, 'Test variant padding-left').value === '4px',
+      'A later shorthand must win when shorthand and longhand declarations have equal priority');
+    editText(customCss, `${defaultCss}; ${declarations}`);
+    togglePropertyMode(native, 'Test variant padding-left');
     let shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(variantDeclarationValue(shorthandCss, 'padding-top') === '8px' &&
-      shorthandCss.includes('padding: 2px 4px !important') && shorthandCss.includes('8px !important'),
-    'Editing a shorthand component must preserve the original shorthand and priority');
-    check(native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding-top"]')?.textContent === '8px',
-      'Editing the shorthand component did not update its longhand row');
-    const sideCells = Array.from(shorthandCell.querySelectorAll<HTMLElement>('.style-editor-shorthand-component'));
-    check(sideCells.length === 4 && !shorthandCell.classList.contains('fray-native-container') &&
-      sideCells.every((cell) => cell.classList.contains('fray-native-container')),
-    'Shorthand controls must be separate containers without an enclosing container');
-    check(sideCells.every((cell) => {
-      const style = getComputedStyle(cell.querySelector('button.fray-scrubbing-value')!);
-      return style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-        style.padding === '0px' && style.textDecorationLine === 'none';
-    }), 'Shorthand scrollable values must remain plain text without button boxes or underlines');
-    flushSync(() => sideCells[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
-    await new Promise<void>((resolve) => setTimeout(resolve, 150));
-    check(sideCells[0].dataset.selected === 'true' && sideCells.slice(1).every((cell) => cell.dataset.selected === 'false') &&
-      getComputedStyle(sideCells[0]).borderColor === 'rgb(255, 255, 255)',
-      'A shorthand component must be individually selectable');
-    flushSync(() => sideCells[1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, shiftKey: true })));
-    check(sideCells[0].dataset.selected === 'true' && sideCells[1].dataset.selected === 'true' &&
-      sideCells[2].dataset.selected === 'false', 'Shift-click must select a range of shorthand components');
-    flushSync(() => sideCells[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    flushSync(() => sideCells[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
-    flushSync(() => sideCells[1].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })));
-    check(sideCells[0].dataset.selected === 'true' && sideCells[1].dataset.selected === 'true' &&
-      sideCells[2].dataset.selected === 'false', 'Control-click must add an individual shorthand component');
-    const componentCopy = new DataTransfer();
-    flushSync(() => sideCells[0].dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: componentCopy })));
-    check(componentCopy.getData('text/plain') === '8px\n4px', 'Selected shorthand components must copy their individual values');
-    const selectedTop = sideCells[0].querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
-    check(selectedTop, 'Selected padding component lost its scrubber');
-    flushSync(() => selectedTop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-    const selectedTopInput = sideCells[0].querySelector<HTMLInputElement>('input[aria-label="Test variant padding padding-top"]');
-    check(selectedTopInput, 'Selected padding component did not open for editing');
-    editText(selectedTopInput, '16px');
-    flushSync(() => selectedTopInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(propertyCell(native, 'Test variant padding-top').querySelector('.fray-scrubbing-value')?.textContent === '2px' &&
+      propertyCell(native, 'Test variant padding-left').querySelector('.fray-scrubbing-value')?.textContent === '4px',
+    'Individual fields must resolve the effective shorthand values');
+    const paddingLeft = propertyCssInput(native, 'Test variant padding-left');
+    check(paddingLeft.value === '4px', 'CSS mode must show the winning value from shorthand and longhand declarations');
+    editText(paddingLeft, '12px');
     shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(variantDeclarationValue(shorthandCss, 'padding-top') === '16px' &&
-      variantDeclarationValue(shorthandCss, 'padding-right') === '8px' &&
-      variantDeclarationValue(shorthandCss, 'padding-bottom') === '2px',
-    'Editing selected shorthand components must update only those values proportionally');
-    flushSync(() => sideCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const componentMenu = menuRequests.at(-1);
-    check(componentMenu?.text === '16px\n8px', 'A shorthand component menu must retain the individual selection');
-    flushSync(() => { for (const listener of menuListeners) listener(componentMenu.id, 'toggle-css', ''); });
-    check(sideCells[0].dataset.propertyMode === 'css' && sideCells[1].dataset.propertyMode === 'css' &&
-      sideCells[2].dataset.propertyMode === 'graphical', 'CSS mode must apply only to selected shorthand components');
-    check(Array.from(sideCells.slice(0, 2)).every((cell) => {
-      const input = cell.querySelector<HTMLInputElement>('.style-editor-property-css-input');
-      if (input) input.style.transition = 'none';
-      return input?.dataset.frayVariant === 'fray-text-field-css' &&
-        getComputedStyle(input).borderTopColor === 'rgba(0, 0, 0, 0)' &&
-        getComputedStyle(input).textAlign === 'left' &&
-        input.getBoundingClientRect().width <= cell.getBoundingClientRect().width &&
-        Math.abs(input.getBoundingClientRect().left - cell.getBoundingClientRect().left) <= 2;
-    }), 'Shorthand CSS inputs must fit their text at the left edge without an extra border');
-    flushSync(() => sideCells[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const graphicalMenu = menuRequests.at(-1);
-    check(graphicalMenu, 'Selected component graphical-mode menu is missing');
-    flushSync(() => { for (const listener of menuListeners) listener(graphicalMenu.id, 'toggle-css', ''); });
-    const title = shorthandCell.closest<HTMLElement>('.style-editor-property-row')?.querySelector<HTMLButtonElement>('.style-editor-property-name');
-    check(title, 'Shorthand property selector is missing');
-    flushSync(() => title.click());
-    const shorthandLine = title.closest<HTMLElement>('.style-editor-property-line')!;
-    check(shorthandLine.dataset.rowSelected === 'true' && sideCells.every((cell) => cell.dataset.selected === 'true') &&
-      sideCells.every((cell) => getComputedStyle(cell).borderColor === 'rgba(0, 0, 0, 0)') &&
-      getComputedStyle(sideCells[0].querySelector('button')!).borderColor === 'rgba(0, 0, 0, 0)',
-    'Selecting the shorthand must select all components and hide their individual outlines');
-    check(sideCells.every((cell) => getComputedStyle(cell).boxShadow === 'none' &&
-      getComputedStyle(cell.querySelector<HTMLElement>('.style-editor-property-input')!).backgroundColor === 'rgba(0, 0, 0, 0)'),
-    'Selected shorthand values must not add a background fill');
-    flushSync(() => sideCells[0].dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    flushSync(() => sideCells[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const componentReset = menuRequests.at(-1);
-    check(componentReset?.canReset, 'An edited shorthand component must offer Reset');
-    flushSync(() => { for (const listener of menuListeners) listener(componentReset.id, 'reset', ''); });
+    check(shorthandCss.includes('padding: 2px 4px !important') &&
+      variantDeclarationValue(shorthandCss, 'padding-left') === '12px' && shorthandCss.includes('12px !important'),
+    'Editing an individual field must preserve the authored shorthand and its priority');
+    resetProperty(native, 'Test variant padding-left');
     shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(variantDeclarationValue(shorthandCss, 'padding-right') === '4px' &&
-      variantDeclarationValue(shorthandCss, 'padding-top') === '16px',
-    'Resetting one shorthand component must leave the other components unchanged');
-    editText(customCss, 'color: red; padding-top: 7px;');
-    flushSync(() => title.click());
-    flushSync(() => title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const singleSideReset = menuRequests.at(-1);
-    check(singleSideReset?.canReset, 'A shorthand row must offer Reset when only one longhand is authored');
-    flushSync(() => { for (const listener of menuListeners) listener(singleSideReset.id, 'reset', ''); });
-    shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(!shorthandCss.includes('padding-top') && shorthandCss.includes('color: red'),
-      'Resetting a shorthand row must remove its authored longhand without affecting unrelated declarations');
-    editText(customCss, 'color: red; padding: 2px 4px; padding-top: 8px; margin-top: 9px;');
-    resetProperty(native, 'Test variant padding padding-top');
-    shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(shorthandCss.includes('padding: 2px 4px') && !shorthandCss.includes('padding-top') &&
-      variantDeclarationValue(shorthandCss, 'padding-top') === '2px',
-    'Resetting one component must reveal the authored shorthand rather than rewriting it');
-    flushSync(() => propertyCell(native, 'Test variant padding padding-top')
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    check(menuRequests.at(-1)?.canReset === false,
-      'A component supplied only by a shorthand must not offer an individual reset');
-    const marginGroup = Array.from(native.querySelectorAll<HTMLButtonElement>('button'))
-      .find((button) => button.textContent === 'Margin');
-    check(marginGroup, 'Margin group is missing');
-    flushSync(() => marginGroup.click());
-    await new Promise<void>((resolve) => setTimeout(resolve, 200));
-    const marginTop = propertyCell(native, 'Test variant margin-top');
-    flushSync(() => title.click());
-    flushSync(() => marginTop.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })));
-    flushSync(() => title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const selectedRowReset = menuRequests.at(-1);
-    check(selectedRowReset?.canReset && marginTop.dataset.selected === 'true',
-      'A shorthand row menu must retain other selected values');
-    flushSync(() => { for (const listener of menuListeners) listener(selectedRowReset.id, 'reset', ''); });
-    shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(!shorthandCss.includes('padding:') && !shorthandCss.includes('margin-top') && shorthandCss.includes('color: red'),
-      'Reset must remove all selected declarations, including the shorthand, in one action');
-    flushSync(() => title.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    const paddingCss = propertyCssInput(native, 'Test variant padding padding-top');
-    editText(paddingCss, '12px');
-    editText(paddingCss, 'invalid-padding');
-    const beforePaddingRevert = variantOperations.length;
-    togglePropertyMode(native, 'Test variant padding padding-top');
-    check(native.querySelector<HTMLButtonElement>('button[aria-label="Test variant padding padding-top"]')?.textContent === '12px' &&
-      variantOperations.length === beforePaddingRevert,
-    'Switching an invalid shorthand component to graphical mode must restore its last valid value without saving');
-    check(propertyCssInput(native, 'Test variant padding padding-top').value === '12px',
-      'Reopening shorthand CSS must show the last valid value');
-    togglePropertyMode(native, 'Test variant padding padding-top');
+    check(shorthandCss.includes('padding: 2px 4px !important') &&
+      variantDeclarationValue(shorthandCss, 'padding-left') === '4px',
+    'Resetting the individual field must reveal the shorthand cascade');
     editText(customCss, `${defaultCss}; padding: var(--space) !important; color: red;`);
-    const unresolved = shorthandCell.querySelectorAll<HTMLInputElement>('input[placeholder="Unresolved"]');
-    check(unresolved.length === 4, 'Unresolved padding must show all four unresolved components');
-    editText(unresolved[0], '7px');
+    const unresolvedTop = propertyCell(native, 'Test variant padding-top').querySelector<HTMLInputElement>('input[placeholder="Unresolved"]');
+    check(unresolvedTop, 'An unresolved shorthand value must be represented by its individual property field');
+    editText(unresolvedTop, '7px');
     shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(shorthandCss.includes('padding: var(--space) !important') && shorthandCss.includes('7px !important') &&
-      variantDeclarationValue(shorthandCss, 'padding-top') === '7px',
-    `Editing an unresolved component must add an override without replacing its variable: ${shorthandCss}`);
-    check(shorthandCell.querySelectorAll('input[placeholder="Unresolved"]').length === 3,
-      'Editing one unresolved component must leave the other components unresolved');
-    const unresolvedRight = shorthandCell.querySelector<HTMLInputElement>('input[aria-label="Test variant padding padding-right"]');
-    check(unresolvedRight, 'Unresolved padding right control is missing');
-    editText(unresolvedRight, 'not-a-length');
+    check(shorthandCss.includes('padding: var(--space) !important') &&
+      variantDeclarationValue(shorthandCss, 'padding-top') === '7px' && shorthandCss.includes('7px !important'),
+    'Editing an unresolved longhand must preserve the source shorthand and write an individual override');
     const backgroundButton = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Background');
     check(backgroundButton, 'Background category is missing');
     flushSync(() => backgroundButton.click());
-    flushSync(() => paddingCategory.click());
-    const restoredRight = native.querySelector<HTMLInputElement>('input[aria-label="Test variant padding padding-right"]');
-    check(restoredRight?.value === 'not-a-length' && restoredRight.getAttribute('aria-invalid') === 'true',
-      'An unfinished shorthand component draft must survive changing categories');
-    flushSync(() => restoredRight.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
-    editText(customCss, `${defaultCss}; ${declarations}`);
-    const borderCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Borders');
-    check(borderCategory, 'Borders category is missing');
-    flushSync(() => borderCategory.click());
-    const borderGroup = native.querySelector<HTMLElement>('.style-editor-shorthand-group[aria-label="Test variant border property"]');
-    check(borderGroup, 'Border shorthand group is missing');
-    check(borderGroup.querySelector('[aria-label="Test variant border border-top-width property"]') &&
-      borderGroup.querySelector('[aria-label="Test variant border border-left-color property"]') &&
-      !borderGroup.querySelector('details, .style-editor-shorthand-component-name'),
-    'Complex shorthands must show their component controls without visible labels');
-    editText(customCss, 'border-top: 3px solid red; border-left-width: 4px; outline: 1px solid blue;');
-    const borderTitle = borderGroup.closest<HTMLElement>('.style-editor-property-row')?.querySelector<HTMLButtonElement>('.style-editor-property-name');
-    const borderTop = borderGroup.querySelector<HTMLElement>('[aria-label="Test variant border border-top-width property"]');
-    check(borderTitle && borderTop, 'Border row selection controls are missing');
-    flushSync(() => borderTitle.click());
-    flushSync(() => borderTop.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
-    const borderReset = menuRequests.at(-1);
-    check(borderReset?.canReset, 'A selected border row must offer Reset from an individual component');
-    const beforeBorderReset = variantOperations.length;
-    flushSync(() => { for (const listener of menuListeners) listener(borderReset.id, 'reset', ''); });
-    shorthandCss = buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default;
-    check(!shorthandCss.includes('border-top:') && !shorthandCss.includes('border-left-width:') &&
-      shorthandCss.includes('outline: 1px solid blue') && variantOperations.length === beforeBorderReset + 1,
-    'A full shorthand Reset must remove nested shorthands and longhands in one operation without removing unrelated CSS');
-    flushSync(() => borderTitle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
-    editText(customCss, `${defaultCss}; background: rgb(10, 20, 30) none repeat scroll 12px 24px / auto padding-box border-box;`);
-    flushSync(() => backgroundButton.click());
-    const backgroundGroup = native.querySelector<HTMLElement>('.style-editor-shorthand-group[aria-label="Test variant background property"]');
-    const attachmentCell = backgroundGroup?.querySelector<HTMLElement>('[aria-label="Test variant background background-attachment property"]');
-    const positionCell = backgroundGroup?.querySelector<HTMLElement>('[aria-label="Test variant background background-position-x property"]');
-    const positionControl = positionCell?.querySelector<HTMLButtonElement>('button.fray-scrubbing-value');
-    check(backgroundGroup && attachmentCell && positionCell && positionControl &&
-      !backgroundGroup.querySelector('.style-editor-shorthand-component-name') &&
-      !attachmentCell.querySelector('[role="combobox"]') && !positionControl.querySelector('.fray-native-menu-indicator'),
-    'Graphical shorthand components must not expose CSS keyword controls');
-    flushSync(() => attachmentCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
-    check(attachmentCell.dataset.selected === 'true' && positionCell.dataset.selected === 'false',
-      'A background shorthand component must remain individually selectable');
-    selectCssKeyword(native, 'Test variant background background-attachment', 'fixed');
-    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === created.id)!.styles.default,
-      'background-attachment') === 'fixed', 'A shorthand CSS keyword must remain editable');
-    editText(customCss, `${defaultCss}; ${declarations}`);
+    check(!native.querySelector('[data-property-name="background"]') &&
+      native.querySelector('[data-property-name="background-color"]'),
+    'Background shorthands must resolve through individual property rows');
     flushSync(() => paddingCategory.click());
     const customCategory = Array.from(categories.querySelectorAll('button')).find((button) => button.textContent === 'Custom');
     check(customCategory, 'Custom property category is missing');
@@ -6075,18 +5919,11 @@ export async function testStyleEditor(): Promise<void> {
     modes = document.querySelector<HTMLButtonElement>('[aria-label="Test variant background-image fill type"]');
     check(modes?.textContent?.includes('linear'), 'Existing gradient was not loaded into the picker');
     flushSync(() => gradientPicker.click());
-    const shorthand = propertyCssInput(native, 'Test variant background');
-    editText(shorthand, 'linear-gradient(red, blue)');
-    editText(shorthand, 'invalid-background-value');
-    const beforeShorthandRevert = variantOperations.length;
-    togglePropertyMode(native, 'Test variant background');
-    const shorthandPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background background-image:"]');
-    check(shorthandPicker && variantOperations.length === beforeShorthandRevert,
-      'Switching invalid shorthand CSS must restore its graphical controls without saving');
-    flushSync(() => shorthandPicker.click());
-    check(document.querySelector('[aria-label="Test variant background background-image fill type"]'),
-      'Background image components must retain gradient controls');
-    flushSync(() => shorthandPicker.click());
+    editText(customCss, updateVariantDeclaration(customCss.value, 'background', 'linear-gradient(red, blue)'));
+    const shorthandImage = propertyCssInput(native, 'Test variant background-image');
+    check(shorthandImage.value.includes('linear-gradient') &&
+      !native.querySelector('[data-property-name="background"]'),
+    'Raw shorthand CSS must resolve to the individual background-image field without a shorthand row');
     editText(propertyCssInput(native, 'Test variant background-color'), 'rgb(10, 11, 12)');
     togglePropertyMode(native, 'Test variant background-color');
     const colorPicker = native.querySelector<HTMLButtonElement>('[aria-label^="Test variant background-color:"]');
@@ -6180,6 +6017,21 @@ export async function testStyleEditor(): Promise<void> {
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
       'width') === 'auto', 'Selecting the displayed implicit value must create an explicit declaration');
     resetProperty(textEditor, 'Fray Text Default width');
+    togglePropertyMode(textEditor, 'Fray Text Default width');
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default width"]')!.click());
+    const graphicalWidth = textEditor.querySelector<HTMLInputElement>('input[aria-label="Fray Text Default width"]');
+    check(graphicalWidth && graphicalWidth.getAttribute('role') !== 'combobox',
+      'Graphical numeric values must use a plain text input without a dropdown');
+    editText(graphicalWidth, '42px');
+    flushSync(() => graphicalWidth.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default width"]')!.click());
+    const keywordWidth = textEditor.querySelector<HTMLInputElement>('input[aria-label="Fray Text Default width"]');
+    check(keywordWidth, 'Graphical width input is missing');
+    editText(keywordWidth, 'AUTO');
+    flushSync(() => keywordWidth.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'width') === 'auto', 'Graphical width must accept valid keywords case-insensitively');
+    resetProperty(textEditor, 'Fray Text Default width');
     const textBox = propertyCell(textEditor, 'Fray Text Default box-sizing');
     check(textBox.querySelector('[aria-checked="true"]')?.textContent === 'content-box' &&
       !textBox.querySelector('[role="combobox"]') && textCss.value === '',
@@ -6195,21 +6047,27 @@ export async function testStyleEditor(): Promise<void> {
     resetProperty(textEditor, 'Fray Text Default box-sizing');
     const unsetNumeric: Record<string, string[]> = {
       'Padding and margin': ['padding-top', 'margin-left'],
-      Background: ['background-position', 'background-position-x', 'background-position-y', 'background-size'],
-      Borders: ['border-width'],
-      'Corner radius': ['border-radius', 'border-top-left-radius'],
+      Background: ['background-position-x', 'background-position-y', 'background-size'],
+      Borders: ['border-top-width'],
+      'Corner radius': ['border-top-left-radius'],
       Outline: ['outline-width', 'outline-offset'],
       'Text formatting': ['letter-spacing', 'word-spacing', 'text-decoration-thickness', 'text-indent'],
       'Shadows and effects': ['opacity'],
-      Positioning: ['inset', 'top', 'right', 'bottom', 'left', 'z-index'],
-      'Layout and alignment': ['gap', 'row-gap', 'column-gap'],
+      Positioning: ['top', 'right', 'bottom', 'left', 'z-index'],
+      'Layout and alignment': ['row-gap', 'column-gap'],
       Transforms: ['transform-origin', 'perspective', 'perspective-origin'],
       'Clipping and masking': ['mask-position', 'mask-size', 'object-position'],
       Transitions: ['transition-duration', 'transition-delay'],
       Animation: ['animation-duration', 'animation-delay', 'animation-iteration-count'],
-      'Rendering and performance': ['contain-intrinsic-size'],
+      'Rendering and performance': ['contain-intrinsic-width', 'contain-intrinsic-height'],
       'Specialized layout properties': ['grid-template-rows', 'grid-template-columns', 'grid-auto-rows', 'grid-auto-columns',
-        'grid-area', 'grid-row', 'grid-column', 'flex-basis', 'flex-grow', 'flex-shrink', 'order', 'column-count', 'column-width'],
+        'flex-basis', 'flex-grow', 'flex-shrink', 'order', 'column-count', 'column-width'],
+    };
+    const multiValueAxes: Readonly<Record<string, readonly string[]>> = {
+      'background-size': ['width', 'height'], 'mask-size': ['width', 'height'],
+      'mask-position': ['x position', 'y position'], 'object-position': ['x position', 'y position'],
+      'perspective-origin': ['x origin', 'y origin'],
+      'transform-origin': ['x origin', 'y origin', 'z origin'],
     };
     for (const [category, properties] of Object.entries(unsetNumeric)) {
       chooseTextCategory(category);
@@ -6220,6 +6078,12 @@ export async function testStyleEditor(): Promise<void> {
         flushSync(() => margin.click());
       }
       for (const property of properties) {
+        if (multiValueAxes[property]) {
+          check(multiValueAxes[property].every((axis) => textEditor.querySelector(
+            `button.fray-scrubbing-value[aria-label="Fray Text Default ${property} ${axis}"]`)),
+          `Unset ${property} must expose its separate scrollable value components`);
+          continue;
+        }
         const group = textEditor.querySelector<HTMLElement>(`.style-editor-shorthand-group[aria-label="Fray Text Default ${property} property"]`);
         if (group && property !== 'inset' && property !== 'gap') {
           check(group.querySelector('.style-editor-shorthand-component'), `Unset ${property} must show component controls`);
@@ -6235,11 +6099,147 @@ export async function testStyleEditor(): Promise<void> {
         check(control, `Unset ${property} in ${category} must offer scrollable text`);
       }
     }
+    chooseTextCategory('Background');
+    const sizeLabel = 'Fray Text Default background-size';
+    const backgroundSizeWidth = textEditor.querySelector<HTMLButtonElement>(
+      `button.fray-scrubbing-value[aria-label="${sizeLabel} width"]`);
+    const backgroundSizeHeight = textEditor.querySelector<HTMLButtonElement>(
+      `button.fray-scrubbing-value[aria-label="${sizeLabel} height"]`);
+    check(backgroundSizeWidth?.textContent === 'auto' && backgroundSizeHeight?.textContent === 'auto',
+      'Implicit background-size must show its width and height defaults');
+    const sizeComponents = propertyCell(textEditor, sizeLabel).querySelector<HTMLElement>('.style-editor-multi-value-input');
+    const sizeAxes = sizeComponents ? Array.from(sizeComponents.querySelectorAll<HTMLElement>(':scope > .style-editor-multi-value-part')) : [];
+    const initialAxisLink = sizeComponents?.querySelector<HTMLButtonElement>(`[aria-label="Link ${sizeLabel} components"]`);
+    check(sizeComponents && sizeAxes.length === 2 && initialAxisLink?.getAttribute('aria-pressed') === 'false' &&
+      !sizeComponents.querySelector('.fray-native-menu-indicator, [role="combobox"], [data-has-keywords]') &&
+      getComputedStyle(sizeComponents).gap === '8px' &&
+      sizeAxes[0].getBoundingClientRect().right <= initialAxisLink.getBoundingClientRect().left &&
+      initialAxisLink.getBoundingClientRect().right <= sizeAxes[1].getBoundingClientRect().left &&
+      sizeAxes.every((axis) => {
+        const label = axis.querySelector<HTMLElement>(':scope > span');
+        const control = axis.querySelector<HTMLElement>(':scope > .fray-scrubbing-value');
+        return label && control && getComputedStyle(axis).gap === '8px' &&
+          label.getBoundingClientRect().right < control.getBoundingClientRect().left &&
+          Math.abs((label.getBoundingClientRect().top + label.getBoundingClientRect().bottom) / 2 -
+            (control.getBoundingClientRect().top + control.getBoundingClientRect().bottom) / 2) < 1;
+      }),
+    'W/H labels and scrollable values must share one inline row with color-component spacing and no dropdowns');
+    const axisLinkOpacity = Number(getComputedStyle(initialAxisLink).opacity);
+    flushSync(() => backgroundSizeWidth.click());
+    const widthPartInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} width"]`);
+    check(widthPartInput && widthPartInput.getAttribute('role') !== 'combobox',
+      'Background-size width must use a plain text input without dropdown suggestions');
+    editText(widthPartInput, '32px');
+    flushSync(() => widthPartInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)!.click());
+    const heightPartInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} height"]`);
+    check(heightPartInput, 'Background-size height input is missing');
+    editText(heightPartInput, 'auto');
+    flushSync(() => heightPartInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-size') === '32px auto',
+    'The graphical H value must still accept auto without exposing a dropdown');
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)!.click());
+    const finalHeightInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} height"]`);
+    check(finalHeightInput, 'Background-size height input did not reopen');
+    editText(finalHeightInput, '18px');
+    flushSync(() => finalHeightInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-size') === '32px 18px',
+    'Scrubbing background-size W and H must preserve the sibling component in one CSS declaration');
+    flushSync(() => initialAxisLink.click());
+    check(initialAxisLink.getAttribute('aria-pressed') === 'true' && Number(getComputedStyle(initialAxisLink).opacity) === axisLinkOpacity &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'background-size') === '32px 18px',
+    'Linking unequal axes must not change their values until the next edit');
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)!.click());
+    const linkedHeight = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} height"]`);
+    check(linkedHeight, 'Linked height input is missing');
+    editText(linkedHeight, '24px');
+    flushSync(() => linkedHeight.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-size') === '24px 24px', 'Linked axes must match the edited value');
+    flushSync(() => initialAxisLink.click());
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} width"]`)!.click());
+    const wideKeyword = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} width"]`);
+    check(wideKeyword, 'Width input for a whole-property keyword is missing');
+    editText(wideKeyword, 'initial');
+    flushSync(() => wideKeyword.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const forcedLink = sizeComponents.querySelector<HTMLButtonElement>(`[aria-label="Unlink ${sizeLabel} components"]`);
+    check(forcedLink?.disabled && forcedLink.getAttribute('aria-pressed') === 'true' &&
+      Number(getComputedStyle(forcedLink).opacity) < axisLinkOpacity &&
+      textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} width"]`)?.textContent === 'initial' &&
+      textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)?.textContent === 'initial' &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'background-size') === 'initial',
+    'A CSS-wide keyword must apply to the whole property and lock the link');
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)!.click());
+    const afterWide = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} height"]`);
+    check(afterWide, 'Input after a CSS-wide keyword is missing');
+    editText(afterWide, '28px');
+    flushSync(() => afterWide.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(!forcedLink.disabled && forcedLink.getAttribute('aria-pressed') === 'true' &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'background-size') === '28px 28px',
+    'Editing a whole-property keyword must update both axes and leave the link enabled');
+    flushSync(() => forcedLink.click());
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} width"]`)!.click());
+    const coverInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${sizeLabel} width"]`);
+    check(coverInput, 'Input for a whole-property size keyword is missing');
+    editText(coverInput, 'cover');
+    flushSync(() => coverInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(forcedLink.disabled &&
+      textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${sizeLabel} height"]`)?.textContent === 'cover' &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'background-size') === 'cover',
+    'Whole-property size keywords must also appear on every axis and lock the link');
+    togglePropertyMode(textEditor, sizeLabel);
+    const invalidSizeInput = propertyCssInput(textEditor, sizeLabel);
+    flushSync(() => invalidSizeInput.focus());
+    editText(invalidSizeInput, 'initial');
+    editText(invalidSizeInput, 'initial ');
+    check(invalidSizeInput.value === 'initial ', 'A valid CSS prefix must remain editable when followed by whitespace');
+    editText(invalidSizeInput, 'initial initial');
+    check(String(invalidSizeInput.value) === 'initial initial' && invalidSizeInput.getAttribute('aria-invalid') === 'true' &&
+      getComputedStyle(invalidSizeInput).outlineColor === 'rgb(242, 5, 5)' &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'background-size') === 'initial',
+    'CSS mode must retain arbitrary text beyond a valid prefix without replacing the last valid value');
+    togglePropertyMode(textEditor, sizeLabel);
+    resetProperty(textEditor, sizeLabel);
     check(textCss.value === '', 'Showing unset graphical controls must not create CSS declarations');
+    chooseTextCategory('Transforms');
+    const originLabel = 'Fray Text Default transform-origin';
+    const originControl = textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${originLabel} z origin"]`);
+    check(originControl, 'Transform origin Z control is missing');
+    flushSync(() => originControl.click());
+    const originInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${originLabel} z origin"]`);
+    check(originInput, 'Transform origin Z input is missing');
+    editText(originInput, 'inherit');
+    flushSync(() => originInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const originLink = textEditor.querySelector<HTMLButtonElement>(`[aria-label="Unlink ${originLabel} components"]`);
+    check(originLink?.disabled && ['x origin', 'y origin', 'z origin'].every((axis) =>
+      textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${originLabel} ${axis}"]`)?.textContent === 'inherit') &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'transform-origin') === 'inherit',
+    'A CSS-wide keyword must apply to and link all three transform-origin axes');
+    flushSync(() => textEditor.querySelector<HTMLButtonElement>(`button[aria-label="${originLabel} x origin"]`)!.click());
+    const linkedOriginInput = textEditor.querySelector<HTMLInputElement>(`input[aria-label="${originLabel} x origin"]`);
+    check(linkedOriginInput, 'Linked transform origin input is missing');
+    editText(linkedOriginInput, '10%');
+    check(linkedOriginInput.getAttribute('aria-invalid') === 'true',
+      'A linked value invalid for the Z axis must be rejected');
+    editText(linkedOriginInput, '10px');
+    flushSync(() => linkedOriginInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(!originLink.disabled && originLink.getAttribute('aria-pressed') === 'true' &&
+      variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+        .styles.default, 'transform-origin') === '10px 10px 10px',
+    'Editing a CSS-wide keyword must update all three axes and retain linking');
+    resetProperty(textEditor, originLabel);
     const keywordSamples: [string, string, string][] = [
       ['Dimensions', 'box-sizing', 'border-box'], ['Padding and margin', 'margin-left', 'auto'],
-      ['Background', 'background-repeat', 'no-repeat'], ['Borders', 'border-style', 'dashed'],
-      ['Corner radius', 'border-radius', 'inherit'], ['Outline', 'outline-style', 'dotted'],
+      ['Background', 'background-repeat', 'no-repeat'], ['Borders', 'border-top-style', 'dashed'],
+      ['Corner radius', 'border-top-left-radius', 'inherit'], ['Outline', 'outline-style', 'dotted'],
       ['Typography', 'font-style', 'italic'], ['Text formatting', 'text-align', 'center'],
       ['Shadows and effects', 'isolation', 'isolate'], ['Positioning', 'position', 'sticky'],
       ['Layout and alignment', 'display', 'grid'], ['Transforms', 'transform-style', 'flat'],
@@ -6250,10 +6250,7 @@ export async function testStyleEditor(): Promise<void> {
     ];
     for (const [category, property, expected] of keywordSamples) {
       chooseTextCategory(category);
-      const component = textEditor.querySelector(`.style-editor-shorthand-group[aria-label="Fray Text Default ${property} property"]`)
-        ? ({ 'background-repeat': 'background-repeat-x', 'border-style': 'border-top-style',
-          'border-radius': 'border-top-left-radius' } as Record<string, string>)[property] : undefined;
-      const label = `Fray Text Default ${property}${component ? ` ${component}` : ''}`;
+      const label = `Fray Text Default ${property}`;
       const input = propertyCssInput(textEditor, label);
       check(input.getAttribute('role') === 'combobox', `CSS autocomplete missing for ${property}`);
       flushSync(() => input.focus());
@@ -6261,7 +6258,7 @@ export async function testStyleEditor(): Promise<void> {
         editText(input, value.slice(0, -1));
         const list = document.getElementById(input.getAttribute('aria-controls') ?? '');
         const options = Array.from(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [], (option) => option.textContent ?? '');
-        check(options.includes(value) && options.every((option) => CSS.supports(component ?? property, option)),
+        check(options.includes(value) && options.every((option) => CSS.supports(property, option)),
           `CSS suggestions for ${property} must include supported ${value}`);
       }
       togglePropertyMode(textEditor, label);
@@ -6389,9 +6386,9 @@ export async function testStyleEditor(): Promise<void> {
       propertyCssInput(textEditor, 'Fray Text Default z-index').value === 'auto',
     'Supported keywords must remain intact when switching graphical modes');
     chooseTextCategory('Layout and alignment');
-    const gap = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default gap row-gap"]')!;
+    const gap = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default row-gap"]')!;
     flushSync(() => gap.click());
-    const gapInput = textEditor.querySelector<HTMLInputElement>('input[aria-label="Fray Text Default gap row-gap"]')!;
+    const gapInput = textEditor.querySelector<HTMLInputElement>('input[aria-label="Fray Text Default row-gap"]')!;
     editText(gapInput, '2fr');
     flushSync(() => gapInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     check(gapInput.getAttribute('aria-invalid') === 'true' &&
@@ -6418,13 +6415,13 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => order.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 33, clientX: 6 })));
     check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default,
       'order') === '-4', 'Dragging an unset unitless property left must start at zero');
-    const gridRow = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default grid-row grid-row-start"]')!;
+    const gridRow = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default grid-row-start"]')!;
     gridRow.setPointerCapture = () => {};
     flushSync(() => gridRow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 34, clientX: 10, clientY: 10 })));
     flushSync(() => gridRow.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 34, buttons: 1, clientX: 14, clientY: 14 })));
     flushSync(() => gridRow.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 34, clientX: 14, clientY: 14 })));
     flushSync(() => gridRow.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
-    check(gridRow.textContent !== '0' && !textEditor.querySelector('input[aria-label="Fray Text Default grid-row grid-row-start"]') &&
+    check(gridRow.textContent !== '0' && !textEditor.querySelector('input[aria-label="Fray Text Default grid-row-start"]') &&
       !variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!.styles.default, 'grid-row-start'),
     'A drag must not save an invalid zero or open text entry when no valid value was produced');
     const gridTrack = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default grid-template-columns"]')!;

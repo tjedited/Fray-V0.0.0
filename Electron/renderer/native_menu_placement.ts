@@ -78,7 +78,7 @@ export function positionNativeMenu(control: HTMLElement, menu: HTMLElement, desi
   const propertyOutline = control.closest<HTMLElement>('.style-editor-property-value:is([data-dropdown-fill], [data-autocomplete-fill], [data-color-fill])');
   const outline = propertyOutline?.hasAttribute('data-color-fill') &&
     getComputedStyle(control).borderTopColor !== 'rgba(0, 0, 0, 0)' ? control : propertyOutline ?? control;
-  const bounds = (propertyOutline?.hasAttribute('data-color-fill') ? outline : control).getBoundingClientRect();
+  const bounds = (propertyOutline?.hasAttribute('data-color-fill') ? outline : propertyOutline ?? control).getBoundingClientRect();
   const outlineStyle = getComputedStyle(outline);
   const selectedOutline = outline.dataset.selected === 'true' && outlineStyle.borderTopColor === 'rgba(0, 0, 0, 0)';
   menu.style.setProperty('--fray-menu-border-color', selectedOutline ? '#fff' : outlineStyle.borderTopColor);

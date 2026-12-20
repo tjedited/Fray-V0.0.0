@@ -23,7 +23,7 @@ import { NativeText } from './native_text';
 import { updateVariantDeclaration, variantDeclarationValue, type ButtonVariant, type ButtonVariantState } from './component_variants';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingRules } from './scrubbing_value';
 import { usePrompts } from './prompts';
-import { getStylePropertyKeywords } from './style_property_keywords';
+import { cssWideKeywords, getStylePropertyKeywords } from './style_property_keywords';
 import { stylePropertyDefault } from './style_property_defaults';
 import { clickSelection } from './console_selection';
 import { clipboardValues, pasteAssignments } from './style_clipboard';
@@ -93,8 +93,10 @@ const shorthandComponents: Readonly<Record<string, readonly string[]>> = {
   'text-wrap': ['text-wrap-mode', 'text-wrap-style'],
   'white-space': ['white-space-collapse', 'text-wrap-mode', 'white-space-trim'],
 };
+const multiValueProperties = new Set(['background-repeat', 'mask-position']);
 const cssPropertyMetadata: Readonly<Record<string, { initial: string | string[] }>> = cssProperties;
 const shorthandPartsCache = new Map<string, readonly string[]>();
+const declarationStateCache = new Map<string, Map<string, { declared: boolean; unresolved: boolean }>>();
 
 /**
  * Finds the browser-supported constituent properties for a shorthand.
@@ -107,6 +109,10 @@ const shorthandPartsCache = new Map<string, readonly string[]>();
 function shorthandParts(property: string): readonly string[] {
   const cached = shorthandPartsCache.get(property);
   if (cached) return cached;
+  if (multiValueProperties.has(property)) {
+    shorthandPartsCache.set(property, []);
+    return [];
+  }
   const seen = new Set<string>();
   const result = new Set<string>();
   /**
@@ -160,6 +166,15 @@ function shorthandRules(name: string): ScrubbingRules | undefined {
  * @returns Whether a declaration applies and whether its value is unresolved.
  */
 function componentDeclarationState(declarations: string, property: string): { declared: boolean; unresolved: boolean } {
+  let properties = declarationStateCache.get(declarations);
+  if (!properties) {
+    properties = new Map();
+    declarationStateCache.set(declarations, properties);
+    if (declarationStateCache.size > 32)
+      declarationStateCache.delete(declarationStateCache.keys().next().value!);
+  }
+  const cached = properties.get(property);
+  if (cached) return cached;
   let declared = false;
   let unresolved = false;
   let important = false;
@@ -173,7 +188,9 @@ function componentDeclarationState(declarations: string, property: string): { de
     important = !!declaration.important;
     unresolved = /\b(?:var|env)\(/i.test(declaration.value);
   });
-  return { declared, unresolved };
+  const result = { declared, unresolved };
+  properties.set(property, result);
+  return result;
 }
 
 /**
@@ -209,6 +226,8 @@ function componentDraftKeys(drafts: ReadonlyMap<string, string>, key: string): s
 const numericProperties: Readonly<Record<string, ScrubbingRules>> = {
   'background-position': margins, 'background-position-x': margins, 'background-position-y': margins,
   'background-size': lengths, 'border-width': lengths, 'outline-width': lengths, 'outline-offset': margins,
+  ...Object.fromEntries(['top', 'right', 'bottom', 'left', 'inline-start', 'inline-end', 'block-start', 'block-end']
+    .map((side) => [`border-${side}-width`, lengths])),
   'font-size': lengths, 'font-weight': { ...numbers, min: 1, max: 1000, step: 1, decimals: 2 },
   'font-stretch': { units: ['%'], min: 0, step: 1, decimals: 2 },
   'font-size-adjust': nonnegativeNumbers,
@@ -222,11 +241,152 @@ const numericProperties: Readonly<Record<string, ScrubbingRules>> = {
   'transition-duration': times, 'transition-delay': { ...times, min: undefined },
   'animation-duration': times, 'animation-delay': { ...times, min: undefined },
   'animation-iteration-count': nonnegativeNumbers, 'contain-intrinsic-size': lengths,
+  'contain-intrinsic-width': lengths, 'contain-intrinsic-height': lengths,
+  ...Object.fromEntries(['grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end']
+    .map((name) => [name, integers])),
   'grid-template-rows': gridTracks, 'grid-template-columns': gridTracks, 'grid-auto-rows': gridTracks, 'grid-auto-columns': gridTracks,
   'grid-area': integers, 'grid-row': integers, 'grid-column': integers, 'flex-basis': lengths,
   'flex-grow': nonnegativeNumbers, 'flex-shrink': nonnegativeNumbers, order: integers,
   'column-count': { ...integers, min: 1 }, 'column-width': lengths,
 };
+interface ScrollableValueAxis {
+  label: string;
+  name: string;
+  rules: ScrubbingRules;
+  keywords: readonly string[];
+}
+interface ScrollableValueGroup {
+  axes: readonly ScrollableValueAxis[];
+  defaults: readonly string[];
+}
+const scrollableValueGroups: Readonly<Record<string, ScrollableValueGroup>> = {
+  'background-size': {
+    axes: [{ label: 'W', name: 'width', rules: lengths, keywords: ['auto'] },
+      { label: 'H', name: 'height', rules: lengths, keywords: ['auto'] }],
+    defaults: ['auto', 'auto'],
+  },
+  'mask-size': {
+    axes: [{ label: 'W', name: 'width', rules: lengths, keywords: ['auto'] },
+      { label: 'H', name: 'height', rules: lengths, keywords: ['auto'] }],
+    defaults: ['auto', 'auto'],
+  },
+  'mask-position': {
+    axes: [{ label: 'X', name: 'x position', rules: margins, keywords: ['left', 'center', 'right'] },
+      { label: 'Y', name: 'y position', rules: margins, keywords: ['top', 'center', 'bottom'] }],
+    defaults: ['0%', '0%'],
+  },
+  'object-position': {
+    axes: [{ label: 'X', name: 'x position', rules: margins, keywords: ['left', 'center', 'right'] },
+      { label: 'Y', name: 'y position', rules: margins, keywords: ['top', 'center', 'bottom'] }],
+    defaults: ['50%', '50%'],
+  },
+  'perspective-origin': {
+    axes: [{ label: 'X', name: 'x origin', rules: margins, keywords: ['left', 'center', 'right'] },
+      { label: 'Y', name: 'y origin', rules: margins, keywords: ['top', 'center', 'bottom'] }],
+    defaults: ['50%', '50%'],
+  },
+  'transform-origin': {
+    axes: [{ label: 'X', name: 'x origin', rules: margins, keywords: ['left', 'center', 'right'] },
+      { label: 'Y', name: 'y origin', rules: margins, keywords: ['top', 'center', 'bottom'] },
+    { label: 'Z', name: 'z origin', rules: margins, keywords: [] }],
+    defaults: ['50%', '50%', '0px'],
+  },
+};
+
+/**
+ * Identifies keywords that cannot represent a single axis of a grouped property.
+ * Whole-property keywords must stay as one CSS declaration while appearing on each axis.
+ * See {@link scrollableValueParts} for the displayed representation.
+ * @param property CSS property name.
+ * @param value Candidate keyword.
+ * @returns Whether the keyword applies to the complete property.
+ */
+function isWholeScrollableKeyword(property: string, value: string): boolean {
+  const group = scrollableValueGroups[property];
+  const keyword = value.trim().toLowerCase();
+  return !!group && (cssWideKeywords.includes(keyword) ||
+    !group.axes.some((axis) => axis.keywords.includes(keyword)) &&
+      propertyKeywordOptions(property).some((option) => option.value === keyword));
+}
+
+/**
+ * Splits top-level CSS value components while leaving function arguments intact.
+ * Comma-separated layers remain in CSS mode rather than being represented incompletely.
+ * @param value CSS value to split.
+ * @returns Whitespace-separated top-level components, or undefined when it cannot be split safely.
+ */
+function splitScrollableValue(value: string): string[] | undefined {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote = '';
+  for (let index = 0; index < value.length; index++) {
+    const character = value[index];
+    if (character === '\\') { index++; continue; }
+    if (quote) {
+      if (character === quote) quote = '';
+      continue;
+    }
+    if (character === '"' || character === "'") { quote = character; continue; }
+    if (character === '(' || character === '[' || character === '{') { depth++; continue; }
+    if (character === ')' || character === ']' || character === '}') {
+      if (--depth < 0) return undefined;
+      continue;
+    }
+    if (depth === 0 && character === ',') return undefined;
+    if (depth === 0 && /\s/.test(character)) {
+      const part = value.slice(start, index).trim();
+      if (part) parts.push(part);
+      start = index + 1;
+    }
+  }
+  if (quote || depth !== 0) return undefined;
+  const last = value.slice(start).trim();
+  if (last) parts.push(last);
+  return parts.length ? parts : undefined;
+}
+
+/**
+ * Resolves a supported property's editable axes from its authored CSS value.
+ * Implicit trailing axes use the CSS property's specified default.
+ * @param property CSS property name.
+ * @param value Current CSS value.
+ * @returns Complete axis values, or undefined when this value needs CSS-mode editing.
+ */
+function scrollableValueParts(property: string, value: string): string[] | undefined {
+  const group = scrollableValueGroups[property];
+  const parts = splitScrollableValue(value);
+  if (!group || !parts || parts.length > group.axes.length) return undefined;
+  if (parts.length === 1 && isWholeScrollableKeyword(property, parts[0]))
+    return group.axes.map(() => parts[0]);
+  const values = [...parts];
+  if (values.length === 1 && group.axes[1]?.keywords.includes(values[0]) &&
+      !group.axes[0].keywords.includes(values[0]))
+    values.unshift(group.defaults[0]);
+  else if (values.length > 1 && group.axes[1]?.keywords.includes(values[0]) &&
+      group.axes[0].keywords.includes(values[1]))
+    [values[0], values[1]] = [values[1], values[0]];
+  values.push(...group.defaults.slice(values.length));
+  return CSS.supports(property, values.join(' ')) ? values : undefined;
+}
+
+/**
+ * Replaces one or all components and returns the complete value only when the browser accepts it.
+ * @param property CSS property name.
+ * @param parts Current axis values.
+ * @param index Axis being changed.
+ * @param value New component value.
+ * @param linked Whether all axes should match the edited value.
+ * @returns Valid combined CSS value, or undefined.
+ */
+function replaceScrollableValuePart(property: string, parts: readonly string[], index: number, value: string,
+  linked: boolean): string | undefined {
+  if (isWholeScrollableKeyword(property, value)) return CSS.supports(property, value) ? value : undefined;
+  const next = linked ? parts.map(() => value) : [...parts];
+  next[index] = value;
+  const combined = next.join(' ');
+  return CSS.supports(property, combined) ? combined : undefined;
+}
 const dimensionGroups = [
   { title: 'Size', properties: [
     { name: 'width', label: 'Width', rules: lengths },
@@ -265,6 +425,9 @@ const background: Property[] = [
 const borders: Property[] = [
   'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
   'border-inline', 'border-block', 'border-image', 'border-collapse',
+  ...['top', 'right', 'bottom', 'left', 'inline-start', 'inline-end', 'block-start', 'block-end']
+    .flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`)),
+  'border-image-source', 'border-image-slice', 'border-image-width', 'border-image-outset', 'border-image-repeat',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const cornerRadius: Property[] = [
   'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius',
@@ -276,12 +439,15 @@ const outline: Property[] = [
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const typography: Property[] = [
   'font', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch', 'font-size-adjust',
-  'font-feature-settings', 'font-kerning', 'font-variant', 'line-height',
+  'font-feature-settings', 'font-kerning', 'font-variant', 'font-variant-caps', 'font-variant-alternates',
+  'font-variant-east-asian', 'font-variant-emoji', 'font-variant-ligatures', 'font-variant-numeric',
+  'font-variant-position', 'line-height',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const textFormatting: Property[] = [
   'color', 'letter-spacing', 'word-spacing', 'text-align', 'text-decoration', 'text-decoration-color',
   'text-decoration-line', 'text-decoration-style', 'text-decoration-thickness', 'text-indent',
-  'text-overflow', 'text-transform', 'text-wrap', 'white-space', 'word-break', 'word-wrap',
+  'text-overflow', 'text-transform', 'text-wrap', 'text-wrap-mode', 'text-wrap-style',
+  'white-space', 'white-space-collapse', 'white-space-trim', 'word-break', 'word-wrap',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const effects: Property[] = [
   'box-shadow', 'text-shadow', 'filter', 'backdrop-filter', 'opacity', 'mix-blend-mode', 'isolation',
@@ -312,19 +478,22 @@ const interaction: Property[] = [
   'cursor', 'pointer-events', 'user-select', 'touch-action', 'caret-color', 'accent-color',
 ].map((name) => ({ name, label: name }));
 const overflow: Property[] = [
-  'overflow', 'overflow-x', 'overflow-y', 'overscroll-behavior', 'resize', 'scroll-behavior',
+  'overflow', 'overflow-x', 'overflow-y', 'overscroll-behavior', 'overscroll-behavior-x',
+  'overscroll-behavior-y', 'resize', 'scroll-behavior',
   'scrollbar-color', 'scrollbar-width',
 ].map((name) => ({ name, label: name }));
 const generated: Property[] = [
   'content', 'quotes', 'counter-reset', 'counter-increment', 'counter-set',
 ].map((name) => ({ name, label: name }));
 const rendering: Property[] = [
-  'appearance', 'contain', 'contain-intrinsic-size', 'content-visibility', 'will-change', 'visibility',
+  'appearance', 'contain', 'contain-intrinsic-size', 'contain-intrinsic-width', 'contain-intrinsic-height',
+  'content-visibility', 'will-change', 'visibility',
   'writing-mode', 'direction', 'unicode-bidi', 'forced-color-adjust',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const specialized: Property[] = [
   'grid', 'grid-template', 'grid-template-rows', 'grid-template-columns', 'grid-template-areas',
   'grid-auto-flow', 'grid-auto-rows', 'grid-auto-columns', 'grid-area', 'grid-row', 'grid-column',
+  'grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end',
   'flex', 'flex-flow', 'flex-direction', 'flex-wrap', 'flex-basis', 'flex-grow', 'flex-shrink',
   'order', 'columns', 'column-count', 'column-width', 'column-rule', 'break-before', 'break-after', 'break-inside',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
@@ -515,7 +684,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
           rememberedColor={rememberedColor(name)} onRememberColor={(next) => onRememberColor(name, next)}
           onChange={(next) => { if (!onChange(name, next)) throw new Error('Could not update the color property.'); }} /> :
         !cssMode && numeric && rules && draft === undefined ? <FraySlider variant="value" aria-label={componentLabel}
-          value={value} rules={rules} disabled={disabled}
+          value={value} rules={rules} keywords={choices} showKeywordSuggestions={false} disabled={disabled}
           implicit={!currentState.declared || keyword}
           validate={(next) => CSS.supports(name, next)}
           onUncommittedDraft={(next) => preserveDraft(name, next)}
@@ -528,7 +697,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
             {keyword ? value : null}</span> :
           cssMode ? <NativeAutocomplete label={componentLabel} textFieldVariant="fray-text-field-css"
             className="style-editor-property-css-input" widthMode="fill" options={choices.map((option) => option.value)}
-            value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
+            value={draft ?? value} preserveInputWhileFocused placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
             invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
             onChange={updateDraft} onSelect={updateDraft} onBlur={blurDraft} /> :
           <NativeTextField variant="fray-text-field-css" className="style-editor-property-css-input" aria-label={componentLabel}
@@ -778,6 +947,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
+  const [linkedAxes, setLinkedAxes] = useState<ReadonlySet<string>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set(['Size', 'Padding']));
   const [localColors, setLocalColors] = useState<ReadonlyMap<string, string>>(new Map());
   /**
@@ -947,31 +1117,24 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     'Rendering and performance': rendering,
     'Specialized layout properties': specialized,
   };
+  const visiblePropertyGroups = Object.fromEntries(Object.entries(propertyGroups)
+    .map(([name, group]) => [name, group?.filter((property) => shorthandParts(property.name).length === 0) ?? []])) as
+    Partial<Record<Category, readonly Property[]>>;
   const packagedCustomProperties = new Set(customProperties(builtins));
   const properties: readonly Property[] = category === 'Custom'
     ? [...new Set([...customProperties(hub.current().variants),
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
       .sort().map((name) => ({ name, label: name }))
-    : propertyGroups[category] ?? [];
+    : visiblePropertyGroups[category] ?? [];
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
-  const allProperties = [...Object.values(propertyGroups).flatMap((group) => group ?? []),
+  const allProperties = [...Object.values(visiblePropertyGroups).flatMap((group) => group ?? []),
     ...[...new Set([...customProperties(hub.current().variants),
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
       .sort().map((name) => ({ name, label: name }))];
   const targets: PropertyTarget[] = allProperties.flatMap((property) =>
-    columns.flatMap((column) => {
-      const key = propertyKey(column, property.name);
-      return [{ property, column, key }, ...shorthandParts(property.name).map((part) => ({
-        parent: property, column, key: componentDraftKey(key, part),
-        property: { name: part, label: part, rules: shorthandRules(part) },
-      }))];
-    }));
-  const visibleTargets = properties.flatMap((property) => columns.flatMap((column) => {
-    const key = propertyKey(column, property.name);
-    const parts = shorthandParts(property.name);
-    return parts.length && modes.get(key) !== 'css' && !drafts.has(key)
-      ? parts.map((part) => componentDraftKey(key, part)) : [key];
-  }));
+    columns.map((column) => ({ property, column, key: propertyKey(column, property.name) })));
+  const visibleTargets = properties.flatMap((property) =>
+    columns.map((column) => propertyKey(column, property.name)));
 
   /**
    * Lists property cells currently displayed by this grid.
@@ -1636,7 +1799,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       )}
       {error && <p className="style-editor-error" role="alert">{error}</p>}
       {(category === 'Dimensions' ? dimensionGroups : category === 'Padding and margin'
-        ? spacingGroups : [{ title: '', properties }]).map((group) => {
+        ? spacingGroups.map((group) => ({ ...group,
+          properties: group.properties.filter((property) => shorthandParts(property.name).length === 0) }))
+        : [{ title: '', properties }]).map((group) => {
         const rows = group.properties.map((property) => (
         <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
           onPointerDownCapture={(event) => {
@@ -1692,18 +1857,23 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const { variant, state, hub } = column;
               const key = propertyKey(column, property.name);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
-              const implicit = !drafts.has(key) && !explicitValue;
-              const value = drafts.get(key) ?? (explicitValue || stylePropertyDefault(property.name));
+              const declarationState = componentDeclarationState(variant.styles[state], property.name);
+              const unresolved = !drafts.has(key) && declarationState.unresolved;
+              const implicit = !drafts.has(key) && !declarationState.declared;
+              const value = drafts.get(key) ?? (explicitValue || (unresolved ? '' : stylePropertyDefault(property.name)));
               const invalid = drafts.has(key) && !!value && !CSS.supports(property.name, value);
               const disabled = !column.ready || column.hasDraft(variant.id, state);
               const numericValue = property.name === 'aspect-ratio'
                 ? value.replace(/^\s*([+]?(?:\d+\.?\d*|\.\d+))\s*\/\s*1(?:\.0*)?\s*$/, '$1')
                 : value;
               const numeric = property.rules && CSS.supports(property.name, value) && parseScrubbingText(numericValue, property.rules, true);
+              const scrollableGroup = scrollableValueGroups[property.name];
+              const scrollableParts = !drafts.has(key) && scrollableGroup
+                ? scrollableValueParts(property.name, value) : undefined;
               const isSolidColorProperty = property.name === 'color' || property.name.endsWith('-color');
               const isColorProperty = isSolidColorProperty || property.name === 'background' || property.name === 'background-image';
               const emptyBackground = !value || (!isSolidColorProperty && ['none', 'initial', 'unset'].includes(value));
-              const color = isColorProperty && (
+              const color = !unresolved && isColorProperty && (
                 emptyBackground ||
                 (CSS.supports(property.name, value) &&
                   ((property.name !== 'background-image' && parseColor(value) !== null) ||
@@ -1745,8 +1915,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 </div>;
               }
               const fontDisplay = property.name === 'font-family' ? displayFontFamily(value) : value;
-              const emptyNumeric = !!property.rules && !value;
-              const canVisualize = !drafts.has(key) && !!(numeric || colorField || (property.rules && (keyword || implicit)) || emptyNumeric);
+              const emptyNumeric = !!property.rules && !value && !unresolved;
+              const canVisualize = !drafts.has(key) && !!(numeric || scrollableParts || colorField ||
+                (property.rules && (keyword || implicit || unresolved)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
               /**
                * Applies CSS text or a chosen keyword while preserving a custom color.
@@ -1762,9 +1933,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
-                  data-autocomplete-fill={!graphical ? '' : undefined}
+                  data-autocomplete-fill={!graphical || unresolved ? '' : undefined}
                   data-segmented-fill={segmentedControl ? '' : undefined}
-                  data-shorthand={shorthandControl ? '' : undefined}
+                  data-unresolved={unresolved || undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
                   data-property-draft={drafts.has(key) || componentDraftKeys(drafts, key).length > 0} role="group" tabIndex={0}
                   aria-label={`${label} property${selected.has(key) ? ', selected' : ''}`}
@@ -1838,6 +2009,60 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                         <NativeSegmentedControl label={label} value={value} widthMode="fill" disabled={disabled}
                           options={[{ value: 'border-box', label: 'border-box' }, { value: 'content-box', label: 'content-box' }]}
                           onChange={(next) => { applyLinked(column, property.name, next); }} />
+                      ) : unresolved ? (
+                        <NativeAutocomplete textFieldVariant="fray-text-field-css" className="style-editor-property-css-input"
+                          label={label} value={value} options={choices.map((option) => option.value)} widthMode="fill"
+                          preserveInputWhileFocused placeholder="Unresolved" disabled={disabled} invalid={invalid}
+                          onChange={updateCss} onSelect={updateCss} />
+                      ) : graphical && scrollableParts && scrollableGroup ? (
+                        <div className="style-editor-multi-value-input" role="group" aria-label={`${label} components`}
+                          data-value-count={scrollableGroup.axes.length}>
+                          {scrollableGroup.axes.map((axis, index) => {
+                            const axisValues = scrollableParts;
+                            const axisValue = axisValues[index];
+                            const wholeKeyword = isWholeScrollableKeyword(property.name, value);
+                            const axesLinked = wholeKeyword || linkedAxes.has(key);
+                            const keywords = [...axis.keywords, ...choices.map((option) => option.value)
+                              .filter((option) => isWholeScrollableKeyword(property.name, option))]
+                              .map((keywordValue) => ({ value: keywordValue, label: keywordValue }));
+                            /**
+                             * Combines one edited axis with its current sibling values.
+                             * The full CSS property remains the declaration being edited.
+                             * @param next New axis value.
+                             * @returns Valid complete property value.
+                             */
+                            function combinedValue(next: string): string | undefined {
+                              return replaceScrollableValuePart(property.name, axisValues, index, next, axesLinked);
+                            }
+                            return <React.Fragment key={axis.label}>
+                              {index === 1 && <button type="button" className="style-editor-axis-link"
+                                aria-label={`${axesLinked ? 'Unlink' : 'Link'} ${label} components`}
+                                aria-pressed={axesLinked} disabled={disabled || wholeKeyword}
+                                onClick={() => setLinkedAxes((previous) => {
+                                  const next = new Set(previous);
+                                  if (next.has(key)) next.delete(key); else next.add(key);
+                                  return next;
+                                })}>{axesLinked ? <LinkIcon /> : <LinkOffIcon />}</button>}
+                              <div className="style-editor-multi-value-part">
+                              <span aria-hidden="true">{axis.label}</span>
+                              <FraySlider variant="value" aria-label={`${label} ${axis.name}`} value={axisValue}
+                                rules={axis.rules} keywords={keywords} showKeywordSuggestions={false} disabled={disabled}
+                                validate={(next) => !!combinedValue(next)}
+                                onUncommittedDraft={(draft) => {
+                                  const combined = combinedValue(draft);
+                                  if (combined && controlResetsRef.current.get(key) === controlResets.get(key))
+                                    setDrafts((previous) => new Map(previous).set(key, combined));
+                                }}
+                                onValueChange={(next) => {
+                                  const combined = combinedValue(next);
+                                  if (!combined) throw new Error(`Invalid ${axis.name} value for ${property.name}: ${next}`);
+                                  if (applyLinked(column, property.name, combined) && wholeKeyword)
+                                    setLinkedAxes((previous) => new Set(previous).add(key));
+                                }} />
+                              </div>
+                            </React.Fragment>;
+                          })}
+                        </div>
                       ) : graphical && blurRadius ? (
                           <FraySlider key={controlResets.get(key) ?? 0}
                             variant="value" aria-label={`${label} blur radius`} value={blurRadius} rules={blurLengths} disabled={disabled}
@@ -1852,7 +2077,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           value={drafts.has(key) ? value : fontDisplay}
                           options={fonts.filter((font) => !choices.some((option) => option.value.toLowerCase() === font.toLowerCase()))} disabled={disabled}
                           className="style-editor-property-font-input"
-                          invalid={invalid} placeholder="No value shown"
+                          invalid={invalid} placeholder={unresolved ? 'Unresolved' : 'No value shown'}
                           onChange={(next) => {
                             if (!drafts.has(key) && value !== fontDisplay && next && !/^\s*['"]/.test(next) &&
                                 (!next.includes(',') || fontDisplay.includes(',')) &&
@@ -1873,8 +2098,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                           }} /></span>
                       ) : graphical && canVisualize && property.rules ? (
                         <FraySlider key={controlResets.get(key) ?? 0}
-                          variant="value" aria-label={label} value={numericValue} rules={property.rules} disabled={disabled}
-                          placeholder={emptyNumeric ? 'Not available' : undefined}
+                          variant="value" aria-label={label} value={numericValue} rules={property.rules}
+                          keywords={choices} showKeywordSuggestions={false} disabled={disabled}
+                          placeholder={unresolved ? 'Unresolved' : emptyNumeric ? 'Not available' : undefined}
                           validate={(next) => CSS.supports(property.name, next)}
                           implicit={implicit || keyword}
                           onUncommittedDraft={(draft) => {
@@ -1897,7 +2123,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       ) : (
                         <NativeAutocomplete textFieldVariant="fray-text-field-css" className="style-editor-property-css-input"
                           label={label} value={value} options={choices.map((option) => option.value)} widthMode="fill"
-                          placeholder="No value shown" disabled={disabled} invalid={invalid}
+                          preserveInputWhileFocused
+                          placeholder={unresolved ? 'Unresolved' : 'No value shown'} disabled={disabled} invalid={invalid}
                           onChange={updateCss} onSelect={updateCss}
                           onBlur={() => {
                             if (drafts.get(key) === '' && apply(column, property.name, ''))

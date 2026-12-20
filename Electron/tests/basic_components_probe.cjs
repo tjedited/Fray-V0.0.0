@@ -12,6 +12,76 @@ app.whenReady().then(async () => {
     });
     try {
         await window.loadURL(process.env.FRAY_COMPONENT_TEST_URL);
+        await window.webContents.executeJavaScript(`(() => {
+            const host = document.createElement('div');
+            host.id = 'axis-link-appearance-probe';
+            host.className = 'style-editor';
+            const row = document.createElement('div');
+            row.className = 'style-editor-property-line';
+            const title = document.createElement('div');
+            title.className = 'style-editor-property-title';
+            const propertyLink = document.createElement('button');
+            propertyLink.className = 'style-editor-property-link';
+            title.appendChild(propertyLink);
+            row.appendChild(title);
+            for (const state of ['unlinked', 'linked', 'disabled']) {
+                const button = document.createElement('button');
+                button.className = 'style-editor-axis-link';
+                button.dataset.state = state;
+                button.setAttribute('aria-pressed', String(state !== 'unlinked'));
+                button.disabled = state === 'disabled';
+                row.appendChild(button);
+            }
+            host.appendChild(row);
+            document.body.appendChild(host);
+        })()`);
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('DOM.enable');
+            await window.webContents.debugger.sendCommand('CSS.enable');
+            const { root } = await window.webContents.debugger.sendCommand('DOM.getDocument');
+            const propertyLinkStyle = await window.webContents.executeJavaScript(`(() => {
+                const style = getComputedStyle(document.querySelector('#axis-link-appearance-probe .style-editor-property-link'));
+                return { color: style.color, opacity: Number(style.opacity) };
+            })()`);
+            const { nodeId: propertyLinkNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: root.nodeId, selector: '#axis-link-appearance-probe .style-editor-property-link',
+            });
+            if (!propertyLinkNode) throw new Error('Missing property link appearance probe');
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: propertyLinkNode, forcedPseudoClasses: ['hover'],
+            });
+            const propertyHoverOpacity = await window.webContents.executeJavaScript(
+                `Number(getComputedStyle(document.querySelector('#axis-link-appearance-probe .style-editor-property-link')).opacity)`,
+            );
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: propertyLinkNode, forcedPseudoClasses: [],
+            });
+            for (const state of ['unlinked', 'linked', 'disabled']) {
+                const selector = `#axis-link-appearance-probe [data-state="${state}"]`;
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector });
+                if (!nodeId) throw new Error(`Missing ${state} axis link appearance probe`);
+                const opacity = () => window.webContents.executeJavaScript(
+                    `Number(getComputedStyle(document.querySelector(${JSON.stringify(selector)})).opacity)`,
+                );
+                const idle = await opacity();
+                const color = await window.webContents.executeJavaScript(
+                    `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).color`,
+                );
+                if (color !== propertyLinkStyle.color || (state !== 'disabled' && idle !== propertyLinkStyle.opacity))
+                    throw new Error(`${state} axis link does not match the property link's muted appearance`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['focus-visible'] });
+                if (await opacity() !== idle) throw new Error(`${state} axis link brightened on keyboard focus`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+                const hovered = await opacity();
+                if (state === 'disabled' ? hovered !== idle : hovered <= idle || hovered !== propertyHoverOpacity)
+                    throw new Error(`${state} axis link has incorrect hover opacity`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+            }
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(`document.getElementById('axis-link-appearance-probe').remove()`);
+        }
         await window.webContents.executeJavaScript(`(async () => {
             const { revealConsole } = await import('/notification_bridge.ts');
             const deadline = Date.now() + 5000;
@@ -2181,34 +2251,35 @@ app.whenReady().then(async () => {
                 .find((button) => button.textContent === 'Padding and margin').click()`);
             await escapeSelection();
             await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
-                probe.togglePropertySelectionProbeMode('Fray Button Medium padding padding-right'))`);
+                probe.togglePropertySelectionProbeMode('Fray Button Medium padding-right', 1))`);
             await window.webContents.executeJavaScript(`document.querySelector(
-                '#property-selection-probe [data-property-name="padding"] .style-editor-property-name').click()`);
+                '#property-selection-probe [data-property-name="padding-right"] .style-editor-property-name').click()`);
             await window.webContents.executeJavaScript(`(() => {
-                const cell = document.querySelectorAll('#property-selection-probe [data-property-name="padding"] .style-editor-shorthand-component')[1];
-                cell.dataset.inputSelectionProbe = 'shorthand';
+                const cell = document.querySelectorAll('#property-selection-probe [data-property-name="padding-right"] .style-editor-property-value')[1];
+                cell.dataset.inputSelectionProbe = 'padding-right';
                 cell.scrollIntoView({ block: 'center' });
                 cell.querySelector('input').click();
             })()`);
             await window.webContents.executeJavaScript(`(() => {
-                const input = document.querySelector('#property-selection-probe [data-input-selection-probe="shorthand"] input');
+                const input = document.querySelector('#property-selection-probe [data-input-selection-probe="padding-right"] input');
                 if (input.getAttribute('aria-expanded') !== 'true') input.click();
             })()`);
             await new Promise((resolve) => setTimeout(resolve, 300));
-            const shorthandEdges = await window.webContents.executeJavaScript(`(() => {
-                const cell = document.querySelector('#property-selection-probe [data-input-selection-probe="shorthand"]');
+            const paddingEdges = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe [data-input-selection-probe="padding-right"]');
                 const input = cell.querySelector('input');
+                const list = document.getElementById(input.getAttribute('aria-controls'));
                 const style = getComputedStyle(cell);
                 return { selected: cell.dataset.selected, open: input.getAttribute('aria-expanded'),
                     left: style.borderLeftColor, right: style.borderRightColor,
-                    corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius] };
+                    listWidth: list.getBoundingClientRect().width, cellWidth: cell.getBoundingClientRect().width };
             })()`);
-            if (shorthandEdges.selected !== 'true' || shorthandEdges.open !== 'true' ||
-                shorthandEdges.left !== 'rgb(255, 255, 255)' || shorthandEdges.right !== 'rgb(255, 255, 255)' ||
-                shorthandEdges.corners.some((corner) => corner !== '0px'))
-                throw new Error(`An interior shorthand value must have highlighted square menu edges: ${JSON.stringify(shorthandEdges)}`);
+            if (paddingEdges.selected !== 'true' || paddingEdges.open !== 'true' ||
+                paddingEdges.left !== 'rgb(255, 255, 255)' || paddingEdges.right !== 'rgb(255, 255, 255)' ||
+                Math.abs(paddingEdges.listWidth - paddingEdges.cellWidth) > 1)
+                throw new Error(`CSS suggestions must fill their selected value container: ${JSON.stringify(paddingEdges)}`);
             await window.webContents.executeJavaScript(`document.querySelector(
-                '#property-selection-probe [data-input-selection-probe="shorthand"] input')
+                '#property-selection-probe [data-input-selection-probe="padding-right"] input')
                 .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
             await window.webContents.executeJavaScript(`(() => {
                 [...document.querySelectorAll('#property-selection-probe .style-editor-property-categories button')]
@@ -2216,16 +2287,16 @@ app.whenReady().then(async () => {
             })()`);
             await escapeSelection();
             await window.webContents.executeJavaScript(`import(${JSON.stringify(editorPath)}).then((probe) =>
-                probe.togglePropertySelectionProbeMode('Fray Button Medium background background-attachment'))`);
+                probe.togglePropertySelectionProbeMode('Fray Button Medium background-attachment', 1))`);
             await window.webContents.executeJavaScript(`(() => {
-                const row = document.querySelector('#property-selection-probe [data-property-name="background"]');
+                const row = document.querySelector('#property-selection-probe [data-property-name="background-attachment"]');
                 row.scrollIntoView({ block: 'start' });
-                const cell = row.querySelector('.style-editor-shorthand-component[data-property-mode="css"]');
-                if (!cell) throw new Error('Background shorthand CSS field is missing');
+                const cell = row.querySelector('.style-editor-property-value[data-property-mode="css"]');
+                if (!cell) throw new Error('Background attachment CSS field is missing');
                 cell.dataset.deselectionProbe = '';
                 cell.style.transition = 'none';
             })()`);
-            await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-property-name');
+            await clickPropertyElement('#property-selection-probe [data-property-name="background-attachment"] .style-editor-property-name');
             await clickPropertyElement('#property-selection-probe [data-deselection-probe] input');
             await new Promise((resolve) => setTimeout(resolve, 200));
             const selectedMenuEdge = await window.webContents.executeJavaScript(`(() => {
@@ -2252,8 +2323,8 @@ app.whenReady().then(async () => {
                 throw new Error(`Deselected dropdown edges must dim during closing: ${JSON.stringify(deselectedMenuEdge)}`);
             await new Promise((resolve) => setTimeout(resolve, 200));
             const shorthandTrigger = await window.webContents.executeJavaScript(`(() => {
-                const trigger = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger');
-                if (!trigger) return [...document.querySelectorAll('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component')]
+                const trigger = document.querySelector('#property-selection-probe [data-property-name="background-color"] .style-editor-property-value .fray-color-picker-trigger');
+                if (!trigger) return [...document.querySelectorAll('#property-selection-probe [data-property-name="background-color"] .style-editor-property-value')]
                     .map((item) => item.getAttribute('aria-label'));
                 trigger.scrollIntoView({ block: 'center' });
                 trigger.click();
@@ -2296,7 +2367,7 @@ app.whenReady().then(async () => {
                 { type: 'mouseReleased', button: 'left', clickCount: 1, x: shorthandOption.x, y: shorthandOption.y });
             const shorthandResult = await window.webContents.executeJavaScript(`({
                 hsl: document.querySelector('.fray-native-color-picker [aria-label$=" saturation"]') !== null,
-                expanded: document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger')
+                expanded: document.querySelector('#property-selection-probe [data-property-name="background-color"] .style-editor-property-value .fray-color-picker-trigger')
                     ?.getAttribute('aria-expanded'),
                 format: document.querySelector('.fray-native-color-picker [aria-label$="channel format"]')?.textContent,
                 hit: document.elementFromPoint(${shorthandOption.x}, ${shorthandOption.y})?.outerHTML.slice(0, 250)
@@ -2304,11 +2375,11 @@ app.whenReady().then(async () => {
             if (!shorthandResult.hsl || shorthandResult.expanded !== 'true')
                 throw new Error(`Choosing a shorthand picker dropdown option must keep the picker open and change the format: ${JSON.stringify(shorthandResult)}`);
             await window.webContents.executeJavaScript(`document.querySelector('.fray-native-color-picker').style.maxHeight = ''`);
-            await window.webContents.executeJavaScript(`document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component .fray-color-picker-trigger').click()`);
-            await clickPropertyElement('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"] .fray-color-picker-trigger');
+            await window.webContents.executeJavaScript(`document.querySelector('#property-selection-probe [data-property-name="background-color"] .style-editor-property-value .fray-color-picker-trigger').click()`);
+            await clickPropertyElement('#property-selection-probe [data-property-name="background-image"] .style-editor-property-value .fray-color-picker-trigger');
             await new Promise((resolve) => setTimeout(resolve, 200));
             const gradientField = await window.webContents.executeJavaScript(`(() => {
-                const field = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"]');
+                const field = document.querySelector('#property-selection-probe [data-property-name="background-image"] .style-editor-property-value');
                 const picker = document.querySelector('.fray-native-color-picker');
                 picker.querySelector('.fray-color-picker-stops').scrollIntoView({ block: 'center' });
                 const stop = picker.querySelector('.fray-color-picker-stops input[data-selected="false"]');
@@ -2325,7 +2396,7 @@ app.whenReady().then(async () => {
                 { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: gradientField.x, y: gradientField.y });
             await new Promise((resolve) => setTimeout(resolve, 30));
             const afterGradient = await window.webContents.executeJavaScript(`(() => {
-                const field = document.querySelector('#property-selection-probe [data-property-name="background"] .style-editor-shorthand-component[aria-label*="background-image property"]');
+                const field = document.querySelector('#property-selection-probe [data-property-name="background-image"] .style-editor-property-value');
                 const rect = field.getBoundingClientRect();
                 const stop = document.querySelector('.fray-native-color-picker [data-stop-probe="target"]');
                 return { selected: field.dataset.selected, left: rect.left, width: rect.width,

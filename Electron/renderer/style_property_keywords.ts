@@ -5,7 +5,8 @@
 import cssProperties from 'mdn-data/css/properties.json';
 import cssSyntaxes from 'mdn-data/css/syntaxes.json';
 
-const cssWideKeywords = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'] as const;
+/** Keywords that apply to an entire CSS property rather than an individual component. */
+export const cssWideKeywords: readonly string[] = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'];
 const properties: Readonly<Record<string, { syntax: string }>> = cssProperties;
 const syntaxes: Readonly<Record<string, { syntax: string }>> = cssSyntaxes;
 const syntaxKeywords = new Map<string, readonly string[]>();

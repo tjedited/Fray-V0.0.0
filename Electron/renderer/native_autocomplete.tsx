@@ -35,6 +35,8 @@ export interface NativeAutocompleteProps {
   disabled?: boolean;
   /** Whether the text is invalid. */
   invalid?: boolean;
+  /** Keeps exact typed text visible while the input is focused, even if the caller normalizes it. */
+  preserveInputWhileFocused?: boolean;
   /** Placeholder for an empty value. */
   placeholder?: string;
   /** Size to the current text when closed or fill the available parent width. */
@@ -67,7 +69,8 @@ const overscan = 6;
  * @returns An editable combobox and its suggestion list.
  */
 export function NativeAutocomplete({ label, value, options, onChange, onSelect, onBlur, onFocus, onKeyDown, autoFocus, disabled = false,
-  invalid, placeholder, widthMode = 'options', variant = 'fray-autocomplete-default', className, textFieldVariant, previewState }: NativeAutocompleteProps): React.JSX.Element {
+  invalid, preserveInputWhileFocused = false, placeholder, widthMode = 'options', variant = 'fray-autocomplete-default',
+  className, textFieldVariant, previewState }: NativeAutocompleteProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(autocompleteVariantHub.subscribe, autocompleteVariantHub.current);
   const containers = React.useSyncExternalStore(containerVariantHub.subscribe, containerVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
@@ -84,9 +87,14 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [active, setActive] = React.useState(-1);
+  const [focused, setFocused] = React.useState(false);
+  const [typedValue, setTypedValue] = React.useState(value);
+  const lastValue = React.useRef(value);
+  const pendingTypedChange = React.useRef(false);
+  const displayedValue = preserveInputWhileFocused && focused ? typedValue : value;
   const [view, setView] = React.useState({ top: 0, height: 240, rowHeight: 28, paddingTop: 0 });
   const visible = open && !disabled;
-  const shown = useNativeMenuMotion(input, list, visible, widthMode, options, value || placeholder || '', 240, true);
+  const shown = useNativeMenuMotion(input, list, visible, widthMode, options, displayedValue || placeholder || '', 240, true);
   const matches = React.useMemo(() => {
     const needle = query.trim().replace(/^["']/, '').toLocaleLowerCase();
     return needle ? options.filter((option) => option.toLocaleLowerCase().includes(needle)) : options;
@@ -95,6 +103,13 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
   const last = Math.max(0, Math.min(matches.length, Math.ceil((view.top - view.paddingTop + view.height) / view.rowHeight) + overscan));
 
   React.useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  React.useLayoutEffect(() => {
+    if (!preserveInputWhileFocused || !focused) {
+      if (typedValue !== value) setTypedValue(value);
+    } else if (value !== lastValue.current && !pendingTypedChange.current) setTypedValue(value);
+    pendingTypedChange.current = false;
+    lastValue.current = value;
+  });
   React.useLayoutEffect(() => {
     if (!shown) return;
     /** Positions the popup and preserves legacy input-specific list overrides. */
@@ -175,6 +190,10 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
 
   /** Selects a suggestion while retaining input focus. @param option Chosen suggestion. */
   function choose(option: string): void {
+    if (preserveInputWhileFocused) {
+      setTypedValue(option);
+      pendingTypedChange.current = true;
+    }
     onSelect(option);
     input.current?.focus();
     setOpen(false);
@@ -212,8 +231,12 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     <Input {...(textFieldVariant ? { variant: textFieldVariant } : {})} ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={visible}
       aria-controls={visible ? `${id}-list` : undefined}
       aria-activedescendant={visible && active >= first && active < last ? `${id}-option-${active}` : undefined}
-      aria-invalid={invalid} value={value} disabled={disabled} placeholder={placeholder} autoComplete="off" autoFocus={autoFocus}
-      onFocus={(event) => { if (autoFocus) show(); onFocus?.(event); }}
+      aria-invalid={invalid} value={displayedValue} disabled={disabled} placeholder={placeholder} autoComplete="off" autoFocus={autoFocus}
+      onFocus={(event) => {
+        if (preserveInputWhileFocused) { setFocused(true); setTypedValue(value); }
+        if (autoFocus) show();
+        onFocus?.(event);
+      }}
       onPointerDown={(event) => { pointerStart.current = { x: event.clientX, y: event.clientY }; }}
       onClick={(event) => {
         const start = pointerStart.current;
@@ -223,6 +246,10 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
       }}
       onChange={(event) => {
         const next = event.target.value;
+        if (preserveInputWhileFocused) {
+          setTypedValue(next);
+          pendingTypedChange.current = true;
+        }
         onChange(next);
         setQuery(next);
         setActive(-1);
@@ -230,7 +257,11 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
         setView((old) => ({ ...old, top: 0 }));
         if (document.activeElement === event.currentTarget) setOpen(true);
       }}
-      onKeyDown={(event) => { keyDown(event); onKeyDown?.(event); }} onBlur={() => { setOpen(false); onBlur?.(); }}
+      onKeyDown={(event) => { keyDown(event); onKeyDown?.(event); }} onBlur={() => {
+        setOpen(false);
+        if (preserveInputWhileFocused) setFocused(false);
+        onBlur?.();
+      }}
       className={className ? `fray-native-autocomplete ${className}` : 'fray-native-autocomplete'}
       data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined}
       data-preview-hover={previewState?.hover ? '' : undefined}

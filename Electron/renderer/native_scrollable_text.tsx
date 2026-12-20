@@ -28,6 +28,8 @@ export interface NativeScrollableTextProps {
   validate?: (value: string) => boolean;
   /** Optional nonnumeric choices suggested when editing the scrubbable value. */
   keywords?: readonly DropdownOption[];
+  /** Whether keyword choices should expose an autocomplete dropdown. */
+  showKeywordSuggestions?: boolean;
   /** Size keyword-enabled controls to their value or fill their parent. */
   widthMode?: 'options' | 'fill';
   /** Whether the displayed value comes from the Default state or CSS defaults. */
@@ -51,12 +53,13 @@ export interface NativeScrollableTextProps {
  * Displays a numeric value that can be dragged or clicked to type.
  * Numeric properties need compact editing without sacrificing units or range limits.
  * The value acts like a draggable dial and switches to an input for direct entry.
- * Keyword-enabled values display a menu indicator and use {@link NativeAutocomplete}; others use {@link NativeTextField}.
+ * Keyword-enabled values can display a menu indicator and use {@link NativeAutocomplete}; others use {@link NativeTextField}.
  * @param props Value, rules, appearance, and change handler.
  * @returns The interactive numeric value.
  */
 export function NativeScrollableText({ value: stored, rules, onChange, variant = 'fray-scrollable-text-default',
-  disabled, placeholder, validate, keywords, widthMode = 'options', implicit, onUncommittedDraft, className, previewState, ...aria }: NativeScrollableTextProps): React.JSX.Element {
+  disabled, placeholder, validate, keywords, showKeywordSuggestions = true, widthMode = 'options', implicit,
+  onUncommittedDraft, className, previewState, ...aria }: NativeScrollableTextProps): React.JSX.Element {
   const snapshot = useSyncExternalStore(scrollableTextVariantHub.subscribe, scrollableTextVariantHub.current);
   const found = snapshot.variants.find((candidate) => candidate.id === variant);
   useEffect(() => {
@@ -94,7 +97,9 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
    * @returns Formatted value, or null if invalid.
    */
   function acceptedDraft(text: string): string | null {
-    const choice = keywords?.find((option) => !option.disabled && (option.label === text || option.value === text));
+    const keyword = text.trim().toLowerCase();
+    const choice = keywords?.find((option) => !option.disabled &&
+      (option.label.toLowerCase() === keyword || option.value.toLowerCase() === keyword));
     if (choice && (!validate || validate(choice.value))) return choice.value;
     const raw = splitScrubbingText(text);
     const parts = parseScrubbingText(text, rules);
@@ -134,7 +139,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   }
 
   if (editing) {
-    if (keywords?.length) return <NativeAutocomplete label={aria['aria-label'] ?? 'Value'} autoFocus widthMode={widthMode}
+    if (keywords?.length && showKeywordSuggestions) return <NativeAutocomplete label={aria['aria-label'] ?? 'Value'} autoFocus widthMode={widthMode}
       className={`${hook} fray-scrubbing-value-input`} value={draft} disabled={disabled}
       invalid={invalid} placeholder={placeholder}
       options={keywords.filter((option) => !option.disabled).map((option) => option.label)}
@@ -184,10 +189,11 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
   }
 
   const keyword = !!keywords?.some((option) => option.value === value);
+  const showKeywords = showKeywordSuggestions && !!keywords?.length;
   const button = (
     <button ref={buttonRef} type="button" className={hook} disabled={disabled} {...aria}
-      data-has-keywords={keywords?.length ? '' : undefined}
-      data-width-mode={keywords?.length ? widthMode : undefined}
+      data-has-keywords={showKeywords ? '' : undefined}
+      data-width-mode={showKeywords ? widthMode : undefined}
       data-fray-variant={resolved} data-fray-custom={customized ? '' : undefined}
       data-preview-hover={previewState?.hover ? '' : undefined}
       data-preview-pressed={previewState?.pressed ? '' : undefined}
@@ -229,7 +235,7 @@ export function NativeScrollableText({ value: stored, rules, onChange, variant =
       onKeyDown={(event) => {
         if (event.key === 'Enter') { setDraft(value); setEditing(true); }
       }}>
-      {keywords?.length ? <>
+      {showKeywords ? <>
         <span className="fray-native-menu-indicator" aria-hidden="true" />
         <span className="fray-native-dropdown-content"><span className="fray-native-dropdown-value">{value || placeholder}</span></span>
       </> : value || placeholder}
