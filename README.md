@@ -938,8 +938,8 @@ Doxygen references in C++ descriptions link to their matching portal pages when 
 | `tests/history_test.cpp` | C++ | build command in the README test section |
 | `tests/ipc_test.js` | Node | `node --experimental-strip-types --test tests/ipc_test.js` |
 | `tests/layout_model_test.js` | Node | `node --experimental-strip-types --test tests/layout_model_test.js` |
-| `tests/log_hub_test.js` | Node | `node --experimental-strip-types --test tests/log_hub_test.js` |
 | `tests/log_functions_test.cpp` | C++ | build command in the README test section |
+| `tests/log_hub_test.js` | Node | `node --experimental-strip-types --test tests/log_hub_test.js` |
 | `tests/log_store_test.cpp` | C++ | build command in the README test section |
 | `tests/new_project_test.cpp` | C++ | build command in the README test section |
 | `tests/outgoing_router_test.cpp` | C++ | build command in the README test section |
