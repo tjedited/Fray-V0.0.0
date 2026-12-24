@@ -21,7 +21,9 @@ static void testHistoryDomainReset(
     const auto directory = root / "history-domain-reset";
     assert(fs::create_directory(directory));
     {
-        fray::FrayManager app("HistoryDomainReset");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "HistoryDomainReset");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         auto history = app.applicationHistory();
         bool created = false;
@@ -57,7 +59,9 @@ static void testHistoryDomainReset(
         assert(history.head("style", node) == fray::errors::NONE && node && node->parentId == 0);
     }
     {
-        fray::FrayManager app("HistoryDomainReset");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "HistoryDomainReset");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::optional<fray::history::Node> node;
         assert(app.applicationHistory().head("style", node) == fray::errors::NONE && node &&
@@ -95,7 +99,9 @@ static void testStyleHistory(
     const std::string second = R"({"version":1,"variants":[2]})";
     fs::path initial;
     {
-        fray::FrayManager app("StyleHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "StyleHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         initial = app.applicationStatePath();
         std::uint64_t epoch = 0;
@@ -175,7 +181,9 @@ static void testStyleHistory(
         }) == fray::errors::NONE);
     }
     {
-        fray::FrayManager app("StyleHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "StyleHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::string contents;
         const auto file = directory / fray::style::buttonDirectory / fray::style::nativeButtonVariantsFile;
@@ -230,7 +238,9 @@ static void testStyleHistory(
                node->payload == first);
     }
     {
-        fray::FrayManager app("StyleHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "StyleHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::optional<fray::history::Node> node;
         assert(app.applicationHistory().head(fray::applicationStyleDomain, node) == fray::errors::NONE && node &&
@@ -243,7 +253,9 @@ static void testStyleHistory(
         assert(fray::style::updateRecovery(app.state("Fray"), true, false) == fray::errors::NONE);
     }
     {
-        fray::FrayManager app("StyleHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "StyleHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::string contents;
         std::optional<fray::history::Node> node;
@@ -265,7 +277,9 @@ static void testRedoOrdering(
     const auto directory = root / "redo-order";
     assert(fs::create_directory(directory));
     {
-        fray::FrayManager app("RedoOrder");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "RedoOrder");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         auto history = app.applicationHistory();
         bool created = false;
@@ -278,7 +292,9 @@ static void testRedoOrdering(
         assert(history.step("b", false, node) == fray::errors::NONE && node && node->payload == "b0");
     }
     {
-        fray::FrayManager app("RedoOrder");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "RedoOrder");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         auto history = app.applicationHistory();
         bool created = false;
@@ -336,7 +352,9 @@ static void testApplicationHistory(
     const auto alternate = directory / "Alternative.sqlite";
     fs::path initial;
     {
-        fray::FrayManager app("HistoryApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "HistoryApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         initial = app.applicationStatePath();
         bool created = false;
@@ -406,7 +424,9 @@ static void testApplicationHistory(
         assert(app.switchApplicationState(alternate) == fray::errors::NONE);
     }
     {
-        fray::FrayManager app("HistoryApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "HistoryApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::optional<fray::history::Node> node;
         assert(app.applicationHistory().head("styles", node) == fray::errors::NONE && node && node->payload == "alternate");
@@ -435,7 +455,9 @@ static void testPreferenceHistory(
         assert(files.close() == fray::errors::NONE);
     }
     {
-        fray::FrayManager app("PreferenceHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "PreferenceHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         const auto initial = app.applicationStatePath();
         const auto initialEpoch = app.applicationHistoryEpoch();
@@ -512,7 +534,9 @@ static void testPreferenceHistory(
                head && head->revision == 4);
     }
     {
-        fray::FrayManager app("PreferenceHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "PreferenceHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         bool changed = false;
         fray::ApplicationPreferences snapshot;
@@ -548,7 +572,9 @@ static void testApplicationWorkspaceHistory(
     }
     fs::path initial;
     {
-        fray::FrayManager app("WorkspaceHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "WorkspaceHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         initial = app.applicationStatePath();
         std::optional<fray::history::Node> head;
@@ -610,7 +636,9 @@ static void testApplicationWorkspaceHistory(
         assert(app.readApplicationWorkspace(head, currentEpoch) == fray::errors::NONE && head && head->payload == "branch");
     }
     {
-        fray::FrayManager app("WorkspaceHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "WorkspaceHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::optional<fray::history::Node> head;
         std::uint64_t epoch = 0;
@@ -640,9 +668,135 @@ static void testApplicationStyleWorkbenchHistory(
         assert(state.close() == fray::errors::NONE);
         assert(files.close() == fray::errors::NONE);
     }
+
+    /**
+     * @brief Verifies slot and style edits share undo, rollback, branching, and recovery.
+     * Independent journals must never restore half of a layer operation.
+     * This interrupts a paired filing job and checks both bookmarks; see FrayManager::stepApplicationStyleGroup.
+     */
+    const auto testLinkedStyleWorkbenchHistory = [&root]()
+    {
+        const auto directory = root / "linked-style-workbench";
+        assert(fs::create_directory(directory));
+        const std::string base = R"({"version":1,"variants":[]})";
+        const std::string first = R"({"version":1,"variants":[1]})";
+        const std::string second = R"({"version":1,"variants":[2]})";
+        {
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads, "LinkedStyleWorkbench");
+            assert(app.init() == fray::errors::NONE);
+            assert(app.openApplicationState(directory) == fray::errors::NONE);
+            std::string contents;
+            std::uint64_t epoch = 0;
+            assert(app.loadNativeButtonVariants(base, contents, &epoch) == fray::errors::NONE && contents == base);
+            assert(app.recordApplicationStyleWorkbench("one", "two", "", "draft", epoch, base, first) == fray::errors::NONE);
+            auto history = app.applicationHistory();
+            fray::history::Selection selected;
+            std::optional<fray::history::Node> paired;
+            std::vector<fray::history::Node> restored;
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step &&
+                   selected.step->action.domain == fray::applicationStyleWorkbenchDomain);
+            assert(history.partner(selected.step->action, paired) == fray::errors::NONE && paired &&
+                   paired->domain == fray::applicationStyleDomain);
+            assert(app.stepApplicationStyleGroup(false, selected, epoch, "", base, "two", restored) == fray::errors::FAILED_HISTORY &&
+                   restored.empty());
+            assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, second) == fray::errors::NONE);
+            assert(app.stepApplicationStyleGroup(false, selected, epoch, "", second, "two", restored) == fray::errors::FAILED_HISTORY &&
+                   restored.empty());
+            assert(fray::style::saveStyleFile(directory, fray::style::nativeButtonVariantsFile, first) == fray::errors::NONE);
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "CREATE TRIGGER reject_linked_second BEFORE UPDATE ON fray_history_heads "
+                    "WHEN OLD.domain='application:styles' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                    nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step);
+            assert(app.stepApplicationStyleGroup(false, selected, epoch, "", first, "two", restored) != fray::errors::NONE);
+            std::optional<fray::history::Node> head;
+            assert(history.head(fray::applicationStyleWorkbenchDomain, head) == fray::errors::NONE && head->payload == "two");
+            assert(history.head(fray::applicationStyleDomain, head) == fray::errors::NONE && head->payload == first);
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "DROP TRIGGER reject_linked_second", nullptr, nullptr, nullptr) == SQLITE_OK
+                    ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(app.recordApplicationStyleWorkbench("two", "three", "draft", "latest-draft", epoch) == fray::errors::NONE);
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step &&
+                   selected.step->action.payload == "three");
+            assert(app.stepApplicationStyleWorkbench(false, selected, epoch, "", "three", head) == fray::errors::NONE &&
+                   head->payload == "two");
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step);
+            assert(app.stepApplicationStyleGroup(false, selected, epoch, "", first, "two", restored) == fray::errors::NONE &&
+                   restored.size() == 2);
+            assert(history.head(fray::applicationStyleWorkbenchDomain, head) == fray::errors::NONE && head->payload == "one");
+            assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == base);
+            std::string drafts;
+            std::uint64_t currentEpoch = 0;
+            assert(app.readApplicationStyleWorkbench(head, drafts, currentEpoch) == fray::errors::NONE &&
+                   drafts == "latest-draft");
+            assert(history.snapshot("", true, selected) == fray::errors::NONE && selected.step);
+            assert(app.stepApplicationStyleGroup(true, selected, epoch, "", base, "one", restored) == fray::errors::NONE &&
+                   restored.size() == 2);
+            assert(app.loadNativeButtonVariants(base, contents) == fray::errors::NONE && contents == first);
+            assert(history.head(fray::applicationStyleWorkbenchDomain, head) == fray::errors::NONE && head->payload == "two");
+
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "CREATE TRIGGER reject_linked_intent BEFORE UPDATE ON fray_style_recovery "
+                    "WHEN NEW.before IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                    nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(app.recordApplicationStyleWorkbench("two", "four", "latest-draft", "lost", epoch, first, second) != fray::errors::NONE);
+            assert(history.head(fray::applicationStyleWorkbenchDomain, head) == fray::errors::NONE && head->payload == "two");
+            assert(history.head(fray::applicationStyleDomain, head) == fray::errors::NONE && head->payload == first);
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "DROP TRIGGER reject_linked_intent", nullptr, nullptr, nullptr) == SQLITE_OK
+                    ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step);
+            assert(app.stepApplicationStyleGroup(false, selected, epoch, "", first, "two", restored) == fray::errors::NONE);
+            assert(app.saveNativeButtonVariants(base, second, epoch) == fray::errors::NONE);
+            assert(history.snapshot("", true, selected) == fray::errors::NONE && !selected.step);
+            assert(history.snapshot("", false, selected) == fray::errors::NONE && selected.step);
+            assert(app.stepApplicationStyles(false, selected, epoch, "", second, head) == fray::errors::NONE && head->payload == base);
+            assert(history.snapshot("", true, selected) == fray::errors::NONE && selected.step &&
+                   selected.step->action.payload == second);
+            assert(app.stepApplicationStyles(true, selected, epoch, "", base, head) == fray::errors::NONE);
+
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "CREATE TRIGGER reject_linked_completion BEFORE UPDATE ON fray_style_recovery "
+                    "WHEN OLD.before IS NOT NULL AND NEW.before IS NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                    nullptr, nullptr, nullptr) == SQLITE_OK ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+            assert(app.recordApplicationStyleWorkbench("one", "recovered", "latest-draft", "retained", epoch, second, first) != fray::errors::NONE);
+            assert(history.head(fray::applicationStyleWorkbenchDomain, head) == fray::errors::NONE && head->payload == "recovered");
+            assert(history.head(fray::applicationStyleDomain, head) == fray::errors::NONE && head->payload == first);
+            assert(app.state("Fray").withDatabase([](sqlite3* db)
+            {
+                return sqlite3_exec(db, "DROP TRIGGER reject_linked_completion", nullptr, nullptr, nullptr) == SQLITE_OK
+                    ? fray::errors::NONE : fray::errors::FAILED_HISTORY;
+            }) == fray::errors::NONE);
+        }
+        {
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads, "LinkedStyleWorkbench");
+            assert(app.init() == fray::errors::NONE);
+            assert(app.openApplicationState(directory) == fray::errors::NONE);
+            std::string contents, drafts;
+            std::uint64_t epoch = 0;
+            std::optional<fray::history::Node> head;
+            assert(app.readApplicationStyleWorkbench(head, drafts, epoch, &contents) == fray::errors::NONE &&
+                   head->payload == "recovered" && drafts == "retained" && contents == first);
+        }
+    };
+    testLinkedStyleWorkbenchHistory();
     fs::path initial;
     {
-        fray::FrayManager app("WorkbenchHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "WorkbenchHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         initial = app.applicationStatePath();
         std::optional<fray::history::Node> head;
@@ -700,7 +854,9 @@ static void testApplicationStyleWorkbenchHistory(
                head && head->payload == "branch" && drafts == colorDraft);
     }
     {
-        fray::FrayManager app("WorkbenchHistory");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "WorkbenchHistory");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         std::optional<fray::history::Node> head;
         std::string drafts;
@@ -722,7 +878,9 @@ static void testApplicationSnapshotKeepsProject(
 {
     const auto directory = root / "application-snapshot";
     assert(fs::create_directory(directory));
-    fray::FrayManager app("SnapshotApplication");
+    fray::threads::ThreadManager appThreads;
+    fray::FrayManager app(appThreads, "SnapshotApplication");
+    assert(app.init() == fray::errors::NONE);
     assert(app.openApplicationState(directory) == fray::errors::NONE);
     assert(openProjectForTest(app, (root / "SnapshotProject").string()) == fray::errors::NONE);
     fray::ApplicationPreferenceChange change;
@@ -925,7 +1083,9 @@ int main(
     assert(argc == 2);
     const fs::path root = argv[1];
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
         std::optional<fray::history::Node> node;
@@ -964,7 +1124,9 @@ int main(
     }
     {
         // History survives closing and reopening the project.
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
         std::optional<fray::history::Node> node;
@@ -982,7 +1144,9 @@ int main(
                node->payload == "three");
     }
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Renamed").string()) == fray::errors::NONE);
         assert(app.project("Renamed").id().size() == 32);
     }

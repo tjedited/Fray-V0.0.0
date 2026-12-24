@@ -231,6 +231,12 @@ message StyleWorkbench {
   string error = 8;
   // Renderer snapshot-request identity, or zero for unsolicited snapshots and saves.
   uint64 snapshot_id = 9;
+  // Expected shared registry for a coordinated slot/style save.
+  string styles_before = 10;
+  // Edited registry in a save; recovered registry in a coordinated result or recovery snapshot.
+  string styles = 11;
+  // Independent registry edit identity echoed alongside the workbench edit.
+  uint64 style_edit = 12;
 }
 
 // Request or authoritative result for the workspace used without an open project.
@@ -620,6 +626,10 @@ message HistoryRestored {
   uint64 request_id = 8;
   // Database generation for an application-domain restoration.
   uint64 application_epoch = 9;
+  // Restored registry for a linked style/slot-layout action; empty for ordinary actions.
+  string style_registry = 10;
+  // Restored slot-layout document for that same linked action.
+  string workbench_columns = 11;
 }
 
 // Request for locally retained revisions the Engine needs to reconstruct history.

@@ -71,7 +71,9 @@ int main(int argc, char** argv)
     assert(argc == 2);
     fs::current_path(argv[1]);
     assert(std::freopen("step.log", "w", stdout));
-    fray::FrayManager app;
+    fray::threads::ThreadManager appThreads;
+    fray::FrayManager app(appThreads);
+    assert(app.init() == fray::errors::NONE);
     assert(openProjectForTest(app, "Steps") == fray::errors::NONE);
     auto& project = app.project("Steps");
     for (std::uint64_t revision = 1; revision <= 3; ++revision)

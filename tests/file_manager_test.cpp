@@ -95,7 +95,9 @@ static void testApplicationSelection(
         assert(files.close() == fray::errors::NONE);
     }
     {
-        fray::FrayManager app("SelectionApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "SelectionApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         const auto initial = app.applicationStatePath();
         const auto locator = directory / fray::state::applicationLocationFile;
@@ -107,7 +109,9 @@ static void testApplicationSelection(
         assert(app.applicationStatePath() == fs::canonical(directory) / "Alternative.sqlite");
     }
     {
-        fray::FrayManager app("SelectionApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "SelectionApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) == fray::errors::NONE);
         assert(app.applicationStatePath() == fs::canonical(directory) / "Alternative.sqlite");
         bool value = false;
@@ -115,7 +119,9 @@ static void testApplicationSelection(
     }
     fs::rename(directory / "Alternative.sqlite", directory / "temporarily-missing.sqlite");
     {
-        fray::FrayManager app("SelectionApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "SelectionApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(directory) != fray::errors::NONE);
         assert(app.applicationStatePath().empty());
     }
@@ -135,11 +141,17 @@ int main(int argc, char** argv)
     testApplicationSelection(root);
 
     {
-        fray::FrayManager app("ExampleApplication");
-        bool rejectedSecond = false;
-        try { fray::FrayManager duplicate; }
-        catch (const std::logic_error&) { rejectedSecond = true; }
-        assert(rejectedSecond);
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "ExampleApplication");
+        assert(app.init() == fray::errors::NONE);
+        {
+            fray::FrayManager duplicate(appThreads);
+            assert(duplicate.init() == fray::errors::FAILED_START);
+        }
+        {
+            fray::FrayManager duplicate(appThreads);
+            assert(duplicate.init() == fray::errors::FAILED_START);
+        }
 
         assert(app.openApplicationState(root) == fray::errors::NONE);
         assert(app.set("application.preference", true) == fray::errors::NONE);
@@ -277,7 +289,9 @@ int main(int argc, char** argv)
     {
         writeFile(root / "TestProject-unselected-1" / "keep.txt", "keep folder");
         createArchive(root / "TestProject-unselected-2.fry", "keep.txt", "keep archive");
-        fray::FrayManager app("ExampleApplication");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads, "ExampleApplication");
+        assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState(root) == fray::errors::NONE);
         bool preference = false;
         assert(app.get("application.preference", preference) == fray::errors::NONE && preference);
@@ -485,7 +499,9 @@ int main(int argc, char** argv)
     {
         const fs::path path = root / "Unpackaged.fry";
         const fs::path workspace = root / "Unpackaged";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& project = app.project("Unpackaged");
         assert(project.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
@@ -519,7 +535,9 @@ int main(int argc, char** argv)
     }
 
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         const fs::path path = root / "InvalidPreference.fry";
         assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& project = app.project("InvalidPreference");
@@ -610,7 +628,9 @@ int main(int argc, char** argv)
     {
         const fs::path missing = root / "Missing.fry";
         createArchive(missing, "asset.txt", "keep");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, missing.string()) == fray::errors::NONE);
         auto& project = app.project("Missing");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -624,7 +644,9 @@ int main(int argc, char** argv)
     {
         const fs::path unsafe = root / "Unsafe.fry";
         createArchive(unsafe, "../escape.txt", "unsafe");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "escape.txt") && !fs::exists(root / "Unsafe"));
         assert(!fs::exists(root / "Unsafe.lock"));
@@ -634,7 +656,9 @@ int main(int argc, char** argv)
     {
         const fs::path unsafe = root / "Symlink.fry";
         createArchive(unsafe, "link", "target", true);
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "Symlink"));
     }
@@ -642,7 +666,9 @@ int main(int argc, char** argv)
     {
         const fs::path broken = root / "Broken";
         writeFile(broken / "Broken.sqlite", "not a database");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, broken.string()) == fray::errors::FAILED_OPEN_STORE);
         assert(readFile(broken / "Broken.sqlite") == "not a database");
         assert(!fs::exists(root / "Broken.fry"));
@@ -650,7 +676,9 @@ int main(int argc, char** argv)
 
     {
         const fs::path race = root / "Race.fry";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, race.string()) == fray::errors::NONE);
         auto& project = app.project("Race");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -670,7 +698,9 @@ int main(int argc, char** argv)
         const fs::path previous = fs::current_path();
         fs::current_path(protectedFolder);
         {
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, protectedFolder.string()) == fray::errors::NONE);
             assert(app.project("Protected").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
             assert(closeProjectForTest(app.project("Protected")) == fray::errors::FAILED_CLOSE_PROJECT);
@@ -682,7 +712,9 @@ int main(int argc, char** argv)
     {
         const fs::path repository = root / "Repository";
         writeFile(repository / ".git" / "config", "keep");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, repository.string()) == fray::errors::NONE);
         assert(app.project("Repository").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(closeProjectForTest(app.project("Repository")) == fray::errors::NONE);
@@ -693,7 +725,9 @@ int main(int argc, char** argv)
 #ifndef _WIN32
     {
         const fs::path linkProject = root / "LinkProject.fry";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, linkProject.string()) == fray::errors::NONE);
         auto& project = app.project("LinkProject");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -711,7 +745,9 @@ int main(int argc, char** argv)
     {
         const fs::path cleanup = root / "Cleanup.fry";
         const fs::path workspace = root / "Cleanup";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, cleanup.string()) == fray::errors::NONE);
         auto& project = app.project("Cleanup");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -732,7 +768,9 @@ int main(int argc, char** argv)
 #endif
 
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         const fs::path automatic = root / "Automatic.fry";
         assert(openProjectForTest(app, automatic.string()) == fray::errors::NONE);
         assert(app.project("Automatic").set("value", 42) == fray::errors::NONE);

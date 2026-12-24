@@ -30,9 +30,12 @@
 #include "application_state_location.hpp"
 #include "application_style.hpp"
 #include "application_style_history.hpp"
+#include "engine_log_sink.hpp"
 #include "history_manager.hpp"
+#include "log_manager.hpp"
 #include "log_store.hpp"
 #include "project_manager.hpp"
+#include "startup_manager.hpp"
 #include "thread_manager.hpp"
 #include "fray.pb.h"
 
@@ -222,14 +225,16 @@ namespace fray
             std::unique_ptr<files::FileManager> _files = std::make_unique<files::FileManager>();
             /** @brief Open application state namespaces, guarded by _mutex. */
             std::unordered_map<std::string, std::unique_ptr<state::StateManager>> _states;
-            /**
-             * @brief Optional owned thread manager used by the standalone constructor.
-             */
-            std::unique_ptr<threads::ThreadManager> _ownedThreads;
-            /**
-             * @brief Non-owning pointer to the owned or externally supplied thread manager.
-             */
-            threads::ThreadManager* _threads;
+            /** @brief Borrowed thread registry, configured before initialization. */
+            threads::ThreadManager* _threads = nullptr;
+            /** @brief Application-owned startup policy, created during initialization. */
+            std::optional<StartupManager> _startup;
+            /** @brief Font reader configured before the startup coordinator exists. */
+            std::optional<std::function<std::vector<std::string>()>> _startupFontReader;
+            /** @brief Whether initialization completed on the controlling thread. */
+            bool _initialized = false;
+            /** @brief Whether this manager claimed the process-wide active slot. */
+            bool _ownsActiveSlot = false;
             /**
              * @brief Identifier of the application queue worker.
              */
@@ -246,6 +251,18 @@ namespace fray
             console::EntryList _consoleEntries;
             /** @brief Whether new Console deliveries are disabled during final local teardown. */
             std::atomic<bool> _consoleStopping{false};
+            /** @brief Serializes log delivery submission with Console shutdown. */
+            std::mutex _consoleLogMutex;
+            /** @brief Borrowed application transport, configured before initialization. */
+            std::atomic<ipc::IPCManager*> _ipcManager{nullptr};
+            /** @brief Whether Engine logs may be sent to the Console. */
+            std::atomic<bool> _engineLogForwarding{true};
+            /** @brief App-owned recording function attached to the Engine log sink. */
+            log::EngineLogRecorder _engineLogRecorder;
+            /** @brief Borrowed startup sink, configured before initialization. */
+            log::EngineLogSink* _engineLogSink = nullptr;
+            /** @brief Owns the connection to the borrowed startup log sink. */
+            std::unique_ptr<log::EngineLogSink::Attachment> _engineLogAttachment;
             /** @brief Worker for application log writes and history reads. */
             threads::ThreadManager::Id _logThread = 0;
             /** @brief Serializes application log writes and asynchronous history reads. */
@@ -1422,19 +1439,126 @@ namespace fray
             }
 
             /**
-             * @brief Claims the process-wide manager slot and starts application, log, and Console workers.
-             * The Engine needs one manager and separate local queues for application work and outputs.
-             * It atomically claims the slot and starts workers, like opening an office with independent desks.
-             * See fray::FrayManager::finishShutdown for cleanup.
-             * @throws std::logic_error If another manager is active.
+             * @brief Retrieves the configured application transport.
+             * Application operations must not silently proceed without their IPC dependency.
+             * It checks the borrowed pointer before returning it, like verifying a courier is assigned.
+             * See fray::FrayManager::setIPCManager for configuration.
+             * @return Configured IPC manager.
+             * @throws std::logic_error If IPC has not been configured or has been released.
              */
-            void init()
+            ipc::IPCManager& configuredIPC() const
             {
+                auto* ipc = _ipcManager.load();
+                if (!_initialized || !ipc)
+                    throw std::logic_error("FrayManager is not initialized with an IPC manager.");
+                return *ipc;
+            }
+
+        public:
+            /**
+             * @brief Assigns the thread registry before initialization.
+             * Workers need a registry that remains alive for the manager's lifetime.
+             * This retains a borrowed pointer, like assigning the office a staff roster.
+             * See fray::FrayManager::init for worker creation.
+             * @param threads Registry that must outlive this manager.
+             * @throws std::logic_error If already configured, initialized, or shut down.
+             */
+            void setThreadManager(
+                threads::ThreadManager& threads)
+            {
+                if (_threads || _initialized || _shutdown)
+                    throw std::logic_error("FrayManager thread manager is already configured or unavailable.");
+                _threads = &threads;
+            }
+
+            /**
+             * @brief Assigns the application's borrowed IPC manager before initialization.
+             * Startup, restoration, and Engine-log delivery share one transport.
+             * This retains its address, like assigning one courier to the office.
+             * See fray::FrayManager::stopConsoleDelivery for the delivery lifetime boundary.
+             * @param ipc IPC manager that must remain alive through application cleanup.
+             * @throws std::logic_error If already configured, initialized, or shut down.
+             */
+            void setIPCManager(
+                ipc::IPCManager& ipc)
+            {
+                if (_ipcManager.load() || _initialized || _shutdown)
+                    throw std::logic_error("FrayManager IPC manager is already configured or unavailable.");
+                _engineLogRecorder = [this](const F_char* level, F_long thread, const std::string& project,
+                                            const F_char* text, std::uint64_t arrivedUs, bool consoleVisible)
+                {
+                    recordEngineLog(level, thread, project, text,
+                                    _engineLogForwarding.load() ? _ipcManager.load() : nullptr,
+                                    arrivedUs, consoleVisible);
+                };
+                _ipcManager.store(&ipc);
+            }
+
+            /**
+             * @brief Assigns the startup log sink before initialization.
+             * Early Engine logs need an owner that can replay them after the application starts.
+             * The manager borrows the sink and attaches it during initialization, like assigning an inbox before opening.
+             * See fray::FrayManager::init for replay and fray::FrayManager::shutdown for detachment.
+             * @param sink Startup sink that must outlive this manager.
+             * @throws std::logic_error If already configured, initialized, or shut down.
+             */
+            void setLogSink(
+                log::EngineLogSink& sink)
+            {
+                if (_engineLogSink || _initialized || _shutdown)
+                    throw std::logic_error("Engine log sink is already configured or unavailable.");
+                _engineLogSink = &sink;
+            }
+
+            /**
+             * @brief Initializes startup, workers, and the configured Engine log sink.
+             * Explicit setup allows dependencies to be configured before workers begin.
+             * It starts local workers and replays buffered logs, like opening an office after assigning its staff.
+             * See fray::FrayManager::shutdown for cleanup.
+             * Call once on the controlling thread after setting the thread manager.
+             * IPC is optional for standalone work but must be configured before initialization for operations that use it.
+             * If a log sink is configured, IPC must be initialized first so replay can queue Console messages.
+             * @return NONE on success, or FAILED_START if dependencies, worker startup, or sink attachment fail.
+             */
+            F_err init()
+            {
+                if (!_threads || _initialized || _shutdown || (_engineLogSink && !_engineLogRecorder))
+                {
+                    log::engineError("FrayManager cannot initialize with missing dependencies or after initialization.");
+                    return errors::FAILED_START;
+                }
                 bool expected = false;
                 if (!_active.compare_exchange_strong(expected, true))
-                    throw std::logic_error("Only one FrayManager may exist in an engine process.");
+                {
+                    log::engineError("Only one FrayManager may exist in an engine process.");
+                    return errors::FAILED_START;
+                }
+                _ownsActiveSlot = true;
+                const auto fail = [&](const char* reason)
+                {
+                    _applicationQueue->shutdown();
+                    _consoleQueue->shutdown();
+                    _threads->join(_applicationThread);
+                    _threads->join(_consoleThread);
+                    _engineLogAttachment.reset();
+                    _logQueue->shutdown();
+                    _threads->join(_logThread);
+                    _startup.reset();
+                    _initialized = false;
+                    _shutdown = true;
+                    _ownsActiveSlot = false;
+                    _active = false;
+                    log::engineError("Cannot initialize FrayManager: %s", reason);
+                    return errors::FAILED_START;
+                };
                 try
                 {
+                    _startup.emplace(*_threads);
+                    if (_startupFontReader)
+                    {
+                        _startup->setFontReader(std::move(*_startupFontReader));
+                        _startupFontReader.reset();
+                    }
                     // Runs application-level work so it never waits on a project or on message routing.
                     _applicationThread = _threads->spawn("application", [queue = _applicationQueue](threads::StopToken)
                                                          { queue->run(); });
@@ -1442,36 +1566,131 @@ namespace fray
                                                     { queue->run(); });
                     _logThread = _threads->spawn("application-logs", [queue = _logQueue](threads::StopToken)
                                                 { queue->run(); });
+                    _initialized = true;
+                    if (_engineLogSink)
+                        _engineLogAttachment = std::make_unique<log::EngineLogSink::Attachment>(
+                            *_engineLogSink, _engineLogRecorder);
                 }
-                catch (const std::system_error&)
+                catch (const std::logic_error& error)
                 {
-                    _applicationQueue->shutdown();
-                    _consoleQueue->shutdown();
-                    _threads->join(_applicationThread);
-                    _threads->join(_consoleThread);
-                    _active = false;
-                    throw;
+                    return fail(error.what());
                 }
-                catch (const std::bad_alloc&)
+                catch (const std::system_error& error)
                 {
-                    _applicationQueue->shutdown();
-                    _consoleQueue->shutdown();
-                    _threads->join(_applicationThread);
-                    _threads->join(_consoleThread);
-                    _active = false;
-                    throw;
+                    return fail(error.what());
                 }
+                catch (const std::bad_alloc& error)
+                {
+                    return fail(error.what());
+                }
+                catch (const boost::system::system_error& error)
+                {
+                    return fail(error.what());
+                }
+                return errors::NONE;
+            }
+
+            /**
+             * @brief Reports whether initialization completed and shutdown has not begun.
+             * Callers need to distinguish a configured application from one ready to handle messages.
+             * It checks the local lifecycle state, like checking whether an office is staffed.
+             * See fray::FrayManager::init for startup.
+             * Call on the controlling thread.
+             * @return True when the application is initialized and available.
+             */
+            bool isInitialized() const
+            {
+                return _initialized && !_shutdown;
             }
 
         public:
             /**
-             * @brief Returns the manager-owned log store by reference.
-             * Callers that work with retained logs need access to the shared store.
-             * The returned reference borrows the manager's store, like using its filing cabinet.
-             * The manager must outlive the reference. See fray::logs::LogStore for storage operations.
-             * @return Borrowed log store.
+             * @brief Selects the installed-font reader before startup begins.
+             * Font discovery belongs to the application, while tests can supply a controlled inventory.
+             * This passes the reader to the startup coordinator, like assigning a catalog to an inventory clerk.
+             * See fray::StartupManager::setFontReader for the lifecycle restriction.
+             * @param reader Function run on the font worker.
              */
-            logs::LogStore& logStore() { return _logs; }
+            void setStartupFontReader(
+                std::function<std::vector<std::string>()> reader)
+            {
+                if (_startup)
+                    _startup->setFontReader(std::move(reader));
+                else if (!_shutdown)
+                    _startupFontReader = std::move(reader);
+                else
+                    throw std::logic_error("Cannot configure the font reader after shutdown.");
+            }
+
+            /**
+             * @brief Records an IPC readiness observation for startup.
+             * Startup needs independent neighbor reports without exposing its coordinator to the router.
+             * This forwards the observation like a report delivered to the startup desk.
+             * See fray::StartupManager::observeReadiness for the asynchronous update.
+             * @param kind Neighbor process kind.
+             * @param id Neighbor instance.
+             * @param ready Whether the router considers the neighbor ready.
+             */
+            void observeStartupReadiness(
+                ProcessKind kind,
+                F_ulong id,
+                bool ready)
+            {
+                if (!_startup)
+                    throw std::logic_error("FrayManager has not been initialized.");
+                _startup->observeReadiness(kind, id, ready);
+            }
+
+            /**
+             * @brief Reports whether Main's initial startup queue must be retained.
+             * IPC must keep initial launch messages while Main has not yet reported readiness.
+             * This reads the startup coordinator's outbox label without exposing its other operations.
+             * See fray::StartupManager::mainPending for the underlying state.
+             * @return True until Main first reports readiness.
+             */
+            bool startupMainPending() const
+            {
+                if (!_startup)
+                    throw std::logic_error("FrayManager has not been initialized.");
+                return _startup->mainPending();
+            }
+
+            /**
+             * @brief Stops local startup workers before IPC is released.
+             * The startup coordinator may submit messages through IPC until its workers finish.
+             * This closes the startup desk before its mail slot is removed.
+             * See fray::StartupManager::stop for local worker cleanup.
+             */
+            void stopStartup() { if (_startup) _startup->stop(); }
+
+            /**
+             * @brief Starts the UI startup checklist and font scan without waiting for other processes.
+             * The application owns the startup policy while IPC only carries its outgoing messages.
+             * This connects the local coordinator to the transport, like giving a startup desk a mail slot.
+             * See fray::StartupManager::start for asynchronous event handling.
+             * @param name Public build name.
+             * @param version Application version.
+             * @param styleRegistry Initial window styles.
+             * @param windowSizes Initial native window sizes.
+             */
+            void startLoading(
+                const std::string& name,
+                const std::string& version,
+                const std::string& styleRegistry,
+                const std::string& windowSizes);
+
+            /**
+             * @brief Sets the destination for application and fallback log sessions.
+             * Application logs need their own folder without exposing the manager's storage operations.
+             * The manager updates its log store, like assigning a shelf for application journals.
+             * See fray::FrayManager::persistLogEntry for asynchronous log routing.
+             * @param folder Directory containing application session files.
+             */
+            void setApplicationLogFolder(
+                const std::filesystem::path& folder)
+            {
+                _logs.setApplicationFolder(folder);
+            }
 
             /**
              * @brief Sends a prepared log line to the appropriate renderer windows.
@@ -1491,17 +1710,26 @@ namespace fray
              * @brief Queues a prepared entry for Console delivery independently of persistence.
              * Display should not wait for a disk write to finish.
              * The Console worker forwards a copied entry, like placing a display card in a separate outbox.
+             * Submission is synchronized with Console shutdown before the borrowed IPC pointer is used.
              * See fray::FrayManager::forwardLogEntry for forwarding.
              * @param entry Prepared entry copied into the queue.
-             * @param ipc IPC manager that must remain alive until stopConsoleDelivery completes.
+             * @param ipc Non-null IPC manager that must remain alive until stopConsoleDelivery completes.
              * @param includeLoading Whether this line belongs in the startup window.
              */
             void queueConsoleEntry(
                 const logs::Entry& entry,
-                ipc::IPCManager& ipc,
+                ipc::IPCManager* ipc,
                 bool includeLoading = true)
             {
-                if (!_consoleQueue->post([this, entry, &ipc, includeLoading] { forwardLogEntry(entry, ipc, includeLoading); }))
+                if (!ipc)
+                {
+                    std::fprintf(stderr, "Cannot queue Console entry: IPC manager is missing.\n");
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(_consoleLogMutex);
+                if (_consoleStopping.load())
+                    return;
+                if (!_consoleQueue->post([this, entry, ipc, includeLoading] { forwardLogEntry(entry, *ipc, includeLoading); }))
                     std::fprintf(stderr, "Cannot queue Console entry: Console worker is shutting down.\n");
             }
 
@@ -1613,6 +1841,11 @@ namespace fray
              */
             void stopConsoleDelivery()
             {
+                if (!_initialized)
+                {
+                    std::fprintf(stderr, "Cannot stop Console delivery before FrayManager initialization.\n");
+                    return;
+                }
                 beginConsoleShutdown();
                 _threads->join(_consoleThread);
             }
@@ -1620,12 +1853,20 @@ namespace fray
             /**
              * @brief Stops accepting Console deliveries while allowing its queued work to drain.
              * Shutdown must prevent new deliveries while preserving already queued local work.
-             * It marks delivery stopping and shuts the queue, like closing an outbox to new cards.
+             * It marks delivery stopping, releases the Engine-log transport, and shuts the queue,
+             * like closing an outbox to new cards.
              * See fray::FrayManager::consoleStopped for local progress.
              */
             void beginConsoleShutdown()
             {
+                if (!_initialized)
+                {
+                    std::fprintf(stderr, "Cannot stop Console delivery before FrayManager initialization.\n");
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(_consoleLogMutex);
                 _consoleStopping = true;
+                stopEngineLogForwarding();
                 _consoleQueue->shutdown();
             }
 
@@ -1690,13 +1931,18 @@ namespace fray
                 ipc::IPCManager* ipc,
                 bool includeLoading = true)
             {
+                if (!_initialized)
+                {
+                    std::fprintf(stderr, "Cannot record a log entry before FrayManager initialization.\n");
+                    return;
+                }
                 const auto prepared = _logs.prepare(std::move(entry));
                 if (!prepared)
                     return;
                 if (prepared->project.empty())
                     persistLogEntry(*prepared);
                 if (prepared->consoleVisible && ipc && !_consoleStopping.load())
-                    queueConsoleEntry(*prepared, *ipc, includeLoading);
+                    queueConsoleEntry(*prepared, ipc, includeLoading);
                 if (!prepared->project.empty())
                     persistLogEntry(*prepared);
             }
@@ -1737,43 +1983,47 @@ namespace fray
             }
 
             /**
-             * @brief Constructs a manager with its own thread manager and application worker.
-             * Standalone use needs local ownership of the thread registry.
-             * The constructor creates a registry and starts the manager's workers, like opening an office with its own staff roster.
-             * See fray::FrayManager::init for startup.
-             * @param applicationId Identifier passed to projects.
-             * @throws std::logic_error If another manager is active.
+             * @brief Stops forwarding newly captured Engine logs while retaining disk logging.
+             * Shutdown must stop Engine-log delivery without disabling persistence or other IPC work.
+             * It disables forwarding without releasing the shared transport, like closing a delivery window while filing continues.
+             * See fray::FrayManager::stopConsoleDelivery for draining already queued deliveries.
+             * Safe from any thread; an in-flight recording may still queue delivery, and the IPC manager
+             * must remain alive until Console delivery has stopped.
              */
-            explicit FrayManager(
-                const std::string& applicationId = "Fray")
-                : _applicationId(applicationId),
-                  _ownedThreads(std::make_unique<threads::ThreadManager>()),
-                  _threads(_ownedThreads.get())
+            void stopEngineLogForwarding()
             {
-                init();
+                _engineLogForwarding.store(false);
             }
 
             /**
+             * @brief Constructs an uninitialized application manager.
+             * Dependencies must be assigned before local workers begin.
+             * The constructor retains the application identity, like naming an office before staffing it.
+             * See fray::FrayManager::init for worker startup.
+             * @param applicationId Identifier passed to projects.
+             */
+            explicit FrayManager(
+                const std::string& applicationId = "Fray")
+                : _applicationId(applicationId) {}
+
+            /**
              * @brief Constructs a manager using an externally owned thread manager.
-             * An application can register manager workers with its existing thread registry.
-             * The constructor borrows that registry and starts its own workers, like adding desks to an existing staff roster.
+             * An application can configure a registry during construction without starting workers.
+             * The constructor borrows that registry, like assigning an office an existing staff roster.
              * See fray::FrayManager::init for startup.
              * @param threads Thread manager that must outlive this manager.
              * @param applicationId Identifier passed to projects.
-             * @throws std::logic_error If another manager is active.
              */
             explicit FrayManager(
                 threads::ThreadManager& threads,
                 const std::string& applicationId = "Fray")
                 : _applicationId(applicationId), _threads(&threads)
-            {
-                init();
-            }
+            {}
             /**
              * @brief Copy construction is disabled because the manager owns running work.
              * Duplicating worker and registry ownership would make cleanup ambiguous.
              * The deleted constructor prevents copies, like prohibiting duplicate ownership of one office.
-             * See fray::FrayManager::finishShutdown for cleanup.
+             * See fray::FrayManager::shutdown for cleanup.
              */
             FrayManager(
                 const FrayManager&) = delete;
@@ -1781,7 +2031,7 @@ namespace fray
              * @brief Copy assignment is disabled because the manager owns running work.
              * Replacing a live manager's resources by copying would make their ownership ambiguous.
              * The deleted assignment prevents this, like prohibiting reassignment of an active office.
-             * See fray::FrayManager::finishShutdown for cleanup.
+             * See fray::FrayManager::shutdown for cleanup.
              */
             FrayManager& operator=(
                 const FrayManager&) = delete;
@@ -1790,12 +2040,13 @@ namespace fray
              * @brief Shuts down owned work and releases the process-wide manager slot.
              * Local workers and resources must be released before a new manager can claim the slot.
              * Destruction invokes final cleanup and clears the guard, like closing an office before vacating it.
-             * The fallback can join active workers. See fray::FrayManager::finishShutdown for details.
+             * The fallback can join active workers. See fray::FrayManager::shutdown for details.
              */
             ~FrayManager()
             {
-                finishShutdown();
-                _active = false;
+                shutdown();
+                if (_ownsActiveSlot)
+                    _active = false;
             }
 
         private:
@@ -1896,9 +2147,9 @@ namespace fray
                 const std::filesystem::path& directory)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
-                if (_shutdownPhase != ShutdownPhase::running || _files->isOpen())
+                if (!_initialized || _shutdownPhase != ShutdownPhase::running || _files->isOpen())
                 {
-                    log::engineError("Cannot open application state: already open or shutting down.");
+                    log::engineError("Cannot open application state: not initialized, already open, or shutting down.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 std::error_code directoryError;
@@ -2066,23 +2317,8 @@ namespace fray
                 if (before == contents) return errors::NONE;
                 result = applicationHistoryTransactionLocked([&](state::StateManager& store, history::HistoryManager& history) -> F_err
                 {
-                    std::optional<history::Node> head;
-                    std::optional<history::Node> latest;
-                    if (history.head(applicationStyleDomain, head) != errors::NONE ||
-                        history.latest(applicationStyleDomain, latest) != errors::NONE)
-                        return errors::FAILED_HISTORY;
-                    const auto max = static_cast<std::uint64_t>(INT64_MAX);
-                    if ((head && head->payload != before) ||
-                        (latest && latest->revision > max - (head ? 1 : 2)))
-                    {
-                        log::engineError("Cannot save application styles: history is stale or exhausted.");
-                        return errors::FAILED_HISTORY;
-                    }
-                    std::uint64_t revision = latest ? latest->revision + 1 : 0;
-                    bool created = false;
-                    if (!head && (history.record(applicationStyleDomain, revision++, before, created) != errors::NONE || !created))
-                        return errors::FAILED_HISTORY;
-                    if (history.record(applicationStyleDomain, revision, contents, created) != errors::NONE || !created)
+                    std::optional<history::Node> action;
+                    if (style::recordRevision(history, applicationStyleDomain, before, contents, action) != errors::NONE)
                         return errors::FAILED_HISTORY;
                     return style::stageReplacement(store, before, contents);
                 });
@@ -2470,12 +2706,14 @@ namespace fray
              * @param head Current columns, or empty before the first column change.
              * @param drafts Retained draft document, or empty before the first draft update.
              * @param epoch Selected application database generation.
+             * @param styles Optional destination for the recovered shared registry.
              * @return NONE on success, otherwise a state or history error.
              */
             F_err readApplicationStyleWorkbench(
                 std::optional<history::Node>& head,
                 std::string& drafts,
-                std::uint64_t& epoch)
+                std::uint64_t& epoch,
+                std::string* styles = nullptr)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
                 head.reset();
@@ -2488,6 +2726,14 @@ namespace fray
                     return errors::FAILED_LOAD_STATE;
                 }
                 auto& state = *found->second;
+                if (styles)
+                {
+                    const F_err status = recoverNativeStylesLocked(state);
+                    if (status != errors::NONE) return status;
+                    const F_err loaded = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile,
+                        "", *styles, false);
+                    if (loaded != errors::NONE) return loaded;
+                }
                 const F_err draftStatus = readStyleWorkbenchDrafts(state, drafts);
                 if (draftStatus != errors::NONE) return draftStatus;
                 return history::HistoryManager(state).head(applicationStyleWorkbenchDomain, head);
@@ -2498,6 +2744,7 @@ namespace fray
              * Draft edits should survive restart but must not each become a shared undo action.
              * A guarded transaction files changed columns in history and updates the scratchpad atomically,
              * like saving a journal entry alongside its loose notes.
+             * Coordinated style edits link both revisions and stage their file recovery in that same transaction.
              * See fray::FrayManager::readApplicationStyleWorkbench for the current documents.
              * Invoke on the application queue.
              * @param before Previous serialized columns.
@@ -2505,6 +2752,8 @@ namespace fray
              * @param draftsBefore Previous serialized drafts, or empty before the first save.
              * @param draftsAfter Updated serialized drafts.
              * @param epoch Database generation observed by the editor.
+             * @param stylesBefore Expected shared registry for a coordinated edit, or empty for a layout-only edit.
+             * @param stylesAfter Edited shared registry, or empty for a layout-only edit.
              * @return NONE on success, otherwise an invalid input, stale state, or history error.
              */
             F_err recordApplicationStyleWorkbench(
@@ -2512,16 +2761,41 @@ namespace fray
                 const std::string& after,
                 const std::string& draftsBefore,
                 const std::string& draftsAfter,
-                std::uint64_t epoch)
+                std::uint64_t epoch,
+                const std::string& stylesBefore = "",
+                const std::string& stylesAfter = "")
             {
                 if (before.empty() || after.empty() || draftsAfter.empty() ||
                     before.size() > maxLayoutBytes || after.size() > maxLayoutBytes ||
-                    draftsBefore.size() > maxLayoutBytes || draftsAfter.size() > maxLayoutBytes)
+                    draftsBefore.size() > maxLayoutBytes || draftsAfter.size() > maxLayoutBytes ||
+                    stylesBefore.empty() != stylesAfter.empty() || stylesBefore.size() > style::maximumStyleSize ||
+                    stylesAfter.size() > style::maximumStyleSize || stylesBefore.find('\0') != std::string::npos ||
+                    stylesAfter.find('\0') != std::string::npos)
                 {
                     log::engineError("Cannot record style workbench: invalid document size.");
                     return errors::INVALID_MESSAGE;
                 }
-                return applicationHistoryTransaction([&](state::StateManager& state, history::HistoryManager& history) -> F_err
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen())
+                {
+                    log::engineError("Cannot record style workbench: store is not open.");
+                    return errors::FAILED_HISTORY;
+                }
+                if (!stylesBefore.empty())
+                {
+                    F_err status = recoverNativeStylesLocked(*found->second);
+                    if (status != errors::NONE) return status;
+                    std::string current;
+                    status = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, "", current, false);
+                    if (status != errors::NONE) return status;
+                    if (current != stylesBefore)
+                    {
+                        log::engineError("Cannot record style workbench: shared styles changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                }
+                const F_err status = applicationHistoryTransactionLocked([&](state::StateManager& state, history::HistoryManager& history) -> F_err
                 {
                     if (epoch != _applicationHistoryEpoch)
                     {
@@ -2542,6 +2816,10 @@ namespace fray
                         log::engineError("Cannot record style workbench: history or drafts are stale.");
                         return errors::FAILED_HISTORY;
                     }
+                    std::optional<history::Node> styleAction;
+                    if (!stylesBefore.empty() && style::recordRevision(history, applicationStyleDomain,
+                        stylesBefore, stylesAfter, styleAction) != errors::NONE)
+                        return errors::FAILED_HISTORY;
                     if (before != after)
                     {
                         bool created = false;
@@ -2550,11 +2828,96 @@ namespace fray
                         const std::uint64_t revision = latest ? latest->revision + 1 : 1;
                         if (history.record(applicationStyleWorkbenchDomain, revision, after, created) != errors::NONE || !created)
                             return errors::FAILED_HISTORY;
+                        if (styleAction)
+                        {
+                            std::optional<history::Node> columnAction;
+                            if (history.head(applicationStyleWorkbenchDomain, columnAction) != errors::NONE || !columnAction ||
+                                history.group(*styleAction, *columnAction) != errors::NONE)
+                                return errors::FAILED_HISTORY;
+                        }
                     }
+                    if (styleAction && style::stageReplacement(state, stylesBefore, stylesAfter) != errors::NONE)
+                        return errors::FAILED_HISTORY;
                     if (currentDrafts != draftsAfter)
                         return writeStyleWorkbenchDrafts(state, draftsAfter);
                     return errors::NONE;
                 });
+                if (status != errors::NONE || stylesBefore.empty()) return status;
+                return recoverNativeStylesLocked(*found->second);
+            }
+
+            /**
+             * @brief Restores linked styles and slot layout as one guarded history action.
+             * Neither bookmark may move alone, and the shared file needs the existing durable recovery intent.
+             * The transaction moves both cards and stages their file replacement. See fray::history::HistoryManager::applyGroup.
+             * Invoke on the application queue.
+             * @param redo True for redo, false for undo.
+             * @param selected Captured linked action and database change counter.
+             * @param epoch Captured application database generation.
+             * @param projectId Expected active project.
+             * @param stylesBefore Displayed synchronized registry.
+             * @param columnsBefore Displayed synchronized slot layout.
+             * @param restored Receives both destination nodes after successful recovery.
+             * @return NONE on success, otherwise a stale selection, database, recovery, or file error.
+             */
+            F_err stepApplicationStyleGroup(
+                bool redo,
+                const history::Selection& selected,
+                std::uint64_t epoch,
+                const std::string& projectId,
+                const std::string& stylesBefore,
+                const std::string& columnsBefore,
+                std::vector<history::Node>& restored)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                restored.clear();
+                const auto found = _states.find("Fray");
+                if (found == _states.end() || !found->second->isOpen() || !selected.step ||
+                    epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
+                {
+                    log::engineError("Cannot restore linked styles: selection or database changed.");
+                    return errors::FAILED_HISTORY;
+                }
+                auto& state = *found->second;
+                F_err status = recoverNativeStylesLocked(state);
+                if (status != errors::NONE) return status;
+                std::string current;
+                status = style::loadStyleFile(_applicationDirectory, style::nativeButtonVariantsFile, "", current, false);
+                if (status != errors::NONE) return status;
+                if (current != stylesBefore)
+                {
+                    log::engineError("Cannot restore linked styles: displayed registry changed.");
+                    return errors::FAILED_HISTORY;
+                }
+                std::vector<history::Node> result;
+                status = applicationHistoryTransactionLocked([&](state::StateManager& store, history::HistoryManager& history) -> F_err
+                {
+                    std::optional<history::Node> columns;
+                    std::optional<history::Node> styleHead;
+                    if (history.head(applicationStyleWorkbenchDomain, columns) != errors::NONE ||
+                        !columns || columns->payload != columnsBefore ||
+                        history.head(applicationStyleDomain, styleHead) != errors::NONE ||
+                        !styleHead || styleHead->payload != current ||
+                        history.applyGroup(selected, redo, result) != errors::NONE)
+                    {
+                        log::engineError("Cannot restore linked styles: displayed columns or history changed.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    const auto styles = std::find_if(result.begin(), result.end(), [](const history::Node& node)
+                        { return node.domain == applicationStyleDomain; });
+                    const auto workbench = std::find_if(result.begin(), result.end(), [](const history::Node& node)
+                        { return node.domain == applicationStyleWorkbenchDomain; });
+                    if (result.size() != 2 || styles == result.end() || workbench == result.end())
+                    {
+                        log::engineError("Cannot restore linked styles: invalid linked domains.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    return style::stageReplacement(store, current, styles->payload);
+                });
+                if (status != errors::NONE) return status;
+                status = recoverNativeStylesLocked(state);
+                if (status == errors::NONE) restored = std::move(result);
+                return status;
             }
 
             /**
@@ -3137,17 +3500,6 @@ namespace fray
             }
 
             /**
-             * @brief Requests shutdown without waiting for project work or worker termination.
-             * Callers need an immediate way to initiate the Engine's local shutdown sequence.
-             * This delegates to the shutdown request, like submitting a closing instruction.
-             * See fray::FrayManager::requestShutdown for the state change.
-             */
-            void shutdown()
-            {
-                requestShutdown();
-            }
-
-            /**
              * @brief Advances shutdown using only local state and nonblocking queue operations.
              * Pending project and console-independent work must be tracked without joining active workers.
              * The manager snapshots projects, queues closes or cancellations and checks worker progress, like revisiting a closing checklist.
@@ -3298,19 +3650,27 @@ namespace fray
             /**
              * @brief Releases local workers after shutdown is ready.
              * Final teardown must join owned local workers before their resources disappear.
-             * It shuts queues, joins workers and closes state, like clearing an office after its staff leaves.
+             * It shuts queues, joins workers, closes state, and detaches the log sink before stopping log writes,
+             * like clearing an office after its staff leaves.
              * See fray::FrayManager::advanceShutdown for the normal nonblocking progression.
              * The normal Engine path calls this only after advanceShutdown reports ready. If an owner
              * destroys the manager early, this safety fallback joins its active local workers.
              * Call on the controlling thread, never from a worker being joined.
              */
-            void finishShutdown()
+            void shutdown()
             {
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
                     if (_shutdown)
                         return;
+                    if (!_initialized)
+                    {
+                        _shutdown = true;
+                        _ipcManager.store(nullptr);
+                        return;
+                    }
                 }
+                _startup->stop();
                 cancelPrompts("Application is shutting down.", true);
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -3409,8 +3769,10 @@ namespace fray
                     if (_files->isOpen() && _files->close() != errors::NONE)
                         log::engineError("Cannot close application files.");
                 }
+                _engineLogAttachment.reset();
                 _logQueue->shutdown();
                 _threads->join(_logThread);
+                _ipcManager.store(nullptr);
             }
 
             /**
@@ -3482,9 +3844,9 @@ namespace fray
                 std::function<void()> task)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
-                if (_shutdownPhase != ShutdownPhase::running)
+                if (!_initialized || _shutdownPhase != ShutdownPhase::running)
                 {
-                    log::engineError("Cannot queue application work: shutdown is in progress.");
+                    log::engineError("Cannot queue application work: not initialized or shutdown is in progress.");
                     return false;
                 }
                 return _applicationQueue->post([this, task = std::move(task)]
@@ -3551,6 +3913,11 @@ namespace fray
                 std::optional<std::size_t> restoreOrder = std::nullopt,
                 const std::string& expectedId = "")
             {
+                if (!_initialized)
+                {
+                    log::engineError("Cannot open project: FrayManager is not initialized.");
+                    return errors::FAILED_OPEN_PROJECT;
+                }
                 reapRetired();
                 bool down;
                 {
@@ -4426,12 +4793,12 @@ namespace fray
              * @brief Queues restoration of the saved project session when enabled.
              * Reopening the previous session must not block startup while projects open.
              * The method validates saved identities and paths, then posts opens to the application queue.
+             * Session failures and individual project failures are queued for the main renderer without waiting for delivery.
              * It acts like handing a saved list to a clerk. See fray::FrayManager::watchProjectOpenings for results.
-             * @param ipc IPC manager that must outlive queued work.
              * @return NONE when restoration is disabled, absent, or queued; otherwise a state or dispatch error.
+             * @throws std::logic_error If the IPC manager is not configured.
              */
-            F_err restoreProjects(
-                ipc::IPCManager& ipc);
+            F_err restoreProjects();
 
             /**
              * @brief Installs a nonblocking pending-close snapshot notifier and sends its initial snapshot.

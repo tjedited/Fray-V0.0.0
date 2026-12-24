@@ -159,6 +159,17 @@ test('style workbench messages preserve guarded documents and database generatio
             save: true, columns: 'saved', drafts: 'saved drafts', epoch: 3, edit: 7, error: 'Rejected.',
         })).finish() });
         assert.deepEqual(snapshots.at(-1), { columns: 'saved', drafts: 'saved drafts', epoch: 3, edit: 7, snapshotId: 0, error: 'Rejected.' });
+        handler.sendStyleWorkbench({ before: 'two', columns: 'slots', draftsBefore: 'old', drafts: 'new', epoch: 3,
+            edit: 8, stylesBefore: 'previous-registry', styles: 'new-registry', styleEdit: 9 });
+        const coordinated = StyleWorkbench.decode(frames.at(-1).payload);
+        assert.equal(coordinated.stylesBefore, 'previous-registry');
+        assert.equal(coordinated.styles, 'new-registry');
+        assert.equal(Number(coordinated.styleEdit), 9);
+        handler.onMessage({ prefix, header, payload: StyleWorkbench.encode(StyleWorkbench.fromObject({
+            save: true, columns: 'slots', drafts: 'new', epoch: 3, edit: 8, styles: 'new-registry', styleEdit: 9,
+        })).finish() });
+        assert.equal(snapshots.at(-1).styles, 'new-registry');
+        assert.equal(snapshots.at(-1).styleEdit, 9);
         handler.requestStyleWorkbench(17);
         assert.equal(Number(StyleWorkbench.decode(frames.at(-1).payload).snapshotId), 17);
         handler.onMessage({ prefix, header, payload: StyleWorkbench.encode(StyleWorkbench.fromObject({
@@ -218,6 +229,12 @@ test('combined history requests and results preserve their request identity', as
             { id: 'project-id', fromRevision: 12, error: 'History changed.', requestId: 41 });
         assert.equal(restored[0].error, 'History changed.');
         assert.equal(restored[0].requestId, 41);
+        deliver(Command.COMMAND_HISTORY_RESTORED, MessageType.MESSAGE_TYPE_HISTORY_RESTORED, HistoryRestored,
+            { id: 'project-id', domain: 'application:style-workbench', changed: true, payload: 'slots',
+                styleRegistry: 'registry', workbenchColumns: 'slots', applicationEpoch: 3, requestId: 42 });
+        assert.equal(restored[1].styleRegistry, 'registry');
+        assert.equal(restored[1].workbenchColumns, 'slots');
+        assert.equal(restored[1].applicationEpoch, 3);
         handler.sendHistoryStep('', 'redo', 0, 42, 0, '');
         assert.equal(HistoryStep.decode(frames.at(-1).payload).projectId, '');
         unsubscribeRestored();

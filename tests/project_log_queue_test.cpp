@@ -162,8 +162,11 @@ int main(
         return 0;
     }
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         fray::ipc::IPCManager ipc(app);
+        assert(ipc.init() == fray::errors::NONE);
         std::mutex statusMutex;
         fray::ProjectClosingStatuses currentStatus;
         app.setClosingNotifier([&](const fray::ProjectClosingStatuses& status)
@@ -171,7 +174,7 @@ int main(
             std::lock_guard<std::mutex> lock(statusMutex);
             currentStatus = status;
         });
-        app.logStore().setApplicationFolder(root / "app-logs");
+        app.setApplicationLogFolder(root / "app-logs");
         assert(openProjectForTest(app, (root / "Blocked").string()) == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Independent").string()) == fray::errors::NONE);
         const auto blockedId = app.project("Blocked").id();
@@ -485,7 +488,7 @@ int main(
         stall = &shutdownLogState;
         app.recordEngineLog("INF", 0, shutdownId, "log before shutdown packaging", nullptr);
         assert(shutdownLogState.entered.get_future().wait_for(5s) == std::future_status::ready);
-        app.shutdown();
+        app.requestShutdown();
         const auto shutdownDeadline = std::chrono::steady_clock::now() + 5s;
         std::optional<fray::ProjectManager::CloseStatus> shutdownStatus;
         do
@@ -503,14 +506,16 @@ int main(
                std::chrono::steady_clock::now() < readyDeadline)
             std::this_thread::sleep_for(10ms);
         assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::ready);
-        app.finishShutdown();
+        app.shutdown();
         extractLog(root / "ShutdownLog.fry", root / "shutdown-log.sqlite");
         assert(contains(root / "shutdown-log.sqlite", "log before shutdown packaging"));
         stall = nullptr;
     }
     {
-        fray::FrayManager app;
-        app.logStore().setApplicationFolder(root / "shutdown-opening-logs");
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "shutdown-opening-logs");
         assert(openProjectForTest(app, (root / "ShutdownIndependent").string()) == fray::errors::NONE);
         std::promise<void> releaseOpening;
         Stall openingState;
@@ -521,7 +526,7 @@ int main(
         assert(openingState.entered.get_future().wait_for(5s) == std::future_status::ready);
         std::promise<void> requested;
         auto requestReturned = requested.get_future();
-        std::thread caller([&] { app.shutdown(); requested.set_value(); });
+        std::thread caller([&] { app.requestShutdown(); requested.set_value(); });
         const auto requestStatus = requestReturned.wait_for(5s);
         if (requestStatus != std::future_status::ready)
             releaseOpening.set_value();
@@ -546,7 +551,7 @@ int main(
             std::this_thread::sleep_for(10ms);
         assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::ready);
         assert(app.closeStatus("ShutdownOpening")->result == fray::errors::NONE);
-        app.finishShutdown();
+        app.shutdown();
         stall = nullptr;
     }
     sqlite3_reset_auto_extension();

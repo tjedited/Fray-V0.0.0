@@ -16,6 +16,7 @@ import { useNotifications } from './notifications';
 import { layoutHub } from './layout_hub';
 import { styleWorkbenchHub } from './style_workbench_hub';
 import { buttonVariantHub } from './component_variant_hub';
+import { restoreComparisonHistory } from './style_comparison_workbench';
 import { workspaceHub } from './workspace_hub';
 import { addCanvasPanel, canvasPaintOrder, defaultPanel as panel, defaultWorkspace, enterCanvas, leaveCanvas, moveCanvasPanel, parseWorkspace,
   raiseCanvasPanel, removeCanvasPanel, resizeCanvasPanel, sameCanvas,
@@ -1284,6 +1285,18 @@ export default function Workspace(): React.JSX.Element {
             showDocument(document, true);
             applyCameraRef.current();
           }
+        } catch (error) {
+          reportError(error);
+        }
+        return;
+      }
+      if (restored.styleRegistry || restored.workbenchColumns) {
+        try {
+          if (!restored.styleRegistry || !restored.workbenchColumns ||
+              restored.applicationEpoch !== pending.styleEpoch || restored.applicationEpoch !== pending.workbenchEpoch ||
+              !restoreComparisonHistory(restored.styleRegistry, restored.workbenchColumns, pending.styleEpoch,
+                pending.styleEdit, pending.workbenchVersion))
+            throw new Error('The restored layers could not replace newer or unsaved local styles and slots.');
         } catch (error) {
           reportError(error);
         }

@@ -200,6 +200,10 @@ export interface FrayBridge {
     colorMenu?: { id: string; format: 'rgb' | 'hsl' }): void;
   /** Subscribes to independent property menu actions. @param handler Menu action listener. @returns Unsubscribe function. */
   onStylePropertyMenuAction(handler: (id: string, action: 'paste' | 'select-all' | 'toggle-css' | 'reset', text: string) => void): () => void;
+  /** Opens a native list menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether the target is empty. @param canCreateSlot Whether slots can be inserted. */
+  showDragDropListMenu(id: string, canDelete: boolean, canCreateItem: boolean, canCreateSlot: boolean): void;
+  /** Receives independently addressed list actions. @param handler Action listener. @returns Listener cleanup. */
+  onDragDropListMenuAction(handler: (id: string, action: 'delete' | 'select-all' | 'create-item' | 'create-slot') => void): () => void;
   /** Opens a native color format menu. @param id Color field identity. @param format Current format. */
   showColorFieldFormatMenu(id: string, format: 'rgb' | 'hsl'): void;
   /** Receives independent color format selections. @param handler Selection listener. @returns Listener cleanup. */

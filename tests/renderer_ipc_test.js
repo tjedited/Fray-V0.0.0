@@ -937,7 +937,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         logLevel: 'silent', server: { host: '127.0.0.1', port: 0 },
     });
     const engineSource = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
-    const startupArgument = `--console-startup-${require('node:crypto').randomUUID()}`;
+    const startupLog = 'Starting Engine.';
     let engine;
     let electron;
     let engineOutput = '';
@@ -966,7 +966,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await warmUp(server);
         const enginePath = path.join(projectDirectory, path.basename(engineSource));
         await fs.copyFile(engineSource, enginePath);
-        engine = spawn(enginePath, ['--no-ui', startupArgument], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
+        engine = spawn(enginePath, ['--no-ui'], { cwd: projectDirectory, stdio: ['ignore', 'pipe', 'pipe'] });
         const engineExit = once(engine, 'exit');
         watch(engine.stdout, (data) => { engineOutput += data; });
         watch(engine.stderr, (data) => { engineOutput += data; });
@@ -1008,7 +1008,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
                 'Engine readiness at both renderers'),
             ...failures,
         ]);
-        electron.stdin.write(`startup-log-check ${Buffer.from(startupArgument).toString('base64')}\n`);
+        electron.stdin.write(`startup-log-check ${Buffer.from(startupLog).toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes(':STARTUP_LOG_UIDS_END'), 'startup log in both windows'), ...failures]);
         const startupUids = JSON.parse(electronOutput.match(/STARTUP_LOG_UIDS:(.+):STARTUP_LOG_UIDS_END/)[1]);
         assert.deepEqual(startupUids[0], startupUids[1]);
@@ -1065,7 +1065,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await Promise.race([waitFor(() => electronOutput.includes('WORKBENCH_RESPONSIVE_TEST:PASS'), 'responsive workbench'), ...failures]);
         electron.stdin.write('open-console\n');
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_OPEN_REQUESTED'), 'Console open request'), ...failures]);
-        electron.stdin.write(`await-console ${Buffer.from(startupArgument).toString('base64')}\n`);
+        electron.stdin.write(`await-console ${Buffer.from(startupLog).toString('base64')}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('CONSOLE_LOG_FOUND'), 'startup log in Console'), ...failures]);
         let workspaceToken = 0;
         const encodeWorkspace = (value) => Buffer.from(JSON.stringify(value)).toString('base64');

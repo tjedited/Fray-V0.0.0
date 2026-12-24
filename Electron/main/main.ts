@@ -675,6 +675,36 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
 });
 
 /**
+ * Shows reusable slot-list actions addressed to the originating renderer list.
+ * Main does not wait for list operations; the selected action is independently delivered.
+ * This routes a labeled menu choice; see the preload's showDragDropListMenu.
+ * @param event IPC sender.
+ * @param id Untrusted menu identity.
+ * @param canDelete Whether selected slots can be deleted.
+ * @param canCreateItem Whether the target slot can be filled.
+ * @param canCreateSlot Whether a slot can be inserted.
+ */
+ipcMain.on('fray:drag-drop-list-menu', (event, id: unknown, canDelete: unknown, canCreateItem: unknown, canCreateSlot: unknown) => {
+  const owner = window;
+  if (!owner || event.sender !== owner.webContents || typeof id !== 'string' || !id || id.length > 256 ||
+      typeof canDelete !== 'boolean' || typeof canCreateItem !== 'boolean' || typeof canCreateSlot !== 'boolean') {
+    log.electronError('Rejected invalid drag-and-drop list menu request.');
+    return;
+  }
+  /** Delivers an independently addressed action while its renderer exists. @param action Chosen list operation. */
+  const send = (action: 'delete' | 'select-all' | 'create-item' | 'create-slot'): void => {
+    if (!owner.isDestroyed()) owner.webContents.send('fray:drag-drop-list-menu-action', id, action);
+  };
+  Menu.buildFromTemplate([
+    { label: 'Add item', enabled: canCreateItem, click: () => send('create-item') },
+    { label: 'Insert slot', enabled: canCreateSlot, click: () => send('create-slot') },
+    { type: 'separator' },
+    { label: 'Select All', click: () => send('select-all') },
+    { label: 'Delete', enabled: canDelete, click: () => send('delete') },
+  ]).popup({ window: owner });
+});
+
+/**
  * Validates a color format menu request from the renderer.
  * Native menu actions need a bounded identity and known choice, like a labeled ticket.
  * See {@link colorFormatMenu} for the resulting actions.

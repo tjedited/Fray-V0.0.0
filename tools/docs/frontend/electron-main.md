@@ -26,6 +26,8 @@ The Engine sends window commands; Main creates the loading and application windo
 
 [main/preload](ref:main/preload) installs the context-isolated bridge in each window. It validates the window ID and exposes specific operations for frame transport, lifecycle reports, menus and native UI actions. The Renderer uses that bridge instead of receiving direct access to Electron or Node APIs.
 
+Reusable drag-and-drop lists request native Add item, Insert slot, Select All, and Delete menus through this bridge. Main validates the sender, menu identity, and availability flags, then independently returns the chosen action to that list. The Renderer revalidates the captured selection and owns the resulting operation; Main does not interpret slot data or wait for persistence.
+
 ## Requests and responses
 
 [main/message_handler](ref:main/message_handler) handles messages addressed to Main and connects Renderer requests to native project and application path pickers. It validates incoming data, tracks prompts locally, and handles responses when they arrive. A prompt request returns an identifier; its eventual response is recorded independently. Menu actions similarly send work to the Renderer when it is ready rather than performing project operations in Main.

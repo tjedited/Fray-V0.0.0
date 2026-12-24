@@ -1595,6 +1595,86 @@ app.whenReady().then(async () => {
             );
         }
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountNativeDragDropListProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            const point = async (id, handle = false, zone = .5) => window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('[data-drag-list-item="${id}"]');
+                const element = ${handle ? 'cell.querySelector(".fray-drag-list-handle")' : 'cell'};
+                if (!element) throw new Error('Native list interaction target is missing.');
+                const bounds = element.getBoundingClientRect();
+                return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height * ${zone} };
+            })()`);
+            const mouse = (type, position, buttons = 0, modifiers = 0) =>
+                window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+                    type, ...position, button: buttons || type === 'mouseReleased' ? 'left' : 'none',
+                    buttons, modifiers, clickCount: 1,
+                });
+            const read = () => window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.readNativeDragDropListProbe())`,
+            );
+            await window.webContents.debugger.sendCommand('Input.setInterceptDrags', { enabled: true });
+            const nativeDrag = async (source, target, copy = false) => {
+                let timer;
+                let listener;
+                const intercepted = new Promise((resolve, reject) => {
+                    listener = (_event, method, params) => {
+                        if (method === 'Input.dragIntercepted') resolve(params.data);
+                    };
+                    window.webContents.debugger.on('message', listener);
+                    timer = setTimeout(() => reject(new Error('Chromium did not begin the native list drag.')), 3000);
+                });
+                try {
+                    await mouse('mouseMoved', source);
+                    await mouse('mousePressed', source, 1);
+                    await mouse('mouseMoved', { x: source.x + 10, y: source.y + 8 }, 1);
+                    await mouse('mouseMoved', target, 1, copy ? 1 : 0);
+                    const data = await intercepted;
+                    for (const type of ['dragEnter', 'dragOver', 'drop'])
+                        await window.webContents.debugger.sendCommand('Input.dispatchDragEvent',
+                            { type, ...target, data, modifiers: copy ? 1 : 0 });
+                    await mouse('mouseReleased', target, 0, copy ? 1 : 0);
+                } finally {
+                    clearTimeout(timer);
+                    window.webContents.debugger.removeListener('message', listener);
+                }
+            };
+            const start = await point('0:0');
+            const end = await point('1:1');
+            await mouse('mouseMoved', start);
+            await mouse('mousePressed', start, 1);
+            await mouse('mouseMoved', end, 1);
+            await mouse('mouseReleased', end);
+            const selected = await read();
+            if (selected.mode !== 'box' || selected.selected.join(',') !== '0:0,0:1,1:0,1:1' || selected.error)
+                throw new Error(`Native pointer selection did not preserve its rectangle: ${JSON.stringify(selected)}`);
+            const handle = await point('0:1', true);
+            const target = await point('2:0', false, .1);
+            await nativeDrag(handle, target);
+            const moved = await read();
+            if (moved.drops.length !== 1 || moved.drops[0].sourceIds.join(',') !== '0:0,0:1,1:1' ||
+                moved.drops[0].targetId !== '2:0' || moved.drops[0].placement !== 'before' || moved.drops[0].copy || moved.error)
+                throw new Error(`Native grouped drag did not file its insertion: ${JSON.stringify(moved)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            const source = await point('0:0', true);
+            const empty = await point('1:0');
+            await nativeDrag(source, empty, true);
+            const copied = await read();
+            if (copied.drops.length !== 2 || copied.drops[1].sourceIds.join(',') !== '0:0' ||
+                copied.drops[1].targetId !== '1:0' || copied.drops[1].placement !== 'on' || !copied.drops[1].copy || copied.error)
+                throw new Error(`Native Alt-drag did not request an individual copy: ${JSON.stringify(copied)}`);
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountNativeDragDropListProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testStyleEditor())`,
         );
         await window.webContents.executeJavaScript(

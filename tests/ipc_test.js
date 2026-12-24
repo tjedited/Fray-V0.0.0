@@ -18,6 +18,7 @@ const { createFrameBuilder } = require(path.join(mainDirectory, 'shared/frame_bu
 const { encodeQueueHealth, parseHealthReport } = require(path.join(mainDirectory, 'shared/health'));
 const { neighborKey } = require(path.join(mainDirectory, 'shared/neighbor_key'));
 const { receiptDue } = require(path.join(mainDirectory, 'shared/receipt'));
+const { MAIN_WINDOW_ID } = require(path.join(mainDirectory, 'shared/window_ids'));
 const log = require(path.join(mainDirectory, 'log_manager'));
 
 /** Builds a test frame, selecting the message category for readiness. @param operationId Operation identifier. @param payload Frame body. @param id Sender-local message ID. @param destination Destination process kind. @param flags Header flags; 3 keeps the frame out of the log and Console, so Main delivers it without sending it through the Engine. @returns Encoded frame. */
@@ -573,10 +574,82 @@ test('IPC shuts down the remaining worker if the message worker fails', { timeou
     }
 });
 
+test('Engine help and version print information and exit before startup', { timeout: 10000 }, async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fray-engine-flags-'));
+    const executable = path.join(directory, 'engine');
+    try {
+        fs.copyFileSync(process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine'), executable);
+        fs.chmodSync(executable, 0o755);
+        const header = fs.readFileSync(path.join(__dirname, '../Engine/main.hpp'), 'utf8');
+        const buildName = header.match(/^#define BUILD_NAME "([^"]+)"$/m)[1];
+        const version = ['MAJOR', 'MINOR', 'BUG'].map((part) =>
+            header.match(new RegExp(`^#define APPLICATION_VERSION_${part} (\\d+)$`, 'm'))[1]).join('.');
+        for (const args of [['--help'], ['--version'], ['--version', '--help'], ['--no-ui', '--version']]) {
+            const engine = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+            let output = '';
+            let stderr = '';
+            engine.stdout.on('data', (data) => { output += data.toString(); });
+            engine.stderr.on('data', (data) => { stderr += data.toString(); });
+            const [code, signal] = await once(engine, 'close');
+            assert.equal(signal, null);
+            assert.equal(code, 0, stderr);
+            if (args.includes('--help')) {
+                assert.match(output, /Usage: engine \[options\]/);
+                assert.deepEqual(output.match(/^  --[\w-]+/gm)?.map((flag) => flag.trim()),
+                    ['--help', '--version', '--no-ui']);
+                assert.ok(!output.includes(`${buildName} ${version}`));
+            } else {
+                assert.ok(output.includes(`${buildName} ${version}\n`));
+            }
+        }
+        assert.deepEqual(fs.readdirSync(directory), ['engine']);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test('Engine shuts down when startup state or style data cannot load', { timeout: 15000 }, async () => {
+    const cases = [
+        { blocked: ['Fray.sqlite'], error: /Cannot open the application database; Engine startup stopped/, server: false },
+        { blocked: ['Fray Styles', '01 Basic Components', 'fray_native_button_variants.json'],
+            error: /Cannot load application style file: destination is not a regular file/, server: true },
+        { blocked: ['Fray Styles', '01 Basic Components', 'fray_window_sizes.json'],
+            error: /Cannot load application style file: destination is not a regular file/, server: true },
+    ];
+    for (const scenario of cases) {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fray-engine-style-failure-'));
+        const executable = path.join(directory, 'engine');
+        let engine;
+        try {
+            fs.copyFileSync(process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine'), executable);
+            fs.chmodSync(executable, 0o755);
+            fs.mkdirSync(path.join(directory, ...scenario.blocked), { recursive: true });
+            engine = spawn(executable, [], { stdio: ['ignore', 'pipe', 'pipe'] });
+            let output = '';
+            engine.stdout.on('data', (data) => { output += data.toString(); });
+            engine.stderr.on('data', (data) => { output += data.toString(); });
+            const [code, signal] = await once(engine, 'close');
+            assert.equal(signal, null, output);
+            assert.notEqual(code, 0, output);
+            assert.match(output, scenario.error);
+            assert.equal(/Constructed server on port \d+\./.test(output), scenario.server, output);
+            assert.match(output, /Exiting Engine\./);
+            assert.match(output, /Shutting down IPCManager\./);
+            assert.doesNotMatch(output, /Spawned npm\./);
+        } finally {
+            if (engine && engine.exitCode === null && engine.signalCode === null) {
+                const exited = once(engine, 'exit');
+                engine.kill();
+                await exited;
+            }
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    }
+});
+
 test('Engine exchanges complete frames and accepts framed quit', { timeout: 15000 }, async () => {
     const executable = process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine');
-    const startupArgument = `--startup-%s-${require('node:crypto').randomUUID()}`;
-    const engine = spawn(executable, ['--no-ui', startupArgument], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const engine = spawn(executable, ['--no-ui'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const exit = once(engine, 'exit');
     let output = '';
     let portResolve;
@@ -637,11 +710,11 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         const preservedText = `uid-preserved-test-${logUid}`;
         const generatedText = `uid-generated-test-${logUid}`;
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
         }, { messageId: 61 }));
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_PROJECT_CLOSING_REQUEST,
         }, { messageId: 65 }));
         const closingStatuses = schema.lookupType('fray.ProjectClosingStatuses');
@@ -654,7 +727,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         const receiptType = schema.lookupType('fray.Receipt');
         const main = message.ProcessKind.PROCESS_KIND_ELECTRON_MAIN;
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_TEST,
         }, { messageId: 66, payloadType: message.PayloadType.PAYLOAD_TYPE_CUSTOM }, Buffer.from('console')));
         const consoleFrames = (operation) => engineFrames.filter((f) => f.prefix.operationId === operation);
@@ -678,7 +751,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         receiptType.encode(receiptType.fromObject({ uid, flags, sender: renderer, destination: main,
             operation: message.Command.COMMAND_TEST })).finish()));
         const toMain = (id, flags) => client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: main, operationId: message.Command.COMMAND_TEST,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: main, operationId: message.Command.COMMAND_TEST,
         }, { messageId: id, flags }));
         toMain(71, 2);
         toMain(72, 0);
@@ -711,7 +784,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         // A notification is logged and added to the Console as a notification entry, not as a command.
         const notificationType = schema.lookupType('fray.Notification');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_NOTIFY,
         }, { messageId: 77, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_NOTIFICATION },
@@ -727,7 +800,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         const projectPath = path.join(closingRoot, 'ClosingProject');
         const createRequest = schema.lookupType('fray.ProjectCreateRequest');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
         }, { messageId: 67, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
@@ -752,7 +825,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         const silentLayoutUid = 'a5'.repeat(16);
         const layout = schema.lookupType('fray.LayoutChanged');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: layoutUid,
         }, { messageId: 801, targetProject: projectPath, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
@@ -763,7 +836,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             projectId);
 
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: archiveTargetUid,
         }, { messageId: 805, targetProject: `${projectPath}.fry`, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
@@ -774,7 +847,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             projectId);
 
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LAYOUT_CHANGED, uid: silentLayoutUid,
         }, { messageId: 806, targetProject: projectPath, flags: schema.lookupEnum('fray.MessageFlag').values.MESSAGE_FLAG_NO_CONSOLE,
             payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: message.MessageType.MESSAGE_TYPE_LAYOUT_CHANGED },
@@ -789,7 +862,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         receiptType.encode(receiptType.fromObject({ uid: layoutUid, sender: renderer, destination: main,
             operation: message.Command.COMMAND_TEST })).finish()));
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_NOTIFY, uid: notificationUid,
         }, { messageId: 803, targetProject: projectId, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_NOTIFICATION },
@@ -800,7 +873,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             projectId);
 
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LOG_PAGE_REQUEST,
         }, { messageId: 804, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST },
@@ -829,7 +902,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             e.title === 'COMMAND_PROJECT_CREATE_RESULT' && e.sender === message.ProcessKind.PROCESS_KIND_ENGINE && e.status === 1),
         'the Console add for an Engine command');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
         }, { messageId: 68, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
@@ -842,7 +915,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.match(createResults().find((result) => result.requestId.toString() === '68').error, /already open/i);
         const missingPath = path.join(closingRoot, 'Missing');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
         }, { messageId: 70, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
@@ -852,7 +925,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.match(createResults().find((result) => result.requestId.toString() === '70').error, /no longer exists/i);
         const closeRequest = schema.lookupType('fray.ProjectCloseRequest');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CLOSE_PROJECT,
         }, { messageId: 69, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CLOSE_REQUEST },
@@ -866,7 +939,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.deepEqual(finished.projects, []);
         assert.ok(BigInt(finished.revision.toString()) > BigInt(closing.revision.toString()));
         const sendLog = (text, uid) => client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LOG_ENTRY, uid,
         }, { messageId: 62, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY },
@@ -885,7 +958,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.notEqual(generated.uid, '00000000000000000000000000000000');
         assert.notEqual(generated.uid, logUid);
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_LOG_PAGE_REQUEST,
         }, { messageId: 63, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST },
@@ -897,19 +970,20 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             logPage.decode(f.payload).requestId.toString() === '123').payload);
         assert.equal(history.entries.find((entry) => entry.text === preservedText).uid, logUid);
         assert.equal(history.entries.find((entry) => entry.text === generatedText).uid, generated.uid);
-        const startup = history.entries.find((entry) => entry.text.includes(startupArgument));
-        assert.ok(startup, 'startup arguments must be persisted');
-        assert.match(startup.uid, /^[0-9a-f]{32}$/);
+        const ipcStart = history.entries.findLast((entry) => entry.text === 'Constructed IPCManager.');
+        assert.ok(ipcStart, 'IPC construction must be persisted');
+        assert.match(ipcStart.uid, /^[0-9a-f]{32}$/);
         // The application session opens with its divider row, ahead of every other line.
-        const sessionStart = history.entries.find((entry) => entry.kind === 4);
-        assert.equal(sessionStart.text, 'Fray');
-        assert.ok(BigInt(sessionStart.arrivedUs.toString()) < BigInt(startup.arrivedUs.toString()));
-        assert.ok(history.entries.some((entry) => entry.text === 'Starting Engine.' &&
-            BigInt(entry.arrivedUs.toString()) > BigInt(startup.arrivedUs.toString())));
+        const sessionStart = history.entries.findLast((entry) => entry.kind === 4 && entry.text === 'Fray');
+        const engineStart = history.entries.findLast((entry) => entry.text === 'Starting Engine.');
+        assert.ok(sessionStart, 'application session start must be persisted');
+        assert.ok(engineStart, 'Engine startup must be persisted');
+        assert.ok(BigInt(sessionStart.arrivedUs.toString()) < BigInt(engineStart.arrivedUs.toString()));
+        assert.ok(BigInt(engineStart.arrivedUs.toString()) < BigInt(ipcStart.arrivedUs.toString()));
 
         const heldPath = path.join(closingRoot, 'HeldDuringShutdown');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
         }, { messageId: 71, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
@@ -919,7 +993,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.equal(createResults().find((result) => result.requestId.toString() === '71').status, 1);
         fs.mkdirSync(`${heldPath}.fry`);
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CLOSE_PROJECT,
         }, { messageId: 72, targetProject: heldPath, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CLOSE_REQUEST },
@@ -933,7 +1007,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.equal(closeResults().find((result) => result.requestId.toString() === '72').success, false);
         const plainPath = path.join(closingRoot, 'ClosedWithId');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CREATE_PROJECT,
         }, { messageId: 73, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CREATE_REQUEST },
@@ -941,7 +1015,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         await waitUntil(() => createResults().some((result) => result.requestId.toString() === '73'),
             'second project creation');
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.Command.COMMAND_CLOSE_PROJECT,
         }, { messageId: 74, targetProject: plainPath, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_PROJECT_CLOSE_REQUEST },

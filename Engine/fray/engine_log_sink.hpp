@@ -1,10 +1,10 @@
 /**
  * @file
- * @brief Keeps Engine log lines available before the application and IPC managers are ready.
+ * @brief Keeps Engine log lines available before their recording path is ready.
  * Buffering startup logs prevents early diagnostics from being lost before the normal recording path exists.
- * The sink captures owned log data, replays it on attachment, and routes later entries through the application manager.
+ * The sink captures owned log data, replays it on attachment, and submits later entries to a recording function.
  * Like a temporary inbox opened before an office is staffed, it holds early notes until they can be processed.
- * See fray::log::EngineLogSink::Attachment for connecting the managers.
+ * See fray::log::EngineLogSink::Attachment for connecting the recording path.
  */
 
 #ifndef _FRAY_ENGINE_LOG_SINK_HPP_
@@ -18,24 +18,23 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "log_manager.hpp"
-#include "fray_manager.hpp"
-#include "ipc_manager.hpp"
 
 namespace fray
 {
     namespace log
     {
         /**
-         * @brief Captures startup log entries and submits later entries through the attached managers.
+         * @brief Captures startup log entries and submits later entries through an attached recorder.
          * Startup can produce logs before storage and renderer forwarding are available, so a temporary buffer
-         * preserves early entries. A shared callback state holds the buffer and protects manager references,
+         * preserves early entries. A shared callback state holds the buffer and protects the recording function,
          * like an inbox that starts collecting notes before the office opens.
          * See fray::log::EngineLogSink::Attachment for replay and lifetime management.
          *
-         * Construct before startup logging. The attachment must be destroyed before its managers.
+         * Construct before startup logging. The attachment must be destroyed before the recorder's dependencies.
          */
         class EngineLogSink
         {
@@ -62,10 +61,10 @@ namespace fray
             };
 
             /**
-             * @brief Holds the sink's buffer, manager references, and callback-lifetime bookkeeping.
+             * @brief Holds the sink's buffer, recorder, and callback-lifetime bookkeeping.
              * Shared ownership keeps callback state alive while a sink snapshot is in flight.
-             * A mutex protects attachment, forwarding, and active-call state, like a guarded inbox and its ledger.
-             * See fray::log::EngineLogSink::detach for releasing manager references safely.
+             * A mutex protects attachment and active-call state, like a guarded inbox and its ledger.
+             * See fray::log::EngineLogSink::detach for releasing the recorder safely.
              */
             struct State
             {
@@ -75,20 +74,16 @@ namespace fray
                 std::condition_variable idle;
                 /** Startup entries awaiting attachment. */
                 std::vector<Captured> pending;
-                /** Application manager used for recording, or null before attachment or after detachment. */
-                FrayManager* app = nullptr;
-                /** IPC manager used for forwarding, or null before attachment or after detachment. */
-                ipc::IPCManager* ipc = nullptr;
-                /** Number of callbacks currently using manager references. */
+                /** Local recording function, empty before attachment or after detachment. */
+                EngineLogRecorder recorder;
+                /** Number of callbacks currently using the recorder. */
                 std::size_t active = 0;
-                /** Whether subsequent entries may be forwarded through IPC. */
-                bool forwarding = true;
                 /** Whether the sink has stopped accepting calls. */
                 bool detached = false;
             };
 
             /**
-             * @brief Accounts for an in-flight callback until its manager access is complete.
+             * @brief Accounts for an in-flight callback until its recorder access is complete.
              * A scope guard releases the count even if recording exits through an exception.
              * Its destructor decrements the active count and wakes a detaching owner when it reaches zero,
              * like checking an active visitor out of a guarded office. See fray::log::EngineLogSink::detach.
@@ -98,8 +93,8 @@ namespace fray
                 /** Shared state whose active count this guard releases. */
                 std::shared_ptr<State> state;
                 /**
-                 * @brief Releases one callback's active-manager reference on scope exit.
-                 * Decrementing under the mutex lets detachment know when the references are no longer in use.
+                 * @brief Releases one callback's active recorder use on scope exit.
+                 * Decrementing under the mutex lets detachment know when the recorder is no longer in use.
                  * It signals the condition variable when the count reaches zero, like checking out the last
                  * visitor and notifying the office. See fray::log::EngineLogSink::detach for the wait.
                  */
@@ -134,13 +129,13 @@ namespace fray
             std::shared_ptr<State> _state = std::make_shared<State>();
 
             /**
-             * @brief Removes the sink and releases its references to the attached managers.
-             * In-flight local callbacks must finish before those managers can be destroyed safely.
-             * It marks the sink detached, unregisters it, waits for active callbacks, and clears references,
+             * @brief Removes the sink and releases its attached recorder.
+             * In-flight local callbacks must finish before the recorder's dependencies can be destroyed safely.
+             * It marks the sink detached, unregisters it, waits for active callbacks, and clears the recorder,
              * like closing an inbox after its current visitors leave. See fray::log::EngineLogSink::Attachment
              * for the owner that invokes detachment.
              *
-             * Call while both attached managers are still alive, and not from a sink callback.
+             * Call while the recorder's dependencies are still alive, and not from a sink callback.
              */
             void detach()
             {
@@ -158,16 +153,15 @@ namespace fray
                                  _state->pending.size());
                     _state->pending.clear();
                 }
-                _state->app = nullptr;
-                _state->ipc = nullptr;
+                _state->recorder = nullptr;
             }
 
         public:
             /**
-             * @brief Installs the Engine log callback before the managers are created.
+             * @brief Installs the Engine log callback before the recording path is created.
              * Capturing early lines preserves startup diagnostics until a recording path is available.
-             * The callback copies each entry into the pending buffer or passes it to the attached application
-             * manager, like opening an inbox before the office is staffed.
+             * The callback copies each entry into the pending buffer or passes it to the attached recorder,
+             * like opening an inbox before the office is staffed.
              * See fray::log::EngineLogSink::Attachment for replaying the buffer.
              */
             EngineLogSink()
@@ -183,24 +177,20 @@ namespace fray
                     const auto now = std::chrono::system_clock::now().time_since_epoch();
                     Captured entry{level, thread, project, message, static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::microseconds>(now).count()), consoleVisible};
-                    FrayManager* app;
-                    ipc::IPCManager* ipc;
                     {
                         std::lock_guard<std::mutex> lock(state->mutex);
                         if (state->detached)
                             return;
-                        if (!state->app)
+                        if (!state->recorder)
                         {
                             state->pending.push_back(std::move(entry));
                             return;
                         }
-                        app = state->app;
-                        ipc = state->forwarding ? state->ipc : nullptr;
                         ++state->active;
                     }
                     ActiveCall active{state};
-                    app->recordEngineLog(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(), ipc,
-                                         entry.arrivedUs, entry.consoleVisible);
+                    state->recorder(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(),
+                                    entry.arrivedUs, entry.consoleVisible);
                 });
             }
 
@@ -208,7 +198,7 @@ namespace fray
              * @brief Prevents copying the owner of the installed sink.
              * One owner keeps registration and detachment responsibilities unambiguous.
              * The copy constructor is deleted, like assigning an inbox a single custodian.
-             * See fray::log::EngineLogSink::Attachment for the manager lifetime boundary.
+             * See fray::log::EngineLogSink::Attachment for the recorder lifetime boundary.
              */
             EngineLogSink(const EngineLogSink&) = delete;
             /**
@@ -228,12 +218,12 @@ namespace fray
             ~EngineLogSink() { detach(); }
 
             /**
-             * @brief Owns the period during which the sink may use the application and IPC managers.
-             * A scoped attachment makes the managers' lifetime requirement explicit.
-             * Construction attaches them and replays buffered entries; destruction detaches the sink,
+             * @brief Owns the period during which the sink may use a recording function.
+             * A scoped attachment makes the recorder's dependency lifetimes explicit.
+             * Construction attaches it and replays buffered entries; destruction detaches the sink,
              * like staffing an inbox for a defined shift. See fray::log::EngineLogSink for capture behavior.
              *
-             * Declare after the managers so it is destroyed before them.
+             * Declare after the recorder's dependencies so it is destroyed before them.
              */
             class Attachment
             {
@@ -241,31 +231,32 @@ namespace fray
                 EngineLogSink& _sink;
             public:
                 /**
-                 * @brief Attaches live managers and submits buffered startup lines in capture order.
+                 * @brief Attaches a recorder and submits buffered startup lines in capture order.
                  * Replaying the buffer preserves early diagnostics when normal recording becomes available.
                  * Under the sink mutex it checks attachment state, submits pending entries, and stores the
-                 * manager references, like handing the inbox's accumulated notes to its new staff.
-                 * See fray::log::EngineLogSink::stopForwarding for stopping later renderer forwarding.
+                 * recorder, like handing the inbox's accumulated notes to its new staff.
+                 * See fray::log::EngineLogSink::detach for the lifetime boundary.
                  * @param sink Startup sink that must outlive this attachment.
-                 * @param app Manager that owns entry preparation and persistence.
-                 * @param ipc Manager used for Console delivery.
+                 * @param recorder Local recording function whose dependencies must outlive this attachment.
+                 * @throws std::invalid_argument If the recorder is empty.
                  * @throws std::logic_error If the sink is already attached or detached.
                  */
                 Attachment(
                     EngineLogSink& sink,
-                    FrayManager& app,
-                    ipc::IPCManager& ipc)
+                    EngineLogRecorder recorder)
                     : _sink(sink)
                 {
                     std::lock_guard<std::mutex> lock(sink._state->mutex);
-                    if (sink._state->app || sink._state->detached)
+                    if (!recorder)
+                        throw std::invalid_argument("Engine log recorder must not be empty.");
+                    if (sink._state->recorder || sink._state->detached)
                         throw std::logic_error("Engine log sink is already attached or detached.");
+                    SinkSuppression suppression;
                     for (const auto& entry : sink._state->pending)
-                        app.recordEngineLog(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(), &ipc,
-                                            entry.arrivedUs, entry.consoleVisible);
+                        recorder(entry.level.c_str(), entry.thread, entry.project, entry.text.c_str(),
+                                 entry.arrivedUs, entry.consoleVisible);
                     sink._state->pending.clear();
-                    sink._state->app = &app;
-                    sink._state->ipc = &ipc;
+                    sink._state->recorder = std::move(recorder);
                 }
                 /**
                  * @brief Prevents copying the scoped attachment.
@@ -283,24 +274,13 @@ namespace fray
                 Attachment& operator=(const Attachment&) = delete;
                 /**
                  * @brief Detaches the sink when the attachment scope ends.
-                 * Detachment prevents callbacks from using managers after they are destroyed.
+                 * Detachment prevents callbacks from using the recorder after its dependencies are destroyed.
                  * It delegates to the sink's cleanup, like closing the inbox at the end of the staff's shift.
                  * See fray::log::EngineLogSink::detach for the callback wait.
                  */
                 ~Attachment() { _sink.detach(); }
             };
 
-            /**
-             * @brief Stops passing the IPC manager to subsequent Engine log recordings.
-             * Shutdown can continue recording logs after renderer forwarding is no longer appropriate.
-             * It clears the forwarding flag under the mutex, like closing the delivery window while keeping the
-             * inbox open. See fray::log::EngineLogSink::Attachment for the attached managers.
-             */
-            F_void stopForwarding()
-            {
-                std::lock_guard<std::mutex> lock(_state->mutex);
-                _state->forwarding = false;
-            }
         };
     }
 }

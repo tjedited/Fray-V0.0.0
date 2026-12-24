@@ -19,6 +19,19 @@
 
 namespace fray
 {
+    inline void FrayManager::startLoading(
+        const std::string& name,
+        const std::string& version,
+        const std::string& styleRegistry,
+        const std::string& windowSizes)
+    {
+        auto& ipc = configuredIPC();
+        _startup->start(
+            [&ipc](const message::FrameOptions& options) { ipc.sendBuilt(options); },
+            [this] { return shutdownPhase() == ShutdownPhase::running; },
+            name, version, styleRegistry, windowSizes);
+    }
+
     // Defined in project_message_handler.hpp.
     inline message::FrameOptions projectPreferencesFrame(
         const std::string& id,
@@ -106,6 +119,7 @@ namespace fray
      * @param edit Renderer edit identity, or zero for a snapshot.
      * @param error Operation error to report, or empty on success.
      * @param snapshotId Renderer snapshot identity, or zero for unsolicited snapshots.
+     * @param styleEdit Registry edit identity for a coordinated save, or zero.
      */
     inline void sendStyleWorkbench(
         FrayManager& application,
@@ -113,7 +127,8 @@ namespace fray
         F_ulong renderer,
         std::uint64_t edit = 0,
         const std::string& error = "",
-        std::uint64_t snapshotId = 0)
+        std::uint64_t snapshotId = 0,
+        std::uint64_t styleEdit = 0)
     {
         std::optional<history::Node> head;
         std::string drafts;
@@ -122,13 +137,17 @@ namespace fray
         workbench.set_save(edit != 0);
         workbench.set_edit(edit);
         workbench.set_snapshot_id(snapshotId);
-        if (application.readApplicationStyleWorkbench(head, drafts, epoch) != errors::NONE)
+        workbench.set_style_edit(styleEdit);
+        std::string styles;
+        if (application.readApplicationStyleWorkbench(head, drafts, epoch,
+            styleEdit || snapshotId ? &styles : nullptr) != errors::NONE)
             workbench.set_error("Could not read the style workbench. See the Engine log.");
         else
         {
             workbench.set_epoch(epoch);
             if (head) workbench.set_columns(head->payload);
             workbench.set_drafts(drafts);
+            workbench.set_styles(styles);
             workbench.set_error(error);
         }
         message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_STYLE_WORKBENCH, renderer};
@@ -193,6 +212,7 @@ namespace fray
      * @param target Restored node, or empty when no action was selected.
      * @param error Error text, or empty on success.
      * @param epoch Database generation for an application-domain restoration, otherwise zero.
+     * @param paired Optional partner restored by a linked style/layout action.
      */
     inline void sendCombinedHistoryResult(
         ipc::IPCManager& ipc,
@@ -200,7 +220,8 @@ namespace fray
         const HistoryStep& request,
         const std::optional<history::Node>& target,
         const std::string& error = "",
-        std::uint64_t epoch = 0)
+        std::uint64_t epoch = 0,
+        const std::optional<history::Node>& paired = std::nullopt)
     {
         HistoryRestored result;
         result.set_id(request.project_id());
@@ -214,6 +235,11 @@ namespace fray
             result.set_domain(target->domain);
             result.set_revision(target->revision);
             result.set_payload(target->payload);
+            if (paired)
+            {
+                result.set_style_registry(target->domain == applicationStyleDomain ? target->payload : paired->payload);
+                result.set_workbench_columns(target->domain == applicationStyleWorkbenchDomain ? target->payload : paired->payload);
+            }
         }
         message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_HISTORY_RESTORED, renderer};
         options.payload = result.SerializeAsString();
@@ -244,6 +270,31 @@ namespace fray
         const history::Selection& selected,
         std::uint64_t epoch)
     {
+        if (selected.step && (selected.step->action.domain == applicationStyleDomain ||
+            selected.step->action.domain == applicationStyleWorkbenchDomain))
+        {
+            std::optional<history::Node> paired;
+            if (application.applicationHistory().partner(selected.step->action, paired) != errors::NONE)
+            {
+                sendCombinedHistoryResult(ipc, renderer, request, std::nullopt, "Could not read linked style history.");
+                return;
+            }
+            if (paired)
+            {
+                std::vector<history::Node> restored;
+                if (request.style_epoch() != epoch || request.workbench_epoch() != epoch ||
+                    application.stepApplicationStyleGroup(request.direction() == HISTORY_DIRECTION_REDO,
+                        selected, epoch, request.project_id(), request.style_before(), request.workbench_before(),
+                        restored) != errors::NONE || restored.size() != 2)
+                {
+                    sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
+                        "Could not restore linked styles and slots. See the Engine log.");
+                    return;
+                }
+                sendCombinedHistoryResult(ipc, renderer, request, restored[0], "", epoch, restored[1]);
+                return;
+            }
+        }
         if (selected.step && selected.step->action.domain == applicationStyleDomain)
         {
             if (!request.style_epoch() || request.style_epoch() != epoch)
@@ -636,6 +687,27 @@ namespace fray
     }
 
     /**
+     * @brief Queues a restoration failure for the main renderer.
+     * Session and individual project failures need the same destination and result format.
+     * It forwards the available path and error through the project-result sender, like addressing each notice to the same desk.
+     * See fray::sendProjectOpenResult for message construction.
+     * @param ipc IPC manager used to queue the result.
+     * @param path Project path, or empty for a session-level failure.
+     * @param result Original restoration error.
+     * @return The original error, not message-delivery status.
+     */
+    inline F_err sendProjectRestoreFailure(
+        ipc::IPCManager& ipc,
+        const std::string& path,
+        F_err result)
+    {
+        sendProjectOpenResult(ipc,
+            FrayManager::OpeningOrigin{PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID, 0, false},
+            path, result);
+        return result;
+    }
+
+    /**
      * @details Restored projects with errors are reported to the main renderer; successful or still-open projects can trigger
      * an active-project announcement.
      */
@@ -650,8 +722,7 @@ namespace fray
             if (status.origin)
                 sendProjectOpenResult(ipc, *status.origin, status.path, *status.result);
             else if (status.restoring && *status.result != errors::NONE)
-                sendProjectOpenResult(ipc, OpeningOrigin{PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID, 0, false},
-                                      status.path, *status.result);
+                sendProjectRestoreFailure(ipc, status.path, *status.result);
             if ((*status.result == errors::NONE || status.remainsOpen) && (status.origin || status.restoring))
                 announceActiveProject(ipc);
         });
@@ -659,15 +730,17 @@ namespace fray
 
     /**
      * @details Saved paths must be absolute and distinct, and the active identity must belong to the saved session.
-     * Individual open failures are reported asynchronously.
+     * Session failures are queued for the renderer before returning; individual open failures are reported asynchronously.
      */
-    inline F_err FrayManager::restoreProjects(
-        ipc::IPCManager& ipc)
+    inline F_err FrayManager::restoreProjects()
     {
+        auto& ipc = configuredIPC();
         bool enabled = false;
         F_err result = get("application.preferences.reopenProjectsOnLaunch", enabled);
-        if (result != errors::NONE || !enabled)
-            return result;
+        if (result != errors::NONE)
+            return sendProjectRestoreFailure(ipc, "", result);
+        if (!enabled)
+            return errors::NONE;
         state::StateManager::Binary bytes;
         result = get("application.session.lastOpenProjects", bytes);
         if (result == errors::STATE_NOT_FOUND)
@@ -677,7 +750,7 @@ namespace fray
             !session.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())))
         {
             log::engineError("Cannot restore projects: saved session is invalid.");
-            return errors::FAILED_LOAD_STATE;
+            return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
         }
         std::unordered_set<std::string> paths;
         std::unordered_set<std::string> ids;
@@ -689,7 +762,7 @@ namespace fray
                 !paths.insert(path.lexically_normal().string()).second)
             {
                 log::engineError("Cannot restore projects: saved project identity or path is invalid.");
-                return errors::FAILED_LOAD_STATE;
+                return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
             }
             ids.insert(project.id());
         }
@@ -697,7 +770,7 @@ namespace fray
             (!session.projects().empty() && !ids.count(session.active_id())))
         {
             log::engineError("Cannot restore projects: saved active project is invalid.");
-            return errors::FAILED_LOAD_STATE;
+            return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
         }
         watchProjectOpenings(ipc);
         if (!postApplication([this, &ipc, session]
@@ -715,13 +788,12 @@ namespace fray
                 const F_err opened = openProject(project.path(), files::ConflictChoice::Ask, true,
                                                  files::OpenMode::OpenExisting, std::nullopt, order, project.id());
                 if (opened != errors::NONE)
-                    sendProjectOpenResult(ipc, OpeningOrigin{PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID, 0, false},
-                                          project.path(), opened);
+                    sendProjectRestoreFailure(ipc, project.path(), opened);
             }
         }))
         {
             log::engineError("Cannot queue project restoration: application worker is stopping.");
-            return errors::FAILED_OPEN_PROJECT;
+            return sendProjectRestoreFailure(ipc, "", errors::FAILED_OPEN_PROJECT);
         }
         return errors::NONE;
     }
@@ -820,7 +892,7 @@ namespace fray
                 log::engineError("Cannot show loading window: invalid readiness intent.");
                 return;
             }
-            ipc.loadingReadyToShow();
+            _startup->loadingReadyToShow();
             return;
         }
         if (prefix.operationId == COMMAND_MAIN_FRAME_READY)
@@ -833,7 +905,7 @@ namespace fray
                 log::engineError("Cannot record main frame readiness: invalid announcement.");
                 return;
             }
-            ipc.mainFrameIsReady();
+            _startup->mainFrameIsReady();
             return;
         }
         if (prefix.operationId == COMMAND_STARTUP_FAILED)
@@ -848,7 +920,7 @@ namespace fray
                 log::engineError("Cannot record startup failure: invalid announcement.");
                 return;
             }
-            ipc.startupFailed(failure.error());
+            _startup->startupFailed(failure.error());
             return;
         }
         if (prefix.operationId == COMMAND_NOTIFY)
@@ -941,10 +1013,13 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_STYLE_WORKBENCH ||
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 !request.error().empty() ||
-                (request.save() ? (request.edit() == 0 || request.epoch() == 0 || request.snapshot_id() != 0)
+                (request.save() ? (request.edit() == 0 || request.epoch() == 0 || request.snapshot_id() != 0 ||
+                                   ((request.style_edit() != 0) != !request.styles_before().empty()) ||
+                                   request.styles_before().empty() != request.styles().empty())
                                 : (request.edit() != 0 || request.epoch() != 0 ||
                                    !request.before().empty() || !request.columns().empty() ||
-                                   !request.drafts_before().empty() || !request.drafts().empty())))
+                                   !request.drafts_before().empty() || !request.drafts().empty() ||
+                                   request.style_edit() != 0 || !request.styles_before().empty() || !request.styles().empty())))
             {
                 log::engineError("Cannot handle style workbench: invalid request.");
                 return;
@@ -954,17 +1029,18 @@ namespace fray
             {
                 const F_err result = request.save()
                     ? recordApplicationStyleWorkbench(request.before(), request.columns(),
-                                                      request.drafts_before(), request.drafts(), request.epoch())
+                                                      request.drafts_before(), request.drafts(), request.epoch(),
+                                                      request.styles_before(), request.styles())
                     : errors::NONE;
                 if (result != errors::NONE)
                     log::engineError("Cannot update style workbench: %s", errors::description(result));
                 sendStyleWorkbench(*this, ipc, renderer, request.edit(), result == errors::NONE ? "" :
-                    "Could not save the style workbench.", request.snapshot_id());
+                    "Could not save the style workbench.", request.snapshot_id(), request.style_edit());
             }))
             {
                 log::engineError("Cannot handle style workbench: application worker is stopping.");
                 sendStyleWorkbench(*this, ipc, renderer, request.edit(),
-                                   "Style workbench is unavailable during shutdown.", request.snapshot_id());
+                                   "Style workbench is unavailable during shutdown.", request.snapshot_id(), request.style_edit());
             }
             return;
         }
@@ -1599,7 +1675,7 @@ namespace fray
         LogEntry payload;
         toProto(entry, payload);
         message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_ENTRY, message::MAIN_WINDOW_ID};
-        if (includeLoading && ipc.loadingWindowActive())
+        if (includeLoading && _startup->loadingWindowActive())
         {
             options.destination = PROCESS_KIND_MULTICAST;
             options.destinationId = 0;
@@ -1609,7 +1685,7 @@ namespace fray
         options.payload = payload.SerializeAsString();
         options.payloadType = PAYLOAD_TYPE_PROTOBUF;
         options.messageType = MESSAGE_TYPE_LOG_ENTRY;
-        options.ttlMs = includeLoading && ipc.loadingWindowActive() ? 0 : 5000;
+        options.ttlMs = includeLoading && _startup->loadingWindowActive() ? 0 : 5000;
         ipc.sendBuilt(options);
     }
 

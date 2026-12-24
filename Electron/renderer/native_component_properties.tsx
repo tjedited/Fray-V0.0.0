@@ -49,25 +49,29 @@ interface PropertyTarget {
 /**
  * Identifies a property in one comparison column and interaction state.
  * The key distinguishes duplicate variants and preserves their independent selection.
+ * Drawer prefixes distinguish layer properties without inventing new preview identities.
  * It labels a single cell, like an address on a grid; see {@link NativeComparisonProperties}.
  * @param column Comparison column.
  * @param property CSS property name.
  * @returns Stable serialized cell identity.
  */
 function propertyKey(column: ComponentPropertyColumn, property: string): string {
-  return JSON.stringify([column.id, column.component, column.variant.id, column.state, property]);
+  return JSON.stringify([column.id, column.component, column.variant.id, column.state,
+    column.propertyKeyPrefix ? JSON.stringify([column.propertyKeyPrefix, property]) : property]);
 }
 
 /**
  * Addresses a remembered custom color independently of comparison columns.
  * The variant and state identify the underlying property even when it appears in several columns.
+ * A drawer prefix keeps each slot's remembered image separate from its neighboring layers.
  * This labels the same color card from each view; see {@link propertyKey}.
  * @param column Component variant and interaction state.
  * @param property CSS property name.
  * @returns Stable Engine scratchpad identity.
  */
 function colorMemoryKey(column: ComponentPropertyColumn, property: string): string {
-  return JSON.stringify([column.component, column.variant.id, column.state, property]);
+  return JSON.stringify([column.component, column.variant.id, column.state,
+    column.propertyKeyPrefix ? JSON.stringify([column.propertyKeyPrefix, property]) : property]);
 }
 
 const lengths: ScrubbingRules = {
@@ -417,18 +421,29 @@ const spacingGroups = (['padding', 'margin'] as const).map((base) => ({
   properties: sides.map((suffix) => ({ name: `${base}${suffix}`, label: `${base}${suffix}`, rules: base === 'margin' ? margins : lengths })),
 }));
 const spacing: readonly Property[] = spacingGroups.flatMap((group) => group.properties);
-const background: Property[] = [
+const background: readonly Property[] = [
   'background', 'background-color', 'background-image', 'background-position', 'background-position-x',
   'background-position-y', 'background-size', 'background-repeat', 'background-attachment', 'background-origin',
   'background-clip', 'background-blend-mode',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
-const borders: Property[] = [
-  'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
-  'border-inline', 'border-block', 'border-image', 'border-collapse',
-  ...['top', 'right', 'bottom', 'left', 'inline-start', 'inline-end', 'block-start', 'block-end']
-    .flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`)),
-  'border-image-source', 'border-image-slice', 'border-image-width', 'border-image-outset', 'border-image-repeat',
-].map((name) => ({ name, label: name, rules: numericProperties[name] }));
+const borderGroups = [
+  { title: 'Physical borders', properties: [
+    'border', 'border-width', 'border-style', 'border-color', 'border-top', 'border-right', 'border-bottom', 'border-left',
+    ...['top', 'right', 'bottom', 'left'].flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`)),
+  ] },
+  { title: 'Logical borders', properties: [
+    'border-inline', 'border-block',
+    ...['inline-start', 'inline-end', 'block-start', 'block-end']
+      .flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`)),
+  ] },
+  { title: 'Border image', properties: [
+    'border-image', 'border-image-source', 'border-image-slice', 'border-image-width', 'border-image-outset', 'border-image-repeat',
+  ] },
+  { title: 'Table borders', properties: ['border-collapse'] },
+].map((group) => ({
+  ...group, properties: group.properties.map((name) => ({ name, label: name, rules: numericProperties[name] })),
+}));
+const borders: readonly Property[] = borderGroups.flatMap((group) => group.properties);
 const cornerRadius: Property[] = [
   'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius',
   'border-bottom-left-radius', 'border-start-start-radius', 'border-start-end-radius',
@@ -754,6 +769,22 @@ export interface ComponentPropertyColumn {
   visible?: boolean;
   /** Selects this column for previews and compact properties. */
   onPreview: () => void;
+  /** Namespaces child properties without changing the comparison column or shared variant identity. */
+  propertyKeyPrefix?: string;
+  /** Leaves a layer's missing value column blank rather than displaying CSS defaults. */
+  empty?: boolean;
+}
+
+/**
+ * Restricts a layer drawer to its own properties and persistence.
+ * Ordinary controls still own editing, selection, and menus; the caller interprets their assignments.
+ * This is a smaller catalog with its own filing address; see NativeComparisonProperties.
+ */
+export interface ComponentPropertyScope {
+  id: string;
+  names: readonly string[];
+  selectedColumns: ReadonlySet<string>;
+  apply: (updates: readonly ComponentPropertyUpdate[], gesture?: symbol, source?: ComponentPropertyUpdate) => void;
 }
 
 /**
@@ -918,10 +949,12 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * @param props.shortWide Whether to show the short-wide scrolling catalog.
  * @param props.rememberedColors Persisted custom colors shared across comparison columns.
  * @param props.onRememberColor Persists a custom color before a keyword replaces it.
+ * @param props.backgroundEditor Saved layer board replacing flat image-list controls.
+ * @param props.propertyScope Restricts a child layer catalog and routes edits to that layer.
  * @returns Shared property catalog and column values.
  */
 export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDrafts, resetSignal, component, hub, builtins, ready,
-  comparison = false, shortWide = false, rememberedColors, onRememberColor }: {
+  comparison = false, shortWide = false, rememberedColors, onRememberColor, backgroundEditor, propertyScope }: {
   columns: readonly ComponentPropertyColumn[];
   hasAnyDraft: boolean;
   drafts: ReadonlyMap<string, string>;
@@ -935,20 +968,29 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   shortWide?: boolean;
   rememberedColors?: ReadonlyMap<string, string>;
   onRememberColor?: (key: string, value: string) => void;
+  backgroundEditor?: React.ReactNode;
+  propertyScope?: ComponentPropertyScope;
 }): React.JSX.Element {
   const showPrompt = usePrompts();
   const fonts = useSystemFonts();
-  const [category, setCategory] = useState<Category>('Dimensions');
+  const [category, setCategory] = useState<Category>(propertyScope ? 'Background' : 'Dimensions');
   const [activeProperties, setActiveProperties] = useState<Partial<Record<Category, string>>>({});
   const [customNames, setCustomNames] = useState<readonly string[]>([]);
   const [customName, setCustomName] = useState('');
   const [nameError, setNameError] = useState('');
   const [modes, setModes] = useState<ReadonlyMap<string, 'css' | 'graphical'>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const scopeSelection = propertyScope ? JSON.stringify([propertyScope.id, [...propertyScope.selectedColumns].sort(),
+    columns.map((column) => [column.id, column.component, column.variant.id, column.state])]) : '';
+  useLayoutEffect(() => {
+    if (propertyScope) setSelected(new Set(columns.flatMap((column) => !column.empty && propertyScope.selectedColumns.has(column.id)
+      ? propertyScope.names.map((name) => propertyKey(column, name)) : [])));
+  }, [scopeSelection]);
   const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
   const [linkedAxes, setLinkedAxes] = useState<ReadonlySet<string>>(new Set());
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set(['Size', 'Padding']));
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(
+    new Set(['Size', 'Padding', 'Physical borders']));
   const [localColors, setLocalColors] = useState<ReadonlyMap<string, string>>(new Map());
   /**
    * Retains a property's custom color before selecting a keyword.
@@ -1019,7 +1061,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       if (event.button !== 0) return;
       if (pendingOutside !== undefined) window.clearTimeout(pendingOutside);
       if (event.target instanceof Element && propertiesRef.current?.contains(event.target)) {
-        if (event.target.closest('.style-editor-property-row')) return;
+        if (event.target.closest('.style-editor-property-row')?.closest('.style-editor-native-properties') === propertiesRef.current) return;
       }
       pendingOutside = window.setTimeout(() => {
         pendingOutside = undefined;
@@ -1098,7 +1140,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const propertyGroups: Partial<Record<Category, readonly Property[]>> = {
     Dimensions: dimensions,
     'Padding and margin': spacing,
-    Background: background,
+    Background: backgroundEditor ? background.filter((property) => property.name === 'background-color' ||
+      columns.some((column) => drafts.has(propertyKey(column, property.name)))) : background,
     Borders: borders,
     'Corner radius': cornerRadius,
     Outline: outline,
@@ -1125,16 +1168,16 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     ? [...new Set([...customProperties(hub.current().variants),
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
       .sort().map((name) => ({ name, label: name }))
-    : visiblePropertyGroups[category] ?? [];
+    : (visiblePropertyGroups[category] ?? []).filter((property) => !propertyScope || propertyScope.names.includes(property.name));
   const activeProperty = properties.find((property) => property.name === activeProperties[category]) ?? properties[0];
   const allProperties = [...Object.values(visiblePropertyGroups).flatMap((group) => group ?? []),
     ...[...new Set([...customProperties(hub.current().variants),
       ...columns.flatMap((column) => customProperties(column.hub.current().variants)), ...customNames])]
       .sort().map((name) => ({ name, label: name }))];
   const targets: PropertyTarget[] = allProperties.flatMap((property) =>
-    columns.map((column) => ({ property, column, key: propertyKey(column, property.name) })));
+    columns.filter((column) => !column.empty).map((column) => ({ property, column, key: propertyKey(column, property.name) })));
   const visibleTargets = properties.flatMap((property) =>
-    columns.map((column) => propertyKey(column, property.name)));
+    columns.filter((column) => !column.empty).map((column) => propertyKey(column, property.name)));
 
   /**
    * Lists property cells currently displayed by this grid.
@@ -1293,7 +1336,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         seen.add(identity);
         updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: property.name, value });
       }
-      updateComponentProperties(updates, gesture);
+      if (propertyScope) {
+        const source = assignments.find(({ target }) => target.key === sourceDraft);
+        propertyScope.apply(updates, gesture, source ? {
+          component: source.target.column.component, variantId: source.target.column.variant.id,
+          state: source.target.column.state, property: source.target.property.name, value: source.value,
+        } : undefined);
+      }
+      else updateComponentProperties(updates, gesture);
       setError('');
       return true;
     } catch (problem) {
@@ -1405,6 +1455,12 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       const variantId = variant.id;
       if (!column.ready) throw new Error('The component or comparison workbench is not ready for edits.');
       if (column.hasDraft(variantId, state)) throw new Error('Finish or discard the raw CSS draft before editing properties.');
+      if (propertyScope) {
+        const update = { component, variantId, state, property, value };
+        propertyScope.apply([update], undefined, update);
+        setError('');
+        return true;
+      }
       const current = hub.current().variants.find((variant) => variant.id === variantId);
       if (!current) throw new Error('The selected variant is no longer available.');
       if (current.id.startsWith('custom-')) {
@@ -1540,6 +1596,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         const identity = JSON.stringify([column.component, column.variant.id, column.state, property.name]);
         if (seen.has(identity)) continue;
         seen.add(identity);
+        if (propertyScope) {
+          updates.push({ component: column.component, variantId: column.variant.id, state: column.state,
+            property: property.name, value: '' });
+          continue;
+        }
         const snapshot = column.hub.current();
         const css = column.variant.id.startsWith('custom-')
           ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
@@ -1548,7 +1609,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           updates.push({ component: column.component, variantId: column.variant.id, state: column.state, property: name, value: '' });
         }
       }
-      updateComponentProperties(updates);
+      if (propertyScope) propertyScope.apply(updates);
+      else updateComponentProperties(updates);
       setControlResets((previous) => {
         const next = new Map(previous);
         for (const { key } of chosen) next.set(key, (next.get(key) ?? 0) + 1);
@@ -1633,7 +1695,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   return (
-    <section ref={propertiesRef} className="style-editor-native-properties" data-short-wide={shortWide || undefined} tabIndex={-1}
+    <section ref={propertiesRef} className={`style-editor-native-properties${propertyScope ? ' style-editor-layer-properties' : ''}`}
+      data-short-wide={shortWide || undefined} tabIndex={-1}
       aria-label={`${component[0].toUpperCase()}${component.slice(1)} properties`}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -1677,6 +1740,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           if (!chosen.length) return;
           event.clipboardData.setData('text/plain', chosen.map(targetValue).join('\n'));
           event.preventDefault();
+          event.stopPropagation();
         } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
       }}
       onContextMenu={(event) => {
@@ -1693,6 +1757,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         const key = cell?.dataset.propertyKey ?? rowKeys[0];
         if (!key || (cell ? !event.currentTarget.contains(cell) : !row || !event.currentTarget.contains(row))) return;
         event.preventDefault();
+        event.stopPropagation();
         try {
           if (!window.frayBridge) throw new Error('Native property menu is unavailable: renderer bridge is missing.');
           const preserve = cell ? selected.has(key) : rowKeys.every((rowKey) => selected.has(rowKey));
@@ -1729,14 +1794,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           const editCss = values.some((target) => modes.get(target.key) !== 'css');
           const canReset = resetTargets.length > 0 && resetTargets.every(({ column }) =>
             column.ready && !column.hasDraft(column.variant.id, column.state)) &&
-            resetTargets.some(({ column, property, key }) => {
+            (propertyScope !== undefined || resetTargets.some(({ column, property, key }) => {
               const snapshot = column.hub.current();
               const css = column.variant.id.startsWith('custom-')
                 ? snapshot.variants.find((variant) => variant.id === column.variant.id)?.styles[column.state] ?? ''
                 : snapshot.builtInOverrides.find((item) => item.id === column.variant.id)?.styles[column.state] ?? '';
               return drafts.has(key) || componentDraftKeys(drafts, key).length > 0 ||
                 resetDeclarationNames(css, property.name).length > 0;
-            });
+            }));
           propertyMenu.current = { id, keys: new Set(values.map((target) => target.key)), targets: values,
             resetTargets, canReset, mode: editCss ? 'css' : 'graphical' };
           const colorField = event.target.closest<HTMLElement>('[data-color-menu-id]');
@@ -1753,15 +1818,16 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       onPaste={(event) => {
         if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || !selected.size) return;
         event.preventDefault();
+        event.stopPropagation();
         pasteProperties(event.clipboardData.getData('text/plain'), selected);
       }}>
-      <nav className="style-editor-property-categories" aria-label="Property categories">
+      {!propertyScope && <nav className="style-editor-property-categories" aria-label="Property categories">
         {categories.map((name) => (
           <NativeButton variant="fray-button-small" key={name} aria-pressed={category === name}
             onClick={() => setCategory(name)}><NativeText>{name}</NativeText></NativeButton>
         ))}
-      </nav>
-      <div className="style-editor-property-compact">
+      </nav>}
+      {!propertyScope && <div className="style-editor-property-compact">
         <label><NativeText>Category</NativeText>
           <NativeDropdown label="Compact property category" value={category}
             options={categories.map((name) => ({ value: name, label: name }))}
@@ -1786,7 +1852,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               [{ value: '', label: 'No variants' }]}
             onChange={(value) => columns.find((column) => column.id === value)?.onPreview()} />
         </label>}
-      </div>
+      </div>}
       {category === 'Custom' && (
         <form className="style-editor-custom-property" onSubmit={addCustom}>
           <NativeText>Remove user values from {component} variants. Built-in defaults are part of the application and cannot be removed; other components are unchanged.</NativeText>
@@ -1798,12 +1864,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </form>
       )}
       {error && <p className="style-editor-error" role="alert">{error}</p>}
-      {(category === 'Dimensions' ? dimensionGroups : category === 'Padding and margin'
-        ? spacingGroups.map((group) => ({ ...group,
+      {(category === 'Dimensions' ? dimensionGroups :
+        category === 'Padding and margin' || category === 'Borders'
+        ? (category === 'Borders' ? borderGroups : spacingGroups).map((group) => ({ ...group,
           properties: group.properties.filter((property) => shorthandParts(property.name).length === 0) }))
         : [{ title: '', properties }]).map((group) => {
         const rows = group.properties.map((property) => (
-        <div className="style-editor-property-row" key={property.name} data-property-name={property.name} data-current={property.name === activeProperty?.name}
+        <div className="style-editor-property-row" key={property.name} data-property-name={property.name}
+          data-current={propertyScope ? true : property.name === activeProperty?.name}
           onPointerDownCapture={(event) => {
             propertyPointerEvents.current.add(event.nativeEvent);
             if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey ||
@@ -1854,6 +1922,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           <div className="style-editor-property-values"
             style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.filter((column) => column.visible !== false).length)}, minmax(0, 1fr))` }}>
             {columns.map((column) => {
+              if (column.empty) return <div key={column.id} className="style-editor-short-wide-row"
+                data-comparison-visible={column.visible} data-column-id={column.id} aria-label="Empty background slot" />;
               const { variant, state, hub } = column;
               const key = propertyKey(column, property.name);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
@@ -2114,6 +2184,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                             property.name === 'background-image' ? ['linear', 'radial', 'conic'] : undefined}
                           disabled={disabled}
                           keywords={choices} showKeywords={false} implicit={implicit}
+                          opaqueTransparentDefault={!variant.id.startsWith('custom-') &&
+                            !componentDeclarationState(column.hub.current().builtInOverrides
+                              .find((override) => override.id === variant.id)?.styles[state] ?? '', property.name).declared}
                           rememberedColor={(rememberedColors ?? localColors).get(colorMemoryKey(column, property.name))}
                           onRememberColor={(next) => rememberColor(column, property.name, next)}
                           onChange={(next) => { if (!applyLinked(column, property.name, next)) throw new Error('Could not update the color property.'); }} />
@@ -2157,6 +2230,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             return next;
           })}>{rows}</NativeAccordion> : rows;
       })}
+      {category === 'Background' && backgroundEditor}
     </section>
   );
 }

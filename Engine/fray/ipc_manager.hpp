@@ -44,6 +44,8 @@ namespace fray
      */
     namespace ipc
     {
+        /** @brief Requests an available TCP port from the operating system; read the bound port from TCPServer::port(). */
+        inline constexpr F_ushort OS_SELECTED_PORT = 0;
 
         /**
          * @brief Shared, immutable, fully built frame (prefix + header + payload); shared between threads without copying.
@@ -163,7 +165,7 @@ namespace fray
              * The constructor creates the acceptor and records its actual port, like assigning a reception address.
              * See fray::ipc::TCPServer::start for accepting.
              * @param ctx The io_context whose thread will run this server's handlers.
-             * @param port TCP port to listen on; 0 lets the OS pick a free one (read it back with port()).
+             * @param port TCP port to listen on; OS_SELECTED_PORT asks the OS to choose one (read it back with port()).
              * @param manager Owner that receives incoming frames; not owned and must outlive the server.
              */
             TCPServer(
@@ -285,55 +287,6 @@ namespace fray
             boost::asio::io_context _io;
             /** Fires once a second to queue a router sweep and a neighbor-monitor tick. */
             boost::asio::steady_timer _monitorTimer{_io};
-            /** Reports startup that has taken longer than expected. */
-            boost::asio::steady_timer _startupTimer{_io};
-            /** Tracks the loading logo intro independently of startup milestones. */
-            boost::asio::steady_timer _loadingIntroTimer{_io};
-            /** Must be at least as long as the loading Renderer logo intro's total GSAP duration. */
-            static constexpr auto loadingIntroDuration = std::chrono::milliseconds(4000);
-            /** Whether startup logs still include the loading window. */
-            std::atomic<bool> _loadingWindowActive{true};
-            /** Startup milestone state, owned by the message thread. */
-            bool _startupActive = false;
-            /** Whether startup has failed. */
-            bool _startupFailed = false;
-            /** Whether the loading logo intro timer has elapsed. */
-            bool _loadingIntroElapsed = false;
-            /** Bit set of observed startup milestones. */
-            unsigned _startupMilestones = 0;
-            /** Last published startup percentage. */
-            unsigned _startupPercent = 0;
-            /** Distinguishes the current slow-start warning from cancelled older timers. */
-            unsigned _startupWarningGeneration = 0;
-            /** @brief Independent startup events recorded in the milestone bit set. */
-            enum StartupMilestone : unsigned
-            {
-                engineStarted = 1,       /**< Engine startup has begun. */
-                mainConnected = 2,       /**< Electron Main reported readiness. */
-                loadingReady = 4,        /**< The loading window reported readiness. */
-                rendererConnected = 8,   /**< The application Renderer reported readiness. */
-                mainFrameReady = 16,     /**< Main reported the first application-window frame. */
-                systemFontsReady = 32    /**< The installed font scan completed. */
-            };
-            /** Every milestone that must be recorded before the loading window gives way to the application window. */
-            static constexpr unsigned allStartupMilestones =
-                engineStarted | mainConnected | loadingReady | rendererConnected | mainFrameReady | systemFontsReady;
-            /** Number of milestones used to calculate startup progress. */
-            static constexpr unsigned startupMilestoneCount = 6;
-            /** Reads the installed font families in the background during startup. */
-            threads::ThreadManager::Id _fontsThread = 0;
-            /** Lists the installed font families; replaced before startLoading(). Reports none by default so tests need no platform font libraries. */
-            std::function<std::vector<std::string>()> _fontReader = [] { return std::vector<std::string>(); };
-            /** The installed font families once read; message thread only. */
-            std::vector<std::string> _systemFonts;
-            /** Whether _systemFonts has been read, even if the computer has none; message thread only. */
-            bool _systemFontsLoaded = false;
-            /** @brief Keeps the initial startup queue until Main first announces readiness. */
-            std::atomic<bool> _startupMainPending{false};
-            /** Engine-owned style registry included with each initial window launch. */
-            std::string _startupStyleRegistry;
-            /** Normal native dimensions loaded separately from style history. */
-            std::string _startupWindowSizes;
             /** Servers owned here; touched on the creating thread before start() and on the network thread afterwards. */
             std::vector<TCPServerSP> _servers;
             /** Queue drained in order by the engine message thread. */
@@ -368,8 +321,8 @@ namespace fray
             uint64_t _processedCount = 0;
             /** When _processedCount last changed; message thread only. */
             std::chrono::steady_clock::time_point _lastProgress = std::chrono::steady_clock::now();
-            /** The application that handles engine messages; must outlive this object. */
-            FrayManager &_application;
+            /** Borrowed application that handles Engine messages. */
+            FrayManager* _application = nullptr;
             /**
              * @brief Identifies a neighbor by process kind and instance ID.
              * Readiness and queues must distinguish individual destination instances.
@@ -411,76 +364,160 @@ namespace fray
                         if (state == routing::NeighborState::down || state == routing::NeighborState::unreachable)
                         {
                             if (!(neighbor.first == PROCESS_KIND_ELECTRON_MAIN && neighbor.second == 0 &&
-                                  _startupMainPending.load()))
+                                  _application->startupMainPending()))
                                 _outgoing.discardQueue(neighbor);
                             if (neighbor.first == PROCESS_KIND_ELECTRON_MAIN && neighbor.second == 0)
-                                _application.cancelPrompts("Electron Main is unavailable.");
+                                _application->cancelPrompts("Electron Main is unavailable.");
                         }
+                        _application->observeStartupReadiness(neighbor.first, neighbor.second, false);
                         if (state == routing::NeighborState::probing) return;
                         const char *name = state == routing::NeighborState::suspect ? "SUSPECT" :
                             state == routing::NeighborState::degraded ? "DEGRADED" :
                             state == routing::NeighborState::down ? "DOWN" : "UNREACHABLE";
                         fray::log::engineWarn("%s is %s.", message::processName(neighbor.first), name);
                     }
+                    if (state == routing::NeighborState::ready)
+                        _application->observeStartupReadiness(neighbor.first, neighbor.second, true);
                 }};
             // Declared last so any threads it owns are joined before anything they use is destroyed.
-            /** ThreadManager created by the single-argument constructor; null when an external one is used. */
+            /** ThreadManager created at initialization for the standalone constructor. */
             std::unique_ptr<threads::ThreadManager> _ownedThreads;
             /** The ThreadManager that registers the network and message threads (owned or external). */
-            threads::ThreadManager *_threads;
+            threads::ThreadManager* _threads = nullptr;
+            /** Whether the standalone constructor requested an owned thread registry. */
+            bool _useOwnedThreads = false;
+            /** Whether dependency validation and initialization completed. */
+            bool _initialized = false;
 
         public:
             /**
+             * @brief Constructs an uninitialized IPC manager.
+             * Dependencies must be assigned before transport work begins.
+             * It creates the local transport state without starting workers, like preparing an unopened mailroom.
+             * See fray::ipc::IPCManager::init for dependency validation.
+             */
+            IPCManager() = default;
+
+            /**
              * @brief Creates an IPCManager with its own ThreadManager, which is convenient for tests.
              * IPC workers need a thread registry with a lifetime long enough to join them.
-             * This constructor creates one locally, like supplying a dedicated staff roster.
-             * See fray::ipc::IPCManager::start for worker startup.
-             * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
+             * Initialization creates one locally, like supplying a dedicated staff roster.
+             * See fray::ipc::IPCManager::init for setup.
+             * @param application Receives engine messages; must outlive this object and its destructor's shutdown fallback.
              */
             explicit IPCManager(
                 FrayManager &application)
-                : _application(application), _ownedThreads(std::make_unique<threads::ThreadManager>()),
-                  _threads(_ownedThreads.get())
-            {
-                fray::log::engineInfo("Constructed IPCManager.");
-            }
+                : _application(&application), _useOwnedThreads(true) {}
 
             /**
              * @brief Creates an IPCManager whose threads register with a ThreadManager owned by someone else.
              * The application can share its existing registry with IPC workers.
-             * This constructor borrows that registry, like adding workers to an existing staff roster.
-             * See fray::ipc::IPCManager::start for worker startup.
+             * This constructor retains those dependencies, like assigning staff to an unopened mailroom.
+             * See fray::ipc::IPCManager::init for setup.
              * @param threads Shared ThreadManager; must outlive this object.
-             * @param application Receives engine messages and is shut down by the destructor; must outlive this object.
+             * @param application Receives engine messages; must outlive this object and its destructor's shutdown fallback.
              */
             IPCManager(
                 threads::ThreadManager &threads,
                 FrayManager &application)
-                : _application(application), _threads(&threads)
+                : _application(&application), _threads(&threads) {}
+
+            /**
+             * @brief Assigns the IPC worker registry before initialization.
+             * Network and message workers need a registry that outlives them.
+             * It retains a borrowed pointer, like assigning a staff roster to a mailroom.
+             * See fray::ipc::IPCManager::init for validation.
+             * @param threads Registry that must outlive this manager.
+             * @throws std::logic_error If the registry is already configured or IPC is initialized or shut down.
+             */
+            void setThreadManager(
+                threads::ThreadManager& threads)
             {
+                if (_threads || _useOwnedThreads || _initialized || _finished)
+                    throw std::logic_error("IPC thread manager is already configured or unavailable.");
+                _threads = &threads;
+            }
+
+            /**
+             * @brief Assigns the application receiving Engine messages before initialization.
+             * IPC needs an application destination without owning its lifetime.
+             * It retains a borrowed pointer, like addressing incoming work to an office.
+             * See fray::ipc::IPCManager::init for validation.
+             * @param application Application that must outlive IPC and its cleanup.
+             * @throws std::logic_error If already configured, initialized, or shut down.
+             */
+            void setFrayManager(
+                FrayManager& application)
+            {
+                if (_application || _initialized || _finished)
+                    throw std::logic_error("IPC application is already configured or unavailable.");
+                _application = &application;
+            }
+
+            /**
+             * @brief Validates IPC dependencies before a server or workers can start.
+             * Explicit setup supplies transport dependencies before workers start.
+             * It checks the application and registry, like inspecting a mailroom before opening.
+             * See fray::ipc::IPCManager::start for worker startup.
+             * Call once on the controlling thread after configuring dependencies.
+             * The application may be initialized afterward, before IPC workers start.
+             * @return NONE on success, or FAILED_START if dependencies, lifecycle state, or allocation are invalid.
+             */
+            F_err init()
+            {
+                if (_initialized || _finished || !_application || (!_threads && !_useOwnedThreads))
+                {
+                    fray::log::engineError("IPC cannot initialize without its application and thread manager.");
+                    return errors::FAILED_START;
+                }
+                if (_useOwnedThreads)
+                {
+                    try
+                    {
+                        _ownedThreads = std::make_unique<threads::ThreadManager>();
+                    }
+                    catch (const std::bad_alloc& error)
+                    {
+                        fray::log::engineError("Cannot initialize IPCManager: %s", error.what());
+                        return errors::FAILED_START;
+                    }
+                    _threads = _ownedThreads.get();
+                }
+                _initialized = true;
                 fray::log::engineInfo("Constructed IPCManager.");
+                return errors::NONE;
             }
 
             /**
              * @brief Finishes IPC and application shutdown if not already finished.
              * Owned local work must be released before its dependencies disappear.
-             * Destruction invokes the same finish path, like closing a desk before removing its equipment.
-             * This may join local workers. See fray::ipc::IPCManager::finish for lifecycle details.
+             * Destruction finishes IPC, then finishes the application as a safety fallback while IPC is still alive,
+             * like closing a desk before removing its equipment. Owners should finish both explicitly.
+             * This may join local workers. See fray::ipc::IPCManager::shutdown for IPC cleanup.
              */
-            ~IPCManager() { finish(); }
+            ~IPCManager()
+            {
+                shutdown();
+                if (_application)
+                    _application->shutdown();
+            }
 
             /**
-             * @brief Stops IPC, releases servers, and shuts the application down exactly once.
+             * @brief Stops IPC and releases servers exactly once.
              * The owner needs a single cleanup path whether workers were started or not.
-             * It stops and joins started workers before releasing servers and application resources, like closing a mailroom after its staff leaves.
+             * It stops and joins started IPC workers and drains Console delivery before closing the message queue,
+             * like closing a mailroom after its staff leaves.
+             * The owner must also finish application shutdown while IPC is alive.
              * See fray::ipc::IPCManager::wait for the local blocking step.
              * Call on the controlling thread; waits for local workers to finish.
              */
-            F_void finish()
+            F_void shutdown()
             {
                 if (_finished)
                     return;
                 _finished = true;
+                if (!_initialized)
+                    return;
                 if (_started)
                 {
                     if (!_waited)
@@ -496,9 +533,11 @@ namespace fray
                         if (s)
                             s->stop();
                 }
+                _application->stopStartup();
                 _servers.clear();
                 fray::log::engineInfo("Shutting down IPCManager.");
-                _application.finishShutdown();
+                if (!_started && _application->isInitialized())
+                    _application->stopConsoleDelivery();
                 _messages.shutdown();
             }
 
@@ -508,18 +547,38 @@ namespace fray
              * The manager binds, starts and retains the server, like setting up a reception desk before opening.
              * See fray::ipc::TCPServer for socket handling.
              * Not thread-safe; call from the thread that owns the IPCManager.
-             * @param port TCP port to listen on; 0 lets the OS pick a free port (read it from the result's port()).
-             * @return The new server, also kept by this manager. Throws if finished or if the port cannot be bound.
+             * @param port TCP port to listen on; OS_SELECTED_PORT asks the OS to choose one.
+             * @param server Receives the new server on success; unchanged on failure.
+             * @return NONE on success or FAILED_CREATE_TCP_SERVER if IPC is finished, binding fails, or allocation fails.
              */
-            TCPServerSP createTCPServer(
-                F_ushort port)
+            F_err createTCPServer(
+                F_ushort port,
+                TCPServerSP &server)
             {
-                if (_finished)
-                    throw std::logic_error("Cannot create a server after IPC shutdown.");
-                auto s = std::make_shared<TCPServer>(_io, port, this);
-                s->start();
-                _servers.push_back(s);
-                return s;
+                if (!_initialized || _finished)
+                {
+                    fray::log::engineError("Cannot create a server before IPC initialization or after shutdown.");
+                    return errors::FAILED_CREATE_TCP_SERVER;
+                }
+                try
+                {
+                    _servers.reserve(_servers.size() + 1);
+                    TCPServerSP created = std::make_shared<TCPServer>(_io, port, this);
+                    created->start();
+                    _servers.push_back(created);
+                    server = std::move(created);
+                    return errors::NONE;
+                }
+                catch (const boost::system::system_error& error)
+                {
+                    fray::log::engineError("Cannot create TCP server: %s", error.what());
+                    return errors::FAILED_CREATE_TCP_SERVER;
+                }
+                catch (const std::bad_alloc& error)
+                {
+                    fray::log::engineError("Cannot allocate TCP server: %s", error.what());
+                    return errors::FAILED_CREATE_TCP_SERVER;
+                }
             }
 
             /**
@@ -544,8 +603,6 @@ namespace fray
                     fray::log::engineInfo("No servers remaining; stopping io_context.");
                     _monitorTimer.cancel();
                     _shutdownTimer.cancel();
-                    _startupTimer.cancel();
-                    _loadingIntroTimer.cancel();
                     _io.stop();
                 }
             }
@@ -559,9 +616,9 @@ namespace fray
              */
             F_void start()
             {
-                if (_finished)
+                if (!_initialized || _finished)
                 {
-                    fray::log::engineError("Cannot start IPC after shutdown.");
+                    fray::log::engineError("Cannot start IPC before initialization or after shutdown.");
                     return;
                 }
                 if (_started)
@@ -579,348 +636,7 @@ namespace fray
                 });
             }
 
-            /**
-             * @brief Queues build information for the loading Renderer without waiting for it to start.
-             * The loading window needs the application's identifying information.
-             * A protobuf frame is routed to its window instance, like addressing a label to a particular desk.
-             * See fray::ipc::IPCManager::sendBuilt for frame submission.
-             * @param name Public build name.
-             * @param version Application version string.
-             */
-            F_void sendLoadingBuildInfo(
-                const std::string &name,
-                const std::string &version)
-            {
-                BuildInfo info;
-                info.set_name(name);
-                info.set_version(version);
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOADING_BUILD_INFO,
-                    message::LOADING_WINDOW_ID};
-                options.payload = info.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_BUILD_INFO;
-                sendBuilt(options);
-            }
-
-            /**
-             * @brief Queues a window operation for Electron Main.
-             * Window lifecycle actions are owned by Main rather than the Engine.
-             * A target-window payload accompanies the command, like putting a desk number on a work order.
-             * See fray::ipc::IPCManager::sendBuilt for frame submission.
-             * @param operation Window command to send.
-             * @param windowId Renderer window instance to operate on.
-             */
-            F_void sendWindowCommand(
-                F_ulong operation,
-                std::uint32_t windowId)
-            {
-                WindowTarget target;
-                target.set_window_id(windowId);
-                if (operation == COMMAND_WINDOW_LAUNCH)
-                {
-                    target.set_style_registry(_startupStyleRegistry);
-                    target.set_window_sizes(_startupWindowSizes);
-                }
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_MAIN, operation};
-                options.payload = target.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_WINDOW_TARGET;
-                sendBuilt(options);
-            }
-
-            /**
-             * @brief Queues the initial hidden loading window and its application information.
-             * Startup should advance from independent events rather than block for other processes.
-             * The manager queues window and build messages, starts milestone tracking and begins a font scan, like opening a checklist for arriving reports.
-             * See fray::ipc::IPCManager::recordStartupMilestone for progress.
-             * @param name Public application build name.
-             * @param version Application version string.
-             * @param styleRegistry Engine-owned style registry for the initial windows.
-             * @param windowSizes Current normal native dimensions.
-             */
-            F_void startLoading(
-                const std::string &name,
-                const std::string &version,
-                const std::string &styleRegistry,
-                const std::string &windowSizes)
-            {
-                _startupStyleRegistry = styleRegistry;
-                _startupWindowSizes = windowSizes;
-                _startupMainPending.store(true);
-                sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::LOADING_WINDOW_ID);
-                sendLoadingBuildInfo(name, version);
-                if (!_messages.post([this]
-                {
-                    _startupActive = true;
-                    _startupFailed = false;
-                    _loadingIntroElapsed = false;
-                    _startupMilestones = engineStarted;
-                    _startupPercent = 0;
-                    if (_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}))
-                    {
-                        _startupMainPending.store(false);
-                        _startupMilestones |= mainConnected;
-                    }
-                    sendStartupProgress();
-                    scheduleStartupWarning();
-                }))
-                    fray::log::engineError("Cannot check startup Main readiness: message thread is stopped.");
-                readSystemFonts();
-            }
-
-            /**
-             * @brief Sets how installed font families are listed during startup. Call before startLoading().
-             * The scan can use a platform reader or a test substitute.
-             * The manager stores the supplied function for its worker, like choosing a catalog before an inventory.
-             * See fray::ipc::IPCManager::readSystemFonts for execution.
-             * @param reader Function returning the family names; it runs on a worker thread.
-             */
-            F_void setFontReader(
-                std::function<std::vector<std::string>()> reader)
-            {
-                _fontReader = std::move(reader);
-            }
-
-            /**
-             * @brief Reads the installed font families on a worker thread, then hands them to the message thread, which records the startup milestone and queues them for the application Renderer when ready. Nothing waits for the scan.
-             * Font discovery can take time without holding up startup dispatch.
-             * A worker posts the result back to the message queue, like returning an inventory to the sorting desk.
-             * See fray::ipc::IPCManager::sendSystemFonts for publication.
-             */
-            F_void readSystemFonts()
-            {
-                _fontsThread = _threads->spawn("system-fonts", [this](threads::StopToken)
-                {
-                    auto families = std::make_shared<std::vector<std::string>>(_fontReader());
-                    if (!_messages.post([this, families]
-                    {
-                        _systemFonts = std::move(*families);
-                        _systemFontsLoaded = true;
-                        fray::log::engineInfo("Read %zu installed font families.", _systemFonts.size());
-                        if (_outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}))
-                            sendSystemFonts();
-                        recordStartupMilestone(systemFontsReady);
-                    }))
-                        fray::log::engineError("Cannot publish system fonts: message thread is stopped.");
-                });
-            }
-
-            /**
-             * @brief Message thread only. Sends the installed font families to the application Renderer, which keeps them for the session.
-             * The Renderer needs the discovered families for its font controls.
-             * The manager serializes the stored list and queues a frame, like mailing a finished inventory.
-             * See fray::ipc::IPCManager::readSystemFonts for discovery.
-             */
-            F_void sendSystemFonts()
-            {
-                SystemFonts fontList;
-                for (const auto &family : _systemFonts)
-                    fontList.add_families(family);
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_SYSTEM_FONTS, message::MAIN_WINDOW_ID};
-                options.payload = fontList.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_SYSTEM_FONTS;
-                options.flags = MESSAGE_FLAG_NO_CONSOLE;
-                sendBuilt(options);
-            }
-
-            /**
-             * @brief Records loading readiness and independently commands both startup windows.
-             * The loading window can be shown and the application window launched after loading reports ready.
-             * The manager queues each command and starts the intro timer, like starting parallel items on a checklist.
-             * See fray::ipc::IPCManager::scheduleLoadingIntro for the timer.
-             */
-            F_void loadingReadyToShow()
-            {
-                if (!_startupActive || _startupFailed || (_startupMilestones & loadingReady))
-                    return;
-                if (_application.shutdownPhase() != FrayManager::ShutdownPhase::running)
-                    return;
-                sendWindowCommand(COMMAND_WINDOW_SHOW, message::LOADING_WINDOW_ID);
-                sendWindowCommand(COMMAND_WINDOW_LAUNCH, message::MAIN_WINDOW_ID);
-                scheduleLoadingIntro();
-                recordStartupMilestone(loadingReady);
-                scheduleStartupWarning();
-            }
-
-            /**
-             * @brief Starts the Engine-owned, nonblocking loading logo intro timer.
-             * The window transition must allow the intro time to finish without blocking a process.
-             * A network timer posts its result to the message thread, like setting an alarm for a checklist item.
-             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
-             */
-            F_void scheduleLoadingIntro()
-            {
-                boost::asio::post(_io, [this]
-                {
-                    _loadingIntroTimer.expires_after(loadingIntroDuration);
-                    _loadingIntroTimer.async_wait([this](const boost::system::error_code &error)
-                    {
-                        if (error == boost::asio::error::operation_aborted) return;
-                        if (!_messages.post([this, error]
-                        {
-                            if (!_startupActive || _startupFailed ||
-                                _application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
-                            if (error)
-                            {
-                                startupFailed("Loading intro timer failed: " + error.message());
-                                return;
-                            }
-                            _loadingIntroElapsed = true;
-                            finishStartupIfReady();
-                        }))
-                            fray::log::engineError("Cannot finish loading intro: message thread is stopped.");
-                    });
-                });
-            }
-
-            /**
-             * @brief Publishes the Engine's startup snapshot to the loading Renderer.
-             * The loading window needs progress without owning startup state.
-             * The manager counts milestone bits and queues a monotonic percentage, like updating a checklist display.
-             * If all milestones are complete but Main or the application Renderer is not ready, the calculated value is 80%;
-             * a higher value already published is preserved.
-             * See fray::ipc::IPCManager::recordStartupMilestone for updates.
-             * @param status Optional warning or error displayed separately from the latest log line.
-             */
-            F_void sendStartupProgress(
-                const std::string &status = "")
-            {
-                unsigned completed = 0;
-                for (unsigned bit = engineStarted; bit <= systemFontsReady; bit <<= 1)
-                    if (_startupMilestones & bit) ++completed;
-                StartupProgress progress;
-                const bool ready = !_startupFailed &&
-                    _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
-                    _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
-                // The last step is held back until both windows are ready, so a full bar means the transition is happening.
-                _startupPercent = std::max(_startupPercent, completed == startupMilestoneCount && !ready ? 80u :
-                    completed * 100 / startupMilestoneCount);
-                progress.set_percent(_startupPercent);
-                progress.set_status(status);
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_STARTUP_PROGRESS,
-                    message::LOADING_WINDOW_ID};
-                options.payload = progress.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_STARTUP_PROGRESS;
-                options.flags = message::SILENT_FLAGS;
-                sendBuilt(options);
-            }
-
-            /**
-             * @brief Records an independent startup event and advances the Engine-owned transition.
-             * Events may arrive in different orders and must not require synchronous replies.
-             * A bit set tracks observed milestones and triggers a readiness check, like ticking off a shared checklist.
-             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
-             * @param milestone Bit identifying the completed milestone.
-             */
-            F_void recordStartupMilestone(
-                unsigned milestone)
-            {
-                if (!_startupActive || _startupFailed ||
-                    _application.shutdownPhase() != FrayManager::ShutdownPhase::running)
-                    return;
-                const bool changed = !(_startupMilestones & milestone);
-                _startupMilestones |= milestone;
-                const bool complete = _startupMilestones == allStartupMilestones &&
-                    _outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) &&
-                    _outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID});
-                if (complete || (changed && _startupMilestones != allStartupMilestones))
-                    sendStartupProgress();
-                finishStartupIfReady();
-            }
-
-            /**
-             * @brief Transitions only after startup milestones and the loading intro timer have both finished.
-             * The application window should not replace loading until the required independent reports are ready.
-             * It checks milestones, neighbor readiness and the timer before queueing window commands, like checking every item before opening.
-             * See fray::ipc::IPCManager::recordStartupMilestone for event tracking.
-             */
-            F_void finishStartupIfReady()
-            {
-                if (!_startupActive || _startupFailed || !_loadingIntroElapsed ||
-                    _application.shutdownPhase() != FrayManager::ShutdownPhase::running ||
-                    _startupMilestones != allStartupMilestones ||
-                    !_outgoing.isReady({PROCESS_KIND_ELECTRON_MAIN, 0}) ||
-                    !_outgoing.isReady({PROCESS_KIND_ELECTRON_RENDERER, message::MAIN_WINDOW_ID}))
-                    return;
-                _startupActive = false;
-                boost::asio::post(_io, [this] { _startupTimer.cancel(); });
-                _loadingWindowActive.store(false);
-                sendWindowCommand(COMMAND_WINDOW_CLOSE, message::LOADING_WINDOW_ID);
-                sendWindowCommand(COMMAND_WINDOW_SHOW, message::MAIN_WINDOW_ID);
-            }
-
-            /**
-             * @brief Records Main's independent report that application-window startup failed.
-             * A failed launch should remain visible instead of transitioning as if it succeeded.
-             * The manager records failure, cancels timers and publishes an error, like marking a checklist blocked.
-             * See fray::ipc::IPCManager::sendStartupProgress for the loading display.
-             * @param error Human-readable failure shown on the loading window.
-             */
-            F_void startupFailed(
-                const std::string &error)
-            {
-                if (!_startupActive || _startupFailed) return;
-                _startupFailed = true;
-                boost::asio::post(_io, [this] { _startupTimer.cancel(); _loadingIntroTimer.cancel(); });
-                fray::log::engineError("Application startup failed: %s", error.c_str());
-                sendStartupProgress("Startup failed: " + error);
-            }
-
-            /**
-             * @brief Records Main's announcement that the application window has a first frame.
-             * Startup needs a first-frame milestone before switching windows.
-             * This records the reported event, like ticking off a checklist item.
-             * See fray::ipc::IPCManager::recordStartupMilestone for processing.
-             */
-            F_void mainFrameIsReady()
-            {
-                recordStartupMilestone(mainFrameReady);
-            }
-
-            /**
-             * @brief Warns about slow startup without completing it or blocking any process.
-             * A stalled startup needs a visible warning without assuming a failure.
-             * A fifteen-second timer posts a generation-checked warning, like an alarm attached to the current checklist.
-             * See fray::ipc::IPCManager::sendStartupProgress for publication.
-             */
-            F_void scheduleStartupWarning()
-            {
-                const auto generation = ++_startupWarningGeneration;
-                boost::asio::post(_io, [this, generation]
-                {
-                    _startupTimer.expires_after(std::chrono::seconds(15));
-                    _startupTimer.async_wait([this, generation](const boost::system::error_code &error)
-                    {
-                        if (error == boost::asio::error::operation_aborted) return;
-                        if (error)
-                        {
-                            fray::log::engineError("Startup warning timer failed: %s", error.message().c_str());
-                            return;
-                        }
-                        if (!_messages.post([this, generation]
-                        {
-                            if (generation != _startupWarningGeneration || !_startupActive || _startupFailed ||
-                                _application.shutdownPhase() != FrayManager::ShutdownPhase::running) return;
-                            fray::log::engineWarn("Application startup is taking longer than expected.");
-                            sendStartupProgress("Startup is taking longer than expected.");
-                        }))
-                            fray::log::engineError("Cannot report slow startup: message thread is stopped.");
-                    });
-                });
-            }
-
-            /**
-             * @brief Whether startup logs should include the loading window.
-             * Logging needs to know when to stop targeting the loading window.
-             * This reads an atomic flag, like checking whether that desk is still listed as open.
-             * See fray::ipc::IPCManager::finishStartupIfReady for the transition.
-             * @return True until its close command is queued.
-             */
-            bool loadingWindowActive() const { return _loadingWindowActive.load(); }
-
-            /**
+             /**
              * @brief Marks the network thread as finished and wakes wait(). Takes _networkMutex briefly.
              * The controlling thread needs a local completion signal even if the network worker throws.
              * The worker sets a guarded flag and notifies the condition variable, like a staff member signing out.
@@ -1007,14 +723,14 @@ namespace fray
              */
             F_void advanceShutdown()
             {
-                if (_shutdownCommandSent || _application.advanceShutdown() != FrayManager::ShutdownPhase::ready)
+                if (_shutdownCommandSent || _application->advanceShutdown() != FrayManager::ShutdownPhase::ready)
                     return;
                 if (!_shutdownConsoleStarted)
                 {
                     _shutdownConsoleStarted = true;
-                    _application.beginConsoleShutdown();
+                    _application->beginConsoleShutdown();
                 }
-                if (!_application.consoleStopped())
+                if (!_application->consoleStopped())
                     return;
                 _shutdownCommandSent = true;
                 if (!_messages.post([this]
@@ -1059,8 +775,8 @@ namespace fray
              * @brief Blocks until every server has stopped and the queued messages have been handled.
              * The controlling thread must join local workers before their resources are released.
              * A condition variable tracks network completion before local joins, like waiting for staff to leave a closed building.
-             * This is a local wait, not an acknowledgment from another process. See fray::ipc::IPCManager::finish for cleanup.
-             * While waiting it posts a heartbeat task to the message thread each second, then joins the network, font and message workers.
+             * This is a local wait, not an acknowledgment from another process. See fray::ipc::IPCManager::shutdown for cleanup.
+             * While waiting it posts a heartbeat task to the message thread each second, then joins local workers.
              * Subsequent calls on the controlling thread do nothing.
              * Takes _networkMutex only while checking/waiting (released during the wait). Call from the owning (main) thread, not from the managed threads.
              */
@@ -1068,6 +784,11 @@ namespace fray
             {
                 if (_waited)
                     return;
+                if (!_initialized || !_started)
+                {
+                    fray::log::engineError("Cannot wait for IPC before its workers have started.");
+                    return;
+                }
                 {
                     std::unique_lock<std::mutex> lock(_networkMutex);
                     while (!_networkStopped)
@@ -1077,8 +798,8 @@ namespace fray
                     }
                 }
                 _threads->join(_networkThread);
-                _threads->join(_fontsThread);
-                _application.stopConsoleDelivery();
+                _application->stopStartup();
+                _application->stopConsoleDelivery();
                 _messages.shutdown();
                 _threads->join(_messageThread);
                 _waited = true;
@@ -1113,6 +834,11 @@ namespace fray
             bool send(
                 Frame frame)
             {
+                if (!_initialized)
+                {
+                    fray::log::engineError("Cannot send a message before IPC initialization.");
+                    return false;
+                }
                 if (!frame)
                 {
                     fray::log::engineError("Cannot send an empty frame pointer.");
@@ -1233,7 +959,7 @@ namespace fray
                 _lastProgress = std::chrono::steady_clock::now();
                 const bool tracked = message::isTracked(prefix, incoming.header.flags());
                 if (record && tracked)
-                    _application.recordCommand(incoming, *this, false);
+                    _application->recordCommand(incoming, *this, false);
                 if (engine)
                 {
                     if (tracked)
@@ -1259,16 +985,16 @@ namespace fray
                         else
                         {
                             confirmation.frame = identify(frame, confirmation.prefix);
-                            _application.handleReceipt(confirmation, *this);
+                            _application->handleReceipt(confirmation, *this);
                         }
                     }
                     auto local = incoming;
                     local.prefix.destinationKind = PROCESS_KIND_ENGINE;
                     local.prefix.destinationId = 0;
                     if (prefix.category == MESSAGE_CATEGORY_COMMAND)
-                        _application.handleApplicationMessage(local, *this);
+                        _application->handleApplicationMessage(local, *this);
                     else if (message::isNotice(prefix, MSG_RECEIPT))
-                        _application.handleReceipt(local, *this);
+                        _application->handleReceipt(local, *this);
                     else
                         fray::log::engineWarn("Cannot handle multicast protocol message: unknown id=%u.", prefix.operationId);
                 }
@@ -1314,7 +1040,7 @@ namespace fray
                 if (prefix.senderKind == PROCESS_KIND_ENGINE &&
                     (prefix.destinationKind == PROCESS_KIND_ELECTRON_MAIN || prefix.destinationKind == PROCESS_KIND_ELECTRON_RENDERER) &&
                     message::isTracked(prefix, outgoing.header.flags()))
-                    _application.recordCommand(outgoing, *this, false);
+                    _application->recordCommand(outgoing, *this, false);
                 if (!message::isControl(prefix))
                 {
                     ++_processedCount;
@@ -1374,17 +1100,7 @@ namespace fray
                     // the exchange ends after one reply each way.
                     if (_outgoing.state(sender) != routing::NeighborState::degraded)
                         _outgoing.markReady(sender);
-                    if (sender.first == PROCESS_KIND_ELECTRON_MAIN && sender.second == 0 && _outgoing.isReady(sender))
-                    {
-                        _startupMainPending.store(false);
-                        recordStartupMilestone(mainConnected);
-                    }
-                    if (sender.first == PROCESS_KIND_ELECTRON_RENDERER &&
-                        sender.second == message::MAIN_WINDOW_ID && _outgoing.isReady(sender))
-                        recordStartupMilestone(rendererConnected);
-                    if (!wasReady && _outgoing.isReady(sender) && _systemFontsLoaded &&
-                        sender.first == PROCESS_KIND_ELECTRON_RENDERER && sender.second == message::MAIN_WINDOW_ID)
-                        sendSystemFonts();
+                    _application->observeStartupReadiness(sender.first, sender.second, _outgoing.isReady(sender));
                     if (!wasReady && _outgoing.isReady(sender))
                     {
                         fray::log::engineInfo("%s is connected to the Engine.",
@@ -1491,18 +1207,18 @@ namespace fray
                         {
                             // The router only splits the stream: log it, tell the Console, then pass the stamped original on.
                             if (tracked)
-                                _application.recordCommand(incoming, *this, false);
+                                _application->recordCommand(incoming, *this, false);
                             send(incoming.frame);
                             return;
                         }
                         handleReadiness(incoming);
                         // The Engine is the destination, so nothing else can confirm it; its entry is added as already received.
                         if (tracked)
-                            _application.recordCommand(incoming, *this, true);
+                            _application->recordCommand(incoming, *this, true);
                         if (prefix.category == MESSAGE_CATEGORY_COMMAND && !message::isControl(prefix))
-                            _application.handleApplicationMessage(incoming, *this);
+                            _application->handleApplicationMessage(incoming, *this);
                         else if (message::isNotice(prefix, MSG_RECEIPT))
-                            _application.handleReceipt(incoming, *this);
+                            _application->handleReceipt(incoming, *this);
                         else if (prefix.category == MESSAGE_CATEGORY_MESSAGE && !message::isNotice(prefix, MSG_READY))
                             fray::log::engineWarn("Cannot handle protocol message: unknown id=%u.", prefix.operationId);
                     } }))

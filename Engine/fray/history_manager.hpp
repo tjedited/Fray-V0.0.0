@@ -9,6 +9,7 @@
 #ifndef FRAY_HISTORY_MANAGER_HPP
 #define FRAY_HISTORY_MANAGER_HPP
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -218,7 +219,9 @@ namespace fray
                         "CREATE TABLE IF NOT EXISTS fray_history_redo ("
                         "undo_sequence INTEGER PRIMARY KEY NOT NULL, "
                         "undo_uid TEXT NOT NULL UNIQUE, "
-                        "domain TEXT NOT NULL, action_id INTEGER NOT NULL)"))
+                        "domain TEXT NOT NULL, action_id INTEGER NOT NULL)") ||
+                        !run(db, "CREATE TABLE IF NOT EXISTS fray_history_groups ("
+                        "first_id INTEGER PRIMARY KEY, second_id INTEGER NOT NULL UNIQUE, CHECK(first_id < second_id))"))
                         return false;
                     auto schema = prepare(db,
                         "SELECT EXISTS(SELECT 1 FROM fray_history_nodes), "
@@ -670,6 +673,13 @@ namespace fray
                             "FROM fray_history_redo AS redo JOIN fray_history_nodes AS action "
                             "ON action.node_id = redo.action_id AND action.domain = redo.domain "
                             "WHERE redo.domain = ?1 AND action.parent_id = ?2 "
+                            "AND NOT EXISTS (SELECT 1 FROM fray_history_groups AS groups "
+                            "JOIN fray_history_nodes AS partner ON partner.node_id = "
+                            "CASE WHEN groups.first_id = action.node_id THEN groups.second_id ELSE groups.first_id END "
+                            "WHERE (groups.first_id = action.node_id OR groups.second_id = action.node_id) "
+                            "AND (NOT EXISTS (SELECT 1 FROM fray_history_heads AS heads WHERE heads.domain = partner.domain "
+                            "AND heads.node_id = partner.parent_id) OR NOT EXISTS "
+                            "(SELECT 1 FROM fray_history_redo AS tickets WHERE tickets.action_id = partner.node_id))) "
                             "ORDER BY redo.undo_sequence DESC LIMIT 1");
                         if (!query || !bindText(query.get(), 1, head.domain) ||
                             sqlite3_bind_int64(query.get(), 2, head.id) != SQLITE_OK)
@@ -777,6 +787,10 @@ namespace fray
                         }
                         else if (head.parentId != 0)
                         {
+                            std::optional<Node> paired;
+                            if (partner(head, paired) != errors::NONE) return errors::FAILED_HISTORY;
+                            if (paired && std::none_of(current.begin(), current.end(), [&](const Node& node)
+                                { return node.id == paired->id; })) continue;
                             std::optional<Node> candidate;
                             if (parent(head, candidate) != errors::NONE)
                             {
@@ -839,6 +853,105 @@ namespace fray
                 }
 
                 /**
+                 * @brief Links two domain revisions into one atomic user action.
+                 * Separate payload owners still need coordinated undo and redo.
+                 * The durable link joins two bookmarks without merging their journals. See fray::history::HistoryManager::applyGroup.
+                 * Record both nodes and their link in the owner's transaction.
+                 * @param first First newly recorded action.
+                 * @param second Second newly recorded action.
+                 * @return NONE on success, otherwise a history error.
+                 */
+                F_err group(
+                    const Node& first,
+                    const Node& second)
+                {
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        if (!ensureTables(db) || first.id <= 0 || second.id <= 0 || first.id == second.id ||
+                            !first.parentId || !second.parentId || first.domain == second.domain)
+                        {
+                            log::engineError("Cannot group history: invalid actions.");
+                            return errors::FAILED_HISTORY;
+                        }
+                        auto insert = prepare(db, "INSERT INTO fray_history_groups(first_id, second_id) "
+                            "SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM fray_history_groups "
+                            "WHERE first_id IN (?1, ?2) OR second_id IN (?1, ?2)) "
+                            "AND EXISTS (SELECT 1 FROM fray_history_heads WHERE node_id = ?1) "
+                            "AND EXISTS (SELECT 1 FROM fray_history_heads WHERE node_id = ?2)");
+                        if (!insert || sqlite3_bind_int64(insert.get(), 1, std::min(first.id, second.id)) != SQLITE_OK ||
+                            sqlite3_bind_int64(insert.get(), 2, std::max(first.id, second.id)) != SQLITE_OK ||
+                            sqlite3_step(insert.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
+                        {
+                            log::engineError("Cannot group history: actions changed or are already grouped.");
+                            return errors::FAILED_HISTORY;
+                        }
+                        return errors::NONE;
+                    });
+                }
+
+                /**
+                 * @brief Reads a linked action without changing either domain.
+                 * Owners must detect coordinated actions before restoring independent payloads.
+                 * This checks the second bookmark's label. See fray::history::HistoryManager::group.
+                 * @param node Action to inspect.
+                 * @param paired Receives its partner, or empty for an ordinary action.
+                 * @return NONE on success, otherwise a history error.
+                 */
+                F_err partner(
+                    const Node& node,
+                    std::optional<Node>& paired)
+                {
+                    paired.reset();
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        if (!ensureTables(db)) return errors::FAILED_HISTORY;
+                        return selectNode(db, (std::string("SELECT ") + nodeColumns +
+                            " FROM fray_history_nodes WHERE node_id = (SELECT CASE WHEN first_id = ?2 "
+                            "THEN second_id ELSE first_id END FROM fray_history_groups "
+                            "WHERE first_id = ?2 OR second_id = ?2)").c_str(), "", node.id, paired);
+                    });
+                }
+
+                /**
+                 * @brief Restores both bookmarks of a selected linked action atomically.
+                 * A stale partner or failed second move must leave both domains unchanged.
+                 * The savepoint moves the paired bookmarks together. See fray::history::HistoryManager::snapshot for the captured guard.
+                 * @param selected Captured first action and database change counter.
+                 * @param redo True for redo, false for undo.
+                 * @param restored Receives both destination nodes on success.
+                 * @return NONE on success, otherwise a stale selection or history error.
+                 */
+                F_err applyGroup(
+                    const Selection& selected,
+                    bool redo,
+                    std::vector<Node>& restored)
+                {
+                    restored.clear();
+                    return _state.withDatabase([&](sqlite3* db) -> F_err
+                    {
+                        bool current = false;
+                        std::optional<Node> paired;
+                        std::optional<Step> other;
+                        if (!selected.step || isCurrent(selected, current) != errors::NONE || !current ||
+                            partner(selected.step->action, paired) != errors::NONE || !paired ||
+                            peek(paired->domain, redo, other) != errors::NONE || !other || other->action.id != paired->id)
+                        {
+                            log::engineError("Cannot restore grouped history: selection or partner changed.");
+                            return errors::FAILED_HISTORY;
+                        }
+                        if (!run(db, "SAVEPOINT fray_history_group")) return errors::FAILED_HISTORY;
+                        if (applySingle(*selected.step, redo, selected.changes) == errors::NONE &&
+                            applySingle(*other, redo) == errors::NONE && run(db, "RELEASE fray_history_group"))
+                        {
+                            restored = { selected.step->target, other->target };
+                            return errors::NONE;
+                        }
+                        if (run(db, "ROLLBACK TO fray_history_group")) run(db, "RELEASE fray_history_group");
+                        return errors::FAILED_HISTORY;
+                    });
+                }
+            private:
+                /**
                  * @brief Applies a previously selected undo or redo only if its source head is still current.
                  * An independently queued comparison must not overwrite a newer history head.
                  * The conditional update verifies the head and parent link together, like moving a bookmark only
@@ -851,7 +964,7 @@ namespace fray
                  * @param undoUid Optional preassigned undo identity, used to order a project undo in application history.
                  * @return errors::NONE on success; errors::FAILED_HISTORY for a stale or invalid selection or database error.
                  */
-                F_err apply(
+                F_err applySingle(
                     const Step& selected,
                     bool redo,
                     const std::optional<std::int64_t>& expectedChanges = std::nullopt,
@@ -949,6 +1062,33 @@ namespace fray
                     });
                 }
 
+            public:
+                /**
+                 * @brief Restores an ordinary action while refusing half of a linked action.
+                 * Linked payload owners must validate and restore both domains together.
+                 * This prevents moving just one paired bookmark. See fray::history::HistoryManager::applyGroup.
+                 * @param selected Captured ordinary action.
+                 * @param redo True for redo, false for undo.
+                 * @param expectedChanges Optional captured database change counter.
+                 * @param undoUid Optional preassigned undo identity.
+                 * @return NONE on success, otherwise a grouped action, stale state, or history error.
+                 */
+                F_err apply(
+                    const Step& selected,
+                    bool redo,
+                    const std::optional<std::int64_t>& expectedChanges = std::nullopt,
+                    const std::string& undoUid = "")
+                {
+                    std::optional<Node> paired;
+                    if (partner(selected.action, paired) != errors::NONE) return errors::FAILED_HISTORY;
+                    if (paired)
+                    {
+                        log::engineError("Cannot restore one half of a linked history action.");
+                        return errors::FAILED_HISTORY;
+                    }
+                    return applySingle(selected, redo, expectedChanges, undoUid);
+                }
+
                 /**
                  * @brief Selects and applies one undo or redo across the requested domains.
                  * Application and project journals need identical branch and ordering rules.
@@ -983,6 +1123,7 @@ namespace fray
                 /**
                  * @brief Detaches a domain's current head and redo tickets without deleting its nodes.
                  * A shared external resource may need a fresh baseline when its application database changes.
+                 * Links involving the reset domain are detached so its abandoned actions cannot restore another domain.
                  * This clears its bookmarks atomically, like shelving a journal without tearing out its pages.
                  * See fray::history::HistoryManager::record for starting the new baseline.
                  * The next baseline must use a revision greater than the domain's latest retained node.
@@ -1008,7 +1149,10 @@ namespace fray
                                 run(db, "RELEASE fray_history_reset");
                             return errors::FAILED_HISTORY;
                         };
-                        for (const char* sql : {"DELETE FROM fray_history_redo WHERE domain = ?1",
+                        for (const char* sql : {"DELETE FROM fray_history_groups WHERE first_id IN "
+                                                "(SELECT node_id FROM fray_history_nodes WHERE domain = ?1) OR second_id IN "
+                                                "(SELECT node_id FROM fray_history_nodes WHERE domain = ?1)",
+                                                "DELETE FROM fray_history_redo WHERE domain = ?1",
                                                 "DELETE FROM fray_history_heads WHERE domain = ?1"})
                         {
                             auto remove = prepare(db, sql);

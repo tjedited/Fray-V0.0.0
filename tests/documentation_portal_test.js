@@ -317,14 +317,13 @@ test('Main thread manager and Engine entry point have linked lifecycle documenta
     assert.ok(!doc.sections.some((section) => section.title === 'Signature notes'), `${doc.title} must not repeat its summary`);
   }
   const file = find('main.cpp');
-  const launch = find('launchElectron');
   const main = find('main');
-  for (const doc of [file, launch, main]) {
+  for (const doc of [file, main]) {
     const link = doc.descriptionParts?.find((part) => part.target);
     assert.ok(link && byId.has(link.target), `${doc.title} must link related code`);
   }
-  assert.ok(file.links.includes(launch.id) && file.links.includes(main.id));
-  assert.match(launch.description, /does not confirm that Electron started successfully or connected/);
+  assert.ok(file.links.includes(main.id));
+  assert.match(main.description, /does not confirm that Electron started successfully or connected/);
   assert.match(main.description, /--no-ui.*must stop IPC/);
   assert.match(main.sections.find((section) => section.title === 'Return value').body, /application-state error/);
 });
@@ -367,7 +366,9 @@ test('IPC documentation links related code and distinguishes local work from del
   const pages = docs.filter((doc) =>
     (doc.title === 'fray::ipc' || /^Engine\/fray\/ipc_manager\.hpp(?::\d+)?$/.test(doc.source || '')) &&
     ['C++ · namespace', 'C++ · file', 'C++ · class', 'C++ · typedef', 'C++ · function'].includes(doc.kind));
-  assert.ok(pages.length >= 62, 'Expected IPC namespace, header, types, and methods');
+  for (const title of ['fray::ipc', 'ipc_manager.hpp', 'fray::ipc::IPCManager', 'fray::ipc::TCPServer']) {
+    assert.ok(pages.some((doc) => doc.title === title), `Missing IPC reference ${title}`);
+  }
   for (const doc of pages) {
     const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
     assert.ok(suggestion, `${doc.title} must suggest related code`);
@@ -392,10 +393,12 @@ test('IPC documentation links related code and distinguishes local work from del
   assert.match(get('IPCManager::identify').sections.find((section) => section.title === 'Return value').body,
     /original frame if identity assignment fails/);
   assert.match(get('IPCManager::wait').description, /local wait, not an acknowledgment from another process/);
-  assert.match(get('IPCManager::wait').description, /network, font and message workers/);
+  assert.match(get('IPCManager::wait').description, /joins local workers/);
   assert.match(get('TCPServer::drainAndStop').description, /at most one second/);
   assert.match(get('TCPServer::drainAndStop').description, /does not acknowledge peer receipt/);
-  assert.match(get('IPCManager::finishStartupIfReady').description, /neighbor readiness and the timer/);
+  const startup = docs.find((doc) => doc.title === 'fray::StartupManager::finishIfReady');
+  assert.ok(startup, 'Startup transition belongs to the application coordinator');
+  assert.match(startup.description, /every requirement and the intro/);
   assert.ok(!get('TCPServer::accept').sections.some((section) => section.title === 'Details'),
     'An implementation placeholder must not appear as Details');
 });
@@ -660,7 +663,7 @@ test('Fray manager reference explains asynchronous coordination and local owners
   assert.match(find('openingDecisionStatus').description, /remains available after cancellation/);
   assert.match(find('requestShutdown').description, /without joining any worker/);
   assert.match(find('advanceShutdown').description, /stuck project can keep shutdown in progress/);
-  assert.match(find('finishShutdown').description, /fallback joins its active local workers/);
+  assert.match(find('shutdown').description, /fallback joins its active local workers/);
   assert.match(find('state').description, /successful database switch also invalidates the reference/);
   assert.match(find('switchApplicationState').description, /without replacing active state on failure/);
   assert.match(find('queueLogClose').description, /rename can defer it/);

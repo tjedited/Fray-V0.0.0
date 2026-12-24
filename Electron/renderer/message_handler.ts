@@ -994,10 +994,18 @@ export function createMessageHandler(
           const epoch = Number(workbench.epoch.toString());
           const edit = Number(workbench.edit.toString());
           const snapshotId = Number(workbench.snapshotId.toString());
+          const styleEdit = Number(workbench.styleEdit.toString());
           if (!Number.isSafeInteger(epoch) || !Number.isSafeInteger(edit) || !Number.isSafeInteger(snapshotId) ||
+              !Number.isSafeInteger(styleEdit) || styleEdit < 0 || (styleEdit && (!edit || (!workbench.styles && !workbench.error))) ||
               (!epoch && !workbench.error) || workbench.save !== (edit !== 0) || (edit && snapshotId))
             throw new Error('Invalid style workbench generation or edit identity.');
-          styleWorkbenchHub.announce({ columns: workbench.columns, drafts: workbench.drafts, epoch, edit, snapshotId, error: workbench.error });
+          const pending = styleWorkbenchHub.currentIfInitialized()?.pending.find((operation) => operation.edit === edit && operation.epoch === epoch);
+          if (pending && (pending.styleEdit ?? 0) !== styleEdit) throw new Error('Mismatched coordinated registry edit identity.');
+          styleWorkbenchHub.announce({ columns: workbench.columns, drafts: workbench.drafts, epoch, edit, snapshotId,
+            ...(workbench.styles ? { styles: workbench.styles } : {}), ...(styleEdit ? { styleEdit } : {}),
+            error: workbench.error });
+          if (pending?.styleEdit) buttonVariantHub.receive({ contents: workbench.styles, save: true, edit: styleEdit,
+            before: '', epoch, error: workbench.error });
         } catch (error) {
           const status = `Invalid style workbench: ${(error as Error).message}`;
           log.electronError(status);
@@ -1058,6 +1066,8 @@ export function createMessageHandler(
               fromRevision: Number(restored.fromRevision.toString()), revision: Number(restored.revision.toString()),
               error: restored.error, requestId: Number(restored.requestId.toString()),
               applicationEpoch: Number(restored.applicationEpoch.toString()),
+              ...(restored.styleRegistry || restored.workbenchColumns
+                ? { styleRegistry: restored.styleRegistry, workbenchColumns: restored.workbenchColumns } : {}),
             });
           } else {
             const requested = HistoryRequested.decode(payload);

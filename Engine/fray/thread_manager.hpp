@@ -19,7 +19,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -320,6 +322,7 @@ namespace fray
                  * Tracking the handle and completion flag lets the manager inspect and stop the worker later.
                  * It starts the body, catches and logs escaping exceptions, and records the thread under a new ID,
                  * like assigning a worker a roster number. See fray::threads::ThreadManager::requestStop for signaling it.
+                 * The registry entry is allocated before the thread starts so allocation failure cannot leave an unowned worker.
                  * @param name Label used in logs and runningNames().
                  * @param body Function run on the new thread; receives the token it should poll to know when to stop.
                  * @return Id to use with running(), requestStop() and join().
@@ -330,25 +333,38 @@ namespace fray
                 {
                     StopToken token;
                     auto finished = std::make_shared<std::atomic<bool>>(false);
-                    std::thread thread([name, body = std::move(body), token, finished]
-                    {
-                        try
-                        {
-                            body(token);
-                        }
-                        catch (const std::exception& error)
-                        {
-                            fray::log::engineError("Thread %s failed: %s", name.c_str(), error.what());
-                        }
-                        catch (...)
-                        {
-                            fray::log::engineError("Thread %s failed with an unknown exception.", name.c_str());
-                        }
-                        finished->store(true);
-                    });
                     std::lock_guard<std::mutex> lock(_mutex);
                     const Id id = _next++;
-                    _entries.emplace(id, Entry{name, std::move(thread), token, finished});
+                    const auto entry = _entries.emplace(id, Entry{name, std::thread{}, token, finished}).first;
+                    try
+                    {
+                        entry->second.thread = std::thread([name, body = std::move(body), token, finished]
+                        {
+                            try
+                            {
+                                body(token);
+                            }
+                            catch (const std::exception& error)
+                            {
+                                fray::log::engineError("Thread %s failed: %s", name.c_str(), error.what());
+                            }
+                            catch (...)
+                            {
+                                fray::log::engineError("Thread %s failed with an unknown exception.", name.c_str());
+                            }
+                            finished->store(true);
+                        });
+                    }
+                    catch (const std::system_error&)
+                    {
+                        _entries.erase(entry);
+                        throw;
+                    }
+                    catch (const std::bad_alloc&)
+                    {
+                        _entries.erase(entry);
+                        throw;
+                    }
                     return id;
                 }
 

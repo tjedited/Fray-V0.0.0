@@ -7,32 +7,6 @@
  */
 #include "main.hpp"
 
-#include <filesystem>
-#include <string>
-
-/**
- * @brief Starts the Electron UI (`npm run start` in the Electron folder) without waiting for it.
- * The UI needs the Engine's selected TCP port while remaining an independent process.
- * This resolves the Electron directory and passes the port in the child environment, like sending an office address with a launch order.
- * A successful spawn does not confirm that Electron started successfully or connected.
- * See fray::process::spawn for process creation.
- * The Electron folder is located relative to the Engine executable (three directories up, then "Electron").
- * The UI is told the engine's TCP port through the FRAY_ENGINE_PORT environment variable.
- * @param executable Path of the running Engine executable (argv[0]).
- * @param port TCP port the engine server is listening on.
- * @return fray::errors::NONE on success, otherwise the error from fray::process::spawn (FAILED_SPAWN_PROCESS).
- * @throws std::filesystem::filesystem_error If resolving the executable's absolute path fails.
- */
-static F_err launchElectron(
-    const char* executable,
-    F_ushort port)
-{
-    const std::filesystem::path electronDirectory =
-        (std::filesystem::absolute(executable).parent_path() / ".." / ".." / ".." / "Electron").lexically_normal();
-    return fray::process::spawn({"npm", "run", "start"}, electronDirectory,
-        {{"FRAY_ENGINE_PORT", std::to_string(port)}});
-}
-
 /**
  * @brief Engine entry point: builds the managers, starts IPC, and waits for local network shutdown.
  * Application state, logs and worker resources must be initialized and released in a coordinated order.
@@ -41,88 +15,115 @@ static F_err launchElectron(
  * See fray::ipc::IPCManager::wait for the controlling thread's local wait and joins.
  * Runs on the main thread. Pass `--no-ui` to skip launching Electron. Engine startup logs are buffered
  * until managers are ready, and shutdown logs are stored until the application log worker stops.
+ * The UI launch runs `npm run start` in the Electron folder, three directories above the Engine executable,
+ * with the selected port in `FRAY_ENGINE_PORT`. A successful spawn does not confirm that Electron started
+ * successfully or connected. See fray::process::spawn for process creation.
  * With `--no-ui`, another client or local shutdown path must stop IPC for the wait to finish.
+ * `--help` prints the startup flags and `--version` prints the build identity before exiting.
+ * If both are passed, help takes precedence. These exits occur before the log sink is created.
  * @param argc Number of command-line arguments.
  * @param argv Command-line arguments; argv[0] locates the logs folder and the Electron folder.
- * @return fray::errors::NONE on a normal exit, the application-state error on startup failure, or the UI spawn error.
+ * @return fray::errors::NONE on a normal exit, or a manager initialization, application-state, TCP server, or UI startup error.
  */
 F_err main(
     F_long argc,
     F_char *argv[])
 {
-    fray::log::EngineLogSink logSink;
-    fray::log::engineSession("Fray");
-    bool launchUI = true;
-    std::string arguments;
-    for (F_long i = 0; i < argc; i++)
-    {
-        arguments += (i ? "\n" : "") + std::string(argv[i]);
-        if (std::string(argv[i]) == "--no-ui")
-            launchUI = false;
-    }
-    fray::log::engineInfo("Received the following arguments:\n%s", arguments.c_str());
+    F_err err = fray::errors::NONE;
 
+    const std::string programName = std::filesystem::path(argv[0]).filename().string();
+    const std::string programPath = std::filesystem::absolute(argv[0]).parent_path().string();
+
+    // Startup flags
+    F_bool sf_launchUI = true;
+    F_bool sf_help = false;
+    F_bool sf_version = false;
+    for (F_long i = 1; i < argc; i++)
+    {
+        if (std::string(argv[i]) == "--no-ui")
+            sf_launchUI = false;
+        else if (std::string(argv[i]) == "--help")
+            sf_help = true;
+        else if (std::string(argv[i]) == "--version")
+            sf_version = true;
+    }
+
+    if (sf_help)
+    {
+        std::printf("Usage: %s [options]\n"
+                    "  --help     Show these startup flags.\n"
+                    "  --version  Show the build name and version.\n"
+                    "  --no-ui    Start the Engine without launching Electron.\n",
+                    programName.c_str());
+        return err;
+    }
+
+    if (sf_version)
+    {
+        std::printf("%s %s\n", BUILD_NAME, APPLICATION_VERSION.c_str());
+        return err;
+    }
+
+    /* Engine Startup */
+    fray::log::EngineLogSink logSink; // d'Artagnan
+    fray::log::engineSession("Fray");
     fray::log::engineInfo("Starting Engine.");
 
-    // main owns the ThreadManager and declares it first, so it is destroyed last. Every engine thread
-    // registers here, and it names any thread still running when the engine exits.
-    fray::threads::ThreadManager threads;
-    fray::FrayManager app(threads);
-    fray::ipc::IPCManager ipc(threads, app);
+    fray::threads::ThreadManager threads; // Athos
+    fray::FrayManager app; // Porthos
+    fray::ipc::IPCManager ipc; // Aramis
 
-    app.logStore().setApplicationFolder(std::filesystem::absolute(argv[0]).parent_path() / "logs");
+    app.setApplicationLogFolder(std::filesystem::path(programPath) / "logs");
+    app.setStartupFontReader(fray::fonts::installedFamilies);
+    app.setThreadManager(threads);
+    app.setIPCManager(ipc);
+    app.setLogSink(logSink);
 
-    // Replay startup lines and forward subsequent logs while the managers are alive.
-    fray::log::EngineLogSink::Attachment logAttachment(logSink, app, ipc);
+    ipc.setThreadManager(threads);
+    ipc.setFrayManager(app);
 
-    const F_err stateResult = app.openApplicationState(std::filesystem::absolute(argv[0]).parent_path());
-    if (stateResult != fray::errors::NONE)
-    {
-        fray::log::engineError("Cannot open the application database; Engine startup stopped.");
-        return stateResult;
-    }
+    const auto onStartupFailure = [&](F_err) { // Tous pour un, un pour tous
+        app.stopEngineLogForwarding();
+        fray::log::engineInfo("Exiting Engine.");
+        ipc.shutdown();
+        app.shutdown();
+    };
 
-    ipc.setFontReader(fray::fonts::installedFamilies);
+    ERR(ipc.init(), onStartupFailure);
+    ERR(app.init(), onStartupFailure);
 
-    // Port 0 lets the OS pick a free port, which Electron is told about when it is launched.
-    const auto port = ipc.createTCPServer(0)->port();
+    ERR(app.openApplicationState(programPath), fray::errors::FAILED_OPEN_APPLICATION_STATE, onStartupFailure);
+
+    fray::ipc::TCPServerSP server;
+    ERR(ipc.createTCPServer(fray::ipc::OS_SELECTED_PORT, server), onStartupFailure);
+    const F_ushort port = server->port();
     ipc.start();
-    const F_err restoreResult = app.restoreProjects(ipc);
-    if (restoreResult != fray::errors::NONE)
+    WRN(app.restoreProjects(), fray::errors::FAILED_RESTORE_PROJECT_SESSION);
+
+    if (sf_launchUI)
     {
-        fray::log::engineError("Could not restore the previous project session.");
-        fray::sendProjectOpenResult(ipc,
-            fray::FrayManager::OpeningOrigin{fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, 0, false},
-            "", restoreResult);
+        std::string styleRegistry, windowSizes;
+        ERR(app.loadNativeButtonVariants("{\"version\":1,\"variants\":[]}", styleRegistry), onStartupFailure);
+        ERR(app.loadWindowSizes(windowSizes), onStartupFailure);
+        const std::filesystem::path electronDirectory =
+            (std::filesystem::path(programPath) / ".." / ".." / ".." / "Electron").lexically_normal();
+        ERR(fray::process::spawn({"npm", "run", "start"}, electronDirectory,
+                                 {{"FRAY_ENGINE_PORT", std::to_string(port)}}),
+            onStartupFailure);
+        app.startLoading(
+            BUILD_NAME,
+            APPLICATION_VERSION,
+            styleRegistry,
+            windowSizes);
     }
 
-    F_err result = fray::errors::NONE;
-    if (launchUI)
-    {
-        std::string styleRegistry;
-        std::string windowSizes;
-        result = app.loadNativeButtonVariants("{\"version\":1,\"variants\":[]}", styleRegistry);
-        if (result == fray::errors::NONE)
-            result = app.loadWindowSizes(windowSizes);
-        if (result != fray::errors::NONE)
-            fray::log::engineError("Cannot load application styles or window sizes for startup.");
-        else
-        {
-            result = launchElectron(argv[0], port);
-            if (result != fray::errors::NONE)
-                fray::log::engineError("%s", fray::errors::description(result));
-            else
-                ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
-                    std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG), styleRegistry, windowSizes);
-        }
-    }
-
-    // The network and message threads do the work; main waits until the UI sends the quit command.
-    if (result == fray::errors::NONE)
-        ipc.wait();
-    logSink.stopForwarding();
+    // The network and message threads do the work;
+    // main waits until the UI sends the quit command.
+    ipc.wait();
+    app.stopEngineLogForwarding();
 
     fray::log::engineInfo("Exiting Engine.");
-    ipc.finish();
-    return result;
+    ipc.shutdown();
+    app.shutdown();
+    return err;
 }

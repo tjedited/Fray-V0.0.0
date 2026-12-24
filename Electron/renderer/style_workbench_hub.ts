@@ -8,6 +8,10 @@ import { beginStyleWorkbenchRecovery, completeStyleWorkbenchRecovery, newStyleWo
 
 /** Authoritative workbench documents or an independently delivered operation result. */
 export interface StyleWorkbenchSnapshot {
+  /** Recovered registry for a coordinated edit or recovery snapshot. */
+  styles?: string;
+  /** Echoed registry edit identity for a coordinated save. */
+  styleEdit?: number;
   /** Saved column selections, or empty before the first column edit. */
   columns: string;
   /** Retained unfinished drafts, or empty before the first draft edit. */
@@ -24,6 +28,12 @@ export interface StyleWorkbenchSnapshot {
 
 /** One guarded workbench update. */
 export interface StyleWorkbenchEdit {
+  /** Expected registry for a coordinated operation. */
+  stylesBefore?: string;
+  /** Desired registry for that same operation. */
+  styles?: string;
+  /** Registry-local edit identity. */
+  styleEdit?: number;
   /** Previous serialized columns. */
   before: string;
   /** Updated serialized columns. */
@@ -138,22 +148,31 @@ export const styleWorkbenchHub = {
    * This sends a numbered work order while retaining its local notes; see {@link styleWorkbenchHub.announce}.
    * @param columns Updated serialized column document.
    * @param drafts Updated serialized scratchpad.
+   * @param styles Optional registry revision saved in the same operation.
    */
-  update(columns: string, drafts: string): void {
+  update(columns: string, drafts: string, styles?: { before: string; contents: string; edit: number; epoch: number }): void {
     if (!local) throw new Error('Style workbench is not initialized.');
-    const edit = recordStyleWorkbench(local, columns, drafts);
+    if (styles && styles.epoch !== local.epoch) throw new Error('Styles and workbench belong to different database generations.');
+    const edit = recordStyleWorkbench(local, columns, drafts, styles);
     if (!edit) return;
     publishState();
     dispatchEdit(edit);
+  },
+  /** Checks both restore guards before a linked history action changes either local document. @param epoch Captured database generation. @param version Captured document version. @returns Whether restoration is safe. */
+  canRestoreHistory(epoch: number, version: number): boolean {
+    return !!local && !!epoch && local.epoch === epoch && local.version === version && !local.error && !local.pending.length;
   },
   /**
    * Retries saving retained local documents against a fresh Engine snapshot.
    * Call only after the user agrees to replace the selected database's workbench.
    * A numbered inventory request precedes the guarded work order; see {@link completeStyleWorkbenchRecovery}.
+   * Coordinated recovery retains the registry alongside its slot-layout document.
+   * @param styles Latest retained registry and its edit identity, if this recovery includes styles.
    */
-  retry(): void {
+  retry(styles?: { contents: string; edit: number }): void {
     if (!local) throw new Error('Style workbench is not initialized.');
     if (!sender || !requester) throw new Error('Style workbench messaging is unavailable.');
+    if (local.styles && styles) local.styles = styles;
     const id = beginStyleWorkbenchRecovery(local);
     publishState();
     try {

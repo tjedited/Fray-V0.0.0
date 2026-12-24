@@ -18,7 +18,9 @@ int main(int argc, char** argv)
 {
     assert(argc == 2);
     const fs::path root = argv[1];
-    fray::FrayManager app;
+    fray::threads::ThreadManager appThreads;
+    fray::FrayManager app(appThreads);
+    assert(app.init() == fray::errors::NONE);
     std::mutex statusMutex;
     std::vector<fray::ProjectClosingStatuses> snapshots;
     app.setClosingNotifier([&](const fray::ProjectClosingStatuses& status)
@@ -255,7 +257,7 @@ int main(int argc, char** argv)
     assert(openProjectForTest(app, (root / "ShutdownFailure").string()) == fray::errors::NONE);
     assert(app.project("ShutdownFailure").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
     assert(fs::create_directory(root / "ShutdownFailure.fry"));
-    app.shutdown();
+    app.requestShutdown();
     assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::stopping);
     shutdownRelease.set_value();
     const auto failureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -271,13 +273,13 @@ int main(int argc, char** argv)
     assert(shutdownFailure && shutdownFailure->result == fray::errors::FAILED_SAVE_PROJECT);
     assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::stopping);
     assert(fs::remove(root / "ShutdownFailure.fry"));
-    app.shutdown();
+    app.requestShutdown();
     const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (app.advanceShutdown() != fray::FrayManager::ShutdownPhase::ready &&
            std::chrono::steady_clock::now() < readyDeadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::ready);
-    app.finishShutdown();
+    app.shutdown();
     assert(result.get() == fray::errors::NONE);
     assert(fs::is_regular_file(root / "Shutdown.fry") && !fs::exists(root / "Shutdown"));
     assert(!fs::exists(root / "ShutdownBlocked.lock") && !fs::exists(root / "ShutdownLater.lock"));

@@ -9,6 +9,7 @@ import {
 } from './component_variants';
 import * as log from './log_manager';
 import { builtInSegmentedControlVariants, segmentedControlVariantCss } from './component_variants';
+import { styleWorkbenchHub } from './style_workbench_hub';
 import { defaultWindowSettingsSet, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
   type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
@@ -62,6 +63,11 @@ const packaged: Record<ComponentKind, readonly ButtonVariant[]> = {
   angle: builtInAngleVariants,
   'segmented-control': builtInSegmentedControlVariants,
 };
+
+/** Validates a native component identity against the shared packaged catalogs. @param value Untrusted component name. @returns Whether the name identifies a native catalog. */
+export function isComponentKind(value: string): value is ComponentKind {
+  return Object.hasOwn(packaged, value);
+}
 const listeners = new Set<() => void>();
 let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   button: { variants: builtInButtonVariants, builtInOverrides: [], ready: false, error: '' },
@@ -109,7 +115,8 @@ let windowSettings: Readonly<WindowSettingsSet> = defaultWindowSettingsSet;
 let currentWindowSizes: Record<WindowVariant, { width: number; height: number }> | null = null;
 let epoch = 0;
 let expectedEpoch = 0;
-let propertyGesture: { token: symbol; before: string; epoch: number } | null = null;
+let propertyGesture: { token: symbol; before: string; epoch: number;
+  workbench?: { columns: string; beforeColumns: string } } | null = null;
 
 /**
  * Preserves old Container variable overrides without rewriting saved user data.
@@ -380,15 +387,19 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
 /**
  * Saves all catalogs in one independently sent operation.
  * Combining them prevents edits to one component from overwriting the other.
+ * Structural edits can include their slot-layout document in the same guarded operation.
  * One revision labels the shared cabinet; see {@link parseCatalogs}.
  * @param kind Component being changed.
  * @param catalog Proposed custom variants and overrides.
  * @param additional Other component catalogs changed in the same revision.
  * @param gesture Optional property gesture whose intermediate values remain local.
  * @param nextWindowSettings Native settings for both window variations.
+ * @param workbench Optional slot-layout document saved with this registry revision.
  */
 function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<ComponentKind, Catalog>> = {}, gesture?: symbol,
-  nextWindowSettings: Readonly<WindowSettingsSet> = windowSettings): void {
+  nextWindowSettings: Readonly<WindowSettingsSet> = windowSettings, workbench?: { columns: string; drafts: string }): void {
+  if (workbench && (!epoch || styleWorkbenchHub.current().epoch !== epoch || styleWorkbenchHub.current().error))
+    throw new Error('Styles and workbench must be synchronized before a coordinated edit.');
   if (propertyGesture && propertyGesture.token !== gesture) finishComponentPropertyGesture(propertyGesture.token);
   /**
    * Selects the proposed catalog or the latest unchanged component catalog.
@@ -454,11 +465,23 @@ function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<
   const checked = parseCatalogs(next);
   const before = contents;
   if (gesture && !propertyGesture) propertyGesture = { token: gesture, before, epoch };
+  if (gesture && propertyGesture && workbench) propertyGesture.workbench = {
+    columns: workbench.columns, beforeColumns: propertyGesture.workbench?.beforeColumns ?? styleWorkbenchHub.current().columns,
+  };
   contents = next;
   dirty = true;
   const nextEdit = ++edit;
   apply(checked);
   if (gesture) return;
+  if (workbench) {
+    try {
+      styleWorkbenchHub.update(workbench.columns, workbench.drafts, { before, contents: next, edit: nextEdit, epoch });
+    } catch (problem) {
+      const message = `Could not send coordinated styles: ${problem instanceof Error ? problem.message : String(problem)}`;
+      publishError(message); log.electronError(message); throw problem;
+    }
+    return;
+  }
   sendSave(before, nextEdit, epoch);
 }
 
@@ -489,13 +512,27 @@ function sendSave(before: string, revision: number, selectedEpoch: number): void
 /**
  * Persists the last live value of a property gesture as one history revision.
  * Intermediate values update previews locally without filling history with pointer movements.
+ * Layer gestures also file their captured slot document, preserving the latest independent scratchpad.
  * This files the final position of the dial; see {@link updateComponentProperties}.
  * @param token Identity of the gesture to finish.
  */
 export function finishComponentPropertyGesture(token: symbol): void {
   if (!propertyGesture || propertyGesture.token !== token) return;
-  const { before, epoch: selectedEpoch } = propertyGesture;
+  const { before, epoch: selectedEpoch, workbench } = propertyGesture;
   propertyGesture = null;
+  if (workbench) {
+    try {
+      const current = styleWorkbenchHub.current();
+      if (current.epoch !== selectedEpoch || current.columns !== workbench.beforeColumns)
+        throw new Error('The comparison changed during the layer edit. Your unsaved styles have not been discarded.');
+      styleWorkbenchHub.update(workbench.columns, current.drafts, { before, contents, edit, epoch: selectedEpoch });
+    } catch (problem) {
+      const message = `Could not save the layer gesture: ${problem instanceof Error ? problem.message : String(problem)}`;
+      publishError(message);
+      log.electronError(message);
+    }
+    return;
+  }
   sendSave(before, edit, selectedEpoch);
 }
 
@@ -506,6 +543,61 @@ export interface ComponentPropertyUpdate {
   state: ButtonVariantState;
   property: string;
   value: string;
+}
+
+/** One complete authored state declaration block prepared by a structural editor. */
+export interface ComponentDeclarationUpdate {
+  component: ComponentKind;
+  variantId: string;
+  state: ButtonVariantState;
+  declarations: string;
+}
+
+/**
+ * Replaces complete authored state blocks and saves their slot document in one operation.
+ * Structural layer edits must not leave CSS and slot history in separate revisions.
+ * This files the registry and its layout card together; see styleWorkbenchHub.update.
+ * Live property gestures retain their layout until completion; see finishComponentPropertyGesture.
+ * @param updates Complete authored blocks, with duplicate targets rejected.
+ * @param columns Serialized comparison document containing slot metadata.
+ * @param drafts Current independent scratchpad.
+ * @param gesture Optional property scrub whose intermediate previews stay local until completion.
+ */
+export function updateComponentDeclarations(updates: readonly ComponentDeclarationUpdate[], columns: string, drafts: string,
+  gesture?: symbol): void {
+  const catalogs: Partial<Record<ComponentKind, Catalog>> = {};
+  const targets = new Set<string>();
+  let changed = false;
+  for (const { component, variantId, state, declarations } of updates) {
+    const target = JSON.stringify([component, variantId, state]);
+    if (targets.has(target)) throw new Error('Duplicate coordinated component state update.');
+    targets.add(target);
+    const snapshot = snapshots[component];
+    if (!snapshot.ready || snapshot.error) throw new Error(snapshot.error || `${component} variants have not loaded.`);
+    const catalog = catalogs[component] ?? {
+      variants: snapshot.variants.filter((variant) => variant.id.startsWith('custom-')),
+      overrides: [...snapshot.builtInOverrides],
+    };
+    if (variantId.startsWith('custom-')) {
+      const current = catalog.variants.find((variant) => variant.id === variantId);
+      if (!current) throw new Error(`Unknown ${component} variant: ${variantId}`);
+      if (current.styles[state] !== declarations) changed = true;
+      catalog.variants = catalog.variants.map((variant) => variant.id === variantId
+        ? { ...variant, styles: { ...variant.styles, [state]: declarations } } : variant);
+    } else {
+      if (!packaged[component].some((variant) => variant.id === variantId)) throw new Error(`Unknown ${component} variant: ${variantId}`);
+      const previous = catalog.overrides.find((variant) => variant.id === variantId)?.styles ??
+        { default: '', enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '' };
+      if (previous[state] !== declarations) changed = true;
+      const styles = { ...previous, [state]: declarations };
+      catalog.overrides = catalog.overrides.filter((variant) => variant.id !== variantId);
+      if (buttonVariantStates.some((key) => styles[key].trim())) catalog.overrides = [...catalog.overrides, { id: variantId, styles }];
+    }
+    catalogs[component] = catalog;
+  }
+  const first = updates[0]?.component;
+  if (!first || !changed) { styleWorkbenchHub.update(columns, drafts); return; }
+  save(first, catalogs[first]!, catalogs, gesture, windowSettings, { columns, drafts });
 }
 
 /**
@@ -645,6 +737,12 @@ function createVariantHub(kind: ComponentKind) {
      */
     historyState(): { epoch: number; edit: number; dirty: boolean; contents: string } {
       return { epoch, edit, dirty, contents };
+    },
+    /** Validates a linked history result before either local journal is restored. @param restored Restored registry. @param selectedEpoch Captured database generation. @param selectedEdit Captured registry version. @returns Whether both the guard and registry are valid. */
+    canRestoreHistory(restored: string, selectedEpoch: number, selectedEdit: number): boolean {
+      if (!epoch || epoch !== selectedEpoch || edit !== selectedEdit || dirty) return false;
+      parseCatalogs(restored);
+      return true;
     },
     /**
      * Applies a guarded Engine history result to all component catalogs.

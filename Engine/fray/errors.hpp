@@ -42,7 +42,8 @@ namespace fray
  *   PROJECT_FOLDER/ARCHIVE_EXISTS, PROJECT_BOTH_EXIST, PROJECT_NOT_FOUND, INVALID_PROJECT_DATABASE,
  *   PROJECT_DATABASE_OCCUPIED, PROJECT_AMBIGUOUS: project lifecycle and on-disk layout failures.
  * - NO_MESSAGE_ROUTER, INVALID_MESSAGE, MESSAGE_TOO_LARGE, UNSUPPORTED_MESSAGE_VERSION: messaging failures.
- * - FAILED_START, FAILED_SPAWN_PROCESS: process start-up failures.
+ * - FAILED_START, FAILED_SPAWN_PROCESS, FAILED_OPEN_APPLICATION_STATE,
+ *   FAILED_RESTORE_PROJECT_SESSION, FAILED_CREATE_TCP_SERVER: process start-up failures.
  */
 #define FRAY_ERROR_LIST          \
     X(NONE, "No error.")         \
@@ -88,7 +89,10 @@ namespace fray
     X(PROJECT_NOT_FOUND, "The selected project does not exist.") \
     X(INVALID_PROJECT_DATABASE, "The selected project has no valid Fray database.") \
     X(PROJECT_DATABASE_OCCUPIED, "A project database path is already occupied.") \
-    X(PROJECT_AMBIGUOUS, "Multiple open projects have this name; use the full path.")
+    X(PROJECT_AMBIGUOUS, "Multiple open projects have this name; use the full path.") \
+    X(FAILED_OPEN_APPLICATION_STATE, "Cannot open the application database; Engine startup stopped.") \
+    X(FAILED_RESTORE_PROJECT_SESSION, "Could not restore the previous project session.") \
+    X(FAILED_CREATE_TCP_SERVER, "Could not create the Engine TCP server.")
 
         /**
          * @brief All Engine error codes, generated from FRAY_ERROR_LIST. NONE is 0 and means success.
@@ -103,17 +107,18 @@ namespace fray
         /**
          * @brief Formats a shared error code so a developer can read its number and meaning.
          * The shared list keeps the text aligned with the enum. A switch writes the selected description and
-         * numeric value to a static buffer, falling back to "Unknown error" for other values, like looking up an
+         * numeric value to a thread-local buffer, falling back to "Unknown error" for other values, like looking up an
          * issue number in a catalog. See fray::errors::code for the recognized values.
          *
-         * Not thread-safe: the text lives in a shared static buffer, so copy it before another call or thread can overwrite it.
+         * Copy the text before another call on the same thread overwrites it.
          * @param err The error code to describe.
-         * @return Pointer to the static buffer; unknown values give "Error <number>: Unknown error.".
+         * @return Pointer to the thread-local buffer, valid until the next call on this thread or thread exit;
+         * unknown values give "Error <number>: Unknown error.".
          */
         inline const F_char *description(
             code err)
         {
-            static F_char buffer[128];
+            static thread_local F_char buffer[128];
             switch (err)
             {
 #define X(name, desc)                                                                                      \
@@ -134,7 +139,7 @@ namespace fray
          * It casts the value to code and delegates to the enum overload, like forwarding an issue number to the
          * same catalog desk. See fray::errors::code for the known values.
          * @param err Error value, cast to code.
-         * @return Same static buffer as description(code); see that overload for the thread-safety caveat.
+         * @return Same thread-local buffer as description(code); see that overload for its lifetime.
          */
         inline const F_char *description(
             F_err err)

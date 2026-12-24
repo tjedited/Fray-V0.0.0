@@ -5,7 +5,9 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -23,20 +25,88 @@ int main(int argc, char* argv[])
     const bool stallStartup = argc > 1 && std::string(argv[1]) == "--stalled";
     const bool earlyFrame = failDuringIntro || (argc > 1 && std::string(argv[1]) == "--early-frame");
     const bool lateLoading = argc > 1 && std::string(argv[1]) == "--late-loading";
+    const bool slowFonts = argc > 1 && std::string(argv[1]) == "--slow-fonts";
+    const bool stopDuringFonts = argc > 1 && std::string(argv[1]) == "--stop-during-fonts";
+    std::atomic<bool> releaseFonts{!slowFonts && !stopDuringFonts};
+    std::atomic<bool> fontReaderStarted{false};
+    std::atomic<bool> fontReaderFinished{false};
     const char* logFolder = std::getenv("FRAY_TEST_LOG_DIR");
     std::unique_ptr<fray::log::EngineLogSink> sink;
     if (logFolder) sink = std::make_unique<fray::log::EngineLogSink>();
     fray::threads::ThreadManager threads;
+    if (argc > 1 && std::string(argv[1]) == "--readiness-order")
+    {
+        fray::StartupManager startup(threads);
+        std::mutex mutex;
+        std::condition_variable changed;
+        unsigned publications = 0;
+        startup.setFontReader([] { return std::vector<std::string>{"Early Font"}; });
+        startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_MAIN, 0, true);
+        startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, true);
+        startup.start(
+            [&](const fray::message::FrameOptions& options)
+            {
+                if (options.operation != fray::COMMAND_SYSTEM_FONTS) return;
+                fray::SystemFonts fonts;
+                assert(fonts.ParseFromString(options.payload));
+                assert(fonts.families_size() == 1 && fonts.families(0) == "Early Font");
+                std::lock_guard<std::mutex> lock(mutex);
+                ++publications;
+                changed.notify_one();
+            },
+            [] { return true; }, BUILD_NAME, "test", "{}", "{}");
+        const auto waitForFonts = [&](unsigned count)
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            assert(changed.wait_for(lock, 2s, [&] { return publications >= count; }));
+            assert(publications == count);
+        };
+        waitForFonts(1);
+        assert(!startup.mainPending());
+        startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, false);
+        startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, true);
+        startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, true);
+        waitForFonts(2);
+        startup.stop();
+        return 0;
+    }
     fray::FrayManager app(threads);
-    if (logFolder) app.logStore().setApplicationFolder(logFolder);
+    app.setStartupFontReader([&]
+    {
+        fontReaderStarted.store(true);
+        while (!releaseFonts.load()) std::this_thread::sleep_for(1ms);
+        fontReaderFinished.store(true);
+        return std::vector<std::string>{"Startup Test Font"};
+    });
+    if (logFolder) app.setApplicationLogFolder(logFolder);
     fray::ipc::IPCManager ipc(threads, app);
-    std::unique_ptr<fray::log::EngineLogSink::Attachment> attachment;
-    if (sink) attachment = std::make_unique<fray::log::EngineLogSink::Attachment>(*sink, app, ipc);
-    const auto port = ipc.createTCPServer(0)->port();
+    app.setIPCManager(ipc);
+    if (sink)
+    {
+        app.setLogSink(*sink);
+    }
+    assert(ipc.init() == fray::errors::NONE);
+    assert(app.init() == fray::errors::NONE);
+    fray::ipc::TCPServerSP server;
+    assert(ipc.createTCPServer(fray::ipc::OS_SELECTED_PORT, server) == fray::errors::NONE);
+    const F_ushort port = server->port();
+    assert(port != fray::ipc::OS_SELECTED_PORT);
     ipc.start();
-    ipc.startLoading(BUILD_NAME, std::to_string(APPLICATION_VERSION_MAJOR) + "." +
-        std::to_string(APPLICATION_VERSION_MINOR) + "." + std::to_string(APPLICATION_VERSION_BUG),
+    app.startLoading(BUILD_NAME, APPLICATION_VERSION,
         "{\"version\":1,\"variants\":[]}", "{}");
+    if (stopDuringFonts)
+    {
+        while (!fontReaderStarted.load()) std::this_thread::sleep_for(1ms);
+        std::thread release([&]
+        {
+            std::this_thread::sleep_for(50ms);
+            releaseFonts.store(true);
+        });
+        ipc.shutdown();
+        release.join();
+        assert(fontReaderFinished.load());
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--serve")
     {
         ipc.wait();
@@ -93,6 +163,7 @@ int main(int argc, char* argv[])
     bool firstReceiptSent = false;
     bool lastReceiptSent = false;
     bool buildInfoReceived = false;
+    bool systemFontsReceived = false;
     bool loadingReady = false;
     bool showIntentSent = false;
     bool mainFrameSent = false;
@@ -102,6 +173,9 @@ int main(int argc, char* argv[])
     bool progressBeforeIntro = false;
     bool introLogSent = false;
     bool introLogReceived = false;
+    bool routingBeforeReceived = false;
+    bool routingAfterReceived = false;
+    bool routingBarrierReceived = false;
     std::chrono::steady_clock::time_point loadingIntentAt;
     std::chrono::steady_clock::time_point mainFrameAt;
     std::vector<std::uint32_t> startupProgress;
@@ -153,8 +227,8 @@ int main(int argc, char* argv[])
     uint64_t heartbeat = 0;
     while ((failStartup || stallStartup || commands.size() < 5 || rendererDestinations.size() < 2 ||
             (!lateLoading && receiptProgress.size() < 3) ||
-            relayedMulticastFrames < 1 || !buildInfoReceived || startupLogs < 4 ||
-            (earlyFrame && !introLogReceived)) &&
+            relayedMulticastFrames < 1 || !buildInfoReceived || !systemFontsReceived || startupLogs < 4 ||
+            (earlyFrame && !introLogReceived) || (sink && !routingBarrierReceived)) &&
            std::chrono::steady_clock::now() < deadline)
     {
         if (earlyFrame && progressBeforeIntro && !introLogSent)
@@ -167,13 +241,21 @@ int main(int argc, char* argv[])
             assert(!buildInfoReceived);
             boost::asio::write(socket, boost::asio::buffer(rendererReady));
             app.recordEngineLog("INF", 0, "", "startup-engine-test", &ipc);
+            if (sink)
+            {
+                fray::log::engineInfo("routing-before-stop");
+                app.stopEngineLogForwarding();
+                fray::log::engineInfo("routing-after-stop");
+                app.recordEngineLog("INF", 0, "", "routing-barrier", &ipc);
+            }
             sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-main-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 1, "startup-renderer-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 0, "startup-loading-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-hidden-test", true);
             loadingReady = true;
         }
-        if (!secondReady && std::chrono::steady_clock::now() - started >= (lateLoading ? 17s : 1s))
+        if (!secondReady && std::chrono::steady_clock::now() - started >= (lateLoading ? 17s : 1s) &&
+            (slowFonts || (!startupProgress.empty() && startupProgress.back() >= 66)))
         {
             assert((rendererDestinations == std::vector<F_ulong>{0}));
             rendererReadyPrefix.senderId = 1;
@@ -260,6 +342,22 @@ int main(int argc, char* argv[])
             assert(fray::message::decodePrefix(pending.data(), pending.size(), received) == fray::errors::NONE);
             const auto length = fray::message::PREFIX_SIZE + received.length;
             if (pending.size() < length) break;
+            if (received.category == fray::MESSAGE_CATEGORY_MESSAGE && received.operationId == fray::MSG_READY &&
+                received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+                received.destinationId == fray::message::MAIN_WINDOW_ID)
+                releaseFonts.store(true);
+            if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_SYSTEM_FONTS)
+            {
+                assert(!systemFontsReceived);
+                assert(secondReady);
+                auto bytes = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                fray::message::InData data;
+                assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
+                fray::SystemFonts fonts;
+                assert(fonts.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                assert(fonts.families_size() == 1 && fonts.families(0) == "Startup Test Font");
+                systemFontsReceived = true;
+            }
             if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_LOADING_BUILD_INFO)
             {
                 assert(!buildInfoReceived);
@@ -309,8 +407,8 @@ int main(int argc, char* argv[])
                 if (received.operationId == fray::COMMAND_WINDOW_CLOSE)
                 {
                     assert(mainFrameSent);
-                    assert(std::chrono::steady_clock::now() - loadingIntentAt >= 1420ms);
-                    if (!earlyFrame) assert(std::chrono::steady_clock::now() - mainFrameAt < 1s);
+                    assert(std::chrono::steady_clock::now() - loadingIntentAt >= 4s);
+                    assert(std::chrono::steady_clock::now() - std::max(loadingIntentAt + 4s, mainFrameAt) < 1s);
                 }
                 commands.emplace_back(received.operationId, target.window_id());
             }
@@ -342,6 +440,9 @@ int main(int argc, char* argv[])
                 assert(fray::message::parseFrame(bytes, data) == fray::errors::NONE);
                 fray::LogEntry entry;
                 assert(entry.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
+                if (entry.text() == "routing-before-stop") routingBeforeReceived = true;
+                if (entry.text() == "routing-after-stop") routingAfterReceived = true;
+                if (entry.text() == "routing-barrier") routingBarrierReceived = true;
                 assert(entry.text().find("is not ready; the message is waiting.") == std::string::npos);
                 if (entry.text() == "intro-ipc-test")
                 {
@@ -438,30 +539,37 @@ int main(int argc, char* argv[])
     assert((rendererDestinations == std::vector<F_ulong>{0, 1}));
     assert(multicastFrames == 1);
     assert(buildInfoReceived);
+    assert(systemFontsReceived);
     if (lateLoading) assert(stallReported);
     assert(startupLogs == 4);
-    if (logFolder)
-    {
-        fray::logs::Query hidden;
-        hidden.contains = "startup-hidden-test";
-        const auto until = std::chrono::steady_clock::now() + 1s;
-        while (app.logStore().page(hidden).entries.empty() && std::chrono::steady_clock::now() < until)
-            std::this_thread::sleep_for(10ms);
-        const auto persisted = app.logStore().page(hidden);
-        assert(persisted.entries.size() == 1 && !persisted.entries[0].consoleVisible);
-        hidden.consoleOnly = true;
-        assert(app.logStore().page(hidden).entries.empty());
-        fray::logs::Query waiting;
-        waiting.contains = "is not ready; the message is waiting.";
-        const auto diagnostics = app.logStore().page(waiting);
-        assert(!diagnostics.entries.empty());
-        for (const auto& diagnostic : diagnostics.entries) assert(!diagnostic.consoleVisible);
-        waiting.consoleOnly = true;
-        assert(app.logStore().page(waiting).entries.empty());
-    }
+    if (sink) assert(routingBeforeReceived && routingBarrierReceived && !routingAfterReceived);
     assert(relayedMulticastFrames == 1);
     if (!lateLoading) assert((receiptProgress == std::vector<std::uint32_t>{1, 2, 3}));
     socket.close();
     ipc.stop();
     ipc.wait();
+    if (sink) app.stopEngineLogForwarding();
+    app.shutdown();
+    if (logFolder)
+    {
+        fray::logs::LogStore persistedLogs;
+        persistedLogs.setApplicationFolder(logFolder);
+        fray::logs::Query routing;
+        routing.contains = "routing-after-stop";
+        const auto stopped = persistedLogs.page(routing);
+        assert(stopped.entries.size() == 1 && stopped.entries[0].consoleVisible);
+        fray::logs::Query hidden;
+        hidden.contains = "startup-hidden-test";
+        const auto persisted = persistedLogs.page(hidden);
+        assert(persisted.entries.size() == 1 && !persisted.entries[0].consoleVisible);
+        hidden.consoleOnly = true;
+        assert(persistedLogs.page(hidden).entries.empty());
+        fray::logs::Query waiting;
+        waiting.contains = "is not ready; the message is waiting.";
+        const auto diagnostics = persistedLogs.page(waiting);
+        assert(!diagnostics.entries.empty());
+        for (const auto& diagnostic : diagnostics.entries) assert(!diagnostic.consoleVisible);
+        waiting.consoleOnly = true;
+        assert(persistedLogs.page(waiting).entries.empty());
+    }
 }

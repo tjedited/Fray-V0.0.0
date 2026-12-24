@@ -21,6 +21,8 @@ import { styleWorkbenchHub } from './style_workbench_hub';
 import { initialStyleWorkbenchDrafts } from './style_workbench_state';
 import { usePrompts } from './prompts';
 import { PanelHeaderContext, PanelMinimumHeightContext } from './panel';
+import { parseBackgroundLayerSlots, type BackgroundLayerSlots } from './background_layer_slots';
+import { NativeBackgroundLayers } from './native_background_layers';
 
 type StyleComponent = ComponentKind | 'window';
 
@@ -33,9 +35,11 @@ interface ComparisonColumn {
 }
 
 /** Versioned column document retained in Engine history. */
-interface ColumnDocument {
+export interface ColumnDocument {
   version: 1;
   columns: ComparisonColumn[];
+  /** Empty rows and per-stack occupancy, kept out of CSS and unfinished drafts. */
+  backgroundLayers?: BackgroundLayerSlots;
 }
 
 /** Versioned unfinished property scratchpad stored separately from history. */
@@ -73,7 +77,7 @@ function comparisonWidth(element: HTMLElement): number {
  * @param text Serialized document.
  * @returns Validated comparison columns.
  */
-function parseColumns(text: string): ColumnDocument {
+export function parseColumns(text: string): ColumnDocument {
   const document: unknown = JSON.parse(text);
   if (!document || typeof document !== 'object' || !('version' in document) || document.version !== 1 ||
       !('columns' in document) || !Array.isArray(document.columns) || !document.columns.length)
@@ -93,7 +97,30 @@ function parseColumns(text: string): ColumnDocument {
     if (!component || !state) throw new Error('Invalid comparison selection.');
     return { id: item.id, component, variant: item.variant, state };
   });
-  return { version: 1, columns };
+  return { version: 1, columns, ...('backgroundLayers' in document
+    ? { backgroundLayers: parseBackgroundLayerSlots(document.backgroundLayers) } : {}) };
+}
+
+/**
+ * Restores a linked registry and slot document only when both local guards still match.
+ * Neither side may replace newer edits while its partner remains unchanged.
+ * This moves the two local bookmarks together; see styleWorkbenchHub.restoreHistory.
+ * @param styles Authoritative restored registry.
+ * @param columns Authoritative restored comparison document.
+ * @param epoch Captured application database generation.
+ * @param styleEdit Captured registry edit generation.
+ * @param workbenchVersion Captured comparison document version.
+ * @returns Whether both synchronized documents were restored.
+ */
+export function restoreComparisonHistory(styles: string, columns: string, epoch: number, styleEdit: number,
+  workbenchVersion: number): boolean {
+  parseColumns(columns);
+  if (!buttonVariantHub.canRestoreHistory(styles, epoch, styleEdit) ||
+      !styleWorkbenchHub.canRestoreHistory(epoch, workbenchVersion)) return false;
+  if (!buttonVariantHub.restoreHistory(styles, epoch, styleEdit) ||
+      !styleWorkbenchHub.restoreHistory(columns, epoch, workbenchVersion))
+    throw new Error('The linked style and slot history guards changed during restoration.');
+  return true;
 }
 
 /**
@@ -361,6 +388,20 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
   const anyRawDraft = Object.values(raw?.drafts ?? {}).some((entries) => entries && entries.size > 0);
 
   /**
+   * Retains custom colors for ordinary and per-layer controls in the same scratchpad.
+   * Shared stack keys keep duplicate previews consistent, like notes attached to the card rather than its window.
+   * See parseComparisonColors for validation.
+   * @param key Property memory identity.
+   * @param color Remembered custom color or gradient.
+   */
+  function rememberComparisonColor(key: string, color: string): void {
+    const current = styleWorkbenchHub.current();
+    const colors = new Map(parseComparisonColors(current.drafts));
+    colors.set(key, color);
+    styleWorkbenchHub.update(current.columns, serializeComparisonDrafts(parseComparisonDrafts(current.drafts), current.drafts, colors));
+  }
+
+  /**
    * Changes one selected card while preserving its identity and scratch notes.
    * Selection changes belong to Engine history, not local-only undo.
    * This files the revised card; see {@link save}.
@@ -372,7 +413,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
       const current = styleWorkbenchHub.current();
       const document = parseColumns(current.columns);
       if (!document.columns.some((column) => column.id === id)) throw new Error('The comparison column is no longer available.');
-      save({ version: 1, columns: document.columns.map((column) => column.id === id ? { ...column, ...change } : column) },
+      save({ ...document, columns: document.columns.map((column) => column.id === id ? { ...column, ...change } : column) },
         parseComparisonDrafts(current.drafts));
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
@@ -529,7 +570,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                       const document = parseColumns(current.columns);
                       if (document.columns.length <= 1 || !document.columns.some((item) => item.id === column.id))
                         throw new Error('The comparison column cannot be removed.');
-                      save({ version: 1, columns: document.columns.filter((item) => item.id !== column.id) },
+                      save({ ...document, columns: document.columns.filter((item) => item.id !== column.id) },
                         parseComparisonDrafts(current.drafts));
                     } catch (problem) {
                       setError(problem instanceof Error ? problem.message : String(problem));
@@ -554,7 +595,7 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
                       const id = crypto.randomUUID();
                       const next = [...document.columns];
                       next.splice(source + 1, 0, { ...next[source], id });
-                      save({ version: 1, columns: next }, copyComponentPropertyDrafts(parseComparisonDrafts(current.drafts), column.id, id));
+                      save({ ...document, columns: next }, copyComponentPropertyDrafts(parseComparisonDrafts(current.drafts), column.id, id));
                       setActive(id);
                     } catch (problem) {
                       setError(problem instanceof Error ? problem.message : String(problem));
@@ -627,13 +668,10 @@ export function StyleComparisonWorkbench(): React.JSX.Element {
           })() :
           activeCatalog &&
           <NativeComparisonProperties columns={propertyColumns} hasAnyDraft={anyRawDraft} drafts={drafts}
+            backgroundEditor={<NativeBackgroundLayers columns={propertyColumns} drafts={drafts} setDrafts={setDrafts}
+              shortWide={shortWide} rememberedColors={parsed.colors} onRememberColor={rememberComparisonColor} />}
             setDrafts={setDrafts} resetSignal={raw?.resets[activeColumn.component] ?? null} component={activeColumn.component} hub={activeCatalog.hub} builtins={activeCatalog.builtins}
-            rememberedColors={parsed.colors} onRememberColor={(key, color) => {
-              const current = styleWorkbenchHub.current();
-              const colors = new Map(parseComparisonColors(current.drafts));
-              colors.set(key, color);
-              styleWorkbenchHub.update(current.columns, serializeComparisonDrafts(parseComparisonDrafts(current.drafts), current.drafts, colors));
-            }}
+            rememberedColors={parsed.colors} onRememberColor={rememberComparisonColor}
             ready={enabled && activeCatalog.hub.current().ready} comparison shortWide={shortWide} />}
       </div>
     </div>

@@ -177,6 +177,14 @@ const frayBridge = {
     electron.ipcRenderer.on("fray:style-property-menu-action", listener);
     return () => electron.ipcRenderer.removeListener("fray:style-property-menu-action", listener);
   },
+  /** Opens a reusable list's native menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether an empty slot can be filled. @param canCreateSlot Whether slots can be inserted. */
+  showDragDropListMenu: (id, canDelete, canCreateItem, canCreateSlot) => electron.ipcRenderer.send("fray:drag-drop-list-menu", id, canDelete, canCreateItem, canCreateSlot),
+  /** Receives independently addressed list actions. @param handler Action listener. @returns Listener cleanup. */
+  onDragDropListMenuAction: (handler) => {
+    const listener = (_event, id, action) => handler(id, action);
+    electron.ipcRenderer.on("fray:drag-drop-list-menu-action", listener);
+    return () => electron.ipcRenderer.removeListener("fray:drag-drop-list-menu-action", listener);
+  },
   /** Opens the independent native format menu. @param id Color field identity. @param format Current format. */
   showColorFieldFormatMenu: (id, format) => electron.ipcRenderer.send("fray:color-field-format-menu", id, format),
   /** Receives color format choices. @param handler Selection listener. @returns Listener cleanup. */

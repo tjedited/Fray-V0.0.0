@@ -664,9 +664,26 @@ Each engine process has one `fray::FrayManager`, which can own multiple
 projects. Open a `.fry` archive or a working folder:
 
 ```cpp
+fray::threads::ThreadManager threads;
 fray::FrayManager app("Fray");
+app.setThreadManager(threads);
+ERR(app.init());
 ERR(app.openProject("TestProject.fry")); // Queues the open.
 ```
+
+`ERR(expression)` logs a failed `F_err` result and returns it from the caller.
+Pass a second error code to add context to the log while preserving the original
+returned error, for example
+`ERR(app.openApplicationState(directory), fray::errors::FAILED_OPEN_APPLICATION_STATE)`.
+The context expression is evaluated only if the operation fails.
+`WRN(expression)` and `WRN(expression, context)` log failures as warnings
+instead and continue execution; they also evaluate the context only on failure.
+Either macro can take a failure handler as its second argument, or as its third
+after a context code. The callable receives the original `F_err` and runs
+synchronously after logging, before `ERR` returns or `WRN` continues. The handler
+expression is evaluated only on failure, and exceptions it throws propagate.
+Because these are macros, wrap a lambda in parentheses if its capture list or
+body contains commas outside parentheses.
 
 Later, once `app.openingStatus("TestProject.fry")` has a successful result:
 
@@ -776,11 +793,11 @@ Use a full path when multiple recorded closes have the same project name.
 `app.close()` queues all open projects and reports its aggregate result through
 `app.closeAllStatus()`. It includes projects already closing without queuing
 another close; repeated calls while pending add newly open projects to the same
-batch. `app.shutdown()` requests shutdown without joining workers.
+batch. `app.requestShutdown()` requests shutdown without joining workers.
 `app.advanceShutdown()` advances its local state and `app.shutdownPhase()` reports
 whether it is running, stopping, or ready; the Engine drives this from its own
 timer. A repeated shutdown request retries failed closes. Keep the manager and its
-dependencies alive until it reports ready, then call `app.finishShutdown()` for
+dependencies alive until it reports ready, then call `app.shutdown()` for
 final local cleanup. Destroying a manager early invokes a safety fallback that can
 block while its local workers finish; destructors cannot report close errors to
 the caller. Keep a standalone project alive
@@ -980,10 +997,14 @@ To test startup milestones with those same generated files:
 g++ -std=c++17 -IEngine -IEngine/build/generated -I/opt/homebrew/include $(pkg-config --cflags protobuf) tests/startup_transition_test.cpp Engine/build/generated/fray.pb.cc -L/opt/homebrew/lib $(pkg-config --libs protobuf) -lsqlite3 -lzip -pthread -o "$test_dir/startup-test"
 "$test_dir/startup-test"
 "$test_dir/startup-test" --early-frame
+"$test_dir/startup-test" --slow-fonts
+"$test_dir/startup-test" --stop-during-fonts
+"$test_dir/startup-test" --readiness-order
 "$test_dir/startup-test" --failed
 "$test_dir/startup-test" --failed-during-intro
 "$test_dir/startup-test" --stalled
 "$test_dir/startup-test" --late-loading
+"$test_dir/startup-test" --slow-main
 FRAY_TEST_STARTUP_ENGINE="$test_dir/startup-test" node --test --test-name-pattern='real Engine milestones drive' tests/renderer_ipc_test.js
 ```
 

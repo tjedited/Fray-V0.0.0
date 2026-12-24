@@ -100,14 +100,18 @@ int main(int argc, char** argv)
     {
         const fs::path first = root / "Alpha.fry";
         {
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, first.string()) == fray::errors::NONE);
             assert(app.project("Alpha").set("marker", "alpha") == fray::errors::NONE);
             assert(app.project("Alpha").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
             assert(closeManagedProjectForTest(app, "Alpha") == fray::errors::NONE);
         }
         fs::rename(first, root / "Beta.fry");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Beta.fry").string()) == fray::errors::NONE);
         auto& project = app.project("Beta");
         std::string marker;
@@ -123,7 +127,9 @@ int main(int argc, char** argv)
         const fs::path folder = root / "Gamma";
         fs::create_directories(folder);
         exec(folder / "junk.sqlite", "CREATE TABLE other (a)");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(fs::exists(folder / "Gamma.sqlite") && fs::exists(folder / "junk.sqlite"));
         assert(storedName(app.project("Gamma")) == "Gamma");
@@ -134,7 +140,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "Delta";
         makeFrayDatabase(folder / "old-name.sqlite", "delta");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(fs::exists(folder / "Delta.sqlite") && !fs::exists(folder / "old-name.sqlite"));
         std::string marker;
@@ -149,7 +157,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(folder / "one.sqlite", "one");
         makeFrayDatabase(folder / "two.sqlite", "two");
         exec(folder / "junk.sqlite", "CREATE TABLE other (a)");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::DATABASE_CONFLICT);
         assert(app.databaseCandidates("Multi") == (std::vector<std::string>{"one", "two"}));
         assert(!projectIsOpen(app, "Multi"));
@@ -168,7 +178,9 @@ int main(int argc, char** argv)
         const fs::path folder = root / "Fresh";
         makeFrayDatabase(folder / "one.sqlite", "one");
         makeFrayDatabase(folder / "two.sqlite", "two");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::DATABASE_CONFLICT);
         assert(app.resolveDatabase("Fresh", fray::DatabaseChoice::create()) == fray::errors::NONE);
         assert(decisionResult(app, folder, fray::FrayManager::OpeningDecision::resolve) == fray::errors::NONE);
@@ -181,7 +193,9 @@ int main(int argc, char** argv)
         const fs::path folder = root / "NoDecision";
         makeFrayDatabase(folder / "one.sqlite", "one");
         makeFrayDatabase(folder / "two.sqlite", "two");
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         for (int i = 0; i < 2; ++i)
         {
             assert(openProjectForTest(app, folder.string(), fray::files::ConflictChoice::Ask, true) ==
@@ -196,7 +210,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(source / "one.sqlite", "one");
         makeFrayDatabase(source / "two.sqlite", "two");
         {
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, source.string()) == fray::errors::DATABASE_CONFLICT);
             assert(app.resolveDatabase("Packed", fray::DatabaseChoice::use("one")) == fray::errors::NONE);
             assert(decisionResult(app, source, fray::FrayManager::OpeningDecision::resolve) == fray::errors::NONE);
@@ -206,14 +222,18 @@ int main(int argc, char** argv)
         assert(fs::exists(root / "Packed.fry") && !fs::exists(source));
         // Add more candidates to the packaged project.
         {
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, (root / "Packed.fry").string()) == fray::errors::NONE);
             auto& project = app.project("Packed");
             makeFrayDatabase(project.fileManager().workingDirectory() / "extra.sqlite", "extra");
             makeFrayDatabase(project.fileManager().workingDirectory() / "extra2.sqlite", "extra2");
             assert(closeManagedProjectForTest(app, "Packed") == fray::errors::NONE);
         }
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         // Packed.sqlite is still named after the project, so no choice is needed yet.
         assert(openProjectForTest(app, (root / "Packed.fry").string()) == fray::errors::NONE);
         assert(closeManagedProjectForTest(app, "Packed") == fray::errors::NONE);
@@ -231,7 +251,9 @@ int main(int argc, char** argv)
     // Changing project.info.name while running renames the folder, database and lock together.
     {
         const fs::path folder = root / "Live";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         auto& project = app.project("Live");
         assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -287,7 +309,9 @@ int main(int argc, char** argv)
     // A running project follows the user renaming its working folder...
     {
         const fs::path folder = root / "Watched";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("Watched").set("marker", "watched") == fray::errors::NONE);
         assert(app.project("Watched").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -305,7 +329,9 @@ int main(int argc, char** argv)
     // ...and its database being renamed.
     {
         const fs::path folder = root / "DbWatched";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("DbWatched").set("marker", "db") == fray::errors::NONE);
         fs::rename(folder / "DbWatched.sqlite", folder / "Other.sqlite");
@@ -321,7 +347,9 @@ int main(int argc, char** argv)
     // A renamed or deleted lock file is recreated; the project keeps its name and closes cleanly.
     {
         const fs::path folder = root / "Locked";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("Locked").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
         assert(fs::exists(root / "Locked.lock"));
@@ -341,7 +369,9 @@ int main(int argc, char** argv)
         const fs::path archive = root / "Snap.fry";
         for (int round = 0; round < 3; ++round)
         {
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, archive.string()) == fray::errors::NONE);
             auto& project = app.project("Snap");
             assert(project.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -371,7 +401,9 @@ int main(int argc, char** argv)
         };
         {
             const fs::path folder = root / "FolderSnap";
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             assert(app.project("FolderSnap").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
             assert(closeManagedProjectForTest(app, "FolderSnap") == fray::errors::NONE);
@@ -389,7 +421,9 @@ int main(int argc, char** argv)
             const fs::path folder = root / "Adopted";
             fs::create_directories(folder);
             makeFrayDatabase(folder / "Original.sqlite", "adopt");
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             const auto names = snapshotNames(folder);
             assert(names.size() == 1 && names[0].rfind("Original-", 0) == 0);
@@ -399,7 +433,9 @@ int main(int argc, char** argv)
         {
             const fs::path folder = root / "EmptyFolder";
             fs::create_directories(folder);
-            fray::FrayManager app;
+            fray::threads::ThreadManager appThreads;
+            fray::FrayManager app(appThreads);
+            assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             assert(snapshotNames(folder).empty());
             assert(closeManagedProjectForTest(app, "EmptyFolder") == fray::errors::NONE);
@@ -409,7 +445,9 @@ int main(int argc, char** argv)
     // If both are renamed at once, the folder name wins.
     {
         const fs::path folder = root / "Both";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         auto& project = app.project("Both");
         auto hold = project.watcher().hold();
@@ -423,7 +461,9 @@ int main(int argc, char** argv)
 
     // Several projects open at once, each on its own thread.
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         for (const char* name : {"P1", "P2", "P3"})
             assert(app.openProject((root / name).string()) == fray::errors::NONE);
         for (const char* name : {"P1", "P2", "P3"})
@@ -442,7 +482,9 @@ int main(int argc, char** argv)
         const auto first = root / "identity-a" / "First";
         const auto renamed = root / "identity-a" / "Shared";
         const auto second = root / "identity-b" / "Shared";
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, first.string()) == fray::errors::NONE);
         assert(openProjectForTest(app, second.string()) == fray::errors::NONE);
         auto& project = app.project(first.string());
@@ -465,7 +507,9 @@ int main(int argc, char** argv)
 
     // A closed project's remaining worker must not block a rename into its old path.
     {
-        fray::FrayManager app;
+        fray::threads::ThreadManager appThreads;
+        fray::FrayManager app(appThreads);
+        assert(app.init() == fray::errors::NONE);
         const auto oldPath = root / "RetiredTarget";
         assert(openProjectForTest(app, oldPath.string()) == fray::errors::NONE);
         auto& oldProject = app.project(oldPath.string());

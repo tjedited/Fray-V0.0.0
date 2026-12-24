@@ -19,6 +19,8 @@ export const initialStyleWorkbenchDrafts = JSON.stringify({ version: 1, properti
 
 /** Local workbench documents and pending Engine operations. */
 export interface StyleWorkbenchState {
+  /** Latest coordinated registry retained until its save is confirmed or explicitly recovered. */
+  styles?: { contents: string; edit: number };
   /** Current optimistic column document. */
   columns: string;
   /** Default columns for a database with no saved workbench. */
@@ -99,12 +101,18 @@ export function completeStyleWorkbenchRecovery(
   state.pending = [];
   state.error = '';
   state.version++;
-  if (state.columns === before && drafts === result.drafts) {
+  if (state.styles && !result.styles) {
+    state.error = 'The recovery snapshot did not include shared styles. Your changes have not been discarded.';
+    return { matched: true, edit: null };
+  }
+  if (state.columns === before && drafts === result.drafts && !state.styles) {
     state.drafts = drafts;
     return { matched: true, edit: null };
   }
   const edit = { before, columns: state.columns, draftsBefore: result.drafts, drafts,
-    epoch: result.epoch, edit: ++state.nextEdit };
+    epoch: result.epoch, edit: ++state.nextEdit, ...(state.styles ? {
+      stylesBefore: result.styles, styles: state.styles.contents, styleEdit: state.styles.edit,
+    } : {}) };
   state.drafts = drafts;
   state.pending.push(edit);
   return { matched: true, edit };
@@ -117,16 +125,23 @@ export function completeStyleWorkbenchRecovery(
  * @param state Local workbench synchronization state.
  * @param columns Updated serialized columns.
  * @param drafts Updated serialized scratchpad.
+ * @param styles Optional coordinated registry revision.
  * @returns Guarded edit to send, or null when neither document changed.
  */
 export function recordStyleWorkbench(
   state: StyleWorkbenchState, columns: string, drafts: string,
+  styles?: { before: string; contents: string; edit: number },
 ): StyleWorkbenchEdit | null {
   if (!state.epoch || state.error) throw new Error(state.error || 'Style workbench is still synchronizing.');
   if (!columns || !drafts) throw new Error('Style workbench documents cannot be empty.');
-  if (state.columns === columns && state.drafts === drafts) return null;
+  if (styles && (!styles.before || !styles.contents || !Number.isSafeInteger(styles.edit) || styles.edit <= 0))
+    throw new Error('Invalid coordinated registry edit.');
+  if (state.columns === columns && state.drafts === drafts && !styles) return null;
   const edit = { before: state.columns, columns, draftsBefore: state.drafts, drafts,
-    epoch: state.epoch, edit: ++state.nextEdit };
+    epoch: state.epoch, edit: ++state.nextEdit, ...(styles ? {
+      stylesBefore: styles.before, styles: styles.contents, styleEdit: styles.edit,
+    } : {}) };
+  if (styles) state.styles = { contents: styles.contents, edit: styles.edit };
   state.columns = columns;
   state.drafts = drafts;
   state.version++;
@@ -204,6 +219,8 @@ export function reconcileStyleWorkbench(state: StyleWorkbenchState, result: Styl
     return true;
   }
   state.pending = state.pending.filter((edit) => edit.edit !== result.edit);
+  if (!result.error && result.styleEdit && state.styles?.edit === result.styleEdit &&
+      !state.pending.some((edit) => edit.styleEdit)) state.styles = undefined;
   if (result.error) state.error = `${result.error} Your workbench changes have not been discarded.`;
   else if (!state.pending.length && !state.recovery && state.error === styleWorkbenchDelayedError) state.error = '';
   return true;

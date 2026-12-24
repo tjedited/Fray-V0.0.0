@@ -1,0 +1,176 @@
+.fray-native-drag-drop-list {
+  position: relative;
+  --fray-drag-list-label-width: 200px;
+  --fray-drag-list-column-gap: 16px;
+}
+
+.fray-drag-list-line {
+  display: grid;
+  grid-template-columns: minmax(0, var(--fray-drag-list-label-width)) repeat(var(--fray-drag-list-columns), minmax(0, 1fr));
+  align-items: center;
+  gap: var(--fray-drag-list-column-gap);
+  margin: 8px 0;
+  border-radius: 8px;
+}
+
+.fray-drag-list-line[data-row-selected="true"] {
+  outline: 1px solid currentColor;
+}
+
+.fray-drag-list-label,
+.fray-drag-list-handle,
+.fray-drag-list-add,
+.fray-drag-list-insert,
+.fray-drag-list-append {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fray-drag-list-label {
+  text-align: left;
+  padding: 8px;
+  opacity: .55;
+}
+
+.fray-drag-list-label:hover {
+  opacity: .7;
+}
+
+.fray-native-container.fray-drag-list-item {
+  position: relative;
+  min-width: 0;
+  min-height: var(--fray-container-row-height, 35px);
+  padding: 8px 32px 8px 8px;
+  animation: none;
+  filter: none;
+  box-shadow: none;
+  transition: none;
+}
+
+.fray-drag-list-item-content,
+.fray-drag-list-handle {
+  opacity: .55;
+}
+
+.fray-drag-list-item:hover .fray-drag-list-item-content,
+.fray-drag-list-handle:hover {
+  opacity: .7;
+}
+
+.fray-native-container.fray-drag-list-item[data-selected="true"] {
+  border-color: currentColor;
+}
+
+.fray-drag-list-item[data-selected="true"] .fray-drag-list-item-content,
+.fray-drag-list-line[data-row-selected="true"] .fray-drag-list-label {
+  opacity: 1;
+}
+
+.fray-drag-list-line[data-row-selected="true"] .fray-drag-list-item {
+  border-color: transparent;
+}
+
+.fray-drag-list-handle {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.fray-drag-list-handle svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+.fray-drag-list-grip,
+.fray-drag-list-handle:is(:hover, :focus-visible) .fray-drag-list-dot {
+  display: none;
+}
+
+.fray-drag-list-handle:is(:hover, :focus-visible) .fray-drag-list-grip {
+  display: initial;
+}
+
+.fray-drag-list-add {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+
+.fray-drag-list-item:is(:hover, :focus-within) .fray-drag-list-add {
+  opacity: .7;
+}
+
+.fray-drag-list-insert {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  width: 100%;
+  height: 12px;
+  padding: 0;
+  opacity: 0;
+}
+
+.fray-drag-list-insert:is(:hover, :focus-visible) {
+  opacity: .7;
+}
+
+.fray-drag-list-append {
+  min-height: 32px;
+  opacity: .55;
+}
+
+.fray-drag-list-append:hover {
+  opacity: .7;
+}
+
+.fray-drag-list-item[data-drop="on"] {
+  outline: 2px solid currentColor;
+}
+
+.fray-drag-list-item[data-drop="before"]::after,
+.fray-drag-list-item[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: currentColor;
+}
+
+.fray-drag-list-item[data-drop="before"]::after {
+  top: -5px;
+}
+
+.fray-drag-list-item[data-drop="after"]::after {
+  bottom: -5px;
+}
+
+.fray-drag-list-selection-box {
+  position: absolute;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.fray-drag-list-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

@@ -13,12 +13,14 @@
 #include <cstdio>
 #include <ctime>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <atomic>
 #include <cstdarg>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 
 #include "types.hpp"
 #include "errors.hpp"
@@ -264,6 +266,22 @@ namespace fray
 
          */
         using Sink = std::function<void(const F_char *PID, const F_char *level, F_long thread, const std::string &project, const F_char *message, bool consoleVisible)>;
+
+        /**
+         * @brief Submits a captured Engine log entry to a local recording path.
+         * Startup capture needs a destination without depending on application or transport managers.
+         * The function receives level, thread, project, text, arrival time, and Console visibility,
+         * like handing a completed report to a recording desk.
+         * It must consume or copy borrowed arguments before returning and support concurrent calls.
+         * See fray::log::EngineLogSink for buffered capture.
+         */
+        using EngineLogRecorder = std::function<void(
+            const F_char* level,
+            F_long thread,
+            const std::string& project,
+            const F_char* text,
+            std::uint64_t arrivedUs,
+            bool consoleVisible)>;
 
         /**
          * @brief Provides the mutex used to protect the shared sink slot.
@@ -708,6 +726,22 @@ namespace fray
         }
 
         /**
+         * @brief Logs a warning together with the operation that failed.
+         * Context explains a recoverable failure without hiding its original cause.
+         * It copies the context before formatting the cause, like attaching a cover note to a warning.
+         * See fray::errors::description for the shared error catalog.
+         * @param err Original error returned by the operation.
+         * @param context Error code describing the operation.
+         */
+        inline F_void engineWarnWithContext(
+            F_err err,
+            F_err context)
+        {
+            const std::string contextDescription = fray::errors::description(context);
+            engineWarn("%s Cause: %s", contextDescription.c_str(), fray::errors::description(err));
+        }
+
+        /**
          * @brief Emits an Engine error diagnostic.
          * An error label makes failures distinguishable in output and the sink.
          * It formats the arguments through the shared output path, like stamping an Engine note as an error.
@@ -722,6 +756,66 @@ namespace fray
             va_start(args, fmt);
             vprintf_helper("ENG", ANSI_FG_BLUE, "ERR", ANSI_BG_RED, fmt, args);
             va_end(args);
+        }
+
+        /**
+         * @brief Logs an error together with the operation that failed.
+         * A separate context explains the operation without hiding its original cause.
+         * It copies the context before formatting the cause, like attaching a cover note to an error report.
+         * See fray::errors::description for the shared error catalog.
+         * @param err Original error returned by the operation.
+         * @param context Error code describing the operation.
+         */
+        inline F_void engineErrorWithContext(
+            F_err err,
+            F_err context)
+        {
+            const std::string contextDescription = fray::errors::description(context);
+            engineError("%s Cause: %s", contextDescription.c_str(), fray::errors::description(err));
+        }
+
+        /**
+         * @brief Logs an error and either adds context or runs a failure handler.
+         * Accepting either detail keeps context and failure actions optional at call sites.
+         * It selects the behavior from the argument type, like choosing between a note and a follow-up action.
+         * See fray::log::engineErrorWithContext and ERR for the calling convention.
+         * @param err Original error returned by the operation.
+         * @param detail Context error code or callable accepting the original error.
+         */
+        template <typename Detail>
+        inline F_void engineErrorWithDetail(
+            F_err err,
+            Detail&& detail)
+        {
+            if constexpr (std::is_invocable_v<Detail&, F_err>)
+            {
+                engineError("%s", fray::errors::description(err));
+                detail(err);
+            }
+            else
+                engineErrorWithContext(err, detail);
+        }
+
+        /**
+         * @brief Logs a warning and either adds context or runs a failure handler.
+         * Accepting either detail keeps context and failure actions optional at call sites.
+         * It selects the behavior from the argument type, like choosing between a note and a follow-up action.
+         * See fray::log::engineWarnWithContext and WRN for the calling convention.
+         * @param err Original error returned by the operation.
+         * @param detail Context error code or callable accepting the original error.
+         */
+        template <typename Detail>
+        inline F_void engineWarnWithDetail(
+            F_err err,
+            Detail&& detail)
+        {
+            if constexpr (std::is_invocable_v<Detail&, F_err>)
+            {
+                engineWarn("%s", fray::errors::description(err));
+                detail(err);
+            }
+            else
+                engineWarnWithContext(err, detail);
         }
 
         /**
@@ -743,26 +837,51 @@ namespace fray
     }
 }
 
-/**
- * @brief Evaluate function and return on error.
- * @param func Expression yielding F_err.
- */
-#define ERR(func)                                                    \
-    do                                                               \
-    {                                                                \
-        F_err _err = (func);                                         \
-        if (_err != fray::errors::NONE)                              \
-        {                                                            \
-            fray::log::engineError(fray::errors::description(_err)); \
-            return _err;                                             \
-        }                                                            \
+#define FRAY_ERR_ONE(func)                                                  \
+    do                                                                      \
+    {                                                                       \
+        F_err _err = (func);                                                \
+        if (_err != fray::errors::NONE)                                     \
+        {                                                                   \
+            fray::log::engineError("%s", fray::errors::description(_err)); \
+            return _err;                                                    \
+        }                                                                   \
     } while (0)
 
+#define FRAY_ERR_TWO(func, detail)                             \
+    do                                                         \
+    {                                                          \
+        F_err _err = (func);                                   \
+        if (_err != fray::errors::NONE)                        \
+        {                                                      \
+            fray::log::engineErrorWithDetail(_err, (detail));   \
+            return _err;                                       \
+        }                                                      \
+    } while (0)
+
+#define FRAY_ERR_THREE(func, context, handler)                  \
+    do                                                          \
+    {                                                           \
+        F_err _err = (func);                                    \
+        if (_err != fray::errors::NONE)                         \
+        {                                                       \
+            fray::log::engineErrorWithContext(_err, (context));  \
+            (handler)(_err);                                    \
+            return _err;                                        \
+        }                                                       \
+    } while (0)
+
+#define FRAY_ERR_SELECT(_1, _2, _3, NAME, ...) NAME
+
 /**
- * @brief Evaluate function and log errors without returning.
+ * @brief Evaluate an expression and return its error, with optional context and failure handler.
  * @param func Expression yielding F_err.
+ * @param context Optional error code describing the failed operation, evaluated only on failure.
+ * @param handler Optional callable accepting the original error, run synchronously after logging on failure.
  */
-#define ERR2(func)                                                         \
+#define ERR(...) FRAY_ERR_SELECT(__VA_ARGS__, FRAY_ERR_THREE, FRAY_ERR_TWO, FRAY_ERR_ONE, unused)(__VA_ARGS__)
+
+#define FRAY_WRN_ONE(func)                                                 \
     do                                                                     \
     {                                                                      \
         F_err _err = (func);                                               \
@@ -771,5 +890,34 @@ namespace fray
             fray::log::engineWarn("%s", fray::errors::description(_err)); \
         }                                                                  \
     } while (0)
+
+#define FRAY_WRN_TWO(func, detail)                            \
+    do                                                        \
+    {                                                         \
+        F_err _err = (func);                                  \
+        if (_err != fray::errors::NONE)                       \
+            fray::log::engineWarnWithDetail(_err, (detail));   \
+    } while (0)
+
+#define FRAY_WRN_THREE(func, context, handler)                 \
+    do                                                         \
+    {                                                          \
+        F_err _err = (func);                                   \
+        if (_err != fray::errors::NONE)                        \
+        {                                                      \
+            fray::log::engineWarnWithContext(_err, (context));  \
+            (handler)(_err);                                   \
+        }                                                      \
+    } while (0)
+
+#define FRAY_WRN_SELECT(_1, _2, _3, NAME, ...) NAME
+
+/**
+ * @brief Evaluate an expression and log failures as warnings, with optional context and failure handler.
+ * @param func Expression yielding F_err.
+ * @param context Optional error code describing the failed operation, evaluated only on failure.
+ * @param handler Optional callable accepting the original error, run synchronously after logging on failure.
+ */
+#define WRN(...) FRAY_WRN_SELECT(__VA_ARGS__, FRAY_WRN_THREE, FRAY_WRN_TWO, FRAY_WRN_ONE, unused)(__VA_ARGS__)
 
 #endif

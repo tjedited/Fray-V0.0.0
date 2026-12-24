@@ -513,6 +513,23 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
     ...validColorFormatMenu(colorMenu) ? [{ type: "separator" }, colorFormatMenu(owner, colorMenu)] : []
   ]).popup({ window: owner });
 });
+electron.ipcMain.on("fray:drag-drop-list-menu", (event, id, canDelete, canCreateItem, canCreateSlot) => {
+  const owner = window;
+  if (!owner || event.sender !== owner.webContents || typeof id !== "string" || !id || id.length > 256 || typeof canDelete !== "boolean" || typeof canCreateItem !== "boolean" || typeof canCreateSlot !== "boolean") {
+    log_manager.electronError("Rejected invalid drag-and-drop list menu request.");
+    return;
+  }
+  const send2 = (action) => {
+    if (!owner.isDestroyed()) owner.webContents.send("fray:drag-drop-list-menu-action", id, action);
+  };
+  electron.Menu.buildFromTemplate([
+    { label: "Add item", enabled: canCreateItem, click: () => send2("create-item") },
+    { label: "Insert slot", enabled: canCreateSlot, click: () => send2("create-slot") },
+    { type: "separator" },
+    { label: "Select All", click: () => send2("select-all") },
+    { label: "Delete", enabled: canDelete, click: () => send2("delete") }
+  ]).popup({ window: owner });
+});
 function validColorFormatMenu(value) {
   return !!value && typeof value === "object" && "id" in value && typeof value.id === "string" && value.id.length > 0 && value.id.length <= 128 && "format" in value && (value.format === "rgb" || value.format === "hsl");
 }

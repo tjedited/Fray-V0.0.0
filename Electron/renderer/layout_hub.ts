@@ -41,6 +41,10 @@ type ApplicationWorkspaceSender = (before: string, layout: string, epoch: number
 
 /** Engine response describing an applied or no-op undo/redo restoration. */
 export interface HistoryRestored {
+  /** Restored registry for a linked style/slot-layout action. */
+  styleRegistry?: string;
+  /** Restored slot-layout document for that same action. */
+  workbenchColumns?: string;
   /** Project identity whose history was restored. */
   id: string;
   /** History domain, such as the workspace layout domain. */

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
@@ -28,6 +28,7 @@ import { FraySlider } from '../renderer/basic_components';
 import { ComponentDraftContext, NativeComponentEditor, NativeComponentPreviews, nativeComponentCatalog, type Draft } from '../renderer/native_component_editor';
 import { copyComponentPropertyDrafts, NativeComparisonProperties, type ComponentPropertyColumn } from '../renderer/native_component_properties';
 import { stylePropertyDefault } from '../renderer/style_property_defaults';
+import { formatScrubbingParts, splitScrubbingText } from '../renderer/scrubbing_value';
 import { getStylePropertyKeywords } from '../renderer/style_property_keywords';
 import { StyleEditorFront } from '../renderer/style_editor';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from '../renderer/style_workbench_hub';
@@ -39,6 +40,798 @@ import { panelKindOf } from '../renderer/panel_kinds';
 import { applicationPreferencesPanelType, projectPreferencesPanelType, styleEditorPanelType } from '../renderer/panel_types';
 import Workspace from '../renderer/workspace';
 import { workspaceHub } from '../renderer/workspace_hub';
+import { readBackgroundLayers, replaceBackgroundLayers, updateBackgroundLayer, backgroundLayerProperties } from '../renderer/background_layers';
+import { NativeDragDropList, type DragDropListDrop, type DragDropListItem, type DragDropListSelection } from '../renderer/native_drag_drop_list';
+import { appendBackgroundLayerSlot, backgroundLayerStackKey, parseBackgroundLayerSlots, reconcileBackgroundLayerSlots } from '../renderer/background_layer_slots';
+import { beginStyleWorkbenchRecovery, completeStyleWorkbenchRecovery, newStyleWorkbenchState, reconcileStyleWorkbench, recordStyleWorkbench } from '../renderer/style_workbench_state';
+import { finishComponentPropertyGesture, updateComponentDeclarations } from '../renderer/component_variant_hub';
+import { parseColumns, restoreComparisonHistory } from '../renderer/style_comparison_workbench';
+import { NativeBackgroundLayers, backgroundLayerCellId, deleteBackgroundLayerCells, reorderBackgroundLayerBoard,
+  type BackgroundLayerBoard, type BackgroundLayerCell } from '../renderer/native_background_layers';
+
+/**
+ * Exercises shared-stack transfers and selected-only deletion independently of pointer gestures.
+ * Companion values, empty rows, and hidden stacks must survive each operation.
+ * This checks the cards on the board; see reorderBackgroundLayerBoard.
+ */
+function testBackgroundLayerBoard(): void {
+  const first = backgroundLayerStackKey('button', 'fray-button-medium', 'default');
+  const second = backgroundLayerStackKey('button', 'fray-button-small', 'default');
+  const layers = readBackgroundLayers('background-image:linear-gradient(red, blue),linear-gradient(black, white);background-size:20px,40px').layers!;
+  const other = readBackgroundLayers('background-image:linear-gradient(green, yellow);background-size:60px').layers!;
+  const rows = ['a', 'b', 'c', 'd'];
+  const board: BackgroundLayerBoard = { layout: { version: 1, rows,
+    stacks: [{ key: first, slots: ['a', 'c'] }, { key: second, slots: ['b'] }] },
+  layers: new Map([[first, layers], [second, other]]) };
+  const columns = ['left', 'right', 'duplicate'];
+  const cells: BackgroundLayerCell[] = rows.flatMap((rowId) => columns.map((columnId) => ({
+    id: backgroundLayerCellId(rowId, columnId), rowId, columnId, key: columnId === 'right' ? second : first,
+  })));
+  const sourceIds = [backgroundLayerCellId('a', 'left')];
+  const moved = reorderBackgroundLayerBoard(board, cells, columns, {
+    sourceIds, targetId: backgroundLayerCellId('d', 'right'), placement: 'on', copy: false,
+  });
+  check(moved.layers.get(first)?.length === 1 && moved.layers.get(second)?.length === 2 &&
+    moved.layers.get(second)?.[1]['background-size'] === layers[0]['background-size'] && board.layers.get(first)?.length === 2 &&
+    moved.layout.stacks.find((stack) => stack.key === first)?.slots.join(',') === 'c',
+  'A cross-column move must retain companion values, update the duplicate-view stack, and leave its input untouched');
+  const copied = reorderBackgroundLayerBoard(board, cells, columns, {
+    sourceIds, targetId: backgroundLayerCellId('d', 'right'), placement: 'on', copy: true,
+  });
+  check(copied.layers.get(first)?.length === 2 && copied.layers.get(second)?.length === 2,
+    'Alt-copy must retain the source and add its complete card');
+  const inserted = reorderBackgroundLayerBoard(board, cells, columns, {
+    sourceIds: [backgroundLayerCellId('c', 'left')], targetId: backgroundLayerCellId('b', 'right'),
+    placement: 'before', copy: false,
+  }, () => 'e');
+  check(inserted.layout.stacks.find((stack) => stack.key === second)?.slots.join(',') === 'b,c' &&
+    inserted.layout.stacks.find((stack) => stack.key === first)?.slots.join(',') === 'a' &&
+    inserted.layers.get(second)?.map((layer) => layer['background-size']).join(',') ===
+      [layers[1]['background-size'], other[0]['background-size']].join(','),
+  'Between-slot insertion must shift only the destination stack and preserve image order');
+  const duplicateCopy = reorderBackgroundLayerBoard(board, cells, columns, {
+    sourceIds: [...sourceIds, backgroundLayerCellId('a', 'duplicate')], targetId: backgroundLayerCellId('d', 'left'),
+    placement: 'on', copy: true,
+  });
+  check(duplicateCopy.layers.get(first)?.length === 3, 'Duplicate windows must not copy the same card twice to the same shared slot');
+  for (const drop of [
+    { sourceIds, targetId: backgroundLayerCellId('b', 'right'), placement: 'on' as const, copy: false },
+    { sourceIds: [...sourceIds, backgroundLayerCellId('a', 'duplicate')],
+      targetId: backgroundLayerCellId('d', 'duplicate'), placement: 'on' as const, copy: false },
+  ]) {
+    let rejected = false;
+    try { reorderBackgroundLayerBoard(board, cells, ['left', 'duplicate', 'right'], drop); }
+    catch { rejected = true; }
+    check(rejected, 'Occupied targets and conflicting duplicate-view transfers must be rejected without mutating the board');
+  }
+  const deleted = deleteBackgroundLayerCells(board, cells, sourceIds);
+  check(deleted.layers.get(first)?.length === 1 && deleted.layers.get(second)?.length === 1 &&
+    deleted.layout.rows.join(',') === rows.join(','),
+  'Deleting an individual layer must leave other layers and its empty slot intact');
+  const rowIds = cells.filter((cell) => cell.rowId === 'a').map((cell) => cell.id);
+  check(deleteBackgroundLayerCells(board, cells, rowIds).layout.rows.join(',') === 'b,c,d',
+    'Deleting an entire selected row must remove its shared slot');
+  const hidden = backgroundLayerStackKey('text', 'fray-text-default', 'default');
+  const hiddenBoard = { ...board, layout: { ...board.layout, stacks: [...board.layout.stacks, { key: hidden, slots: ['a'] }] } };
+  check(deleteBackgroundLayerCells(hiddenBoard, cells, rowIds).layout.rows.includes('a'),
+    'A selected visible row must not erase an unselected hidden stack or its occupied slot');
+  let rejected = false;
+  try { deleteBackgroundLayerCells(board, cells, [backgroundLayerCellId('d', 'left')]); }
+  catch { rejected = true; }
+  check(rejected && deleteBackgroundLayerCells(board, cells,
+    cells.filter((cell) => cell.rowId === 'd').map((cell) => cell.id)).layout.rows.length === 3,
+  'Individual empty-slot deletion must report how to remove a shared row, while full-row deletion succeeds');
+}
+
+/**
+ * Checks slot metadata independently of CSS and retained recovery requests.
+ * Duplicate previews share a stack, empty rows survive serialization, and recovery carries both documents.
+ * This checks the board and its retained work order; see parseBackgroundLayerSlots.
+ */
+function testBackgroundSlotDocuments(): void {
+  const key = backgroundLayerStackKey('button', 'fray-button-medium', 'default');
+  let slots = parseBackgroundLayerSlots({ version: 1, rows: ['one', 'two', 'three'], stacks: [{ key, slots: ['one', 'three'] }] });
+  check(reconcileBackgroundLayerSlots(slots, key, 2) === slots, 'Duplicate previews must reuse the same unchanged stack mapping');
+  slots = reconcileBackgroundLayerSlots(slots, key, 3, () => 'four');
+  check(slots.rows.join(',') === 'one,two,three,four' && slots.stacks[0].slots.join(',') === 'one,three,four',
+    'New images must retain empty rows and extend after their existing mapped stack');
+  slots = reconcileBackgroundLayerSlots(slots, key, 1);
+  check(slots.rows.length === 4 && slots.stacks[0].slots.join(',') === 'one',
+    'Removing CSS images must leave saved empty rows in place');
+  const appended = appendBackgroundLayerSlot(slots, 'empty');
+  const document = JSON.stringify({ ...JSON.parse(initialStyleWorkbenchColumns), backgroundLayers: appended });
+  check(parseColumns(document).backgroundLayers?.rows.at(-1) === 'empty' &&
+    parseColumns(document).backgroundLayers?.stacks[0].slots.length === 1,
+  'Comparison parsing must preserve empty slots without inventing CSS images');
+  for (const invalid of [
+    { version: 1, rows: ['same', 'same'], stacks: [] },
+    { version: 1, rows: ['one', 'two'], stacks: [{ key, slots: ['two', 'one'] }] },
+    { version: 1, rows: ['one'], stacks: [{ key, slots: ['missing'] }] },
+  ]) {
+    let rejected = false;
+    try { parseColumns(JSON.stringify({ ...JSON.parse(initialStyleWorkbenchColumns), backgroundLayers: invalid })); }
+    catch { rejected = true; }
+    check(rejected, 'Malformed stored slots must be rejected rather than overwritten');
+  }
+  const state = newStyleWorkbenchState(initialStyleWorkbenchColumns);
+  reconcileStyleWorkbench(state, { columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
+  const edit = recordStyleWorkbench(state, document, '{"version":1,"properties":[]}',
+    { before: 'old-styles', contents: 'new-styles', edit: 7 });
+  check(edit?.stylesBefore === 'old-styles' && edit.styles === 'new-styles' && state.pending.length === 1,
+    'One coordinated request must retain styles and slot layout together');
+  reconcileStyleWorkbench(state, { columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: edit.edit,
+    styleEdit: 7, error: 'Save failed.' });
+  check(state.styles?.contents === 'new-styles' && state.columns === document && !!state.error,
+    'Failed coordinated saves must preserve both optimistic documents');
+  const request = beginStyleWorkbenchRecovery(state);
+  const recovered = completeStyleWorkbenchRecovery(state, { columns: initialStyleWorkbenchColumns, drafts: '',
+    styles: 'fresh-styles', epoch: 1, edit: 0, snapshotId: request, error: '' });
+  check(recovered.edit?.stylesBefore === 'fresh-styles' && recovered.edit.styles === 'new-styles' &&
+    recovered.edit.columns === document && recovered.edit.styleEdit === 7,
+  'Recovery must rebase both retained documents against the same Engine snapshot');
+  reconcileStyleWorkbench(state, { columns: document, drafts: recovered.edit.drafts, styles: 'new-styles',
+    styleEdit: 7, epoch: 1, edit: recovered.edit.edit, error: '' });
+  check(!state.styles && !state.pending.length && !state.error, 'A matching coordinated result must clear the retained work order');
+}
+
+/**
+ * Verifies the structural editor emits one guarded operation, not two independent saves.
+ * Registry and workbench snapshots are updated locally before independent results arrive.
+ * This files both cards in one envelope; see updateComponentDeclarations.
+ * @param variantOperations Ordinary registry requests captured by the surrounding fixture.
+ */
+function testBackgroundLayerCoordination(variantOperations: readonly ButtonVariantOperation[]): void {
+  const before = buttonVariantHub.historyState();
+  const edits: StyleWorkbenchEdit[] = [];
+  const ordinaryCount = variantOperations.length;
+  styleWorkbenchHub.initialize(initialStyleWorkbenchColumns);
+  styleWorkbenchHub.announce({ columns: initialStyleWorkbenchColumns, drafts: '', epoch: 1, edit: 0, error: '' });
+  styleWorkbenchHub.setSender((edit) => edits.push(edit));
+  const key = backgroundLayerStackKey('button', 'fray-button-medium', 'default');
+  const columns = JSON.stringify({ ...JSON.parse(initialStyleWorkbenchColumns),
+    backgroundLayers: { version: 1, rows: ['front', 'back', 'empty'], stacks: [{ key, slots: ['front', 'back'] }] } });
+  try {
+    const declarations = replaceBackgroundLayers('', [
+      { ...readBackgroundLayers('background-image:linear-gradient(red, blue)').layers![0] },
+      { ...readBackgroundLayers('background-image:linear-gradient(black, white)').layers![0] },
+    ]);
+    flushSync(() => updateComponentDeclarations([{ component: 'button', variantId: 'fray-button-medium',
+      state: 'default', declarations }], columns, '{"version":1,"properties":[]}'));
+    const edit = edits[0];
+    const styles = buttonVariantHub.historyState();
+    check(edits.slice().length === 1 && variantOperations.length === ordinaryCount && edit.stylesBefore === before.contents &&
+      edit.styles === styles.contents && edit.styleEdit === styles.edit && edit.columns === columns,
+    'Structural edits must send only one guarded combined request containing both documents');
+    check(styles.dirty && styleWorkbenchHub.current().pending.length === 1,
+      'Both local documents must retain their unconfirmed state');
+    flushSync(() => styleWorkbenchHub.announce({ columns, drafts: edit.drafts, styles: edit.styles,
+      styleEdit: edit.styleEdit, epoch: 1, edit: edit.edit, error: '' }));
+    buttonVariantHub.receive({ before: '', contents: edit.styles!, save: true, edit: edit.styleEdit!, epoch: 1, error: '' });
+    check(!buttonVariantHub.historyState().dirty && !styleWorkbenchHub.current().pending.length,
+      'Independent combined results must release both history guards');
+    const version = styleWorkbenchHub.current().version;
+    flushSync(() => styleWorkbenchHub.update(columns, '{"version":1,"properties":[],"recentColors":["#123456"]}'));
+    check(!restoreComparisonHistory(before.contents, initialStyleWorkbenchColumns, 1, styles.edit, version) &&
+      buttonVariantHub.historyState().contents === styles.contents,
+    'A newer scratchpad edit must reject the linked restore before either document changes');
+    const draftEdit = edits.at(-1)!;
+    styleWorkbenchHub.announce({ columns, drafts: draftEdit.drafts, epoch: 1, edit: draftEdit.edit, error: '' });
+    check(restoreComparisonHistory(before.contents, initialStyleWorkbenchColumns, 1, styles.edit,
+      styleWorkbenchHub.current().version) && styleWorkbenchHub.current().drafts === draftEdit.drafts,
+    'Both synchronized documents must support guarded restoration');
+    const emptyColumns = JSON.stringify({ ...JSON.parse(initialStyleWorkbenchColumns),
+      backgroundLayers: { version: 1, rows: ['empty'], stacks: [] } });
+    flushSync(() => updateComponentDeclarations([{ component: 'button', variantId: 'fray-button-medium',
+      state: 'default', declarations: '' }], emptyColumns, edit.drafts));
+    const layoutEdit = edits.at(-1)!;
+    check(edits.length === 3 && !layoutEdit.styles && !buttonVariantHub.historyState().dirty,
+      'An empty-slot edit with unchanged declarations must not create a style revision');
+    styleWorkbenchHub.announce({ columns: emptyColumns, drafts: layoutEdit.drafts, epoch: 1, edit: layoutEdit.edit, error: '' });
+  } finally {
+    styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.reset();
+  }
+}
+
+/**
+ * Checks real layer drawers, duplicate previews, creation, and coordinated keyboard moves.
+ * Child properties reuse the ordinary menu and input controls rather than a separate editor.
+ * This opens the board's drawers and files their cards; see NativeBackgroundLayers.
+ * @param variantOperations Ordinary registry requests, which coordinated edits must not add to.
+ */
+function testBackgroundLayerEditor(variantOperations: readonly ButtonVariantOperation[]): void {
+  const before = buttonVariantHub.historyState();
+  const ordinaryCount = variantOperations.length;
+  const other = buttonVariantHub.current().variants.find((variant) => variant.id !== 'fray-button-medium')!;
+  const first = backgroundLayerStackKey('button', 'fray-button-medium', 'default');
+  const second = backgroundLayerStackKey('button', other.id, 'default');
+  const layout = { version: 1 as const, rows: ['front', 'middle', 'back', 'empty'],
+    stacks: [{ key: first, slots: ['front', 'back'] }, { key: second, slots: ['middle'] }] };
+  const document = JSON.stringify({ version: 1, columns: [
+    { id: 'left', component: 'button', variant: 'fray-button-medium', state: 'default' },
+    { id: 'right', component: 'button', variant: other.id, state: 'default' },
+    { id: 'duplicate', component: 'button', variant: 'fray-button-medium', state: 'default' },
+  ], backgroundLayers: layout });
+  const edits: StyleWorkbenchEdit[] = [];
+  styleWorkbenchHub.initialize(document);
+  styleWorkbenchHub.announce({ columns: document, drafts: '', epoch: 1, edit: 0, error: '' });
+  styleWorkbenchHub.setSender((edit) => edits.push(edit));
+  const host = window.document.createElement('div');
+  host.className = 'style-editor style-editor-comparison';
+  host.style.cssText = 'position:fixed;top:0;left:0;width:1000px;height:760px;overflow:auto;z-index:9999;background:#222';
+  window.document.body.appendChild(host);
+  const root = createRoot(host);
+  /** Confirms one captured operation through the two independent domain routes. */
+  function settle(): void {
+    const edit = edits.at(-1)!;
+    check(edit, 'Layer operation did not reach the workbench transport');
+    flushSync(() => {
+      styleWorkbenchHub.announce({ columns: edit.columns, drafts: edit.drafts, styles: edit.styles,
+        styleEdit: edit.styleEdit, epoch: 1, edit: edit.edit, error: '' });
+      if (edit.styles) buttonVariantHub.receive({ before: '', contents: edit.styles, save: true, edit: edit.styleEdit!, epoch: 1, error: '' });
+    });
+  }
+  /** Renders current registry values and shared workbench notes. @returns Live layer editor. */
+  function Probe(): React.JSX.Element {
+    const snapshot = React.useSyncExternalStore(buttonVariantHub.subscribe, buttonVariantHub.current);
+    const workbench = React.useSyncExternalStore(styleWorkbenchHub.subscribeState, styleWorkbenchHub.current);
+    const columns = parseColumns(workbench.columns).columns.map((column): ComponentPropertyColumn => ({
+      id: column.id, component: 'button', hub: buttonVariantHub, builtins: nativeComponentCatalog.button.builtins,
+      variant: snapshot.variants.find((variant) => variant.id === column.variant)!, state: column.state,
+      ready: snapshot.ready, hasDraft: () => false, active: true, visible: true, onPreview: () => {},
+    }));
+    const drafts = parseComparisonDrafts(workbench.drafts);
+    const setDrafts: React.Dispatch<React.SetStateAction<ReadonlyMap<string, string>>> = (update) => {
+      const current = styleWorkbenchHub.current();
+      const latest = parseComparisonDrafts(current.drafts);
+      styleWorkbenchHub.update(current.columns, serializeComparisonDrafts(typeof update === 'function' ? update(latest) : update, current.drafts));
+    };
+    return <PromptProvider><NativeComparisonProperties columns={columns} component="button" hub={buttonVariantHub}
+      builtins={nativeComponentCatalog.button.builtins} ready={snapshot.ready} hasAnyDraft={false}
+      drafts={drafts} setDrafts={setDrafts} resetSignal={null} comparison
+      backgroundEditor={<NativeBackgroundLayers columns={columns} drafts={drafts} setDrafts={setDrafts} />} /></PromptProvider>;
+  }
+  /** Finds a current slot after a structural rerender. @param row Shared row identity. @param column Preview identity. @returns Slot element. */
+  function cell(row: string, column: string): HTMLElement {
+    const item = Array.from(host.querySelectorAll<HTMLElement>('[data-drag-list-item]'))
+      .find((element) => element.dataset.dragListItem === backgroundLayerCellId(row, column));
+    check(item, `Background slot missing: ${row}, ${column}`);
+    return item;
+  }
+  try {
+    flushSync(() => updateComponentDeclarations([
+      { component: 'button', variantId: 'fray-button-medium', state: 'default',
+        declarations: 'background-image:linear-gradient(red, blue),linear-gradient(black, white);background-size:20px,40px;' +
+          'background-position-x:10%,20%;background-position-y:5%,10%;color:purple' },
+      { component: 'button', variantId: other.id, state: 'default', declarations: 'background-image:linear-gradient(green, yellow)' },
+    ], document, '{"version":1,"properties":[]}'));
+    settle();
+    flushSync(() => root.render(<Probe />));
+    check(!host.querySelector('[aria-label="Background layers"]'),
+      'The background board must not appear in another property category');
+    const backgroundCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Background');
+    check(backgroundCategory, 'Background property category is missing');
+    flushSync(() => backgroundCategory.click());
+    check(host.querySelectorAll('[aria-label="Background layers"]').length === 1,
+      'The Background category must show exactly one layer board independently of property control type');
+    const addSlot = host.querySelector<HTMLButtonElement>('.fray-drag-list-append');
+    check(addSlot && !addSlot.disabled && addSlot.getClientRects().length > 0 &&
+      Number.parseFloat(getComputedStyle(addSlot).opacity) > 0,
+    'The layer board must present a visible enabled control for adding a slot');
+    flushSync(() => addSlot.click());
+    settle();
+    const newRow = parseColumns(styleWorkbenchHub.current().columns).backgroundLayers!.rows.at(-1)!;
+    check(newRow !== 'empty' && cell(newRow, 'left').dataset.empty === 'true',
+      'Adding a slot through the Background category must create an empty shared row');
+    flushSync(() => cell(newRow, 'left').querySelector<HTMLButtonElement>('.fray-drag-list-add')!.click());
+    settle();
+    check(cell(newRow, 'left').dataset.empty === 'false',
+      'Adding a layer to the new slot must create an editable image in the selected preview');
+    flushSync(() => cell(newRow, 'left').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+    settle();
+    const newRowLabel = cell(newRow, 'left').closest('.fray-drag-list-line')!.querySelector<HTMLButtonElement>('.fray-drag-list-label')!;
+    flushSync(() => newRowLabel.click());
+    flushSync(() => newRowLabel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+    settle();
+    check(host.querySelectorAll('[data-drag-list-item]').length === 12 && cell('front', 'right').dataset.empty === 'true' &&
+      cell('front', 'left').textContent === cell('front', 'duplicate').textContent,
+    'Different preview stacks must align in saved slots and duplicate previews must show the same cards');
+    const drawer = host.querySelector<HTMLElement>('.style-editor-background-details')!;
+    flushSync(() => drawer.querySelector<HTMLButtonElement>('.fray-native-accordion-title')!.click());
+    flushSync(() => cell('front', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    check(drawer.querySelectorAll('[data-property-key][data-selected="true"]').length === 9 &&
+      drawer.querySelectorAll('[data-property-key]').length === 18 &&
+      drawer.querySelectorAll('[aria-label="Empty background slot"]').length === 9,
+    'Selecting a layer must select all nine properties while another preview empty slot stays blank');
+    const label = `${buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!.name} background-size`;
+    togglePropertyMode(drawer, label);
+    const input = propertyCell(drawer, label).querySelector<HTMLInputElement>('input')!;
+    const count = edits.length;
+    editText(input, '30px');
+    check(edits.length === count + 1 && variantOperations.length === ordinaryCount,
+      'A layer property must use one coordinated save, not an ordinary registry save');
+    settle();
+    const styles = buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')!.styles.default;
+    check(readBackgroundLayers(styles).layers?.map((layer) => layer['background-size']).join(',') === '30px auto,40px auto' &&
+      variantDeclarationValue(styles, 'color') === 'purple',
+    'Editing a drawer must affect its image only and preserve unrelated CSS');
+    const gesture = Symbol('layer-scrub');
+    const scrubCount = edits.length;
+    for (const value of ['35px', '40px']) flushSync(() => {
+      const current = buttonVariantHub.current().builtInOverrides.find((item) => item.id === 'fray-button-medium')!.styles.default;
+      updateComponentDeclarations([{ component: 'button', variantId: 'fray-button-medium', state: 'default',
+        declarations: updateBackgroundLayer(current, 0, 'background-size', value) }],
+      styleWorkbenchHub.current().columns, styleWorkbenchHub.current().drafts, gesture);
+    });
+    check(edits.length === scrubCount && buttonVariantHub.historyState().dirty,
+      'Layer scrubbing must update previews locally without sending intermediate history revisions');
+    flushSync(() => finishComponentPropertyGesture(gesture));
+    check(edits.length === scrubCount + 1 && !!edits.at(-1)?.styles,
+      'Ending a layer scrub must file one coordinated revision');
+    settle();
+    flushSync(() => cell('back', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', ctrlKey: true, bubbles: true })));
+    const positionLabel = label.replace('background-size', 'background-position-x');
+    const groupCount = edits.length;
+    const positionBefore = splitScrubbingText(readBackgroundLayers(buttonVariantHub.current().builtInOverrides
+      .find((item) => item.id === 'fray-button-medium')!.styles.default).layers![0]['background-position-x']);
+    check(positionBefore && positionBefore.number > 0, 'The group edit requires a concrete positive source position');
+    const nextPosition = formatScrubbingParts({ number: positionBefore.number * 1.5, unit: positionBefore.unit });
+    editText(propertyCell(drawer, positionLabel).querySelector<HTMLInputElement>('input')!, nextPosition);
+    const grouped = readBackgroundLayers(buttonVariantHub.current().builtInOverrides
+      .find((item) => item.id === 'fray-button-medium')!.styles.default).layers!;
+    check(edits.length === groupCount + 1 && grouped[0]['background-position-x'] === nextPosition &&
+      grouped[1]['background-position-x'] === '30%' && grouped[1]['background-position-y'] === '15%',
+    'Selected layers in separate drawers must share the original numeric edit ratio, not a derived zero-valued peer');
+    settle();
+    flushSync(() => cell('front', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    flushSync(() => cell('front', 'left').querySelector<HTMLElement>('.fray-drag-list-handle')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+    const moveCount = edits.length;
+    flushSync(() => cell('empty', 'right').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    check(edits.length === moveCount + 1 && cell('front', 'left').dataset.empty === 'true' &&
+      cell('front', 'duplicate').dataset.empty === 'true' && cell('empty', 'right').dataset.empty === 'false',
+    'Keyboard movement must move the shared stack once and update both duplicate previews');
+    settle();
+    flushSync(() => cell('front', 'left').querySelector<HTMLButtonElement>('.fray-drag-list-add')!.click());
+    check(cell('front', 'left').dataset.empty === 'false' && cell('front', 'duplicate').dataset.empty === 'false',
+      'Creating a layer in an empty slot must appear in all duplicate previews');
+    settle();
+    flushSync(() => cell('front', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+    settle();
+    flushSync(() => cell('back', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    flushSync(() => cell('back', 'left').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+    settle();
+    check(cell('back', 'left').dataset.empty === 'true' && cell('back', 'duplicate').dataset.empty === 'true' &&
+      !parseColumns(styleWorkbenchHub.current().columns).backgroundLayers!.stacks.find((stack) => stack.key === first)!.slots.length,
+    'Deleting the final layer must retain genuinely empty slots, not resurrect the CSS none mask as an image card');
+    check(!host.querySelector('[role="alert"]'), 'Layer interactions must not leave an unexpected error');
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    styleWorkbenchHub.setSender(null);
+    styleWorkbenchHub.reset();
+    buttonVariantHub.restoreHistory(before.contents, 1, buttonVariantHub.historyState().edit);
+  }
+}
+
+/**
+ * Exercises CSS layer editing before integrating the graphical layer list.
+ * Browser declarations verify shorthand, priority, and list repetition alongside the model.
+ * This checks the stack's cards against their CSS instructions; see {@link readBackgroundLayers}.
+ */
+function testBackgroundLayerModel(): void {
+  const authored = '/* keep */ background: url("a,b.png") 10px 20px / 30px 40px no-repeat, ' +
+    'linear-gradient(red, blue) 50px 60px / cover repeat rgb(1, 2, 3); color: purple; ' +
+    'background-position-x: 11px !important; background-position-x: 99px; ' +
+    'background-size: 30px 40px, cover, 90px 100px;';
+  const stack = readBackgroundLayers(authored);
+  check(stack.layers?.length === 2 && stack.layers[0]['background-image'].includes('a,b.png') &&
+    stack.layers[1]['background-image'].startsWith('linear-gradient('),
+  'Layer parsing must not split commas in URL strings or gradients');
+  check(stack.layers.every((layer) => layer['background-position-x'] === '11px') &&
+    stack.layers[0]['background-position-y'] === '20px' && stack.layers[1]['background-position-y'] === '60px' &&
+    stack.layers[1]['background-size'] === 'cover' && stack.lists['background-size'].length === 3,
+  'Layer parsing must respect important longhands, shorthand expansion, repetition, and unused values');
+  const unchanged = replaceBackgroundLayers(authored, stack.layers);
+  check(unchanged === authored &&
+    updateBackgroundLayer(authored, 1, 'background-position-x', '11px') === authored,
+  `Reading or applying an unchanged layer must preserve exact authored CSS: ${unchanged}`);
+  const edited = updateBackgroundLayer(authored, 1, 'background-position-x', '96px');
+  check(variantDeclarationValue(edited, 'background-position-x') === '11px, 96px' &&
+    edited.startsWith(authored) && /background-position-x:\s*11px, 96px !important/.test(edited),
+  'An individual edit must expand its repeated list and override the existing important declaration');
+  const sizeEdited = updateBackgroundLayer(authored, 0, 'background-size', '42px 43px');
+  check(variantDeclarationValue(sizeEdited, 'background-size') === '42px 43px, cover, 90px 100px',
+    'Editing a layer must retain unused trailing list entries');
+  const reordered = replaceBackgroundLayers(authored, [stack.layers[1], stack.layers[0]]);
+  const after = readBackgroundLayers(reordered);
+  check(after.layers?.length === 2 && backgroundLayerProperties.every((property) =>
+    after.layers![0][property] === stack.layers![1][property] && after.layers![1][property] === stack.layers![0][property]) &&
+    after.lists['background-size'][2] === '90px 100px' &&
+    variantDeclarationValue(reordered, 'background-color') === 'rgb(1, 2, 3)' &&
+    variantDeclarationValue(reordered, 'color') === 'purple' && reordered.startsWith(authored),
+  'Reordering must move all companion values without changing color, unused values, or authored declarations');
+  const deleted = replaceBackgroundLayers(authored, [stack.layers[1]]);
+  check(readBackgroundLayers(deleted).layers?.length === 1 &&
+    readBackgroundLayers(deleted).layers?.[0]['background-position-y'] === '60px',
+  'Deleting an image must retain the surviving layer values');
+  const copied = replaceBackgroundLayers(authored, [stack.layers[0], stack.layers[1], stack.layers[0]]);
+  check(readBackgroundLayers(copied).layers?.length === 3 &&
+    readBackgroundLayers(copied).layers?.[2]['background-size'] === '30px 40px',
+  'Adding or copying a layer must use its own companion values');
+  const noImages = replaceBackgroundLayers(authored, []);
+  check(variantDeclarationValue(noImages, 'background-image') === 'none' &&
+    variantDeclarationValue(noImages, 'background-color') === 'rgb(1, 2, 3)',
+  'Deleting all images must leave background color intact');
+  check(readBackgroundLayers('background-color: red').layers?.length === 0 &&
+    readBackgroundLayers('background-image: none, linear-gradient(red, blue)').layers?.length === 2,
+  'Absent images must not invent layers, but explicitly authored none must retain its list position');
+  const repeated = readBackgroundLayers('background-image: url(a), url(b), url(c); background-position-x: 1px, 2px');
+  check(repeated.layers?.map((layer) => layer['background-position-x']).join(',') === '1px,2px,1px',
+    'Short background lists must repeat cyclically rather than repeat only their last value');
+  const base = 'background: url(base) 7px 8px / 20px no-repeat red !important;';
+  const overrides = 'background: url(override) 9px 10px blue;';
+  const builtIn = readBackgroundLayers(overrides, base);
+  check(builtIn.layers?.[0]['background-image'] === 'url("base")' &&
+    builtIn.layers[0]['background-position-x'] === '7px',
+  'Packaged important declarations must win over normal overrides');
+  const builtInEdited = updateBackgroundLayer(overrides, 0, 'background-position-x', '17px', base);
+  check(readBackgroundLayers(builtInEdited, base).layers?.[0]['background-position-x'] === '17px' &&
+    variantDeclarationValue(builtInEdited, 'background-color') === 'blue',
+  'Editing packaged layers must write a winning override without rewriting the source CSS');
+  const masked = replaceBackgroundLayers('', [], 'background-image: url(base)');
+  check(readBackgroundLayers(masked, 'background-image: url(base)').layers?.[0]['background-image'] === 'none',
+    'Deleting all packaged images must mask them instead of exposing the packaged stack again');
+  for (const value of ['initial', 'unset']) {
+    const reset = readBackgroundLayers(`background: ${value}`);
+    check(reset.layers?.[0]['background-image'] === 'none' && !reset.unresolved.length,
+      `${value} must resolve to local initial background values`);
+  }
+  for (const css of ['background: var(--bg)', 'background-image: var(--images)',
+    'background-image: url(a); background-size: var(--size)', 'background: v\\61 r(--bg)',
+    'background: inherit', 'background: revert-layer']) {
+    const unresolved = readBackgroundLayers(css);
+    check(unresolved.layers === null && unresolved.unresolved.length > 0,
+      `Context-dependent background values must remain unresolved: ${css}`);
+    let failure = '';
+    try { replaceBackgroundLayers(css, []); } catch (problem) {
+      failure = problem instanceof Error ? problem.message : String(problem);
+    }
+    check(failure.startsWith('Resolve background values'), 'An unresolved stack must fail explicitly before changing CSS');
+  }
+  const shadowed = readBackgroundLayers('background: var(--bg); background: url(a) 3px 4px / cover no-repeat');
+  check(shadowed.layers?.[0]['background-size'] === 'cover', 'A later resolved shorthand must replace pending substitutions');
+  const partial = readBackgroundLayers('background: var(--bg); background-image: url(a)');
+  check(partial.layers === null && !partial.unresolved.includes('background-image') &&
+    partial.unresolved.includes('background-size'), 'A partial override must not invent the unresolved companion values');
+  check(readBackgroundLayers('background-image: url("var(--not-a-variable)")').layers?.length === 1,
+    'Variable-like text inside a quoted URL must remain a valid image');
+  check(readBackgroundLayers('BACKGROUND-IMAGE: url(a); ALL: initial').layers?.[0]['background-image'] === 'none',
+    'Property names and all resets must follow CSS declaration semantics');
+  for (const value of ['url(a), url(b)', 'inherit', 'var(--image)']) {
+    let failure = '';
+    try { updateBackgroundLayer(authored, 0, 'background-image', value); } catch (problem) {
+      failure = problem instanceof Error ? problem.message : String(problem);
+    }
+    check(failure, `A per-layer edit must reject multiple or unresolved images: ${value}`);
+  }
+  for (const css of ['background-image: invalid', 'background-image: url(a); } y {color: red', '@media screen {color: red}']) {
+    let failure = '';
+    try { readBackgroundLayers(css); } catch (problem) {
+      failure = problem instanceof Error ? problem.message : String(problem);
+    }
+    check(failure, `Invalid or unscoped state CSS must be rejected: ${css}`);
+  }
+}
+
+/** Observable state of the live native list fixture. */
+interface NativeDragDropListProbeState {
+  selected: string[];
+  mode: DragDropListSelection['mode'];
+  drops: DragDropListDrop[];
+  deleted: string[][];
+  error: string | null;
+}
+
+let nativeDragDropListProbe: { cleanup: () => void; read: () => NativeDragDropListProbeState } | undefined;
+
+/** Mounts a checked fixture for real Electron pointer interaction. */
+export async function mountNativeDragDropListProbe(): Promise<void> {
+  if (nativeDragDropListProbe) throw new Error('Native list probe is already mounted.');
+  await testNativeDragDropList(true);
+}
+
+/** Reads the live fixture's intent and selection state. @returns Current list probe state. */
+export function readNativeDragDropListProbe(): NativeDragDropListProbeState {
+  if (!nativeDragDropListProbe) throw new Error('Native list probe is not mounted.');
+  return nativeDragDropListProbe.read();
+}
+
+/** Removes the live list and restores its independent menu bridge. */
+export function unmountNativeDragDropListProbe(): void {
+  if (!nativeDragDropListProbe) throw new Error('Native list probe is not mounted.');
+  nativeDragDropListProbe.cleanup();
+  nativeDragDropListProbe = undefined;
+}
+
+/**
+ * Exercises the reusable slot list independently of CSS background operations.
+ * Selection, handles, deletion, and drop requests are checked through its real DOM.
+ * The caller records operations like a consumer of movable cards; see {@link NativeDragDropList}.
+ * @param retainFixture Whether to keep a fresh fixture mounted for real input.
+ */
+async function testNativeDragDropList(retainFixture = false): Promise<void> {
+  const descriptor = Object.getOwnPropertyDescriptor(window, 'frayBridge');
+  const listeners = new Set<(id: string, action: 'delete' | 'select-all' | 'create-item' | 'create-slot') => void>();
+  const menus: { id: string; canDelete: boolean; canCreateItem: boolean; canCreateSlot: boolean }[] = [];
+  Object.defineProperty(window, 'frayBridge', { configurable: true, value: {
+    ...window.frayBridge,
+    reportPanelMenu: window.frayBridge?.reportPanelMenu ?? (() => {}),
+    showDragDropListMenu: (id: string, canDelete: boolean, canCreateItem: boolean, canCreateSlot: boolean) =>
+      menus.push({ id, canDelete, canCreateItem, canCreateSlot }),
+    onDragDropListMenuAction: (listener: (id: string, action: 'delete' | 'select-all' | 'create-item' | 'create-slot') => void) => {
+      listeners.add(listener); return () => listeners.delete(listener);
+    },
+  } });
+  const rows = [1, 2, 3].map((id) => ({ id: `row-${id}`, label: `Layer ${id}` }));
+  const columns = [1, 2, 3].map((id) => ({ id: `column-${id}`, label: `Preview ${id}` }));
+  const items: DragDropListItem[] = rows.flatMap((row, rowIndex) => columns.map((column, columnIndex) => ({
+    id: `${rowIndex}:${columnIndex}`, rowId: row.id, columnId: column.id, empty: rowIndex === 1 && columnIndex === 0,
+    disabled: rowIndex === 2 && columnIndex === 2,
+  })));
+  const deleted: string[][] = [];
+  const drops: DragDropListDrop[] = [];
+  const created: string[] = [];
+  const slots: { columnId: string; beforeId?: string }[] = [];
+  let selected: DragDropListSelection = { ids: new Set(), mode: 'individual' };
+  /** Reads selection after React's event updates. @returns Current controlled selection. */
+  function selection(): DragDropListSelection { return selected; }
+  let failDrop = false;
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;inset:0;z-index:9999;width:740px;background:#000';
+  document.body.appendChild(host);
+  const portal = document.createElement('div');
+  document.body.appendChild(portal);
+  const root = createRoot(host);
+  let retained = false;
+  /** Restores test resources even when an assertion fails. */
+  function cleanup(): void {
+    flushSync(() => root.unmount());
+    host.remove();
+    portal.remove();
+    if (descriptor) Object.defineProperty(window, 'frayBridge', descriptor);
+    else Reflect.deleteProperty(window, 'frayBridge');
+    check(listeners.size === 0, 'Unmounting the list must release its native menu subscription');
+  }
+  /** Owns selection while list operations remain independent. @param props.hidden Hides the third preview. @returns List fixture. */
+  function Probe({ hidden = false }: { hidden?: boolean }): React.JSX.Element {
+    const [selection, setSelection] = React.useState<DragDropListSelection>({ ids: new Set(), mode: 'individual' });
+    selected = selection;
+    return <NativeDragDropList label="Layer list probe" rows={rows}
+      columns={columns.map((column, index) => ({ ...column, visible: !hidden || index !== 2 }))} items={items}
+      selection={selection} onSelectionChange={setSelection}
+      onDelete={(ids) => deleted.push([...ids])} onDrop={(drop) => {
+        if (failDrop) throw new Error('List save failed.');
+        drops.push(drop);
+      }} onCreateItem={(id) => created.push(id)}
+      onCreateSlot={(columnId, beforeId) => slots.push({ columnId, beforeId })}
+      renderItem={(item, isSelected) => <span data-list-child={item.id} data-parent-selected={isSelected}>Value</span>}
+      renderDetails={(row, selection, rowSelected) => <div data-list-details={row.id} data-row-selected={rowSelected}>
+        {items.filter((item) => item.rowId === row.id).map((item) =>
+          <span key={item.id} data-list-property={item.id} data-selected={selection.ids.has(item.id)}>Property</span>)}
+        {createPortal(<button type="button" data-list-portal={row.id}>Portaled property</button>, portal)}
+      </div>} />;
+  }
+  /** Finds a slot. @param id Slot identity. @returns Mounted slot. */
+  function cell(id: string): HTMLElement {
+    const result = Array.from(host.querySelectorAll<HTMLElement>('[data-drag-list-item]'))
+      .find((element) => element.dataset.dragListItem === id);
+    check(result, `Missing list slot ${id}`);
+    result.setPointerCapture = () => {};
+    return result;
+  }
+  /** Selects a slot. @param id Slot identity. @param modifiers Selection modifiers. */
+  function press(id: string, modifiers: PointerEventInit = {}): void {
+    flushSync(() => cell(id).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 71, ...modifiers })));
+    flushSync(() => cell(id).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 71 })));
+  }
+  /** Starts a native handle drag. @param id Slot identity. @returns Its drag payload. */
+  function drag(id: string): DataTransfer {
+    const handle = cell(id).querySelector<HTMLButtonElement>('.fray-drag-list-handle');
+    check(handle, `Missing drag handle for ${id}`);
+    const dataTransfer = new DataTransfer();
+    flushSync(() => handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer })));
+    return dataTransfer;
+  }
+  /** Drops onto a slot or its insertion zone. @param id Target identity. @param dataTransfer Drag payload. @param position Vertical zone. @param copy Whether Alt is held. */
+  function drop(id: string, dataTransfer: DataTransfer, position = .5, copy = false): void {
+    const target = cell(id);
+    const bounds = target.getBoundingClientRect();
+    const event = { bubbles: true, cancelable: true, dataTransfer, clientX: bounds.left + bounds.width / 2,
+      clientY: bounds.top + bounds.height * position, altKey: copy };
+    flushSync(() => target.dispatchEvent(new DragEvent('dragover', event)));
+    flushSync(() => target.dispatchEvent(new DragEvent('drop', event)));
+  }
+  /** Flushes a continuous React pointer event before checking selection. @param start Capturing slot. @param bounds Destination bounds. */
+  async function movePointer(start: HTMLElement, bounds: DOMRect): Promise<void> {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+    try {
+      await React.act(async () => {
+        start.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 72, buttons: 1,
+          clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }));
+      });
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previous);
+      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    }
+  }
+  try {
+    flushSync(() => root.render(<Probe />));
+    check(listeners.size === 1 && getComputedStyle(cell('0:0')).animationName === 'none',
+      'The list must subscribe once and avoid Container arrival animations');
+    press('0:0');
+    check(selection().ids.size === 1 && host.querySelector('[data-list-property="0:0"]')?.getAttribute('data-selected') === 'true',
+      'Selecting an item must let all its rendered properties inherit selection');
+    flushSync(() => portal.querySelector<HTMLButtonElement>('[data-list-portal="row-1"]')!
+      .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    check(selection().ids.has('0:0'), 'Interacting with a portaled child property must preserve its parent layer selection');
+    press('0:1', { ctrlKey: true });
+    press('0:0');
+    check(selection().ids.size === 2, 'A plain press on a selected item must retain its selected peers');
+    press('0:2', { ctrlKey: true });
+    const firstRow = host.querySelector<HTMLElement>('.fray-drag-list-line');
+    check(firstRow?.dataset.rowSelected === 'true' && firstRow.querySelectorAll('.fray-drag-list-handle').length === 1,
+      'Individually selecting every slot in a row must promote the whole row and its group handle');
+    flushSync(() => firstRow.querySelector<HTMLElement>('.fray-drag-list-label')!
+      .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Delete' })));
+    check(deleted.at(-1)?.join(',') === '0:0,0:1,0:2', 'Delete on a selected row must delete only that row');
+    press('0:0');
+    press('1:1', { shiftKey: true });
+    check(selection().mode === 'box' && selection().ids.size === 4 &&
+      host.querySelectorAll('.fray-drag-list-handle').length === 1 &&
+      cell('0:1').querySelector('[data-group-handle="true"]'),
+    'A clean rectangular range must expose only its top-right group handle');
+    const grouped = drag('0:1');
+    drop('2:0', grouped, .1);
+    check(drops.at(-1)?.sourceIds.join(',') === '0:0,0:1,1:1' && drops.at(-1)?.placement === 'before' &&
+      drops.at(-1)?.copy === false, 'A rectangular handle must move its occupied items in display order');
+    flushSync(() => cell('0:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    press('0:0');
+    press('1:2', { ctrlKey: true });
+    check(selection().mode === 'individual' && selection().ids.size === 2 &&
+      cell('0:0').querySelector('.fray-drag-list-handle') && cell('1:2').querySelector('.fray-drag-list-handle'),
+    'Individually grouped items must retain individual handles');
+    drop('1:0', drag('1:2'), .5, true);
+    check(drops.at(-1)?.sourceIds.join(',') === '1:2' && drops.at(-1)?.targetId === '1:0' &&
+      drops.at(-1)?.placement === 'on' && drops.at(-1)?.copy === true,
+    'Alt-drag from an individual handle must copy only its item into an empty slot');
+    const beforeRejected = drops.length;
+    drop('0:1', drag('0:0'));
+    check(drops.length === beforeRejected && host.querySelector('[role="alert"]')?.textContent?.includes('cannot be dropped'),
+      'Dropping onto an occupied slot must fail explicitly without requesting replacement');
+    drop('1:0', drag('0:0'), .9);
+    check(drops.at(-1)?.placement === 'after', 'Bottom edge drops must request insertion after the target');
+    drop('0:0', drag('0:0'), .1, true);
+    check(drops.at(-1)?.copy && drops.at(-1)?.targetId === '0:0' && drops.at(-1)?.placement === 'before',
+      'Alt-copy must allow insertion next to its source without overwriting it');
+    press('1:0');
+    flushSync(() => cell('1:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Delete' })));
+    check(deleted.at(-1)?.join(',') === '1:0', 'Empty selected slots must also be deletable');
+    flushSync(() => cell('1:0').querySelector<HTMLButtonElement>('.fray-drag-list-add')!.click());
+    check(created.at(-1) === '1:0', 'An empty slot must offer an item creation action');
+    flushSync(() => cell('1:0').querySelector<HTMLButtonElement>('.fray-drag-list-insert')!.click());
+    check(slots.at(-1)?.columnId === 'column-1' && slots.at(-1)?.beforeId === '1:0',
+      'Insertion must address only the selected column and insertion position');
+    press('0:0');
+    press('1:1', { ctrlKey: true });
+    flushSync(() => cell('0:0').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const request = menus.at(-1)!;
+    check(request.canDelete && listeners.size === 1, 'Selection rerenders must retain the native menu subscription');
+    flushSync(() => { for (const listener of listeners) listener('other-list', 'delete'); });
+    const beforeMenuDelete = deleted.length;
+    flushSync(() => { for (const listener of listeners) listener(request.id, 'delete'); });
+    check(deleted.length === beforeMenuDelete + 1 && deleted.at(-1)?.join(',') === '0:0,1:1',
+      'Native Delete must address only its captured multi-selection without confirmation');
+    press('0:0');
+    const handle = cell('0:0').querySelector<HTMLButtonElement>('.fray-drag-list-handle')!;
+    flushSync(() => handle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ' ' })));
+    flushSync(() => cell('1:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', altKey: true })));
+    check(drops.at(-1)?.copy && drops.at(-1)?.sourceIds.join(',') === '0:0',
+      'Keyboard pickup and Alt-drop must provide the same copy operation');
+    failDrop = true;
+    drop('1:0', drag('0:1'));
+    check(host.querySelector('[role="alert"]')?.textContent === 'List save failed.',
+      'Caller failures must remain visible rather than report successful drops');
+    failDrop = false;
+    flushSync(() => root.render(<Probe hidden />));
+    press('0:0');
+    flushSync(() => cell('0:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a', ctrlKey: true })));
+    check(selection().ids.size === 6 && !selection().ids.has('0:2') && !selection().ids.has('2:2'),
+      'Select All must ignore hidden columns and disabled slots');
+    const input = document.createElement('input');
+    cell('0:0').appendChild(input);
+    const beforeInputDelete = deleted.length;
+    flushSync(() => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Delete' })));
+    check(deleted.length === beforeInputDelete, 'Editing text must not delete list items');
+    input.remove();
+    flushSync(() => root.render(<Probe key="pointer-selection" />));
+    const start = cell('0:0');
+    const end = cell('1:1').getBoundingClientRect();
+    flushSync(() => start.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 72, button: 0 })));
+    await movePointer(start, end);
+    check(selection().mode === 'box' && selection().ids.size === 4,
+      `Sweeping a pointer across slots must build a clean rectangle: ${JSON.stringify({
+        selected: [...selection().ids], mode: selection().mode, bounds: end.toJSON(), viewport: [innerWidth, innerHeight],
+        error: host.querySelector('[role="alert"]')?.textContent,
+        hit: document.elementFromPoint(end.left + end.width / 2, end.top + end.height / 2)?.outerHTML.slice(0, 300),
+      })}`);
+    const disabledBounds = cell('2:2').getBoundingClientRect();
+    await movePointer(start, disabledBounds);
+    check(selection().ids.size === 4, 'Sweeping onto a disabled slot must not erase an existing rectangle');
+    const anchorBounds = start.getBoundingClientRect();
+    await movePointer(start, anchorBounds);
+    check(selection().ids.size === 1, 'Sweeping back to the anchor must shrink the rectangle to that slot');
+    await movePointer(start, end);
+    flushSync(() => start.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 72 })));
+    const farther = cell('2:1').getBoundingClientRect();
+    await movePointer(start, farther);
+    check(selection().ids.size === 4, 'A canceled pointer gesture must stop selecting');
+    press('2:2');
+    check(!selection().ids.has('2:2'), 'Disabled slots must not join a selection');
+    flushSync(() => host.querySelector<HTMLElement>('[role="grid"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    press('0:0');
+    flushSync(() => cell('0:0').querySelector<HTMLButtonElement>('.fray-drag-list-handle')!
+      .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ' ' })));
+    flushSync(() => cell('0:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })));
+    check(document.activeElement === cell('0:1'), 'Keyboard arrows must navigate the picked-up item to another slot');
+    flushSync(() => cell('0:1').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    const beforeCancelDrop = drops.length;
+    flushSync(() => cell('1:0').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(drops.length === beforeCancelDrop, 'Escape must cancel keyboard pickup before Enter can drop');
+    press('0:2');
+    flushSync(() => cell('0:2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const staleMenu = menus.at(-1)!;
+    flushSync(() => root.render(<Probe key="pointer-selection" hidden />));
+    const beforeStaleDelete = deleted.length;
+    flushSync(() => { for (const listener of listeners) listener(staleMenu.id, 'delete'); });
+    check(deleted.length === beforeStaleDelete && host.querySelector('[role="alert"]')?.textContent?.includes('no longer available'),
+      'A menu action must reject slots that became unavailable while the menu was open');
+    press('1:1', { shiftKey: true });
+    check(selection().ids.has('1:1'), 'Shift selection must recover from a hidden anchor instead of clearing the target');
+    flushSync(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    check(selection().ids.size === 0, 'Pressing outside the list must clear its selection');
+    flushSync(() => root.render(<NativeDragDropList label="Invalid list probe" rows={rows} columns={columns}
+      items={items.slice(1)} onDelete={() => {}} onDrop={() => {}} renderItem={() => null} />));
+    check(host.querySelector('[role="alert"]')?.textContent === 'Invalid drag-and-drop list coordinates.',
+      'Incomplete grids must fail explicitly instead of inventing slots');
+    flushSync(() => root.render(<NativeDragDropList label="Uncontrolled list probe" rows={rows} columns={columns}
+      items={[...items].reverse()} onDelete={(ids) => deleted.push([...ids])} onDrop={(drop) => drops.push(drop)}
+      canDrop={(drop) => drop.placement !== 'on'} renderItem={() => <span>Value</span>} />));
+    press('0:0'); press('0:1', { ctrlKey: true }); press('0:2', { ctrlKey: true });
+    check(host.querySelectorAll('[aria-selected="true"]').length === 3 &&
+      cell('0:2').querySelector('[data-group-handle="true"]'),
+    'Uncontrolled selection must promote rows in display order even when supplied items are unordered');
+    drop('1:0', drag('0:2'), .1);
+    check(drops.at(-1)?.sourceIds.join(',') === '0:0,0:1,0:2',
+      'Promoted row sources must be ordered by column, not by incoming data order');
+    const beforeDomainRejected = drops.length;
+    drop('1:0', drag('0:2'));
+    check(drops.length === beforeDomainRejected && host.querySelector('[role="alert"]'),
+      'Domain-specific drop validation must prevent the operation');
+    if (retainFixture) {
+      drops.length = 0; deleted.length = 0;
+      flushSync(() => root.render(<Probe key="real-input" />));
+      nativeDragDropListProbe = { cleanup, read: () => ({ selected: [...selection().ids], mode: selection().mode,
+        drops: [...drops], deleted: [...deleted], error: host.querySelector('[role="alert"]')?.textContent ?? null }) };
+      retained = true;
+    }
+  } finally {
+    if (!retained) cleanup();
+  }
+}
 
 /** Checks a probe condition. @param condition Condition to check. @param message Failure message. */
 function check(condition: unknown, message: string): asserts condition {
@@ -1773,6 +2566,7 @@ async function testWorkspacePreviewMinimum(): Promise<void> {
 
 /**
  * Verifies shared property rows edit independent registries and retain separate column drafts.
+ * Color gestures also cover unchanged edits, cancellation, and reset.
  * The existing renderer probe supplies a simulated registry transport; see {@link testStyleEditor}.
  * @param operations Captured registry operations.
  * @param baseline Original registry to restore after the probe.
@@ -2288,6 +3082,158 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
     check(Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row')).filter((row) => !row.closest('[inert]')).every((row) =>
       row.querySelector<HTMLElement>('.style-editor-property-line')?.dataset.rowSelected === 'true'),
     'Select All must promote fully selected visible properties to whole-row selection');
+    const bordersCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Borders');
+    check(bordersCategory, 'Borders category is missing');
+    flushSync(() => bordersCategory.click());
+    const borderGroups = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-group'));
+    /** Lists the editable parts of each side. @param sides CSS side names. @returns Longhand property names. */
+    const borderParts = (sides: readonly string[]): string[] =>
+      sides.flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`));
+    const expectedBorderGroups: readonly [string, readonly string[], boolean][] = [
+      ['Physical borders', borderParts(['top', 'right', 'bottom', 'left']), true],
+      ['Logical borders', borderParts(['inline-start', 'inline-end', 'block-start', 'block-end']), false],
+      ['Border image', ['border-image-source', 'border-image-slice', 'border-image-width', 'border-image-outset', 'border-image-repeat'], false],
+      ['Table borders', ['border-collapse'], false],
+    ];
+    check(borderGroups.length === expectedBorderGroups.length, 'Borders must have four accordion groups');
+    for (const [index, [name, properties, expanded]] of expectedBorderGroups.entries()) {
+      const group = borderGroups[index];
+      const heading = group.querySelector<HTMLButtonElement>('.fray-native-accordion-title');
+      const rows = Array.from(group.querySelectorAll<HTMLElement>('.style-editor-property-row'), (row) => row.dataset.propertyName);
+      check(heading?.textContent === name && heading.getAttribute('aria-expanded') === String(expanded) &&
+        JSON.stringify(rows) === JSON.stringify(properties) && !!group.querySelector('[inert]') === !expanded,
+      `Border group ${name} has incorrect properties or initial expansion: ${JSON.stringify(rows)}`);
+    }
+    const borderHeadings = borderGroups.map((group) => group.querySelector<HTMLButtonElement>('.fray-native-accordion-title')!);
+    const beforeBorderGroups = operations.length;
+    flushSync(() => borderHeadings[0].click());
+    flushSync(() => borderHeadings[1].click());
+    flushSync(() => borderHeadings[2].click());
+    check(borderHeadings.map((heading) => heading.getAttribute('aria-expanded')).join(',') === 'false,true,true,false',
+      'Border accordion groups must expand independently');
+    flushSync(() => dimensionsCategory.click());
+    flushSync(() => bordersCategory.click());
+    const restoredBorders = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-group .fray-native-accordion-title'));
+    check(restoredBorders.map((heading) => heading.getAttribute('aria-expanded')).join(',') === 'false,true,true,false' &&
+      operations.length === beforeBorderGroups, 'Border expansion must persist across categories without saving CSS');
+    const logicalBorder = 'Fray Button Medium border-inline-start-width';
+    editText(propertyCssInput(host, logicalBorder), '5px');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'border-inline-start-width') === '5px', 'Logical border properties must remain editable');
+    resetProperty(host, logicalBorder);
+    flushSync(() => restoredBorders[0].click());
+    flushSync(() => restoredBorders[1].click());
+    flushSync(() => restoredBorders[2].click());
+    const backgroundCategory = Array.from(host.querySelectorAll<HTMLButtonElement>('.style-editor-property-categories button'))
+      .find((button) => button.textContent === 'Background');
+    check(backgroundCategory, 'Background category is missing');
+    flushSync(() => backgroundCategory.click());
+    const backgroundRows = Array.from(host.querySelectorAll<HTMLElement>('.style-editor-property-row'));
+    check(!host.querySelector('.style-editor-property-group') &&
+      JSON.stringify(backgroundRows.map((row) => row.dataset.propertyName)) === JSON.stringify([
+        'background-color', 'background-image', 'background-position-x', 'background-position-y', 'background-size',
+        'background-repeat', 'background-attachment', 'background-origin', 'background-clip', 'background-blend-mode',
+      ]) && backgroundRows.every((row) => !row.closest('[inert]')),
+    'Background properties must remain ungrouped and accessible without showing shorthand rows');
+    const attachmentLabel = 'Fray Button Medium background-attachment';
+    editText(propertyCssInput(host, attachmentLabel), 'fixed');
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'background-attachment') === 'fixed', 'Background properties must remain editable');
+    resetProperty(host, attachmentLabel);
+    const buttonBackground = 'Fray Button Medium background-color';
+    const buttonColorCss = propertyCssInput(host, buttonBackground);
+    editText(buttonColorCss, 'rgb(19, 87, 155)');
+    togglePropertyMode(host, buttonBackground);
+    resetProperty(host, buttonBackground);
+    const buttonDefaultBackground = variantDeclarationValue(buttonVariantHub.current().variants
+      .find((variant) => variant.id === 'fray-button-medium')!.styles.default, 'background-color');
+    check(buttonDefaultBackground === 'rgba(0, 0, 0, 0)' || buttonDefaultBackground === 'transparent',
+      `The Button fixture must reset to its transparent packaged background: ${buttonDefaultBackground}`);
+    const buttonColor = propertyCell(host, buttonBackground).querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
+    check(buttonColor, 'Button background color picker is missing');
+    flushSync(() => buttonColor.click());
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'background-color') === buttonDefaultBackground,
+    'Opening the reset packaged color must not create an override');
+    const buttonHex = document.querySelector<HTMLInputElement>(`[aria-label="${buttonBackground} hex"]`);
+    check(buttonHex, 'Button background color HEX input is missing');
+    editText(buttonHex, '#2468ac');
+    flushSync(() => buttonHex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'background-color') === 'rgb(36, 104, 172)',
+    'A transparent packaged background must accept a visible color after reset');
+    editText(buttonHex, '#ff0000');
+    flushSync(() => buttonHex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    const colorArea = document.querySelector<HTMLElement>(`[aria-label="${buttonBackground} saturation and brightness"]`);
+    check(colorArea, 'Button background color plane is missing');
+    const bounds = colorArea.getBoundingClientRect();
+    check(bounds.width > 0 && bounds.height > 0, 'Button color plane must be visible');
+    colorArea.setPointerCapture = () => {};
+    colorArea.hasPointerCapture = () => true;
+    colorArea.releasePointerCapture = () => {};
+    flushSync(() => colorArea.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 94, clientX: bounds.right, clientY: bounds.top,
+    })));
+    flushSync(() => colorArea.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, pointerId: 94, clientX: bounds.right, clientY: bounds.top,
+    })));
+    const beforeUnchangedDrag = operations.length;
+    flushSync(() => colorArea.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 94, clientX: bounds.left + bounds.width / 2, clientY: bounds.top,
+    })));
+    flushSync(() => colorArea.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, buttons: 1, pointerId: 94, clientX: bounds.right, clientY: bounds.top,
+    })));
+    flushSync(() => colorArea.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, pointerId: 94, clientX: bounds.right, clientY: bounds.top,
+    })));
+    check(operations.length === beforeUnchangedDrag, 'A color gesture returning to its original value must not save again');
+    flushSync(() => buttonColor.click());
+    resetProperty(host, buttonBackground);
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'background-color') === buttonDefaultBackground,
+    'Reset after an unchanged color gesture must restore the packaged value');
+    const resetSwatch = propertyCell(host, buttonBackground).querySelector<HTMLElement>('.fray-native-color-field-swatch');
+    check(resetSwatch && getComputedStyle(resetSwatch).backgroundColor === 'rgba(0, 0, 0, 0)',
+      `The background swatch must reflect reset after an unchanged picker gesture: ${resetSwatch && getComputedStyle(resetSwatch).backgroundColor}`);
+    const reopenedColor = propertyCell(host, buttonBackground).querySelector<HTMLButtonElement>('.fray-color-picker-trigger');
+    check(reopenedColor, 'Button background picker is missing after the second reset');
+    flushSync(() => reopenedColor.click());
+    const reopenedHex = document.querySelector<HTMLInputElement>(`[aria-label="${buttonBackground} hex"]`);
+    check(reopenedHex, 'Button background HEX input is missing after the second reset');
+    editText(reopenedHex, '#ff0000');
+    flushSync(() => reopenedHex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+      .styles.default, 'background-color') === 'rgb(255, 0, 0)',
+    'Reapplying the same color after reset must update the property');
+    for (const ending of ['pointercancel', 'lostpointercapture', 'close'] as const) {
+      const activeArea = document.querySelector<HTMLElement>(`[aria-label="${buttonBackground} saturation and brightness"]`);
+      check(activeArea, `Button color plane is missing for ${ending}`);
+      const activeBounds = activeArea.getBoundingClientRect();
+      activeArea.setPointerCapture = () => {};
+      activeArea.hasPointerCapture = () => true;
+      activeArea.releasePointerCapture = () => {};
+      flushSync(() => activeArea.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, button: 0, pointerId: 95, clientX: activeBounds.right, clientY: activeBounds.top,
+      })));
+      if (ending === 'close') flushSync(() => reopenedColor.click());
+      else {
+        flushSync(() => activeArea.dispatchEvent(new PointerEvent(ending, { bubbles: true, pointerId: 95 })));
+        flushSync(() => reopenedColor.click());
+      }
+      resetProperty(host, buttonBackground);
+      check(getComputedStyle(resetSwatch).backgroundColor === 'rgba(0, 0, 0, 0)',
+        `Reset must clear the swatch after ${ending}`);
+      flushSync(() => reopenedColor.click());
+      const nextHex = document.querySelector<HTMLInputElement>(`[aria-label="${buttonBackground} hex"]`);
+      check(nextHex, `Button background HEX input is missing after ${ending}`);
+      editText(nextHex, '#ff0000');
+      flushSync(() => nextHex.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+      check(variantDeclarationValue(buttonVariantHub.current().variants.find((variant) => variant.id === 'fray-button-medium')!
+        .styles.default, 'background-color') === 'rgb(255, 0, 0)', `Color must be editable after ${ending} and reset`);
+    }
+    flushSync(() => reopenedColor.click());
   } finally {
     flushSync(() => root.unmount());
     check(menuListeners.size === originalListeners, 'Property menu subscription must be removed on unmount');
@@ -5187,6 +6133,10 @@ export function unmountStatusMenuProbe(): void {
  * @returns Probe completion.
  */
 export async function testStyleEditor(): Promise<void> {
+  testBackgroundLayerModel();
+  testBackgroundLayerBoard();
+  testBackgroundSlotDocuments();
+  await testNativeDragDropList();
   const restoreBridge = installPropertyMenuProbe();
   testPanelFullscreenContext();
   testWorkbenchRecovery();
@@ -5228,8 +6178,11 @@ export async function testStyleEditor(): Promise<void> {
     'Hidden Scroll down must remain a noninteractive overlay');
     const variantOperations: ButtonVariantOperation[] = [];
     buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
-    const variantLoad = buttonVariantHub.loadOperation();
+    let variantLoad = buttonVariantHub.loadOperation();
     buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });
+    testBackgroundLayerCoordination(variantOperations);
+    testBackgroundLayerEditor(variantOperations);
+    variantLoad = buttonVariantHub.loadOperation();
     const retiredHeader = {
       id: 'fray-container-style-editor-header',
       styles: { default: 'background: rgb(1, 2, 3)', enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '' },
@@ -6346,7 +7299,54 @@ export async function testStyleEditor(): Promise<void> {
     flushSync(() => emptyColor.click());
     check(document.querySelector('.fray-native-color-picker [aria-label$=" opacity"]') && textCss.value === '',
       'Opening an unset color picker must not save a value');
+    let backgroundHex = document.querySelector<HTMLInputElement>('[aria-label="Fray Text Default background-color hex"]');
+    check(backgroundHex, 'Background color HEX input is missing');
+    editText(backgroundHex, '#ff0000ff');
+    flushSync(() => backgroundHex!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-color') === 'rgb(255, 0, 0)', 'The first background color was not saved');
+    const textColorArea = document.querySelector<HTMLElement>('[aria-label="Fray Text Default background-color saturation and brightness"]');
+    check(textColorArea, 'Text background color plane is missing');
+    const textColorBounds = textColorArea.getBoundingClientRect();
+    textColorArea.setPointerCapture = () => {};
+    textColorArea.hasPointerCapture = () => true;
+    textColorArea.releasePointerCapture = () => {};
+    flushSync(() => textColorArea.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 96, clientX: textColorBounds.right, clientY: textColorBounds.top,
+    })));
+    flushSync(() => textColorArea.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 96 })));
     flushSync(() => emptyColor.click());
+    resetProperty(textEditor, 'Fray Text Default background-color');
+    check(variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-color') === '', 'Reset must remove the background color');
+    const colorPreview = textEditor.querySelector<HTMLElement>('.fray-native-text-preview[data-fray-variant="fray-text-default"]');
+    const textColorSwatch = propertyCell(textEditor, 'Fray Text Default background-color')
+      .querySelector<HTMLElement>('.fray-native-color-field-swatch');
+    check(colorPreview && textColorSwatch && getComputedStyle(colorPreview).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(textColorSwatch).backgroundColor === 'rgba(0, 0, 0, 0)',
+    'Reset after an unchanged color gesture must update both the preview and swatch');
+    const resetColor = textEditor.querySelector<HTMLButtonElement>('[aria-label^="Fray Text Default background-color:"]');
+    check(resetColor, 'Background color picker is missing after reset');
+    flushSync(() => resetColor.click());
+    backgroundHex = document.querySelector<HTMLInputElement>('[aria-label="Fray Text Default background-color hex"]');
+    check(backgroundHex, 'Background color HEX input is missing after reset');
+    check(document.querySelector('[aria-label="Fray Text Default background-color opacity"]')?.textContent === '100%',
+      'An unset transparent background must open the picker with an opaque editable color');
+    editText(backgroundHex, '#ff0000');
+    flushSync(() => backgroundHex!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    const reappliedBackground = variantDeclarationValue(textVariantHub.current().variants.find((variant) => variant.id === 'fray-text-default')!
+      .styles.default, 'background-color');
+    check(reappliedBackground === 'rgb(255, 0, 0)' && colorPreview &&
+      getComputedStyle(colorPreview).backgroundColor === 'rgb(255, 0, 0)',
+    `The background color must save and affect the preview after reset: ${reappliedBackground}`);
+    editText(backgroundHex, '#11223300');
+    flushSync(() => backgroundHex!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    flushSync(() => resetColor.click());
+    flushSync(() => resetColor.click());
+    check(document.querySelector('[aria-label="Fray Text Default background-color opacity"]')?.textContent === '0%',
+      'An explicitly transparent color must retain its opacity when the picker reopens');
+    flushSync(() => resetColor.click());
+    resetProperty(textEditor, 'Fray Text Default background-color');
     chooseTextCategory('Positioning');
     const zIndex = textEditor.querySelector<HTMLButtonElement>('button[aria-label="Fray Text Default z-index"]')!;
     flushSync(() => zIndex.click());

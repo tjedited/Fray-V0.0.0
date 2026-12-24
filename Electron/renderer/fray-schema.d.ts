@@ -70,6 +70,9 @@ declare module 'virtual:fray-schema' {
   }
 
   interface StyleWorkbenchMessage {
+    stylesBefore: string;
+    styles: string;
+    styleEdit: number | { toString(): string };
     save: boolean;
     before: string;
     columns: string;
@@ -82,7 +85,8 @@ declare module 'virtual:fray-schema' {
   }
   interface StyleWorkbenchStatic {
     fromObject(object: { save?: boolean; before?: string; columns?: string; draftsBefore?: string;
-      drafts?: string; epoch?: number; edit?: number; snapshotId?: number }): object;
+      drafts?: string; epoch?: number; edit?: number; snapshotId?: number;
+      stylesBefore?: string; styles?: string; styleEdit?: number }): object;
     encode(message: object): { finish(): Uint8Array };
     decode(bytes: Uint8Array): StyleWorkbenchMessage;
   }
@@ -224,6 +228,8 @@ declare module 'virtual:fray-schema' {
     encode(message: object): { finish(): Uint8Array };
   }
   interface HistoryRestoredMessage {
+    styleRegistry: string;
+    workbenchColumns: string;
     id: string;
     domain: string;
     fromRevision: number | { toString(): string };

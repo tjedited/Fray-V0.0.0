@@ -34,6 +34,7 @@ export interface NativeColorPickerProps {
   onClose: () => void;
   onChange: (value: string) => void;
   onComplete: (value: string) => void;
+  onInteractionEnd: (value: string) => void;
   onRecentError: (message: string) => void;
 }
 
@@ -99,13 +100,14 @@ function PickerHexInput({ label, value, onCommit }: {
  * @returns The portaled picker while it is opening or visible.
  */
 export function NativeColorPicker({ label, value, modes, alpha, format, onFormatChange, open, anchor, trigger, recentEnabled, eyedropper: eyedropperAction,
-  onClose, onChange, onComplete, onRecentError }: NativeColorPickerProps): React.ReactPortal | null {
-  const callbacks = React.useRef({ onChange, onComplete });
-  callbacks.current = { onChange, onComplete };
+  onClose, onChange, onComplete, onInteractionEnd, onRecentError }: NativeColorPickerProps): React.ReactPortal | null {
+  const callbacks = React.useRef({ onChange, onComplete, onInteractionEnd });
+  callbacks.current = { onChange, onComplete, onInteractionEnd };
   const emitted = React.useRef(value);
+  const pendingLive = React.useRef(false);
   const engineCallbacks = React.useMemo(() => ({
-    onChange: (next: string) => { emitted.current = next; callbacks.current.onChange(next); },
-    onChangeComplete: (next: string) => { emitted.current = next; callbacks.current.onComplete(next); },
+    onChange: (next: string) => { pendingLive.current = true; emitted.current = next; callbacks.current.onChange(next); },
+    onChangeComplete: (next: string) => { pendingLive.current = false; emitted.current = next; callbacks.current.onComplete(next); },
   }), []);
   const [store] = React.useState(() => createPicker({ value, modes, ...engineCallbacks }));
   const state = React.useSyncExternalStore(store.subscribe, store.getState);
@@ -113,6 +115,7 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   const [error, setError] = React.useState('');
   const panel = React.useRef<HTMLDivElement>(null);
   const numericGesture = React.useRef({ active: false, changed: false });
+  const areaPointer = React.useRef<number | null>(null);
   const stopPositionGesture = React.useRef({ active: false, changed: false });
   const stopDrag = React.useRef<{ id: string; pointerId: number; offset: number } | null>(null);
   const [stopDragOrder, setStopDragOrder] = React.useState<string[] | null>(null);
@@ -120,6 +123,12 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
   const shown = useNativeMenuMotion(anchor, panel, open, 'fill', [], '', Infinity, true);
   React.useLayoutEffect(() => { store.setOptions({ modes, ...engineCallbacks }); }, [store, modes, engineCallbacks]);
   React.useEffect(() => { if (value !== emitted.current) { emitted.current = value; store.setValue(value); } }, [store, value]);
+  React.useEffect(() => {
+    if (!open && pendingLive.current) {
+      areaPointer.current = null;
+      finish(true);
+    }
+  }, [open]);
   React.useEffect(() => {
     const session = recentSession.current;
     if (open && !session.open) {
@@ -175,11 +184,16 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
 
   /**
    * Completes an interaction and tracks changed colors for the next picker close.
+   * The engine suppresses redundant commits, so unchanged live edits still need an end notification.
    * Geometry-only edits do not add a color; see {@link rememberRecentColor}.
    * @param remember Whether the interaction edited a color rather than gradient geometry.
    */
   function finish(remember = false): void {
     store.commit();
+    if (pendingLive.current) {
+      pendingLive.current = false;
+      callbacks.current.onInteractionEnd(store.getState().value);
+    }
     if (!remember) return;
     const color = formatColor(store.getState().color, 'hex');
     const session = recentSession.current;
@@ -264,6 +278,17 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
     if (!bounds.width || !bounds.height) return;
     store.setHsva({ h: pickerHsva.h, s: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
       v: 1 - Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) });
+  }
+  /**
+   * Finishes the color-plane gesture even when the pointer is cancelled or capture is lost.
+   * The last visible color is retained, matching the numeric controls.
+   * @param event Pointer ending the gesture.
+   */
+  function finishArea(event: React.PointerEvent<HTMLDivElement>): void {
+    if (areaPointer.current !== event.pointerId) return;
+    areaPointer.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    finish(true);
   }
   /**
    * Updates one color channel while retaining all other channels and opacity.
@@ -474,9 +499,14 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pickerHsva.s * 100)}
           aria-valuetext={`${Math.round(pickerHsva.s * 100)}% saturation, ${Math.round(pickerHsva.v * 100)}% brightness`}
           style={{ backgroundColor: `hsl(${pickerHsva.h} 100% 50%)` }}
-          onPointerDown={(event) => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); setArea(event); }}
-          onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setArea(event); }}
-          onPointerUp={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) { event.currentTarget.releasePointerCapture(event.pointerId); finish(true); } }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            areaPointer.current = event.pointerId;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setArea(event);
+          }}
+          onPointerMove={(event) => { if (areaPointer.current === event.pointerId) setArea(event); }}
+          onPointerUp={finishArea} onPointerCancel={finishArea} onLostPointerCapture={finishArea}
           onKeyDown={(event) => {
             const dx = event.key === 'ArrowRight' ? .01 : event.key === 'ArrowLeft' ? -.01 : 0;
             const dy = event.key === 'ArrowUp' ? .01 : event.key === 'ArrowDown' ? -.01 : 0;
@@ -487,7 +517,9 @@ export function NativeColorPicker({ label, value, modes, alpha, format, onFormat
         </div>
         <input type="range" className="fray-color-picker-hue" aria-label={`${label} hue`} min="0" max="360"
           value={pickerHsva.h}
-          onChange={(event) => store.setHsva({ h: Number(event.target.value), s: pickerHsva.s })} onPointerUp={() => finish(true)} onKeyUp={() => finish(true)} />
+          onChange={(event) => store.setHsva({ h: Number(event.target.value), s: pickerHsva.s })}
+          onPointerUp={() => finish(true)} onPointerCancel={() => finish(true)} onLostPointerCapture={() => finish(true)}
+          onKeyUp={() => finish(true)} />
       </div>
       <div className="fray-color-picker-details">
       <div className="fray-color-picker-palettes">

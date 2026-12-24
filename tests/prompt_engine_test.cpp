@@ -77,9 +77,13 @@ static fray::message::InData readPrompt(
 
 int main()
 {
-    fray::FrayManager app;
+    fray::threads::ThreadManager appThreads;
+    fray::FrayManager app(appThreads);
+    assert(app.init() == fray::errors::NONE);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(app);
-    const auto server = ipc->createTCPServer(0);
+    assert(ipc->init() == fray::errors::NONE);
+    fray::ipc::TCPServerSP server;
+    assert(ipc->createTCPServer(fray::ipc::OS_SELECTED_PORT, server) == fray::errors::NONE);
     ipc->start();
     boost::asio::io_context io;
     tcp::socket socket(io);

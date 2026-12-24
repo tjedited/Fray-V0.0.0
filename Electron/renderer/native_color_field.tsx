@@ -82,6 +82,8 @@ export type NativeColorFieldProps = {
   onRememberColor?: (value: string) => void;
   /** Whether the displayed value is inherited or implicit rather than explicitly selected. */
   implicit?: boolean;
+  /** Whether a transparent packaged default should start the picker with an opaque color. */
+  opaqueTransparentDefault?: boolean;
 };
 
 /**
@@ -96,6 +98,7 @@ export type NativeColorFieldProps = {
 export function NativeColorField({
   value, onChange, onLiveChange, variant = 'fray-color-field-default',
   className, previewState, keywords = [], showKeywords = true, rememberedColor, onRememberColor, implicit = false,
+  opaqueTransparentDefault = false,
   ...props
 }: NativeColorFieldProps): React.JSX.Element {
   const snapshot = React.useSyncExternalStore(colorFieldVariantHub.subscribe, colorFieldVariantHub.current);
@@ -118,10 +121,13 @@ export function NativeColorField({
   const menuId = React.useRef(crypto.randomUUID());
   if (!dragged && live !== value) setLive(value);
   const matchingKeyword = keywords.find((option) => option.value.toLowerCase() === value.trim().toLowerCase());
-  const selectedKeyword = implicit ? undefined : matchingKeyword;
+  const transparentDefault = (implicit || opaqueTransparentDefault) && parseColor(value)?.color.alpha === 0;
+  const selectedKeyword = implicit || transparentDefault ? undefined : matchingKeyword;
   const fallback = rememberedColor || localColor || (props.modes && !props.modes.includes('solid')
     ? props.defaultGradient || 'linear-gradient(#000000, #ffffff)' : props.defaultColor || '#ffffff');
   const displayed = selectedKeyword || (!parseColor(live) && !parseGradient(live)) ? fallback : live;
+  const pickerValue = pickerOpen && transparentDefault
+    ? (parseColor(fallback)?.color.alpha === 0 ? '#ffffff' : fallback) : displayed;
   const alphaEnabled = props.alpha !== false;
   React.useEffect(() => subscribeColorFormat(menuId.current, setFormat), []);
   /**
@@ -173,13 +179,14 @@ export function NativeColorField({
         if (!pickerOpen) { setPickerOpen(true); props.onOpenChange?.(true); }
         eyedropper.current?.();
       }}><ColorizeIcon aria-hidden="true" fontSize="inherit" /></button>
-    <NativeColorPicker label={props.label ?? 'Color'} value={displayed}
+    <NativeColorPicker label={props.label ?? 'Color'} value={pickerValue}
       modes={props.modes ?? ['solid', 'linear', 'radial', 'conic']} alpha={alphaEnabled}
       open={pickerOpen} anchor={field} trigger={pickerTrigger} recentEnabled={props.recentEnabled !== false} eyedropper={eyedropper}
       format={format} onFormatChange={setFormat}
       onClose={() => { setPickerOpen(false); props.onOpenChange?.(false); }}
       onChange={(next) => { setDragged(true); setLive(next); onLiveChange?.(next); }}
       onComplete={(next) => { setDragged(false); setLive(next); commit(next); }}
+      onInteractionEnd={(next) => { setDragged(false); setLive(value); if (onLiveChange) commit(next); }}
       onRecentError={setRecentError} />
     {(error || recentError) && <span role="alert" className="fray-native-color-field-error">{error || recentError}</span>}
   </span>;

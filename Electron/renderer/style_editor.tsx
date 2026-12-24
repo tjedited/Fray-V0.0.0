@@ -8,7 +8,7 @@ import { StyleComparisonWorkbench, parseComparisonDrafts, serializeComparisonDra
 import { NativeButton } from './native_button';
 import { usePrompts } from './prompts';
 import { styleWorkbenchHub } from './style_workbench_hub';
-import type { ComponentKind } from './component_variant_hub';
+import { buttonVariantHub, type ComponentKind } from './component_variant_hub';
 import type { ButtonVariantState } from './component_variants';
 
 /**
@@ -59,12 +59,14 @@ export function StyleEditorFront(): React.JSX.Element {
   function retryWorkbench(): void {
     showPrompt({
       title: 'Retry saving the style workbench?',
-      description: 'This will replace the selected application database’s saved comparison columns and drafts with the retained local workbench.',
+      description: 'This will replace the selected application database’s saved comparison columns and drafts with the retained local workbench.' +
+        (styleWorkbenchHub.current().styles ? ' It will also replace the shared component styles with the retained local registry.' : ''),
       buttons: [{ label: 'Cancel', value: 'cancel' }, { label: 'Retry', value: 'retry' }],
       onResponse: (response) => {
         if (response !== 'retry') return;
         try {
-          styleWorkbenchHub.retry();
+          const styles = buttonVariantHub.historyState();
+          styleWorkbenchHub.retry({ contents: styles.contents, edit: styles.edit });
           setRecoveryError('');
         } catch (problem) {
           setRecoveryError(problem instanceof Error ? problem.message : String(problem));

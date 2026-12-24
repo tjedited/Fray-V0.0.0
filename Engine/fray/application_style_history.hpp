@@ -9,13 +9,56 @@
 #define FRAY_APPLICATION_STYLE_HISTORY_HPP
 
 #include <memory>
+#include <climits>
 #include <optional>
 #include <string>
 
 #include "state_manager.hpp"
+#include "history_manager.hpp"
 
 namespace fray::style
 {
+    /**
+     * @brief Records a guarded style revision inside the owner's transaction.
+     * Ordinary and coordinated edits need identical baseline and exhaustion checks.
+     * This files one style card without replacing the file. See fray::style::stageReplacement for the recovery work order.
+     * @param history Application journal.
+     * @param domain Style history domain.
+     * @param before Expected current registry.
+     * @param after Edited registry.
+     * @param action Receives the recorded node, or empty for a no-op.
+     * @return NONE on success, otherwise a stale state or history error.
+     */
+    inline F_err recordRevision(
+        history::HistoryManager& history,
+        const std::string& domain,
+        const std::string& before,
+        const std::string& after,
+        std::optional<history::Node>& action)
+    {
+        action.reset();
+        std::optional<history::Node> head;
+        std::optional<history::Node> latest;
+        if (history.head(domain, head) != errors::NONE || history.latest(domain, latest) != errors::NONE)
+            return errors::FAILED_HISTORY;
+        const auto max = static_cast<std::uint64_t>(INT64_MAX);
+        if ((head && head->payload != before) ||
+            (before != after && latest && latest->revision > max - (head ? 1 : 2)))
+        {
+            log::engineError("Cannot save application styles: history is stale or exhausted.");
+            return errors::FAILED_HISTORY;
+        }
+        if (before == after) return errors::NONE;
+        std::uint64_t revision = latest ? latest->revision + 1 : 0;
+        bool created = false;
+        if (!head && (history.record(domain, revision++, before, created) != errors::NONE || !created))
+            return errors::FAILED_HISTORY;
+        if (history.record(domain, revision, after, created) != errors::NONE || !created ||
+            history.head(domain, action) != errors::NONE || !action)
+            return errors::FAILED_HISTORY;
+        return errors::NONE;
+    }
+
     /**
      * @brief Pending style-file replacement and database-switch marker.
      * File replacement can be interrupted after history commits.

@@ -2,6 +2,7 @@
 #include "manager_close_test_helper.hpp"
 #include "fray/ipc_manager.hpp"
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -79,10 +80,112 @@ int main(
     std::string firstId;
     std::string secondId;
     {
+        const auto failureRoot = root / "restore-failures";
+        assert(fs::create_directory(failureRoot));
+        fray::threads::ThreadManager threads;
+        fray::FrayManager app(threads, "FailureApplication");
+        fray::ipc::IPCManager ipc(threads, app);
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(failureRoot / "logs");
+        assert(app.openApplicationState(failureRoot) == fray::errors::NONE);
+        fray::ipc::TCPServerSP server;
+        assert(ipc.createTCPServer(fray::ipc::OS_SELECTED_PORT, server) == fray::errors::NONE);
+        const F_ushort port = server->port();
+        ipc.start();
+
+        assert(app.restoreProjects() == fray::errors::NONE);
+        assert(app.set("application.preferences.reopenProjectsOnLaunch", true) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
+        assert(app.set("application.session.lastOpenProjects", fray::state::StateManager::Binary{0xff}) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::FAILED_LOAD_STATE);
+
+        boost::asio::io_context io;
+        boost::asio::ip::tcp::socket socket(io);
+        socket.connect({boost::asio::ip::make_address("127.0.0.1"), port});
+        fray::message::Prefix prefix;
+        prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+        prefix.senderId = fray::message::MAIN_WINDOW_ID;
+        prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
+        prefix.operationId = fray::MSG_READY;
+        prefix.category = fray::MESSAGE_CATEGORY_MESSAGE;
+        fray::Header header;
+        std::vector<F_uchar> ready;
+        assert(fray::message::buildFrame(prefix, header, nullptr, 0, ready) == fray::errors::NONE);
+        boost::asio::write(socket, boost::asio::buffer(ready));
+        socket.non_blocking(true);
+
+        fray::ProjectSession invalidSession;
+        auto* invalidProject = invalidSession.add_projects();
+        invalidProject->set_id("invalid");
+        invalidProject->set_path("relative");
+        invalidSession.set_active_id("invalid");
+        const auto invalidBytes = invalidSession.SerializeAsString();
+        assert(app.set("application.session.lastOpenProjects",
+                       fray::state::StateManager::Binary(invalidBytes.begin(), invalidBytes.end())) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::FAILED_LOAD_STATE);
+
+        const auto missing = (failureRoot / "Missing").string();
+        fray::ProjectSession session;
+        auto* project = session.add_projects();
+        project->set_id("missing-id");
+        project->set_path(missing);
+        session.set_active_id("missing-id");
+        const auto bytes = session.SerializeAsString();
+        assert(app.set("application.session.lastOpenProjects",
+                       fray::state::StateManager::Binary(bytes.begin(), bytes.end())) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
+
+        std::vector<F_uchar> pending;
+        std::vector<std::string> paths;
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        auto quietDeadline = deadline;
+        while (std::chrono::steady_clock::now() < deadline &&
+               (paths.size() < 3 || std::chrono::steady_clock::now() < quietDeadline))
+        {
+            std::array<F_uchar, 8192> buffer{};
+            boost::system::error_code error;
+            const auto count = socket.read_some(boost::asio::buffer(buffer), error);
+            assert(!error || error == boost::asio::error::would_block || error == boost::asio::error::try_again);
+            pending.insert(pending.end(), buffer.begin(), buffer.begin() + count);
+            while (pending.size() >= fray::message::PREFIX_SIZE)
+            {
+                fray::message::Prefix received;
+                assert(fray::message::decodePrefix(pending.data(), pending.size(), received) == fray::errors::NONE);
+                const auto length = fray::message::PREFIX_SIZE + received.length;
+                if (pending.size() < length) break;
+                if (received.category == fray::MESSAGE_CATEGORY_COMMAND &&
+                    received.operationId == fray::COMMAND_PROJECT_CREATE_RESULT)
+                {
+                    assert(received.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER &&
+                           received.destinationId == fray::message::MAIN_WINDOW_ID);
+                    auto frame = std::make_shared<const std::vector<F_uchar>>(pending.begin(), pending.begin() + length);
+                    fray::message::InData incoming;
+                    assert(fray::message::parseFrame(frame, incoming) == fray::errors::NONE);
+                    fray::ProjectCreateResult response;
+                    assert(response.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())));
+                    assert(response.request_id() == 0 && !response.error().empty());
+                    paths.push_back(response.path());
+                    if (paths.size() == 3)
+                        quietDeadline = std::chrono::steady_clock::now() + 250ms;
+                }
+                pending.erase(pending.begin(), pending.begin() + length);
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        assert(paths.size() == 3 && paths[0].empty() && paths[1].empty() && paths[2] == missing);
+        ipc.shutdown();
+        app.shutdown();
+    }
+    {
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "RestoreApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(root / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "logs");
         assert(app.openApplicationState(root) == fray::errors::NONE);
         assert(app.set("application.preferences.reopenProjectsOnLaunch", true) == fray::errors::NONE);
         assert(openProjectForTest(app, first) == fray::errors::NONE);
@@ -106,9 +209,12 @@ int main(
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "RestoreApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(root / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "logs");
         assert(app.openApplicationState(root) == fray::errors::NONE);
-        assert(app.restoreProjects(ipc) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
         assert(projectOpenResultForTest(app, renamed) == fray::errors::NONE);
         assert(projectOpenResultForTest(app, second) == fray::errors::NONE);
         assert(app.project(renamed).id() == firstId && app.project(second).id() == secondId);
@@ -123,7 +229,10 @@ int main(
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "RestoreApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(root / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "logs");
         assert(app.openApplicationState(root) == fray::errors::NONE);
         assert(app.openProject(second, fray::files::ConflictChoice::Ask, true,
                                fray::files::OpenMode::OpenExisting, std::nullopt, 1) == fray::errors::NONE);
@@ -151,7 +260,10 @@ int main(
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "RestoreApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(root / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "logs");
         assert(app.openApplicationState(root) == fray::errors::NONE);
         fray::ProjectSession session;
         auto* entry = session.add_projects();
@@ -161,7 +273,7 @@ int main(
         const auto serialized = session.SerializeAsString();
         assert(app.set("application.session.lastOpenProjects",
                        fray::state::StateManager::Binary(serialized.begin(), serialized.end())) == fray::errors::NONE);
-        assert(app.restoreProjects(ipc) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
         assert(projectOpenResultForTest(app, renamed) == fray::errors::FAILED_OPEN_PROJECT);
         assert(fs::is_regular_file(root / "Renamed" / "Renamed.sqlite"));
         bool rejected = false;
@@ -173,7 +285,10 @@ int main(
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "RestoreApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(root / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(root / "logs");
         assert(app.openApplicationState(root) == fray::errors::NONE);
         const auto missing = (root / "Missing").string();
         const auto conflict = (root / "Conflict").string();
@@ -190,7 +305,7 @@ int main(
         const auto serialized = session.SerializeAsString();
         assert(app.set("application.session.lastOpenProjects",
                        fray::state::StateManager::Binary(serialized.begin(), serialized.end())) == fray::errors::NONE);
-        assert(app.restoreProjects(ipc) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
         assert(projectOpenResultForTest(app, missing) == fray::errors::PROJECT_NOT_FOUND);
         assert(projectOpenResultForTest(app, conflict) == fray::errors::PROJECT_CONFLICT);
         assert(!fs::exists(missing) && fs::is_directory(conflict) && fs::is_regular_file(conflict + ".fry"));
@@ -206,7 +321,8 @@ int main(
     {
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "DuplicateApplication");
-        app.logStore().setApplicationFolder(duplicateRoot / "logs");
+        assert(app.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(duplicateRoot / "logs");
         assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
         assert(openProjectForTest(app, original) == fray::errors::NONE);
         originalId = app.project(original).id();
@@ -229,7 +345,8 @@ int main(
     {
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "DuplicateApplication");
-        app.logStore().setApplicationFolder(duplicateRoot / "logs");
+        assert(app.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(duplicateRoot / "logs");
         assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
         assert(openProjectForTest(app, original) == fray::errors::NONE);
         assert(app.openProject(rejectedCopy) == fray::errors::NONE);
@@ -264,7 +381,10 @@ int main(
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads, "DuplicateApplication");
         fray::ipc::IPCManager ipc(threads, app);
-        app.logStore().setApplicationFolder(duplicateRoot / "logs");
+        app.setIPCManager(ipc);
+        assert(app.init() == fray::errors::NONE);
+        assert(ipc.init() == fray::errors::NONE);
+        app.setApplicationLogFolder(duplicateRoot / "logs");
         assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
         assert(app.set("application.preferences.reopenProjectsOnLaunch", true) == fray::errors::NONE);
         fray::ProjectSession session;
@@ -278,7 +398,7 @@ int main(
         const auto serialized = session.SerializeAsString();
         assert(app.set("application.session.lastOpenProjects",
                        fray::state::StateManager::Binary(serialized.begin(), serialized.end())) == fray::errors::NONE);
-        assert(app.restoreProjects(ipc) == fray::errors::NONE);
+        assert(app.restoreProjects() == fray::errors::NONE);
         assert(projectOpenResultForTest(app, original) == fray::errors::NONE);
         assert(projectOpenResultForTest(app, copy) == fray::errors::NONE);
         assert(app.project(original).id() != app.project(copy).id());

@@ -37,6 +37,9 @@ int main(
     fray::threads::ThreadManager threads;
     fray::FrayManager app(threads);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
+    app.setIPCManager(*ipc);
+    assert(app.init() == fray::errors::NONE);
+    assert(ipc->init() == fray::errors::NONE);
 
     assert(app.openApplicationState(fs::current_path()) == fray::errors::NONE);
     /** @brief Routes a button variant operation through the application worker.
@@ -716,7 +719,7 @@ int main(
     incoming.prefix.operationId = fray::COMMAND_CREATE_PROJECT;
     dispatchFromOtherTranslationUnit(app, incoming, *ipc);
 
-    app.logStore().setApplicationFolder(fs::absolute("ApplicationLogs"));
+    app.setApplicationLogFolder(fs::absolute("ApplicationLogs"));
     for (int i = 0; i < 500; ++i)
     {
         const auto text = "shutdown-log-" + std::to_string(i);
@@ -735,6 +738,8 @@ int main(
     fray::logs::Query logged;
     logged.contains = "shutdown-log-";
     logged.limit = 1000;
-    assert(app.logStore().page(logged).entries.size() == 500);
+    fray::logs::LogStore persistedLogs;
+    persistedLogs.setApplicationFolder(fs::absolute("ApplicationLogs"));
+    assert(persistedLogs.page(logged).entries.size() == 500);
     assert(openProjectForTest(app, "AfterShutdown.fry") == fray::errors::FAILED_OPEN_PROJECT);
 }

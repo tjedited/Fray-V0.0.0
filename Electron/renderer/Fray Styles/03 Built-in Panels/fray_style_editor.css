@@ -448,6 +448,33 @@
   display: none;
 }
 
+.style-editor-background-list {
+  --fray-drag-list-label-width: calc(100% / (var(--fray-drag-list-columns) + 1) - 16px);
+}
+
+.style-editor-background-card {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.style-editor-background-details > .fray-native-accordion-heading {
+  opacity: .55;
+}
+
+.style-editor-background-details > .fray-native-accordion-heading:hover {
+  opacity: .7;
+}
+
+.style-editor-background-details > [aria-hidden] > .fray-native-accordion-content {
+  padding: 0;
+}
+
+.style-editor-comparison .style-editor-layer-properties {
+  padding: 0;
+}
+
 .style-editor-property-input > button:not([data-width-mode="fill"], .fray-scrubbing-value),
 .style-editor-custom-property button,
 .style-editor-property-remove {
