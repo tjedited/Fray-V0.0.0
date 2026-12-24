@@ -1,0 +1,30 @@
+{
+  "symbols": [
+    {
+      "symbol": "main.cpp",
+      "kind": "file",
+      "description": "Starts the Engine and coordinates its local startup and shutdown. The executable needs to assemble application state, logging, transport and workers in a safe lifetime order. It builds the managers, starts IPC and optionally launches Electron, like opening an office before admitting visitors. See [fray::ipc::IPCManager](ref:fray::ipc::IPCManager) for transport and worker coordination."
+    },
+    {
+      "symbol": "main",
+      "kind": "function",
+      "description": "Engine entry point: builds the managers, starts IPC, and waits for local network shutdown. Application state, logs and worker resources must be initialized and released in a coordinated order. The entry point attaches buffered logging, opens state, starts transport and optionally launches the UI, like opening an office, staffing its desks and closing them after local work ends. See [fray::ipc::IPCManager::wait](ref:fray::ipc::IPCManager::wait) for the controlling thread's local wait and joins. Runs on the main thread. Pass --no-ui to skip launching Electron. Engine startup logs are buffered until managers are ready, and shutdown logs are stored until the application log worker stops. The UI launch runs npm run start in the configured development Electron folder, with the selected port in FRAY_ENGINE_PORT. A successful spawn does not confirm that Electron started successfully or connected. See [fray::process::spawn](ref:fray::process::spawn) for process creation. With --no-ui, another client or local shutdown path must stop IPC for the wait to finish. --help prints the startup flags and --version prints the build identity before exiting. If both are passed, help takes precedence. These exits occur before the log sink is created.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "fray::errors::NONE on a normal exit, or a manager initialization, application-state, TCP server, or UI startup error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "argc",
+          "detail": "Number of command-line arguments."
+        },
+        {
+          "name": "argv",
+          "detail": "Command-line arguments; argv[0] locates the Engine's application files and logs."
+        }
+      ]
+    }
+  ]
+}

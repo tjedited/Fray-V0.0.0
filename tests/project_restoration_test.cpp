@@ -83,13 +83,16 @@ int main(
         const auto failureRoot = root / "restore-failures";
         assert(fs::create_directory(failureRoot));
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "FailureApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(failureRoot);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(failureRoot / "logs");
-        assert(app.openApplicationState(failureRoot) == fray::errors::NONE);
+        logManager.setApplicationFolder(failureRoot / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         fray::ipc::TCPServerSP server;
         assert(ipc.createTCPServer(fray::ipc::OS_SELECTED_PORT, server) == fray::errors::NONE);
         const F_ushort port = server->port();
@@ -180,13 +183,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "logs");
-        assert(app.openApplicationState(root) == fray::errors::NONE);
+        logManager.setApplicationFolder(root / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(app.set("application.preferences.reopenProjectsOnLaunch", true) == fray::errors::NONE);
         assert(openProjectForTest(app, first) == fray::errors::NONE);
         assert(openProjectForTest(app, second) == fray::errors::NONE);
@@ -207,13 +213,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "logs");
-        assert(app.openApplicationState(root) == fray::errors::NONE);
+        logManager.setApplicationFolder(root / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(app.restoreProjects() == fray::errors::NONE);
         assert(projectOpenResultForTest(app, renamed) == fray::errors::NONE);
         assert(projectOpenResultForTest(app, second) == fray::errors::NONE);
@@ -227,13 +236,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "logs");
-        assert(app.openApplicationState(root) == fray::errors::NONE);
+        logManager.setApplicationFolder(root / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(app.openProject(second, fray::files::ConflictChoice::Ask, true,
                                fray::files::OpenMode::OpenExisting, std::nullopt, 1) == fray::errors::NONE);
         assert(projectOpenResultForTest(app, second) == fray::errors::NONE);
@@ -258,13 +270,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "logs");
-        assert(app.openApplicationState(root) == fray::errors::NONE);
+        logManager.setApplicationFolder(root / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         fray::ProjectSession session;
         auto* entry = session.add_projects();
         entry->set_id("unexpected-id");
@@ -283,13 +298,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "logs");
-        assert(app.openApplicationState(root) == fray::errors::NONE);
+        logManager.setApplicationFolder(root / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         const auto missing = (root / "Missing").string();
         const auto conflict = (root / "Conflict").string();
         assert(fs::create_directory(conflict));
@@ -320,10 +338,13 @@ int main(
     std::string originalId;
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
+        app.setLogManager(logManager);
+        app.setApplicationStateFolder(duplicateRoot);
         assert(app.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(duplicateRoot / "logs");
-        assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
+        logManager.setApplicationFolder(duplicateRoot / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(openProjectForTest(app, original) == fray::errors::NONE);
         originalId = app.project(original).id();
         finishForTest(app);
@@ -344,10 +365,13 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
+        app.setLogManager(logManager);
+        app.setApplicationStateFolder(duplicateRoot);
         assert(app.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(duplicateRoot / "logs");
-        assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
+        logManager.setApplicationFolder(duplicateRoot / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(openProjectForTest(app, original) == fray::errors::NONE);
         assert(app.openProject(rejectedCopy) == fray::errors::NONE);
         assert(projectOpenResultForTest(app, rejectedCopy) == fray::errors::FAILED_SAVE_STATE);
@@ -379,13 +403,16 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
+        app.setApplicationStateFolder(duplicateRoot);
         assert(app.init() == fray::errors::NONE);
         assert(ipc.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(duplicateRoot / "logs");
-        assert(app.openApplicationState(duplicateRoot) == fray::errors::NONE);
+        logManager.setApplicationFolder(duplicateRoot / "logs");
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(app.set("application.preferences.reopenProjectsOnLaunch", true) == fray::errors::NONE);
         fray::ProjectSession session;
         for (const auto& path : {original, copy})

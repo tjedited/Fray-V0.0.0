@@ -14,11 +14,13 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <new>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "message.hpp"
 #include "thread_manager.hpp"
 
@@ -311,8 +313,9 @@ namespace fray
          * @param version Application version.
          * @param styleRegistry Initial window style registry.
          * @param windowSizes Initial native window sizes.
+         * @return NONE when local setup succeeds, otherwise FAILED_START. Later events are handled independently.
          */
-        void start(
+        F_err start(
             Sender send,
             std::function<bool()> running,
             const std::string& name,
@@ -320,54 +323,73 @@ namespace fray
             const std::string& styleRegistry,
             const std::string& windowSizes)
         {
+            if (!send || !running)
+            {
+                log::engineError("Cannot start application startup without a sender and running check.");
+                return errors::FAILED_START;
+            }
             if (_stopping.load() || _started.exchange(true))
             {
                 log::engineError("Cannot start application startup more than once or after shutdown.");
-                return;
+                return errors::FAILED_START;
             }
-            _send = std::move(send);
-            _running = std::move(running);
-            _mainPending.store(true);
-            if (_mainReady.load()) _mainPending.store(false);
-            boost::asio::post(_io, [this, name, version, styleRegistry, windowSizes]
+            const auto fail = [this](const char* reason)
             {
-                _styleRegistry = styleRegistry;
-                _windowSizes = windowSizes;
-                _active = true;
-                _milestones = engineStarted;
-                if (_mainReady.load()) _milestones |= mainConnected;
-                if (_rendererState.load() & 1) _milestones |= rendererConnected;
-                sendWindow(COMMAND_WINDOW_LAUNCH, message::LOADING_WINDOW_ID);
-                BuildInfo info;
-                info.set_name(name);
-                info.set_version(version);
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOADING_BUILD_INFO,
-                    message::LOADING_WINDOW_ID};
-                options.payload = info.SerializeAsString();
-                options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_BUILD_INFO;
-                _send(options);
-                sendProgress();
-                scheduleWarning();
-            });
-            _worker = _threads.spawn("application-startup", [this](threads::StopToken) { _io.run(); });
-            _fontsWorker = _threads.spawn("system-fonts", [this](threads::StopToken)
+                log::engineError("Cannot start application startup: %s", reason);
+                _mainPending.store(false);
+                stop();
+                return errors::FAILED_START;
+            };
+            try
             {
-                auto families = _fontReader();
-                boost::asio::post(_io, [this, families = std::move(families)]() mutable
+                _send = std::move(send);
+                _running = std::move(running);
+                _mainPending.store(true);
+                if (_mainReady.load()) _mainPending.store(false);
+                boost::asio::post(_io, [this, name, version, styleRegistry, windowSizes]
                 {
-                    _fonts = std::move(families);
-                    _fontsLoaded = true;
-                    log::engineInfo("Read %zu installed font families.", _fonts.size());
-                    const auto state = _rendererState.load();
-                    if ((state & 1) && _publishedFontsState != state)
-                    {
-                        sendFonts();
-                        _publishedFontsState = state;
-                    }
-                    record(systemFontsReady);
+                    _styleRegistry = styleRegistry;
+                    _windowSizes = windowSizes;
+                    _active = true;
+                    _milestones = engineStarted;
+                    if (_mainReady.load()) _milestones |= mainConnected;
+                    if (_rendererState.load() & 1) _milestones |= rendererConnected;
+                    sendWindow(COMMAND_WINDOW_LAUNCH, message::LOADING_WINDOW_ID);
+                    BuildInfo info;
+                    info.set_name(name);
+                    info.set_version(version);
+                    message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOADING_BUILD_INFO,
+                        message::LOADING_WINDOW_ID};
+                    options.payload = info.SerializeAsString();
+                    options.payloadType = PAYLOAD_TYPE_PROTOBUF;
+                    options.messageType = MESSAGE_TYPE_BUILD_INFO;
+                    _send(options);
+                    sendProgress();
+                    scheduleWarning();
                 });
-            });
+                _worker = _threads.spawn("application-startup", [this](threads::StopToken) { _io.run(); });
+                _fontsWorker = _threads.spawn("system-fonts", [this](threads::StopToken)
+                {
+                    auto families = _fontReader();
+                    boost::asio::post(_io, [this, families = std::move(families)]() mutable
+                    {
+                        _fonts = std::move(families);
+                        _fontsLoaded = true;
+                        log::engineInfo("Read %zu installed font families.", _fonts.size());
+                        const auto state = _rendererState.load();
+                        if ((state & 1) && _publishedFontsState != state)
+                        {
+                            sendFonts();
+                            _publishedFontsState = state;
+                        }
+                        record(systemFontsReady);
+                    });
+                });
+            }
+            catch (const std::system_error& error) { return fail(error.what()); }
+            catch (const std::bad_alloc& error) { return fail(error.what()); }
+            catch (const boost::system::system_error& error) { return fail(error.what()); }
+            return errors::NONE;
         }
 
         /**

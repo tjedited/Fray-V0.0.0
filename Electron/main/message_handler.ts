@@ -9,7 +9,7 @@
 import { dialog, type BrowserWindow, type IpcMainEvent } from 'electron';
 import * as path from 'node:path';
 import { lstat, stat } from 'node:fs/promises';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import * as message from './message';
 import type { FrameOptions } from '../shared/frame_builder';
 import type { IncomingMessage, ProjectSelection, PromptResult } from '../shared/types';

@@ -161,7 +161,7 @@ function main() {
   writeFileSync(join(outDir, 'protocol.html'), page('Message protocol', protocolBody(declarations)));
   writeFileSync(join(outDir, 'tests.html'), page('Tests', testsBody(tests)));
   const links = [
-    ['cpp/index.html', 'Engine (C++) reference', 'Classes and functions in Engine/, from Doxygen comments.'],
+    ['cpp/index.html', 'Engine (C++) reference', 'Code-derived API entries, with descriptions in source comments or external reference files.'],
     ['ts/index.html', 'Electron (TypeScript) reference', 'Renderer and Main modules, from JSDoc comments.'],
     ['protocol.html', 'Message protocol', 'Every message, command and enum, from Schemas/fray.proto.'],
     ['tests.html', 'Tests', 'Every test and how to run it.'],

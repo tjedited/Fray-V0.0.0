@@ -7,7 +7,7 @@
  * @module
  */
 import { Worker, type WorkerOptions } from 'node:worker_threads';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** State retained for each named worker until its exit event is observed. */
 interface ThreadEntry {

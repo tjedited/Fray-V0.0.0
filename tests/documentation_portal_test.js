@@ -325,7 +325,7 @@ test('Main thread manager and Engine entry point have linked lifecycle documenta
   assert.ok(file.links.includes(main.id));
   assert.match(main.description, /does not confirm that Electron started successfully or connected/);
   assert.match(main.description, /--no-ui.*must stop IPC/);
-  assert.match(main.sections.find((section) => section.title === 'Return value').body, /application-state error/);
+  assert.match(main.sections.find((section) => section.title === 'Return value').body, /application-state.*error/);
 });
 
 test('routing and readiness documentation links related code without duplicating parameters', () => {
@@ -410,7 +410,7 @@ test('thread and log sink documentation links related code and retains lifetime 
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/(thread_manager|engine_log_sink)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/(thread_manager|log_manager)\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   for (const title of ['fray::threads::ThreadManager::join', 'fray::log::EngineLogSink::detach']) {
     assert.ok(pages.some((doc) => doc.title === title), `Missing ${title}`);
@@ -440,7 +440,7 @@ test('storage and logging documentation links related code and keeps important c
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/(application_state_location|history_manager|log_manager|log_store)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/(application_state_location|history_manager|log_functions|log_manager)\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   for (const title of [
     'application_state_location.hpp', 'fray::history::HistoryManager::record',
@@ -667,7 +667,6 @@ test('Fray manager reference explains asynchronous coordination and local owners
   assert.match(find('state').description, /successful database switch also invalidates the reference/);
   assert.match(find('switchApplicationState').description, /without replacing active state on failure/);
   assert.match(find('queueLogClose').description, /rename can defer it/);
-  assert.match(find('persistLogEntry').description, /buffers entries during opening or rename/);
   assert.match(find('takePromptResponse').description, /independently.*consumed only once/);
   assert.match(find('close').description, /Acceptance is not completion/);
   for (const [name, fields] of [

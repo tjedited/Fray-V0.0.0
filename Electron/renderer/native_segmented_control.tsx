@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { segmentedControlVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** One independently selectable segment. */
 export interface SegmentedControlOption {

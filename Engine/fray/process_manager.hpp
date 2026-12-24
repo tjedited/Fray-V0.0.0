@@ -24,7 +24,7 @@
 #endif
 
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "types.hpp"
 
 namespace fray

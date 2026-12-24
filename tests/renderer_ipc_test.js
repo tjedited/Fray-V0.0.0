@@ -1095,7 +1095,7 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
                 await Promise.race([waitFor(() => electronOutput.includes(result), command), ...failures]);
             }
             const registry = JSON.parse(await fs.readFile(path.join(projectDirectory, 'Fray Styles',
-                '01 Basic Components', 'fray_native_button_variants.json'), 'utf8'));
+                '01 Basic Components', 'fray_native_component_variants.json'), 'utf8'));
             assert.ok(registry.variants.some((variant) => variant.name === 'History probe'));
             electron.stdin.write('workspace-database\n');
             await Promise.race([waitFor(() => electronOutput.includes(':WORKSPACE_DATABASE_END'),
@@ -1143,11 +1143,11 @@ test('real Engine and renderer exchange frames and project requests', { timeout:
         await Promise.race([waitFor(() => electronOutput.includes('PROMPTS_TEST:PASS'), 'prompt UI'), ...failures]);
         electron.stdin.write(`style-editor-check ${encoded({ value: '86px', change: true })}\n`);
         await Promise.race([waitFor(() => electronOutput.includes('STYLE_EDITOR_CHECKED'), 'native button style edit'), ...failures]);
-        const buttonRegistry = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_native_button_variants.json');
+        const componentRegistry = path.join(projectDirectory, 'Fray Styles', '01 Basic Components', 'fray_native_component_variants.json');
         const deadline = Date.now() + 5000;
         let persisted = '';
         while (Date.now() < deadline && !persisted.includes('min-width: 86px')) {
-            persisted = await fs.readFile(buttonRegistry, 'utf8');
+            persisted = await fs.readFile(componentRegistry, 'utf8');
             if (!persisted.includes('min-width: 86px'))
                 await new Promise((resolve) => setTimeout(resolve, 20));
         }

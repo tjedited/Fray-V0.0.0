@@ -10,7 +10,8 @@ trap 'rm -rf "$tmp"' EXIT
 { cat Doxyfile; printf '\nGENERATE_XML = YES\nXML_OUTPUT = %s/xml\nGENERATE_HTML = NO\n' "$tmp"; } | doxygen -
 # Keep existing TypeDoc HTML, emit structured JSON for the portal separately.
 npm --prefix tools/docs run typedoc -- --excludePrivate false --plugin "$FRONTEND/typedoc-internals.mjs" --json "$tmp/typedoc.json"
-python3 "$FRONTEND/generate.py" --root "$ROOT" --xml "$tmp/xml" --typedoc "$tmp/typedoc.json"
+python3 "$FRONTEND/generate.py" --root "$ROOT" --xml "$tmp/xml" --typedoc "$tmp/typedoc.json" \
+  --reference-docs "$ROOT/tools/docs/reference"
 cd "$FRONTEND"
 # Use the lockfile if created during local install; otherwise bootstrap it.
 if [[ -f package-lock.json ]]; then npm ci; else npm install; fi

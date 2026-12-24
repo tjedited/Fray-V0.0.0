@@ -8,7 +8,7 @@ import { containerVariantHub, dropdownVariantHub } from './component_variant_hub
 import { NativeContainer } from './native_container';
 import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** One selectable dropdown option. */
 export interface DropdownOption {

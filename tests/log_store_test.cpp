@@ -1,5 +1,5 @@
-#include "../Engine/fray/log_store.hpp"
 #include "../Engine/fray/log_manager.hpp"
+#include "../Engine/fray/log_functions.hpp"
 
 #include <cassert>
 #include <filesystem>

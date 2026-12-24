@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { buttonVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Built-in complete button styles available before custom variant registration. */
 export type NativeButtonVariant = 'fray-button-small' | 'fray-button-medium' | 'fray-button-large'

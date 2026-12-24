@@ -8,7 +8,7 @@ Two small headers provide a common vocabulary throughout the workshop. [types.hp
 
 ## Getting ready for work
 
-Before the managers are ready, [log_manager.hpp](ref:log_manager.hpp) formats diagnostics and [engine_log_sink.hpp](ref:engine_log_sink.hpp) captures them. The [EngineLogSink](ref:fray::log::EngineLogSink) buffers early messages; [FrayManager::setLogSink](ref:fray::FrayManager::setLogSink) configures it and application initialization connects it and replays the messages. FrayManager owns the attachment and the borrowed IPC reference and independently queues persistence and Console delivery; it can stop forwarding Engine logs during shutdown while continuing to record them. The sink only captures and submits entries.
+Before the managers are ready, [log_functions.hpp](ref:log_functions.hpp) formats diagnostics. The [LogManager](ref:fray::logs::LogManager) in [log_manager.hpp](ref:log_manager.hpp) owns early capture, storage and independent log queues. Its [EngineLogSink](ref:fray::log::EngineLogSink) helper buffers early messages until an [Attachment](ref:fray::log::EngineLogSink::Attachment) connects the recorder. [FrayManager::setLogManager](ref:fray::FrayManager::setLogManager) supplies the logging dependency; FrayManager coordinates Console delivery and can stop forwarding Engine logs during shutdown while recording continues.
 
 [thread_manager.hpp](ref:thread_manager.hpp) supplies the [ThreadManager](ref:fray::threads::ThreadManager), which is created before the managers and destroyed after them. It owns the worker roster. A [TaskQueue](ref:fray::threads::TaskQueue) hands jobs to a designated local worker in order, and a [StopToken](ref:fray::threads::StopToken) lets workers share a cooperative stop request. Posting a job does not wait for it to finish.
 
@@ -39,7 +39,7 @@ For outgoing work, [outgoing_router.hpp](ref:outgoing_router.hpp) provides an [O
 
 When a command is addressed to the Engine, IPC hands it to FrayManager. The application-level handlers in [fray_message_handler.hpp](ref:fray_message_handler.hpp) validate requests, arrange local work and send independent updates or results. They handle application preferences, project lifecycle requests and other application commands; project-scoped requests are passed on to the project handlers.
 
-One application service is the Style Editor's button stylesheet. [application_style.hpp](ref:application_style.hpp) loads or saves the editable application copy, using the application-file writer rather than modifying packaged defaults. The application handler connects Renderer requests to FrayManager's style operations and sends the resulting stylesheet or error back.
+One application service is the Style Editor's component variant registry. [application_style.hpp](ref:application_style.hpp) loads or saves the editable application copy, using the application-file writer rather than modifying packaged defaults. The application handler connects Renderer requests to FrayManager's style operations and sends the resulting registry or error back.
 
 ## Working on a project
 
@@ -57,7 +57,7 @@ Background slot metadata stays in that column document, not the stylesheet or sc
 
 ## Keeping the journals
 
-[log_store.hpp](ref:log_store.hpp) supplies [LogStore](ref:fray::logs::LogStore), owned by FrayManager. The entry point configures the application log destination through [setApplicationLogFolder](ref:fray::FrayManager::setApplicationLogFolder), without exposing the store. It writes application and project entries into their respective session databases and can merge older entries into pages for the Console. Sessions missing the current visibility column are retained but cannot be read; the Engine reports the schema error instead of migrating them. [console_list.hpp](ref:console_list.hpp) supplies [EntryList](ref:fray::console::EntryList), the bounded, revisioned board of recent entries and observed receipts sent to the Renderer.
+The [LogStore](ref:fray::logs::LogStore) helper is owned by LogManager. The entry point configures the application log destination through [setApplicationFolder](ref:fray::logs::LogManager::setApplicationFolder), without exposing the store. The store writes application and project entries into their respective session databases and can merge older entries into pages for the Console. Sessions missing the current visibility column are retained but cannot be read; the Engine reports the schema error instead of migrating them. [console_list.hpp](ref:console_list.hpp) supplies [EntryList](ref:fray::console::EntryList), the bounded, revisioned board of recent entries and observed receipts sent to the Renderer.
 
 The logging tools also carry context through local work. [ProjectScope](ref:fray::log::ProjectScope) temporarily tags a thread's project activity; [ConsoleSuppression](ref:fray::log::ConsoleSuppression) keeps selected entries out of the Console; and [SinkSuppression](ref:fray::log::SinkSuppression) keeps selected printed lines out of the sink. Each scope restores the previous thread-local setting when it ends.
 

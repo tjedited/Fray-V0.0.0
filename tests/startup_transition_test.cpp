@@ -1,5 +1,5 @@
 #include "main.hpp"
-#include "fray/engine_log_sink.hpp"
+#include "fray/log_manager.hpp"
 
 #include <boost/asio.hpp>
 #include <array>
@@ -31,9 +31,26 @@ int main(int argc, char* argv[])
     std::atomic<bool> fontReaderStarted{false};
     std::atomic<bool> fontReaderFinished{false};
     const char* logFolder = std::getenv("FRAY_TEST_LOG_DIR");
-    std::unique_ptr<fray::log::EngineLogSink> sink;
-    if (logFolder) sink = std::make_unique<fray::log::EngineLogSink>();
+    fray::logs::LogManager logManager(logFolder
+        ? fray::logs::LogManager::Capture::enabled
+        : fray::logs::LogManager::Capture::disabled);
     fray::threads::ThreadManager threads;
+    if (argc > 1 && std::string(argv[1]) == "--local-errors")
+    {
+        fray::FrayManager app(threads);
+        app.setLogManager(logManager);
+        assert(app.startLoading(BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
+        fray::StartupManager startup(threads);
+        const auto send = [](const fray::message::FrameOptions&) {};
+        const auto running = [] { return true; };
+        assert(startup.start({}, running, BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
+        assert(startup.start(send, {}, BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
+        assert(startup.start(send, running, BUILD_NAME, "test", "{}", "{}") == fray::errors::NONE);
+        assert(startup.start(send, running, BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
+        startup.stop();
+        assert(startup.start(send, running, BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--readiness-order")
     {
         fray::StartupManager startup(threads);
@@ -43,7 +60,7 @@ int main(int argc, char* argv[])
         startup.setFontReader([] { return std::vector<std::string>{"Early Font"}; });
         startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_MAIN, 0, true);
         startup.observeReadiness(fray::PROCESS_KIND_ELECTRON_RENDERER, fray::message::MAIN_WINDOW_ID, true);
-        startup.start(
+        assert(startup.start(
             [&](const fray::message::FrameOptions& options)
             {
                 if (options.operation != fray::COMMAND_SYSTEM_FONTS) return;
@@ -54,7 +71,7 @@ int main(int argc, char* argv[])
                 ++publications;
                 changed.notify_one();
             },
-            [] { return true; }, BUILD_NAME, "test", "{}", "{}");
+            [] { return true; }, BUILD_NAME, "test", "{}", "{}") == fray::errors::NONE);
         const auto waitForFonts = [&](unsigned count)
         {
             std::unique_lock<std::mutex> lock(mutex);
@@ -71,6 +88,7 @@ int main(int argc, char* argv[])
         return 0;
     }
     fray::FrayManager app(threads);
+    app.setLogManager(logManager);
     app.setStartupFontReader([&]
     {
         fontReaderStarted.store(true);
@@ -78,13 +96,9 @@ int main(int argc, char* argv[])
         fontReaderFinished.store(true);
         return std::vector<std::string>{"Startup Test Font"};
     });
-    if (logFolder) app.setApplicationLogFolder(logFolder);
+    if (logFolder) logManager.setApplicationFolder(logFolder);
     fray::ipc::IPCManager ipc(threads, app);
     app.setIPCManager(ipc);
-    if (sink)
-    {
-        app.setLogSink(*sink);
-    }
     assert(ipc.init() == fray::errors::NONE);
     assert(app.init() == fray::errors::NONE);
     fray::ipc::TCPServerSP server;
@@ -92,8 +106,8 @@ int main(int argc, char* argv[])
     const F_ushort port = server->port();
     assert(port != fray::ipc::OS_SELECTED_PORT);
     ipc.start();
-    app.startLoading(BUILD_NAME, APPLICATION_VERSION,
-        "{\"version\":1,\"variants\":[]}", "{}");
+    assert(app.startLoading(BUILD_NAME, APPLICATION_VERSION,
+        "{\"version\":1,\"variants\":[]}", "{}") == fray::errors::NONE);
     if (stopDuringFonts)
     {
         while (!fontReaderStarted.load()) std::this_thread::sleep_for(1ms);
@@ -228,7 +242,7 @@ int main(int argc, char* argv[])
     while ((failStartup || stallStartup || commands.size() < 5 || rendererDestinations.size() < 2 ||
             (!lateLoading && receiptProgress.size() < 3) ||
             relayedMulticastFrames < 1 || !buildInfoReceived || !systemFontsReceived || startupLogs < 4 ||
-            (earlyFrame && !introLogReceived) || (sink && !routingBarrierReceived)) &&
+            (earlyFrame && !introLogReceived) || (logFolder && !routingBarrierReceived)) &&
            std::chrono::steady_clock::now() < deadline)
     {
         if (earlyFrame && progressBeforeIntro && !introLogSent)
@@ -241,7 +255,7 @@ int main(int argc, char* argv[])
             assert(!buildInfoReceived);
             boost::asio::write(socket, boost::asio::buffer(rendererReady));
             app.recordEngineLog("INF", 0, "", "startup-engine-test", &ipc);
-            if (sink)
+            if (logFolder)
             {
                 fray::log::engineInfo("routing-before-stop");
                 app.stopEngineLogForwarding();
@@ -542,13 +556,13 @@ int main(int argc, char* argv[])
     assert(systemFontsReceived);
     if (lateLoading) assert(stallReported);
     assert(startupLogs == 4);
-    if (sink) assert(routingBeforeReceived && routingBarrierReceived && !routingAfterReceived);
+    if (logFolder) assert(routingBeforeReceived && routingBarrierReceived && !routingAfterReceived);
     assert(relayedMulticastFrames == 1);
     if (!lateLoading) assert((receiptProgress == std::vector<std::uint32_t>{1, 2, 3}));
     socket.close();
     ipc.stop();
     ipc.wait();
-    if (sink) app.stopEngineLogForwarding();
+    if (logFolder) app.stopEngineLogForwarding();
     app.shutdown();
     if (logFolder)
     {

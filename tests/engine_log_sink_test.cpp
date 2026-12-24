@@ -1,4 +1,4 @@
-#include "fray/engine_log_sink.hpp"
+#include "fray/log_manager.hpp"
 #include "fray/ipc_manager.hpp"
 
 #include <cassert>
@@ -22,12 +22,14 @@ int main(
     assert(argc == 2);
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app;
         fray::ipc::IPCManager ipc;
         assert(app.init() == fray::errors::FAILED_START);
         assert(threads.runningNames().empty());
         assert(ipc.init() == fray::errors::FAILED_START);
         app.setThreadManager(threads);
+        app.setLogManager(logManager);
         app.setIPCManager(ipc);
         ipc.setThreadManager(threads);
         ipc.setFrayManager(app);
@@ -49,7 +51,25 @@ int main(
     }
     {
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
+        {
+            fray::FrayManager app(threads);
+            app.setLogManager(logManager);
+            assert(app.init() == fray::errors::NONE);
+            app.shutdown();
+        }
+        {
+            fray::FrayManager app(threads);
+            app.setLogManager(logManager);
+            assert(app.init() == fray::errors::FAILED_START);
+            assert(threads.runningNames().empty());
+        }
+    }
+    {
+        fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads);
+        app.setLogManager(logManager);
         {
             fray::ipc::IPCManager ipc(threads, app);
             app.setIPCManager(ipc);
@@ -58,17 +78,16 @@ int main(
         assert(threads.runningNames().empty());
     }
     {
-        fray::log::EngineLogSink sink;
         fray::threads::ThreadManager threads;
+        fray::logs::LogManager logManager;
         fray::FrayManager app(threads);
         fray::ipc::IPCManager ipc(threads, app);
-        app.setIPCManager(ipc);
-        app.setLogSink(sink);
-        fray::log::EngineLogSink::Attachment occupied(sink,
-            [](const F_char*, F_long, const std::string&, const F_char*, std::uint64_t, bool) {});
-        assert(ipc.init() == fray::errors::NONE);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::FAILED_START);
         assert(threads.runningNames().empty());
+        app.setIPCManager(ipc);
+        assert(ipc.init() == fray::errors::NONE);
+        assert(app.init() == fray::errors::NONE);
         ipc.shutdown();
         app.shutdown();
     }
@@ -181,7 +200,7 @@ int main(
         (*snapshot)("ENG", "INF", 0, "", "After detachment.", true);
     }
     const auto folder = fs::absolute(argv[1]) / "logs";
-    fray::log::EngineLogSink sink;
+    fray::logs::LogManager logManager;
     fray::log::engineInfo("Startup buffer marker.");
     {
         fray::log::ConsoleSuppression suppressConsole;
@@ -195,14 +214,14 @@ int main(
     {
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads);
+        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
-        app.setApplicationLogFolder(folder);
+        logManager.setApplicationFolder(folder);
         app.setIPCManager(ipc);
-        app.setLogSink(sink);
-        bool rejectedSinkReconfiguration = false;
-        try { app.setLogSink(sink); }
-        catch (const std::logic_error&) { rejectedSinkReconfiguration = true; }
-        assert(rejectedSinkReconfiguration);
+        bool rejectedLogManagerReconfiguration = false;
+        try { app.setLogManager(logManager); }
+        catch (const std::logic_error&) { rejectedLogManagerReconfiguration = true; }
+        assert(rejectedLogManagerReconfiguration);
         assert(ipc.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::FAILED_START);
@@ -234,19 +253,20 @@ int main(
     {
         const auto failureRoot = fs::absolute(argv[1]) / "state-failure";
         assert(fs::create_directory(failureRoot));
-        fray::log::EngineLogSink failureSink;
+        fray::logs::LogManager failureLogs;
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads);
+        app.setLogManager(failureLogs);
         fray::ipc::IPCManager ipc(threads, app);
-        app.setApplicationLogFolder(failureRoot / "logs");
+        failureLogs.setApplicationFolder(failureRoot / "logs");
+        app.setApplicationStateFolder(failureRoot / "missing");
         app.setIPCManager(ipc);
-        app.setLogSink(failureSink);
         assert(ipc.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::NONE);
         int cleanups = 0;
         const auto start = [&]() -> F_err
         {
-            ERR(app.openApplicationState(failureRoot / "missing"),
+            ERR(app.openApplicationState(),
                 fray::errors::FAILED_OPEN_APPLICATION_STATE, [&](F_err error)
             {
                 assert(error == fray::errors::FAILED_OPEN_STORE);
@@ -283,16 +303,17 @@ int main(
         assert(fs::create_directory(failureRoot));
         boost::asio::io_context io;
         boost::asio::ip::tcp::acceptor reserved(io, {boost::asio::ip::tcp::v4(), 0});
-        fray::log::EngineLogSink failureSink;
+        fray::logs::LogManager failureLogs;
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads);
+        app.setLogManager(failureLogs);
         fray::ipc::IPCManager ipc(threads, app);
-        app.setApplicationLogFolder(failureRoot / "logs");
+        failureLogs.setApplicationFolder(failureRoot / "logs");
+        app.setApplicationStateFolder(failureRoot);
         app.setIPCManager(ipc);
-        app.setLogSink(failureSink);
         assert(ipc.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::NONE);
-        assert(app.openApplicationState(failureRoot) == fray::errors::NONE);
+        assert(app.openApplicationState() == fray::errors::NONE);
         assert(!app.applicationStatePath().empty());
 
         fray::ipc::TCPServerSP existing;
@@ -338,17 +359,18 @@ int main(
     {
         const auto fallbackRoot = fs::absolute(argv[1]) / "shutdown-fallback";
         assert(fs::create_directory(fallbackRoot));
-        fray::log::EngineLogSink fallbackSink;
+        fray::logs::LogManager fallbackLogs;
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads);
+        app.setLogManager(fallbackLogs);
         {
             fray::ipc::IPCManager ipc(threads, app);
-            app.setApplicationLogFolder(fallbackRoot / "logs");
+            fallbackLogs.setApplicationFolder(fallbackRoot / "logs");
+            app.setApplicationStateFolder(fallbackRoot);
             app.setIPCManager(ipc);
-            app.setLogSink(fallbackSink);
             assert(ipc.init() == fray::errors::NONE);
             assert(app.init() == fray::errors::NONE);
-            assert(app.openApplicationState(fallbackRoot) == fray::errors::NONE);
+            assert(app.openApplicationState() == fray::errors::NONE);
             ipc.shutdown();
             fray::log::engineInfo("After IPC shutdown.");
             assert(!app.applicationStatePath().empty());

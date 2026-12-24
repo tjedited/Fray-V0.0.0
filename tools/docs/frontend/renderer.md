@@ -12,7 +12,7 @@ The React tree uses [renderer/basic_components](ref:renderer/basic_components) f
 
 The router in [renderer/message_worker](ref:renderer/message_worker) validates and routes frames, tracks neighbor readiness and health, and queues outgoing messages. [renderer/message](ref:renderer/message) provides frame and protocol helpers; [renderer/message_schema](ref:renderer/message_schema) exposes the protobuf bindings; and [renderer/message_router](ref:renderer/message_router) selects local destinations. Tracked, unstamped messages go to the Engine for identification and logging, including messages addressed back to the same Renderer. Sending does not confirm execution.
 
-[renderer/log_manager](ref:renderer/log_manager) prints local diagnostics and forwards eligible lines to the Engine without recursively forwarding them. [renderer/message_handler](ref:renderer/message_handler) handles messages delivered to the UI thread and coordinates project, prompt, history and preference workflows. It updates local hubs or submits new frames; responses arrive independently.
+[renderer/log_functions](ref:renderer/log_functions) prints local diagnostics and forwards eligible lines to the Engine without recursively forwarding them. [renderer/message_handler](ref:renderer/message_handler) handles messages delivered to the UI thread and coordinates project, prompt, history and preference workflows. It updates local hubs or submits new frames; responses arrive independently.
 
 ## The workspace and panels
 

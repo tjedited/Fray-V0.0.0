@@ -91,7 +91,7 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): StyleWorkbenchMessage;
   }
 
-  interface ButtonVariantsMessage {
+  interface ComponentVariantsMessage {
     contents: string;
     save: boolean;
     error: string;
@@ -99,10 +99,10 @@ declare module 'virtual:fray-schema' {
     before: string;
     epoch: number | { toString(): string };
   }
-  interface ButtonVariantsStatic {
+  interface ComponentVariantsStatic {
     fromObject(object: { contents: string; save: boolean; edit: number; before: string; epoch: number }): object;
     encode(message: object): { finish(): Uint8Array };
-    decode(bytes: Uint8Array): ButtonVariantsMessage;
+    decode(bytes: Uint8Array): ComponentVariantsMessage;
   }
   interface WindowSettingsStatic {
     fromObject(object: { settings: string }): object;
@@ -344,7 +344,7 @@ declare module 'virtual:fray-schema' {
     const ApplicationPreferenceChange: ApplicationPreferenceChangeStatic;
     const ApplicationWorkspace: ApplicationWorkspaceStatic;
     const StyleWorkbench: StyleWorkbenchStatic;
-    const ButtonVariants: ButtonVariantsStatic;
+    const ComponentVariants: ComponentVariantsStatic;
     const WindowSettings: WindowSettingsStatic;
     const SystemFonts: SystemFontsStatic;
     const ProjectPreferencesRequest: ProjectPreferencesRequestStatic;

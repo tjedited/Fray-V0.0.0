@@ -10,7 +10,7 @@ import * as net from 'node:net';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { MessageChannel, type Worker } from 'node:worker_threads';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import * as message from './message';
 import { ThreadManager } from './thread_manager';
 import type { DecodedHeader, IncomingMessage, Prefix } from '../shared/types';

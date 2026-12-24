@@ -22,6 +22,85 @@ class ReferenceGuideTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     generator.reference_guide(guide, docs)
 
+class CppExternalDocsTest(unittest.TestCase):
+    def test_overlays_external_description_sections_and_parameter_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            references = Path(directory) / 'reference'
+            source_docs = references / 'Engine' / 'main.cpp.json'
+            source_docs.parent.mkdir(parents=True)
+            source_docs.write_text('''{
+              "symbols": [{
+                "symbol": "main",
+                "kind": "function",
+                "signature": "F_err main (int argc)",
+                "description": "External description for [Engine](ref:Engine).",
+                "sections": [{
+                  "title": "Return value",
+                  "body": "External result; see [Engine](ref:Engine).",
+                  "format": "markdown"
+                }],
+                "parameters": [{"name": "argc", "detail": "External argument details."}]
+              }]
+            }''')
+            docs = [{
+                'id': 'main', 'title': 'main', 'kind': 'C++ · function',
+                'source': 'Engine/main.cpp:12', 'signature': 'F_err main (int argc)',
+                'description': 'Source description.',
+                'descriptionParts': [{'text': 'Source', 'target': 'old-target'}],
+                'sections': [{'title': 'Details', 'body': 'Source details.'}],
+                'parameters': [{'name': 'argc', 'type': 'int', 'detail': 'Source argument.'}],
+            }, {
+                'id': 'engine', 'title': 'Engine', 'kind': 'C++ · namespace',
+                'source': 'Engine/main.cpp',
+            }]
+
+            generator.apply_cpp_reference_docs(docs, references)
+
+            self.assertEqual(docs[0]['description'], 'External description for Engine.')
+            self.assertEqual(docs[0]['descriptionParts'], [
+                {'text': 'External description for '},
+                {'text': 'Engine', 'target': 'engine'},
+                {'text': '.'},
+            ])
+            self.assertEqual(docs[0]['sections'], [{
+                'title': 'Return value',
+                'body': 'External result; see [Engine](#engine).',
+                'format': 'markdown',
+            }])
+            self.assertEqual(docs[0]['parameters'][0]['detail'], 'External argument details.')
+
+    def test_requires_a_unique_symbol_match_and_valid_parameter_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            references = Path(directory) / 'reference'
+            source_docs = references / 'Engine' / 'main.cpp.json'
+            source_docs.parent.mkdir(parents=True)
+            source_docs.write_text('''{
+              "symbols": [{
+                "symbol": "main",
+                "kind": "function",
+                "description": "External description."
+              }]
+            }''')
+            docs = [
+                {'id': 'main-int', 'title': 'main', 'kind': 'C++ · function',
+                 'source': 'Engine/main.cpp:12', 'signature': 'main (int)'},
+                {'id': 'main-char', 'title': 'main', 'kind': 'C++ · function',
+                 'source': 'Engine/main.cpp:18', 'signature': 'main (char**)'},
+            ]
+
+            with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                generator.apply_cpp_reference_docs(docs, references)
+
+            source_docs.write_text('''{
+              "symbols": [{
+                "symbol": "main",
+                "kind": "function",
+                "signature": "main (int)",
+                "parameters": [{"name": "missing", "detail": "Not a parameter."}]
+              }]
+            }''')
+            with self.assertRaisesRegex(ValueError, 'no parameter missing'):
+                generator.apply_cpp_reference_docs(docs, references)
 
 class CppDetailSectionsTest(unittest.TestCase):
     def test_keeps_narrative_and_return_without_repeating_parameters(self):

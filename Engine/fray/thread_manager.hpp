@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 
 namespace fray
 {

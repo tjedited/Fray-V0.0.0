@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { textFieldVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Packaged styles for search, Scrollable Text, CSS, and labeled fields. */
 export type NativeTextFieldVariant = 'fray-text-field-default' | 'fray-text-field-scrollable-text' | 'fray-text-field-css' | 'fray-text-field-labeled';

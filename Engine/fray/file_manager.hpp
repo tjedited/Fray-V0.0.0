@@ -23,7 +23,7 @@
 #include <zip.h>
 
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 
 #ifdef _WIN32
 #include <fcntl.h>

@@ -101,7 +101,9 @@ int main(int argc, char** argv)
         const fs::path first = root / "Alpha.fry";
         {
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, first.string()) == fray::errors::NONE);
             assert(app.project("Alpha").set("marker", "alpha") == fray::errors::NONE);
@@ -110,7 +112,9 @@ int main(int argc, char** argv)
         }
         fs::rename(first, root / "Beta.fry");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Beta.fry").string()) == fray::errors::NONE);
         auto& project = app.project("Beta");
@@ -128,7 +132,9 @@ int main(int argc, char** argv)
         fs::create_directories(folder);
         exec(folder / "junk.sqlite", "CREATE TABLE other (a)");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(fs::exists(folder / "Gamma.sqlite") && fs::exists(folder / "junk.sqlite"));
@@ -141,7 +147,9 @@ int main(int argc, char** argv)
         const fs::path folder = root / "Delta";
         makeFrayDatabase(folder / "old-name.sqlite", "delta");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(fs::exists(folder / "Delta.sqlite") && !fs::exists(folder / "old-name.sqlite"));
@@ -158,7 +166,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(folder / "two.sqlite", "two");
         exec(folder / "junk.sqlite", "CREATE TABLE other (a)");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::DATABASE_CONFLICT);
         assert(app.databaseCandidates("Multi") == (std::vector<std::string>{"one", "two"}));
@@ -179,7 +189,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(folder / "one.sqlite", "one");
         makeFrayDatabase(folder / "two.sqlite", "two");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::DATABASE_CONFLICT);
         assert(app.resolveDatabase("Fresh", fray::DatabaseChoice::create()) == fray::errors::NONE);
@@ -194,7 +206,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(folder / "one.sqlite", "one");
         makeFrayDatabase(folder / "two.sqlite", "two");
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         for (int i = 0; i < 2; ++i)
         {
@@ -211,7 +225,9 @@ int main(int argc, char** argv)
         makeFrayDatabase(source / "two.sqlite", "two");
         {
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, source.string()) == fray::errors::DATABASE_CONFLICT);
             assert(app.resolveDatabase("Packed", fray::DatabaseChoice::use("one")) == fray::errors::NONE);
@@ -223,7 +239,9 @@ int main(int argc, char** argv)
         // Add more candidates to the packaged project.
         {
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, (root / "Packed.fry").string()) == fray::errors::NONE);
             auto& project = app.project("Packed");
@@ -232,7 +250,9 @@ int main(int argc, char** argv)
             assert(closeManagedProjectForTest(app, "Packed") == fray::errors::NONE);
         }
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         // Packed.sqlite is still named after the project, so no choice is needed yet.
         assert(openProjectForTest(app, (root / "Packed.fry").string()) == fray::errors::NONE);
@@ -252,7 +272,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "Live";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         auto& project = app.project("Live");
@@ -310,7 +332,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "Watched";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("Watched").set("marker", "watched") == fray::errors::NONE);
@@ -330,7 +354,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "DbWatched";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("DbWatched").set("marker", "db") == fray::errors::NONE);
@@ -348,7 +374,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "Locked";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         assert(app.project("Locked").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -370,7 +398,9 @@ int main(int argc, char** argv)
         for (int round = 0; round < 3; ++round)
         {
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, archive.string()) == fray::errors::NONE);
             auto& project = app.project("Snap");
@@ -402,7 +432,9 @@ int main(int argc, char** argv)
         {
             const fs::path folder = root / "FolderSnap";
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             assert(app.project("FolderSnap").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -422,7 +454,9 @@ int main(int argc, char** argv)
             fs::create_directories(folder);
             makeFrayDatabase(folder / "Original.sqlite", "adopt");
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             const auto names = snapshotNames(folder);
@@ -434,7 +468,9 @@ int main(int argc, char** argv)
             const fs::path folder = root / "EmptyFolder";
             fs::create_directories(folder);
             fray::threads::ThreadManager appThreads;
+            fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
+            app.setLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
             assert(snapshotNames(folder).empty());
@@ -446,7 +482,9 @@ int main(int argc, char** argv)
     {
         const fs::path folder = root / "Both";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, folder.string()) == fray::errors::NONE);
         auto& project = app.project("Both");
@@ -462,7 +500,9 @@ int main(int argc, char** argv)
     // Several projects open at once, each on its own thread.
     {
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         for (const char* name : {"P1", "P2", "P3"})
             assert(app.openProject((root / name).string()) == fray::errors::NONE);
@@ -483,7 +523,9 @@ int main(int argc, char** argv)
         const auto renamed = root / "identity-a" / "Shared";
         const auto second = root / "identity-b" / "Shared";
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, first.string()) == fray::errors::NONE);
         assert(openProjectForTest(app, second.string()) == fray::errors::NONE);
@@ -508,7 +550,9 @@ int main(int argc, char** argv)
     // A closed project's remaining worker must not block a rename into its old path.
     {
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         const auto oldPath = root / "RetiredTarget";
         assert(openProjectForTest(app, oldPath.string()) == fray::errors::NONE);
@@ -614,7 +658,9 @@ int main(int argc, char** argv)
         {
             queue->run([&] { return extraAlive.load(); });
         });
-        assert(queue->call([] { return 7; }).get() == 7);
+        std::atomic<int> result{0};
+        assert(queue->post([&] { result = 7; }));
+        assert(waitFor([&] { return result == 7; }));
         queue->shutdown();
         std::this_thread::sleep_for(200ms);
         assert(threads.running(worker));

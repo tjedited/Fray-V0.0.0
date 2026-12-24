@@ -23,10 +23,10 @@
  */
 namespace fray::style
 {
-    /** @brief Relative directory of editable application styles. */
-    inline const std::filesystem::path buttonDirectory = std::filesystem::path("Fray Styles") / "01 Basic Components";
-    /** @brief Application-wide native button variant registry. */
-    inline constexpr const char* nativeButtonVariantsFile = "fray_native_button_variants.json";
+    /** @brief Relative directory of editable basic component styles. */
+    inline const std::filesystem::path basicComponentsDirectory = std::filesystem::path("Fray Styles") / "01 Basic Components";
+    /** @brief Application-wide native component variant registry. */
+    inline constexpr const char* nativeComponentVariantsFile = "fray_native_component_variants.json";
     /** @brief Non-history normal dimensions for the native windows. */
     inline constexpr const char* windowSizesFile = "fray_window_sizes.json";
     /*    * @brief Maximum style file size in bytes. */
@@ -54,7 +54,7 @@ namespace fray::style
             log::engineError("Cannot save application style file: invalid directory, filename, or contents.");
             return errors::FAILED_SAVE_STATE;
         }
-        const auto directory = engineDirectory / buttonDirectory;
+        const auto directory = engineDirectory / basicComponentsDirectory;
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         if (error || !std::filesystem::is_directory(directory, error) || error)
@@ -99,7 +99,7 @@ namespace fray::style
             log::engineError("Cannot load application style file: invalid directory, filename, or defaults.");
             return errors::FAILED_OPEN_STORE;
         }
-        const auto file = engineDirectory / buttonDirectory / filename;
+        const auto file = engineDirectory / basicComponentsDirectory / filename;
         std::error_code error;
         auto status = std::filesystem::symlink_status(file, error);
         if (error == std::errc::no_such_file_or_directory ||

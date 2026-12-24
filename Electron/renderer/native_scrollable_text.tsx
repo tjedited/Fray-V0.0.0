@@ -8,7 +8,7 @@ import { NativeTextField } from './native_text_field';
 import { NativeAutocomplete } from './native_autocomplete';
 import type { DropdownOption } from './native_dropdown';
 import { constrainScrubbingNumber, formatScrubbingParts, normalizeScrubbingText, parseScrubbingText, splitScrubbingText, type ScrubbingParts, type ScrubbingRules } from './scrubbing_value';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Value, behavior, and appearance of a Scrollable Text control. */
 export interface NativeScrollableTextProps {

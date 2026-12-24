@@ -1,8 +1,8 @@
 /**
  * @file
- * @brief Supplies the Engine entry point with the application build name and version constants.
- * Centralizing these values gives startup code a consistent build identity. The header includes the Engine
- * umbrella header and defines the application name and version macros, like a label on a software release.
+ * @brief Supplies the Engine entry point with build identity and startup path constants.
+ * Centralizing these values keeps startup configuration consistent. The header includes the Engine umbrella
+ * header and defines the build identity and development Electron path, like a label and directions for a release.
  * See fray::FrayManager in fray_manager.hpp for the Engine coordinator used by the entry point.
  */
 
@@ -15,14 +15,18 @@
 
 #include "fray/fray.hpp"
 
+/** @brief Electron directory for the current development checkout. */
+inline constexpr const char *ELECTRON_DIRECTORY =
+    "/Users/trentonwaller/Documents/GitHub/Fray-V0.0.0/Electron";
+
 /** @brief Public name of the current application build. */
-#define BUILD_NAME "Alpha Stage"
+inline constexpr const char *BUILD_NAME = "Alpha Stage";
 /** @brief Application major version number, shared by Engine and Electron. */
-#define APPLICATION_VERSION_MAJOR 0
+inline constexpr int APPLICATION_VERSION_MAJOR = 0;
 /** @brief Application minor version number, shared by Engine and Electron. */
-#define APPLICATION_VERSION_MINOR 0
+inline constexpr int APPLICATION_VERSION_MINOR = 0;
 /** @brief Application bug-fix (patch) version number, shared by Engine and Electron. */
-#define APPLICATION_VERSION_BUG 0
+inline constexpr int APPLICATION_VERSION_BUG = 0;
 
 /** @brief Application version assembled from its major, minor, and patch numbers. */
 inline const std::string APPLICATION_VERSION =

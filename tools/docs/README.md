@@ -40,4 +40,4 @@ Pull requests targeting `main` build and verify the generated portal without pub
 
 Core Features describes implemented capabilities. Its five guides are maintained in `frontend/application-management.md`, `frontend/project-management.md`, `frontend/panel-layout-system.md`, `frontend/console.md`, and `frontend/style-theme-editor.md`; level-two headings become sections.
 
-This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. Do not replace your production docs with the prototype: Doxygen/TypeDoc/Protobuf extraction and full build integration are still pending. The existing workflow remains unchanged.
+This prototype uses a simple in-memory search and basic demonstration highlighting, not Pagefind or Shiki yet. The production workflow already extracts Engine references with Doxygen and Electron references with TypeDoc, then merges them into the portal. C++ API prose can be maintained outside source files in `tools/docs/reference/`; existing comments remain as a fallback until each file's documentation is migrated.

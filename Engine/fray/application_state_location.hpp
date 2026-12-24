@@ -17,7 +17,7 @@
 #include <string>
 
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX

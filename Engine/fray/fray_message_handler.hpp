@@ -19,17 +19,35 @@
 
 namespace fray
 {
-    inline void FrayManager::startLoading(
+    inline F_err FrayManager::startLoading(
         const std::string& name,
         const std::string& version,
         const std::string& styleRegistry,
         const std::string& windowSizes)
     {
-        auto& ipc = configuredIPC();
-        _startup->start(
-            [&ipc](const message::FrameOptions& options) { ipc.sendBuilt(options); },
-            [this] { return shutdownPhase() == ShutdownPhase::running; },
-            name, version, styleRegistry, windowSizes);
+        if (!_startup)
+        {
+            log::engineError("Cannot start application startup before FrayManager initialization.");
+            return errors::FAILED_START;
+        }
+        try
+        {
+            auto& ipc = configuredIPC();
+            return _startup->start(
+                [&ipc](const message::FrameOptions& options) { ipc.sendBuilt(options); },
+                [this] { return shutdownPhase() == ShutdownPhase::running; },
+                name, version, styleRegistry, windowSizes);
+        }
+        catch (const std::logic_error& error)
+        {
+            log::engineError("Cannot start application startup: %s", error.what());
+            return errors::FAILED_START;
+        }
+        catch (const std::bad_alloc& error)
+        {
+            log::engineError("Cannot start application startup: %s", error.what());
+            return errors::FAILED_START;
+        }
     }
 
     // Defined in project_message_handler.hpp.
@@ -948,13 +966,13 @@ namespace fray
                 log::engineError("Cannot save window sizes: application worker is stopping.");
             return;
         }
-        if (prefix.operationId == COMMAND_BUTTON_VARIANTS_REQUEST)
+        if (prefix.operationId == COMMAND_COMPONENT_VARIANTS_REQUEST)
         {
-            ButtonVariants request;
+            ComponentVariants request;
             if (prefix.destinationKind != PROCESS_KIND_ENGINE || prefix.destinationId != 0 ||
                 prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
                 incoming.header.has_target_project() || incoming.header.payload_type() != PAYLOAD_TYPE_PROTOBUF ||
-                incoming.header.message_type() != MESSAGE_TYPE_BUTTON_VARIANTS ||
+                incoming.header.message_type() != MESSAGE_TYPE_COMPONENT_VARIANTS ||
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 !request.error().empty() || request.contents().size() > style::maximumStyleSize ||
                 request.before().size() > style::maximumStyleSize ||
@@ -963,43 +981,43 @@ namespace fray
                 (request.save() ? (request.edit() == 0 || request.epoch() == 0)
                                 : (!request.before().empty() || request.epoch() != 0)))
             {
-                log::engineError("Cannot handle button variants: invalid request.");
+                log::engineError("Cannot handle component variants: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
             /** @brief Sends the independently produced registry result to the renderer. */
-            const auto deliver = [&ipc, renderer](const ButtonVariants& variants)
+            const auto deliver = [&ipc, renderer](const ComponentVariants& variants)
             {
-                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_BUTTON_VARIANTS, renderer};
+                message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_COMPONENT_VARIANTS, renderer};
                 options.payload = variants.SerializeAsString();
                 options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-                options.messageType = MESSAGE_TYPE_BUTTON_VARIANTS;
+                options.messageType = MESSAGE_TYPE_COMPONENT_VARIANTS;
                 options.flags = MESSAGE_FLAG_NO_CONSOLE;
                 ipc.sendBuilt(options);
             };
             /** @brief Performs the registry file operation on the application queue. */
             if (!postApplication([this, request, deliver]
             {
-                ButtonVariants result;
+                ComponentVariants result;
                 result.set_save(request.save());
                 result.set_edit(request.edit());
                 std::string contents = request.contents();
                 std::uint64_t epoch = 0;
-                const F_err status = request.save() ? saveNativeButtonVariants(request.before(), contents, request.epoch())
-                                                    : loadNativeButtonVariants(contents, contents, &epoch);
+                const F_err status = request.save() ? saveNativeComponentVariants(request.before(), contents, request.epoch())
+                                                    : loadNativeComponentVariants(contents, &epoch);
                 if (request.save()) epoch = applicationHistoryEpoch();
                 result.set_epoch(epoch);
                 if (status == errors::NONE) result.set_contents(contents);
-                else result.set_error(request.save() ? "Could not save button variants. See the Engine log."
-                                                     : "Could not load button variants. See the Engine log.");
+                else result.set_error(request.save() ? "Could not save component variants. See the Engine log."
+                                                     : "Could not load component variants. See the Engine log.");
                 deliver(result);
             }))
             {
-                log::engineError("Cannot handle button variants: application worker is stopping.");
-                ButtonVariants result;
+                log::engineError("Cannot handle component variants: application worker is stopping.");
+                ComponentVariants result;
                 result.set_save(request.save());
                 result.set_edit(request.edit());
-                result.set_error("Button variants are unavailable during shutdown.");
+                result.set_error("Component variants are unavailable during shutdown.");
                 deliver(result);
             }
             return;
@@ -1231,29 +1249,7 @@ namespace fray
         }
         if (prefix.operationId == COMMAND_LOG_PAGE_REQUEST)
         {
-            auto remaining = std::make_shared<std::atomic<std::size_t>>(1);
-            const auto completed = [this, incoming, &ipc, remaining]
-            {
-                if (remaining->fetch_sub(1) == 1 &&
-                    !_logQueue->post([this, incoming, &ipc] { handleLogMessage(incoming, ipc); }))
-                    std::fprintf(stderr, "Cannot queue log page request: application log worker is shutting down.\n");
-            };
-            {
-                std::lock_guard<std::mutex> lock(_projectLogsMutex);
-                std::unordered_set<ProjectLogWorker*> seen;
-                for (const auto& route : _projectLogRoutes)
-                {
-                    if (!seen.insert(route.second.get()).second)
-                        continue;
-                    ++*remaining;
-                    if (!route.second->queue->post(completed))
-                    {
-                        std::fprintf(stderr, "Cannot queue project log history barrier: worker is shutting down.\n");
-                        completed();
-                    }
-                }
-            }
-            completed();
+            _logManager->queueHistory([this, incoming, &ipc] { handleLogMessage(incoming, ipc); });
             return;
         }
         if (prefix.operationId == COMMAND_PROMPT_RESPONSE)
@@ -1503,11 +1499,11 @@ namespace fray
                           message::processName(incoming.prefix.destinationKind) + ": message_id=" +
                           std::to_string(incoming.header.message_id()) + " payload_bytes=" +
                           std::to_string(incoming.payloadSize()) + ".";
-            if (auto prepared = _logs.prepare(std::move(stored)))
+            if (auto prepared = _logManager->prepare(std::move(stored)))
             {
                 // The entry shares its log row's arrival time, so it sorts exactly where the row was written.
                 entry.set_timestamp_us(prepared->arrivedUs);
-                persistLogEntry(*prepared);
+                _logManager->persist(*prepared);
             }
         }
         if (_consoleStopping.load())
@@ -1587,10 +1583,10 @@ namespace fray
             stored.kind = LOG_ENTRY_KIND_NOTIFICATION;
             stored.operation = static_cast<std::uint64_t>(severity);
             stored.text = title + (description.empty() ? "" : "\n" + description);
-            if (auto prepared = _logs.prepare(std::move(stored)))
+            if (auto prepared = _logManager->prepare(std::move(stored)))
             {
                 entry.set_timestamp_us(prepared->arrivedUs);
-                persistLogEntry(*prepared);
+                _logManager->persist(*prepared);
             }
         }
         if (!message::wantsConsole(flags) || _consoleStopping.load())
@@ -1633,8 +1629,8 @@ namespace fray
             stored.refUid = receipt.uid();
             stored.text = std::string(message::processName(incoming.prefix.senderKind)) + " received message " +
                           receipt.uid() + ".";
-            if (auto prepared = _logs.prepare(std::move(stored)))
-                persistLogEntry(*prepared);
+            if (auto prepared = _logManager->prepare(std::move(stored)))
+                _logManager->persist(*prepared);
         }
         if (_consoleStopping.load())
             return;
@@ -1733,7 +1729,7 @@ namespace fray
         query.project = request.project();
         query.contains = request.contains();
         query.consoleOnly = true;
-        const logs::Page page = _logs.page(query);
+        const logs::Page page = _logManager->page(query);
         LogPage reply;
         reply.set_request_id(request.request_id());
         reply.set_exhausted(page.exhausted);

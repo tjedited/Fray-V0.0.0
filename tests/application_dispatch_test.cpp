@@ -35,28 +35,31 @@ int main(
     fs::current_path(argv[1]);
     assert(std::freopen("dispatch.log", "w", stdout));
     fray::threads::ThreadManager threads;
+    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(threads);
+    app.setLogManager(logManager);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
     app.setIPCManager(*ipc);
+    app.setApplicationStateFolder(fs::current_path());
     assert(app.init() == fray::errors::NONE);
     assert(ipc->init() == fray::errors::NONE);
 
-    assert(app.openApplicationState(fs::current_path()) == fray::errors::NONE);
-    /** @brief Routes a button variant operation through the application worker.
+    assert(app.openApplicationState() == fray::errors::NONE);
+    /** @brief Routes a component variant operation through the application worker.
      * @param variants Requested registry operation.
      * @param sender Renderer instance sending the operation.
      */
-    const auto routeVariants = [&](const fray::ButtonVariants& variants, F_ulong sender)
+    const auto routeVariants = [&](const fray::ComponentVariants& variants, F_ulong sender)
     {
         const auto payload = variants.SerializeAsString();
         fray::message::Prefix prefix;
         prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
         prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
         prefix.senderId = sender;
-        prefix.operationId = fray::COMMAND_BUTTON_VARIANTS_REQUEST;
+        prefix.operationId = fray::COMMAND_COMPONENT_VARIANTS_REQUEST;
         fray::Header header;
         header.set_payload_type(fray::PAYLOAD_TYPE_PROTOBUF);
-        header.set_message_type(fray::MESSAGE_TYPE_BUTTON_VARIANTS);
+        header.set_message_type(fray::MESSAGE_TYPE_COMPONENT_VARIANTS);
         auto bytes = std::make_shared<std::vector<F_uchar>>();
         assert(fray::message::buildFrame(prefix, header, reinterpret_cast<const F_uchar*>(payload.data()),
                                         payload.size(), *bytes) == fray::errors::NONE);
@@ -67,18 +70,19 @@ int main(
         assert(app.postApplication([&] { barrier.set_value(); }));
         assert(barrier.get_future().wait_for(10s) == std::future_status::ready);
     };
-    fray::ButtonVariants variants;
-    variants.set_contents(R"({"version":1,"variants":[]})");
+    fray::ComponentVariants variants;
+    variants.set_contents("renderer defaults must not override Engine defaults");
     routeVariants(variants, fray::message::MAIN_WINDOW_ID);
     std::string registry;
-    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    assert(app.loadNativeComponentVariants(registry) == fray::errors::NONE &&
+           registry == R"({"version":1,"variants":[]})");
     variants.set_save(true);
     variants.set_edit(1);
     variants.set_before(registry);
     variants.set_epoch(app.applicationHistoryEpoch());
     variants.set_contents(R"({"version":1,"variants":[{"id":"custom-test"}]})");
     routeVariants(variants, fray::message::MAIN_WINDOW_ID);
-    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    assert(app.loadNativeComponentVariants(registry) == fray::errors::NONE && registry == variants.contents());
     fray::history::Selection styleSelection;
     assert(app.applicationHistory().snapshot(fray::applicationStyleDomain, false, styleSelection) ==
            fray::errors::NONE && styleSelection.step);
@@ -86,14 +90,14 @@ int main(
     styleStep.set_direction(fray::HISTORY_DIRECTION_UNDO);
     fray::applyCombinedApplicationHistory(app, *ipc, fray::message::MAIN_WINDOW_ID, styleStep, styleSelection,
                                           app.applicationHistoryEpoch());
-    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    assert(app.loadNativeComponentVariants(registry) == fray::errors::NONE && registry == variants.contents());
     styleStep.set_style_epoch(app.applicationHistoryEpoch() + 1);
     fray::applyCombinedApplicationHistory(app, *ipc, fray::message::MAIN_WINDOW_ID, styleStep, styleSelection,
                                           app.applicationHistoryEpoch());
-    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry == variants.contents());
+    assert(app.loadNativeComponentVariants(registry) == fray::errors::NONE && registry == variants.contents());
     variants.set_contents("unauthorized");
     routeVariants(variants, 0);
-    assert(app.loadNativeButtonVariants("unused", registry) == fray::errors::NONE && registry != "unauthorized");
+    assert(app.loadNativeComponentVariants(registry) == fray::errors::NONE && registry != "unauthorized");
     /** @brief Sends one preference change and waits only for the test's local application queue barrier. */
     const auto changePreference = [&](const fray::ApplicationPreferenceChange& change, F_ulong sender)
     {
@@ -719,7 +723,7 @@ int main(
     incoming.prefix.operationId = fray::COMMAND_CREATE_PROJECT;
     dispatchFromOtherTranslationUnit(app, incoming, *ipc);
 
-    app.setApplicationLogFolder(fs::absolute("ApplicationLogs"));
+    logManager.setApplicationFolder(fs::absolute("ApplicationLogs"));
     for (int i = 0; i < 500; ++i)
     {
         const auto text = "shutdown-log-" + std::to_string(i);

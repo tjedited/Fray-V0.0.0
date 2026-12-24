@@ -5,7 +5,7 @@
 import React from 'react';
 import { processIndicatorVariantHub } from './component_variant_hub';
 import { processIndicatorPresets } from './component_variants';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Process kinds in their fixed visual order, matching the Console. */
 export const PROCESS_INDICATOR_PROCESSES = processIndicatorPresets.map(({ process }) => process);

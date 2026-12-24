@@ -6,7 +6,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { gsap } from 'gsap';
 import { NativeStatusIcon } from './native_status_icon';
 import { statusIconMenuVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Configuration for a status menu and its caller-provided items. */
 export interface NativeStatusIconMenuProps {

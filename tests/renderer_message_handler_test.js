@@ -11,28 +11,28 @@ test('component variant registry operations use independent Engine messages', as
     try {
         const { createMessageHandler } = await server.ssrLoadModule('/message_handler.ts');
         const { parseFrame, Command, ProcessKind, PayloadType, MessageType } = await server.ssrLoadModule('/message.ts');
-        const { ButtonVariants } = await server.ssrLoadModule('/message_schema.ts');
+        const { ComponentVariants } = await server.ssrLoadModule('/message_schema.ts');
         const frames = [];
         const errors = [];
         const handler = createMessageHandler((frame) => frames.push(parseFrame(frame)), (error) => errors.push(error), undefined, 1);
         handler.onPeerReady(ProcessKind.PROCESS_KIND_ENGINE, 0);
-        const load = frames.find((frame) => frame.prefix.operationId === Command.COMMAND_BUTTON_VARIANTS_REQUEST);
+        const load = frames.find((frame) => frame.prefix.operationId === Command.COMMAND_COMPONENT_VARIANTS_REQUEST);
         assert.ok(load);
-        assert.equal(load.header.messageType, MessageType.MESSAGE_TYPE_BUTTON_VARIANTS);
-        assert.deepEqual(JSON.parse(ButtonVariants.decode(load.payload).contents), { version: 1, variants: [] });
+        assert.equal(load.header.messageType, MessageType.MESSAGE_TYPE_COMPONENT_VARIANTS);
+        assert.deepEqual(JSON.parse(ComponentVariants.decode(load.payload).contents), { version: 1, variants: [] });
         const contents = JSON.stringify({ version: 1, variants: [], text: { version: 1, variants: [], builtins: [] } });
-        handler.sendButtonVariants({ contents, save: true, edit: 4, before: '{}', epoch: 3 });
+        handler.sendComponentVariants({ contents, save: true, edit: 4, before: '{}', epoch: 3 });
         const save = frames.at(-1);
-        assert.equal(save.prefix.operationId, Command.COMMAND_BUTTON_VARIANTS_REQUEST);
-        assert.equal(ButtonVariants.decode(save.payload).save, true);
-        assert.equal(ButtonVariants.decode(save.payload).contents, contents);
-        assert.equal(Number(ButtonVariants.decode(save.payload).edit), 4);
-        assert.equal(ButtonVariants.decode(save.payload).before, '{}');
-        assert.equal(Number(ButtonVariants.decode(save.payload).epoch), 3);
+        assert.equal(save.prefix.operationId, Command.COMMAND_COMPONENT_VARIANTS_REQUEST);
+        assert.equal(ComponentVariants.decode(save.payload).save, true);
+        assert.equal(ComponentVariants.decode(save.payload).contents, contents);
+        assert.equal(Number(ComponentVariants.decode(save.payload).edit), 4);
+        assert.equal(ComponentVariants.decode(save.payload).before, '{}');
+        assert.equal(Number(ComponentVariants.decode(save.payload).epoch), 3);
         handler.onMessage({
-            prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_BUTTON_VARIANTS },
-            header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS },
-            payload: ButtonVariants.encode(ButtonVariants.fromObject({ error: 'disk error' })).finish(),
+            prefix: { senderKind: ProcessKind.PROCESS_KIND_ENGINE, senderId: 0, operationId: Command.COMMAND_COMPONENT_VARIANTS },
+            header: { payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_COMPONENT_VARIANTS },
+            payload: ComponentVariants.encode(ComponentVariants.fromObject({ error: 'disk error' })).finish(),
         });
         assert.deepEqual(errors, ['Component variants: disk error']);
     } finally {

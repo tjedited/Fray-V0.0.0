@@ -10,7 +10,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shel
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { release } from 'node:os';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import { IPCManager } from './ipc_manager';
 import { ThreadManager } from './thread_manager';
 import * as message from './message';

@@ -12,7 +12,7 @@ import { NativeText } from '../renderer/native_text';
 import { NativeAutocomplete } from '../renderer/native_autocomplete';
 import { NativeAccordion } from '../renderer/native_accordion';
 import { NativeSegmentedControl } from '../renderer/native_segmented_control';
-import { buttonVariantHub, textVariantHub, type ButtonVariantOperation } from '../renderer/component_variant_hub';
+import { buttonVariantHub, textVariantHub, type ComponentVariantOperation } from '../renderer/component_variant_hub';
 import { builtInButtonVariants, buttonVariantCss, parseButtonVariants } from '../renderer/component_variants';
 import {
   FraySlider,
@@ -97,7 +97,7 @@ export function unmountNativeButtonKeyboardProbe(): void {
  * The Engine sender is captured so persistence operations can be checked without waiting for IPC.
  */
 export function testNativeButtonVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   buttonVariantHub.setSender((operation) => operations.push(operation));
   const load = buttonVariantHub.loadOperation();
   buttonVariantHub.receive({ ...load, epoch: 1, error: '' });
@@ -264,7 +264,7 @@ export function testNativeButtonVariants(): void {
  * This compares two live cards and reloads their shared cabinet; see {@link NativeText}.
  */
 export function testNativeTextVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   textVariantHub.setSender((operation) => operations.push(operation));
   const load = textVariantHub.loadOperation();
   textVariantHub.receive({ ...load, epoch: 1, contents: '{"version":1,"variants":[]}', error: '' });

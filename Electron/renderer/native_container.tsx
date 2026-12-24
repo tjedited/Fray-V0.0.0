@@ -5,7 +5,7 @@
 import React from 'react';
 import { containerVariantHub } from './component_variant_hub';
 import { hasContainerArrivalFlash, variantDeclarationValue } from './component_variants';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Native element attributes and the complete Container style to apply. */
 export type NativeContainerProps = (

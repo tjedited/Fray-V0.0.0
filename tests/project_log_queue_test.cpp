@@ -163,7 +163,9 @@ int main(
     }
     {
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         fray::ipc::IPCManager ipc(app);
         assert(ipc.init() == fray::errors::NONE);
@@ -174,7 +176,7 @@ int main(
             std::lock_guard<std::mutex> lock(statusMutex);
             currentStatus = status;
         });
-        app.setApplicationLogFolder(root / "app-logs");
+        logManager.setApplicationFolder(root / "app-logs");
         assert(openProjectForTest(app, (root / "Blocked").string()) == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Independent").string()) == fray::errors::NONE);
         const auto blockedId = app.project("Blocked").id();
@@ -513,9 +515,11 @@ int main(
     }
     {
         fray::threads::ThreadManager appThreads;
+        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
+        app.setLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
-        app.setApplicationLogFolder(root / "shutdown-opening-logs");
+        logManager.setApplicationFolder(root / "shutdown-opening-logs");
         assert(openProjectForTest(app, (root / "ShutdownIndependent").string()) == fray::errors::NONE);
         std::promise<void> releaseOpening;
         Stall openingState;

@@ -87,7 +87,7 @@ enum MessageType {
   MESSAGE_TYPE_PROJECT_PREFERENCE_CHANGE = 31;
   MESSAGE_TYPE_PROJECT_PREFERENCES = 32;
   MESSAGE_TYPE_SYSTEM_FONTS = 34;
-  MESSAGE_TYPE_BUTTON_VARIANTS = 35;
+  MESSAGE_TYPE_COMPONENT_VARIANTS = 35;
   MESSAGE_TYPE_APPLICATION_WORKSPACE = 36;
   MESSAGE_TYPE_STYLE_WORKBENCH = 37;
   // Independent native window settings sent to Main by the application Renderer.
@@ -193,10 +193,10 @@ enum Command {
   COMMAND_PROJECT_PREFERENCES = 46;
   // Engine to the application Renderer: the font families installed on this computer, sent unprompted.
   COMMAND_SYSTEM_FONTS = 49;
-  // Renderer requests or saves the application-wide native button variants.
-  COMMAND_BUTTON_VARIANTS_REQUEST = 50;
-  // Engine sends the result of a button variant registry operation.
-  COMMAND_BUTTON_VARIANTS = 51;
+  // Renderer requests or saves the application-wide native component variants.
+  COMMAND_COMPONENT_VARIANTS_REQUEST = 50;
+  // Engine sends the result of a component variant registry operation.
+  COMMAND_COMPONENT_VARIANTS = 51;
   // Renderer requests or records the projectless workspace.
   COMMAND_APPLICATION_WORKSPACE_REQUEST = 52;
   // Engine sends the current projectless workspace or an operation error.
@@ -255,9 +255,9 @@ message ApplicationWorkspace {
   string error = 6;
 }
 
-// Request or result for the application-wide native button variant registry.
-message ButtonVariants {
-  // Request: initial registry when loading, edited registry when saving. Result: persisted registry.
+// Request or result for the application-wide native component variant registry.
+message ComponentVariants {
+  // Request: edited registry when saving; ignored when loading. Result: persisted registry.
   string contents = 1;
   // True for a save operation, false for a load.
   bool save = 2;

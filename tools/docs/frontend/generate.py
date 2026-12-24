@@ -174,6 +174,29 @@ def reference_guide(path, docs):
     sections=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip()]
     if not sections: raise ValueError(f'No narrative sections in {path}')
     return sections
+def reference_target(name, docs, origin):
+    targets=[doc['id'] for doc in docs if doc['title']==name]
+    if len(targets)!=1:
+        raise ValueError(f'{origin}: expected one reference for {name}, found {len(targets)}')
+    return targets[0]
+def resolve_reference_links(value, docs, origin):
+    """Resolve authored [label](ref:title) links to generated reference IDs."""
+    return re.sub(
+        r'\[([^\]]+)\]\(ref:([^)]+)\)',
+        lambda match: f'[{match.group(1)}](#{reference_target(match.group(2),docs,origin)})',
+        value,
+    )
+def description_reference_parts(value, docs, origin):
+    """Convert authored reference links in descriptions into portal link parts."""
+    parts=[]; cursor=0
+    pattern=r'\[([^\]]+)\]\(ref:([^)]+)\)'
+    for match in re.finditer(pattern,value):
+        target=reference_target(match.group(2),docs,origin)
+        if match.start()>cursor: parts.append({'text':value[cursor:match.start()]})
+        parts.append({'text':match.group(1),'target':target})
+        cursor=match.end()
+    if cursor<len(value): parts.append({'text':value[cursor:]})
+    return parts if any(part.get('target') for part in parts) else []
 def cpp_detail_sections(detail, parameter_names):
     """Separate parameter documentation, return values, and additional Doxygen details."""
     if detail is None: return []
@@ -213,6 +236,106 @@ def cpp_brief(brief, detail, sections):
             sections.remove(item)
             return detail
     return brief
+def apply_cpp_reference_docs(docs, reference_directory):
+    """Overlay separately authored C++ documentation on matching source references."""
+    references={}
+    for path in sorted(reference_directory.rglob('*.json')):
+        source=path.relative_to(reference_directory).as_posix()[:-5]
+        if not source.startswith('Engine/'):
+            raise ValueError(f'{path}: C++ reference files must be under Engine/')
+        try:
+            data=json.loads(path.read_text(encoding='utf-8'))
+        except json.JSONDecodeError as error:
+            raise ValueError(f'{path}: invalid JSON: {error}') from error
+        if not isinstance(data,dict) or set(data)!={'symbols'} or not isinstance(data['symbols'],list):
+            raise ValueError(f'{path}: expected an object containing only a symbols array')
+        for entry in data['symbols']:
+            if not isinstance(entry,dict):
+                raise ValueError(f'{path}: each symbol must be an object')
+            allowed={'symbol','kind','signature','description','sections','parameters'}
+            if set(entry)-allowed or not {'symbol','kind'}.issubset(entry):
+                raise ValueError(f'{path}: each symbol needs symbol and kind, with only supported fields')
+            if (
+                not isinstance(entry['symbol'],str) or not entry['symbol'] or
+                not isinstance(entry['kind'],str) or not entry['kind']
+            ):
+                raise ValueError(f'{path}: symbol and kind must be non-empty strings')
+            if 'signature' in entry and (not isinstance(entry['signature'],str) or not entry['signature']):
+                raise ValueError(f'{path}: signature must be a non-empty string')
+            if not any(key in entry for key in ('description','sections','parameters')):
+                raise ValueError(f'{path}: {entry["symbol"]} has no documentation fields')
+            if 'description' in entry and (not isinstance(entry['description'],str) or not entry['description']):
+                raise ValueError(f'{path}: description must be a non-empty string')
+            if 'sections' in entry:
+                if not isinstance(entry['sections'],list):
+                    raise ValueError(f'{path}: sections must be an array')
+                for item in entry['sections']:
+                    fields={'title','body','code','language','format'}
+                    if (not isinstance(item,dict) or set(item)-fields or
+                            not {'title','body'}.issubset(item) or
+                            not isinstance(item['title'],str) or not item['title'] or
+                            not isinstance(item['body'],str)):
+                        raise ValueError(f'{path}: each section needs a title and body')
+                    if any(
+                        not isinstance(item[key],str) for key in ('code','language') if key in item
+                    ):
+                        raise ValueError(f'{path}: section code and language must be strings')
+                    if item.get('format') not in (None,'markdown'):
+                        raise ValueError(f'{path}: section format must be markdown when specified')
+            if 'parameters' in entry:
+                if not isinstance(entry['parameters'],list):
+                    raise ValueError(f'{path}: parameters must be an array')
+                names=set()
+                for parameter in entry['parameters']:
+                    if (
+                        not isinstance(parameter,dict) or set(parameter)!={'name','detail'} or
+                        not isinstance(parameter['name'],str) or not parameter['name'] or
+                        not isinstance(parameter['detail'],str) or parameter['name'] in names
+                    ):
+                        raise ValueError(f'{path}: each parameter needs a unique name and detail')
+                    names.add(parameter['name'])
+            references.setdefault(source,[]).append((path,entry))
+
+    claimed=set(); descriptions=[]; markdown_sections=[]
+    for source,entries in references.items():
+        for path,entry in entries:
+            candidates=[
+                doc for doc in docs
+                if re.sub(r':\d+$','',doc.get('source',''))==source
+                and doc.get('kind','').removeprefix('C++ · ')==entry['kind']
+                and doc.get('title')==entry['symbol']
+            ]
+            if 'signature' in entry:
+                candidates=[doc for doc in candidates if doc.get('signature')==entry['signature']]
+            if len(candidates)!=1:
+                reason='no matching C++ reference' if not candidates else 'ambiguous C++ reference; specify its signature'
+                raise ValueError(f'{path}: {entry["symbol"]}: {reason}')
+            doc=candidates[0]
+            if doc['id'] in claimed:
+                raise ValueError(f'{path}: {entry["symbol"]} has more than one external documentation entry')
+            claimed.add(doc['id'])
+            if 'description' in entry:
+                doc['description']=entry['description']
+                doc.pop('descriptionParts',None)
+                descriptions.append((doc,entry['description'],path))
+            if 'sections' in entry:
+                doc['sections']=entry['sections']
+                markdown_sections.extend(
+                    (item,path) for item in doc['sections'] if item.get('format')=='markdown')
+            if 'parameters' in entry:
+                parameters={parameter['name']:parameter for parameter in doc.get('parameters') or []}
+                for override in entry['parameters']:
+                    if override['name'] not in parameters:
+                        raise ValueError(f'{path}: {entry["symbol"]} has no parameter {override["name"]}')
+                    parameters[override['name']]['detail']=override['detail']
+    for doc,description,path in descriptions:
+        parts=description_reference_parts(description,docs,path)
+        if parts:
+            doc['descriptionParts']=parts
+            doc['description']=''.join(part['text'] for part in parts)
+    for item,path in markdown_sections:
+        item['body']=resolve_reference_links(item['body'],docs,path)
+
 def part(comment, key='summary'):
     return ''.join(x.get('text','') for x in (comment or {}).get(key,[]) if isinstance(x,dict)).strip()
 def ts_description_parts(comment, targets):
@@ -553,7 +676,13 @@ class Portal:
         return len(decls)
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--xml',type=Path,required=True);parser.add_argument('--typedoc',type=Path,required=True);parser.add_argument('--output',type=Path,default=HERE/'src/generated.ts');args=parser.parse_args();root=args.root.resolve(); p=Portal()
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--root',type=Path,default=ROOT)
+    parser.add_argument('--xml',type=Path,required=True)
+    parser.add_argument('--typedoc',type=Path,required=True)
+    parser.add_argument('--reference-docs',type=Path,default=HERE.parents[0]/'reference')
+    parser.add_argument('--output',type=Path,default=HERE/'src/generated.ts')
+    args=parser.parse_args();root=args.root.resolve(); p=Portal()
     p.guide('overview','Introduction','book','A foundation for extensible creative software.')
     readme=(root/'README.md').read_text(); chunks=re.split(r'^#{2,3}\s+(.+?)\s*$',readme,flags=re.M)
     guides=[section(title.strip(),body.strip(),format='markdown') for title,body in zip(chunks[1::2],chunks[2::2]) if body.strip() and '<!-- docs:tests:start -->' not in body]
@@ -586,7 +715,9 @@ def main():
     p.group('protocol','IPC Protocol','network','Messages and enums extracted from fray.proto.',legacy='protocol.html')
     p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
     external=json.loads(subprocess.check_output(['node',str(HERE/'external-types.mjs'),str(args.typedoc)],cwd=root,text=True))
-    cpp=p.cpp(args.xml); ts=p.typescript(json.loads(args.typedoc.read_text()),external);
+    cpp=p.cpp(args.xml)
+    apply_cpp_reference_docs(p.docs,args.reference_docs)
+    ts=p.typescript(json.loads(args.typedoc.read_text()),external)
     for id,filename,description in [
         ('engine','engine.md','Follow the Engine from startup through its work and shutdown, then explore its source files.'),
         ('main','electron-main.md','Follow Electron Main from startup through its work and shutdown, then explore its modules.'),

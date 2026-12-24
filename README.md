@@ -410,7 +410,7 @@ Custom-property removal applies to the currently selected column's component.
 Variant management and raw CSS editing are currently unavailable in the workbench.
 Property containers support multi-selection, copy and paste, and linked editing.
 The Engine stores those
-variants separately in `Fray Styles/01 Basic Components/fray_native_button_variants.json`.
+variants separately in `Fray Styles/01 Basic Components/fray_native_component_variants.json`.
 The same registry also stores native Icon Button, Text, Container, Panel, Status Icon, Status Icon Menu, Process Indicator, Link, Text Field, Color Field, Dropdown Menu, Autocomplete, Accordion Group, Scrollable Text, and Slider variants. The Style Editor's Component
 selector switches between these components while preserving drafts. Text starts with
 Fray Text Default (12px/16px Console text) and Fray Text Panel Titles (12px/18px,
@@ -656,7 +656,7 @@ Run `node --test tests/outgoing_router_test.js` for the outgoing queue logic, an
 `g++ -std=c++17 -IEngine tests/outgoing_router_test.cpp -o /tmp/fray-router-test && /tmp/fray-router-test`
 for its Engine counterpart.
 Check Engine timestamp formatting with
-`g++ -std=c++17 tests/log_manager_test.cpp -o /tmp/fray-log-test && /tmp/fray-log-test`.
+`g++ -std=c++17 tests/log_functions_test.cpp -o /tmp/fray-log-test && /tmp/fray-log-test`.
 
 ## Project and state management
 
@@ -674,7 +674,7 @@ ERR(app.openProject("TestProject.fry")); // Queues the open.
 `ERR(expression)` logs a failed `F_err` result and returns it from the caller.
 Pass a second error code to add context to the log while preserving the original
 returned error, for example
-`ERR(app.openApplicationState(directory), fray::errors::FAILED_OPEN_APPLICATION_STATE)`.
+`ERR(app.openApplicationState(), fray::errors::FAILED_OPEN_APPLICATION_STATE)`.
 The context expression is evaluated only if the operation fails.
 `WRN(expression)` and `WRN(expression, context)` log failures as warnings
 instead and continue execution; they also evaluate the context only on failure.
@@ -731,9 +731,11 @@ A file manager can also open an existing directory with
 state managers use `<databaseName>.sqlite` in that directory and the same
 attachment and locking lifecycle; this mode cannot package the directory.
 `openDatabase(path)` instead opens an existing database file without creating it.
-`FrayManager::openApplicationState(directory)` opens its application database
-this way, after which `set`, `get`, `openState`, and `state` operate on
-application state. The file manager's exclusive lock prevents another Engine
+`FrayManager::setApplicationStateFolder(directory)` configures the Engine's
+state base folder before initialization. After initialization,
+`FrayManager::openApplicationState()` opens the selected or default database,
+after which `set`, `get`, `openState`, and `state` operate on application state.
+The file manager's exclusive lock prevents another Engine
 from opening the same application database concurrently.
 
 Supported values are strings, signed 64-bit integers, finite doubles, booleans,
@@ -937,7 +939,7 @@ Doxygen references in C++ descriptions link to their matching portal pages when 
 | `tests/ipc_test.js` | Node | `node --experimental-strip-types --test tests/ipc_test.js` |
 | `tests/layout_model_test.js` | Node | `node --experimental-strip-types --test tests/layout_model_test.js` |
 | `tests/log_hub_test.js` | Node | `node --experimental-strip-types --test tests/log_hub_test.js` |
-| `tests/log_manager_test.cpp` | C++ | build command in the README test section |
+| `tests/log_functions_test.cpp` | C++ | build command in the README test section |
 | `tests/log_store_test.cpp` | C++ | build command in the README test section |
 | `tests/new_project_test.cpp` | C++ | build command in the README test section |
 | `tests/outgoing_router_test.cpp` | C++ | build command in the README test section |
@@ -1000,6 +1002,7 @@ g++ -std=c++17 -IEngine -IEngine/build/generated -I/opt/homebrew/include $(pkg-c
 "$test_dir/startup-test" --slow-fonts
 "$test_dir/startup-test" --stop-during-fonts
 "$test_dir/startup-test" --readiness-order
+"$test_dir/startup-test" --local-errors
 "$test_dir/startup-test" --failed
 "$test_dir/startup-test" --failed-during-intro
 "$test_dir/startup-test" --stalled

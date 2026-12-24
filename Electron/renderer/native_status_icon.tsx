@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { statusIconVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Native span attributes and the registered Status Icon appearance. */
 export type NativeStatusIconProps = React.ComponentPropsWithRef<'span'> & {

@@ -72,7 +72,9 @@ int main(int argc, char** argv)
     fs::current_path(argv[1]);
     assert(std::freopen("step.log", "w", stdout));
     fray::threads::ThreadManager appThreads;
+    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(appThreads);
+    app.setLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     assert(openProjectForTest(app, "Steps") == fray::errors::NONE);
     auto& project = app.project("Steps");

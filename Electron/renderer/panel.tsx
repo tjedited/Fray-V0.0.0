@@ -6,7 +6,7 @@ import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, u
 import { NativeIconButton as IconButton } from './native_icon_button';
 import { NativeText } from './native_text';
 import { panelVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import MenuIcon from '@mui/icons-material/Menu';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';

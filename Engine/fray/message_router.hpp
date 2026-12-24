@@ -12,7 +12,7 @@
 
 #include <optional>
 
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "message.hpp"
 
 namespace fray

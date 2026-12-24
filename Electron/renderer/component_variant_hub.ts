@@ -7,14 +7,14 @@ import {
   containerVariantCss, panelVariantCss, statusIconVariantCss, statusIconMenuVariantCss, processIndicatorVariantCss, linkVariantCss, textFieldVariantCss, colorFieldVariantCss, dropdownVariantCss, autocompleteVariantCss, accordionVariantCss, scrollableTextVariantCss, sliderVariantCss, angleVariantCss, parseBuiltInButtonOverrides, parseButtonVariants, textVariantCss, updateVariantDeclaration, variantDeclarationValue,
   type BuiltInButtonOverride, type ButtonVariant, type ButtonVariantState, type ButtonVariantStyles,
 } from './component_variants';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import { builtInSegmentedControlVariants, segmentedControlVariantCss } from './component_variants';
 import { styleWorkbenchHub } from './style_workbench_hub';
 import { defaultWindowSettingsSet, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
   type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
 /** Registry state exposed to native components and the Style Editor. */
-export interface ButtonVariantSnapshot {
+export interface ComponentVariantSnapshot {
   /** Built-in and saved custom variants. */
   readonly variants: readonly ButtonVariant[];
   /** User-authored built-in state declarations, separate from packaged defaults. */
@@ -26,7 +26,7 @@ export interface ButtonVariantSnapshot {
 }
 
 /** Independent Engine operation for the component variant registry. */
-export interface ButtonVariantOperation {
+export interface ComponentVariantOperation {
   /** Complete registry to load or save. */
   contents: string;
   /** Whether this operation saves the registry. */
@@ -69,7 +69,7 @@ export function isComponentKind(value: string): value is ComponentKind {
   return Object.hasOwn(packaged, value);
 }
 const listeners = new Set<() => void>();
-let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
+let snapshots: Record<ComponentKind, ComponentVariantSnapshot> = {
   button: { variants: builtInButtonVariants, builtInOverrides: [], ready: false, error: '' },
   'icon-button': { variants: builtInIconButtonVariants, builtInOverrides: [], ready: false, error: '' },
   text: { variants: builtInTextVariants, builtInOverrides: [], ready: false, error: '' },
@@ -89,7 +89,7 @@ let snapshots: Record<ComponentKind, ButtonVariantSnapshot> = {
   angle: { variants: builtInAngleVariants, builtInOverrides: [], ready: false, error: '' },
   'segmented-control': { variants: builtInSegmentedControlVariants, builtInOverrides: [], ready: false, error: '' },
 };
-let sender: ((operation: ButtonVariantOperation) => void) | null = null;
+let sender: ((operation: ComponentVariantOperation) => void) | null = null;
 let buttonStyle: HTMLStyleElement | null = null;
 let iconButtonStyle: HTMLStyleElement | null = null;
 let textStyle: HTMLStyleElement | null = null;
@@ -170,7 +170,7 @@ function apply(catalogs: Record<ComponentKind, Catalog>, error = ''): void {
   };
   if (JSON.stringify(nextWindowSettings) !== JSON.stringify(windowSettings))
     windowSettings = Object.freeze({ main: Object.freeze(nextWindowSettings.main), loading: Object.freeze(nextWindowSettings.loading) });
-  const next = {} as Record<ComponentKind, ButtonVariantSnapshot>;
+  const next = {} as Record<ComponentKind, ComponentVariantSnapshot>;
   for (const kind of ['button', 'icon-button', 'text', 'container', 'panel', 'status-icon', 'status-icon-menu', 'process-indicator', 'link', 'text-field', 'color-field', 'dropdown', 'autocomplete', 'accordion', 'scrollable-text', 'slider', 'angle', 'segmented-control'] as const) {
     const { variants, overrides } = catalogs[kind];
     const compatibility = kind === 'container'
@@ -698,16 +698,16 @@ function createVariantHub(kind: ComponentKind) {
       document.head.append(buttonStyle, iconButtonStyle, textStyle, containerStyle, panelStyle, statusIconStyle, statusIconMenuStyle, processIndicatorStyle, linkStyle, textFieldStyle, colorFieldStyle, dropdownStyle, autocompleteStyle, accordionStyle, scrollableTextStyle, sliderStyle, angleStyle, segmentedControlStyle);
     },
     /** Reads the current component snapshot. @returns Immutable current snapshot. */
-    current(): ButtonVariantSnapshot { return snapshots[kind]; },
+    current(): ComponentVariantSnapshot { return snapshots[kind]; },
     /** Subscribes to registry changes. @param listener Change listener. @returns Unsubscribe function. */
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     /** Installs the independent Engine sender. @param next Sender, or null during teardown. */
-    setSender(next: ((operation: ButtonVariantOperation) => void) | null): void { sender = next; },
+    setSender(next: ((operation: ComponentVariantOperation) => void) | null): void { sender = next; },
     /** Builds the initial load operation. @returns Empty registry and current edit generation. */
-    loadOperation(): ButtonVariantOperation { return { contents: initialContents, save: false, edit, before: '', epoch: 0 }; },
+    loadOperation(): ComponentVariantOperation { return { contents: initialContents, save: false, edit, before: '', epoch: 0 }; },
     /**
      * Synchronizes the registry after the selected application database changes.
      * Pending edits must not be sent to a different history database.
@@ -899,7 +899,7 @@ function createVariantHub(kind: ComponentKind) {
      * This compares a returned receipt with the latest filing; see {@link loadOperation}.
      * @param result Independent load or save result.
      */
-    receive(result: ButtonVariantOperation & { error: string }): void {
+    receive(result: ComponentVariantOperation & { error: string }): void {
       if (result.epoch && result.epoch < expectedEpoch) return;
       if (result.save && result.epoch !== epoch) {
         if (result.error && result.edit === edit) {

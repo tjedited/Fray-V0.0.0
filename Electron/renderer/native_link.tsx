@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { linkVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Native anchor or button attributes and a registered Link appearance. */
 export type NativeLinkProps = (

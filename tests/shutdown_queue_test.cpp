@@ -39,9 +39,11 @@ int main(
     assert(argc == 2);
     const fs::path root = fs::absolute(argv[1]);
     fray::threads::ThreadManager appThreads;
+    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(appThreads);
+    app.setLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
-    app.setApplicationLogFolder(root / "app-logs");
+    logManager.setApplicationFolder(root / "app-logs");
     std::mutex snapshotMutex;
     fray::ProjectClosingStatuses snapshot;
     app.setClosingNotifier([&](const fray::ProjectClosingStatuses& statuses)

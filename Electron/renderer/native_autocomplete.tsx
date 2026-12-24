@@ -9,7 +9,7 @@ import { NativeContainer } from './native_container';
 import { NativeTextField, type NativeTextFieldVariant } from './native_text_field';
 import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Controlled text and suggestions for an Autocomplete. */
 export interface NativeAutocompleteProps {

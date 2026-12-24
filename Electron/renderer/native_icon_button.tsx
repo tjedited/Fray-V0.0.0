@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { iconButtonVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Native button attributes and the registered icon button style. */
 export type NativeIconButtonProps = React.ComponentPropsWithRef<'button'> & {

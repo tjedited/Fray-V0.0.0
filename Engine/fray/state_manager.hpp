@@ -25,7 +25,7 @@
 
 #include "types.hpp"
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "file_manager.hpp"
 
 namespace fray

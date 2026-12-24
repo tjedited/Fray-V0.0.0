@@ -21,7 +21,7 @@
 #include <sqlite3.h>
 
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "state_manager.hpp"
 #include "types.hpp"
 #include "uid.hpp"

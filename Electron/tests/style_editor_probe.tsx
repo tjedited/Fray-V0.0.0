@@ -4,7 +4,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { gsap } from 'gsap';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { PromptProvider } from '../renderer/prompts';
-import { buttonVariantHub, windowSettingsHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, angleVariantHub, textVariantHub, updateComponentProperties, type ButtonVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
+import { buttonVariantHub, windowSettingsHub, iconButtonVariantHub, containerVariantHub, panelVariantHub, statusIconVariantHub, statusIconMenuVariantHub, processIndicatorVariantHub, linkVariantHub, textFieldVariantHub, colorFieldVariantHub, dropdownVariantHub, autocompleteVariantHub, accordionVariantHub, scrollableTextVariantHub, sliderVariantHub, angleVariantHub, textVariantHub, updateComponentProperties, type ComponentVariantOperation, type ComponentKind } from '../renderer/component_variant_hub';
 import { builtInAccordionVariants, builtInAutocompleteVariants, builtInButtonVariants, builtInContainerVariants, builtInDropdownVariants, builtInLinkVariants, builtInStatusIconVariants, builtInStatusIconMenuVariants, builtInTextVariants, parseButtonVariants, processIndicatorPresets, updateVariantDeclaration, variantDeclarationValue } from '../renderer/component_variants';
 import { NativeButton } from '../renderer/native_button';
 import { NativeIconButton } from '../renderer/native_icon_button';
@@ -180,7 +180,7 @@ function testBackgroundSlotDocuments(): void {
  * This files both cards in one envelope; see updateComponentDeclarations.
  * @param variantOperations Ordinary registry requests captured by the surrounding fixture.
  */
-function testBackgroundLayerCoordination(variantOperations: readonly ButtonVariantOperation[]): void {
+function testBackgroundLayerCoordination(variantOperations: readonly ComponentVariantOperation[]): void {
   const before = buttonVariantHub.historyState();
   const edits: StyleWorkbenchEdit[] = [];
   const ordinaryCount = variantOperations.length;
@@ -239,7 +239,7 @@ function testBackgroundLayerCoordination(variantOperations: readonly ButtonVaria
  * This opens the board's drawers and files their cards; see NativeBackgroundLayers.
  * @param variantOperations Ordinary registry requests, which coordinated edits must not add to.
  */
-function testBackgroundLayerEditor(variantOperations: readonly ButtonVariantOperation[]): void {
+function testBackgroundLayerEditor(variantOperations: readonly ComponentVariantOperation[]): void {
   const before = buttonVariantHub.historyState();
   const ordinaryCount = variantOperations.length;
   const other = buttonVariantHub.current().variants.find((variant) => variant.id !== 'fray-button-medium')!;
@@ -2571,7 +2571,7 @@ async function testWorkspacePreviewMinimum(): Promise<void> {
  * @param operations Captured registry operations.
  * @param baseline Original registry to restore after the probe.
  */
-function testComparisonProperties(operations: ButtonVariantOperation[], baseline: string): void {
+function testComparisonProperties(operations: ComponentVariantOperation[], baseline: string): void {
   const originalListeners = menuListeners.size;
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -3253,7 +3253,7 @@ function testComparisonProperties(operations: ButtonVariantOperation[], baseline
  * This erases the notes without erasing the printed card; see {@link NativeComparisonProperties}.
  * @param operations Captured registry saves.
  */
-function testBuiltInCustomPropertyRemoval(operations: ButtonVariantOperation[]): void {
+function testBuiltInCustomPropertyRemoval(operations: ComponentVariantOperation[]): void {
   const baseline = accordionVariantHub.historyState().contents;
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -3318,7 +3318,7 @@ function testBuiltInCustomPropertyRemoval(operations: ButtonVariantOperation[]):
  * This edits the style card like a user; see {@link NativeComparisonProperties}.
  * @param operations Captured registry saves.
  */
-function testSeverityVariantProperties(operations: ButtonVariantOperation[]): void {
+function testSeverityVariantProperties(operations: ComponentVariantOperation[]): void {
   const baseline = containerVariantHub.historyState().contents;
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -3781,7 +3781,7 @@ export function unmountAccordionProbe(): void {
  * This tests both drawers and their style cards; see {@link NativeAccordion}.
  */
 export function testAccordionVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   accordionVariantHub.setSender((operation) => operations.push(operation));
   accordionVariantHub.receive({ ...accordionVariantHub.loadOperation(), epoch: 1, error: '' });
   check(accordionVariantHub.current().ready, 'Older registry did not load Accordion Group defaults');
@@ -3926,7 +3926,7 @@ export function unmountAutocompleteProbe(): void {
  * @param operations Captured registry operations.
  * @returns Completion after popup layout updates.
  */
-async function testAutocompleteListStyles(operations: ButtonVariantOperation[]): Promise<void> {
+async function testAutocompleteListStyles(operations: ComponentVariantOperation[]): Promise<void> {
   const listId = 'fray-container-autocomplete-list';
   const optionId = 'fray-container-autocomplete-option';
   const previousList = containerVariantHub.current().builtInOverrides.find((item) => item.id === listId);
@@ -4186,7 +4186,7 @@ async function testAutocompleteListStyles(operations: ButtonVariantOperation[]):
  */
 export async function testAutocompleteVariants(): Promise<void> {
   const restoreBridge = installPropertyMenuProbe();
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   autocompleteVariantHub.setSender((operation) => operations.push(operation));
   autocompleteVariantHub.receive({ ...autocompleteVariantHub.loadOperation(), epoch: 1, error: '' });
   systemFontsHub.receive(['Arial', 'Font "Quoted"', 'Roboto']);
@@ -5012,7 +5012,7 @@ export function unmountNativeMenuScrollProbe(): void {
  * This exercises the trigger and its portaled choices like two parts of one control; see {@link NativeDropdown}.
  */
 export function testDropdownVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   dropdownVariantHub.setSender((operation) => operations.push(operation));
   const load = dropdownVariantHub.loadOperation();
   dropdownVariantHub.receive({ ...load, epoch: 1, error: '' });
@@ -5182,7 +5182,7 @@ export function testDropdownVariants(): void {
  * This compares both surfaces like two uses of one style card; see {@link NativeColorField}.
  */
 export function testColorFieldVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   colorFieldVariantHub.setSender((operation) => operations.push(operation));
   const load = colorFieldVariantHub.loadOperation();
   colorFieldVariantHub.receive({ ...load, epoch: 1, error: '' });
@@ -5705,7 +5705,7 @@ export function testColorPickerContainer(): void {
   })}`);
   const original = containerVariantHub.current().builtInOverrides
     .find((item) => item.id === 'fray-container-autocomplete-list')?.styles.default ?? '';
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   containerVariantHub.setSender((operation) => operations.push(operation));
   try {
     flushSync(() => containerVariantHub.updateBuiltInState('fray-container-autocomplete-list', 'default',
@@ -5740,7 +5740,7 @@ export function unmountColorFieldProbe(): void {
  * This compares a live control with its style card; see {@link StyleEditorFront}.
  */
 export function testIconButtonVariants(): void {
-  const operations: ButtonVariantOperation[] = [];
+  const operations: ComponentVariantOperation[] = [];
   iconButtonVariantHub.setSender((operation) => operations.push(operation));
   const load = iconButtonVariantHub.loadOperation();
   iconButtonVariantHub.receive({ ...load, epoch: 1, error: '' });
@@ -6176,7 +6176,7 @@ export async function testStyleEditor(): Promise<void> {
     check(getComputedStyle(scrollDown).position === 'absolute' &&
       getComputedStyle(scrollDown).pointerEvents === 'none' && scrollDown.getAttribute('tabindex') === '-1',
     'Hidden Scroll down must remain a noninteractive overlay');
-    const variantOperations: ButtonVariantOperation[] = [];
+    const variantOperations: ComponentVariantOperation[] = [];
     buttonVariantHub.setSender((operation) => { variantOperations.push(operation); });
     let variantLoad = buttonVariantHub.loadOperation();
     buttonVariantHub.receive({ ...variantLoad, epoch: 1, error: '' });

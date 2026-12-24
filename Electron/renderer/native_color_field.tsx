@@ -8,7 +8,7 @@ import { parseColor, parseGradient, type PickerMode } from '@orshot/colorshot';
 import { colorFieldVariantHub } from './component_variant_hub';
 import { NativeDropdown, type DropdownOption } from './native_dropdown';
 import { NativeColorPicker } from './native_color_picker';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Channel representations available alongside the hexadecimal field. */
 export type ColorInputFormat = 'rgb' | 'hsl';

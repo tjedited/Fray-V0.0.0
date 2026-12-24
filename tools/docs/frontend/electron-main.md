@@ -4,7 +4,7 @@ Electron Main is the native shell between the Engine and the Renderer. It owns E
 
 The entry point is [main/main](ref:main/main). It sets the application identity, creates a local [ThreadManager](ref:main/thread_manager / ThreadManager), installs message and logging handlers, builds the native menus and connects to the Engine using the supplied port. [main/thread_manager](ref:main/thread_manager) tracks Main's named local workers and their completion.
 
-[main/log_manager](ref:main/log_manager) formats Main's diagnostics and forwards eligible entries through an installed sink. Main keeps a bounded buffer of startup log frames until its IPC manager is available, then submits them to the Engine. Local printing and forwarding are separate from knowing whether the Engine has handled an entry.
+[main/log_functions](ref:main/log_functions) formats Main's diagnostics and forwards eligible entries through an installed sink. Main keeps a bounded buffer of startup log frames until its IPC manager is available, then submits them to the Engine. Local printing and forwarding are separate from knowing whether the Engine has handled an entry.
 
 ## Connecting to the Engine
 

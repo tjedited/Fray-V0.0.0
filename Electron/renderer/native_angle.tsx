@@ -5,7 +5,7 @@
 import React from 'react';
 import { angleVariantHub } from './component_variant_hub';
 import { NativeScrollableText } from './native_scrollable_text';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Controlled angle dial, optional numeric editor, and registered appearance. */
 export interface NativeAngleProps {

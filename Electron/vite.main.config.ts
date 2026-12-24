@@ -15,7 +15,7 @@ export default defineConfig({
     sourcemap: true,
     lib: {
       entry: Object.fromEntries([
-        'main', 'ipc_manager', 'log_manager', 'message', 'message_router', 'message_worker',
+        'main', 'ipc_manager', 'log_functions', 'message', 'message_router', 'message_worker',
         'network_worker', 'thread_manager',
       ].map((name) => [name, main(name)]).concat([
         ['outgoing_router', fileURLToPath(new URL('./shared/outgoing_router.ts', import.meta.url))],

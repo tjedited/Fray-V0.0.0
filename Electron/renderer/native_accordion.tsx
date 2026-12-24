@@ -5,7 +5,7 @@
 import React from 'react';
 import { gsap } from 'gsap';
 import { accordionVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Heading, content, and expansion behavior for one Accordion Group. */
 export interface NativeAccordionProps {

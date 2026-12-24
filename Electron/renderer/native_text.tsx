@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { textVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Packaged Text variants available before the saved registry loads. */
 export type NativeTextVariant = 'fray-text-default' | 'fray-text-panel-title' | 'fray-text-notification-title' |

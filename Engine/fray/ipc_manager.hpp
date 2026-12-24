@@ -25,7 +25,7 @@
 #include <limits>
 #include <string>
 #include "errors.hpp"
-#include "log_manager.hpp"
+#include "log_functions.hpp"
 #include "message.hpp"
 #include "message_router.hpp"
 #include "neighbor_monitor.hpp"

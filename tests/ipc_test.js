@@ -19,7 +19,7 @@ const { encodeQueueHealth, parseHealthReport } = require(path.join(mainDirectory
 const { neighborKey } = require(path.join(mainDirectory, 'shared/neighbor_key'));
 const { receiptDue } = require(path.join(mainDirectory, 'shared/receipt'));
 const { MAIN_WINDOW_ID } = require(path.join(mainDirectory, 'shared/window_ids'));
-const log = require(path.join(mainDirectory, 'log_manager'));
+const log = require(path.join(mainDirectory, 'log_functions'));
 
 /** Builds a test frame, selecting the message category for readiness. @param operationId Operation identifier. @param payload Frame body. @param id Sender-local message ID. @param destination Destination process kind. @param flags Header flags; 3 keeps the frame out of the log and Console, so Main delivers it without sending it through the Engine. @returns Encoded frame. */
 function frame(operationId, payload = Buffer.alloc(0), id = 1, destination = message.ProcessKind.PROCESS_KIND_ENGINE, flags = 0) {
@@ -581,9 +581,9 @@ test('Engine help and version print information and exit before startup', { time
         fs.copyFileSync(process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine'), executable);
         fs.chmodSync(executable, 0o755);
         const header = fs.readFileSync(path.join(__dirname, '../Engine/main.hpp'), 'utf8');
-        const buildName = header.match(/^#define BUILD_NAME "([^"]+)"$/m)[1];
+        const buildName = header.match(/^inline constexpr const char\* BUILD_NAME = "([^"]+)";$/m)[1];
         const version = ['MAJOR', 'MINOR', 'BUG'].map((part) =>
-            header.match(new RegExp(`^#define APPLICATION_VERSION_${part} (\\d+)$`, 'm'))[1]).join('.');
+            header.match(new RegExp(`^inline constexpr int APPLICATION_VERSION_${part} = (\\d+);$`, 'm'))[1]).join('.');
         for (const args of [['--help'], ['--version'], ['--version', '--help'], ['--no-ui', '--version']]) {
             const engine = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
             let output = '';
@@ -611,7 +611,7 @@ test('Engine help and version print information and exit before startup', { time
 test('Engine shuts down when startup state or style data cannot load', { timeout: 15000 }, async () => {
     const cases = [
         { blocked: ['Fray.sqlite'], error: /Cannot open the application database; Engine startup stopped/, server: false },
-        { blocked: ['Fray Styles', '01 Basic Components', 'fray_native_button_variants.json'],
+        { blocked: ['Fray Styles', '01 Basic Components', 'fray_native_component_variants.json'],
             error: /Cannot load application style file: destination is not a regular file/, server: true },
         { blocked: ['Fray Styles', '01 Basic Components', 'fray_window_sizes.json'],
             error: /Cannot load application style file: destination is not a regular file/, server: true },
@@ -1118,15 +1118,16 @@ test('Console receives a log even when the Engine cannot create its log database
             onFrame: (incoming) => frames.push(message.parseFrame(incoming)),
         });
         await once(client.client, 'connect');
+        client.client.write(frame(message.MessageNotice.MSG_READY, Buffer.alloc(0), 3));
         const renderer = message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER;
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
             operationId: message.MessageNotice.MSG_READY, category: message.MessageCategory.MESSAGE_CATEGORY_MESSAGE,
         }, { messageId: 1 }));
         const text = 'Console delivery despite log storage failure';
         client.client.write(message.buildFrame({
-            senderKind: renderer, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
-            operationId: message.Command.COMMAND_LOG_ENTRY,
+            senderKind: renderer, senderId: MAIN_WINDOW_ID, destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE,
+            operationId: message.Command.COMMAND_LOG_ENTRY, uid: 'a6'.repeat(16),
         }, { messageId: 2, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_ENTRY },
         message.LogEntry.encode(message.LogEntry.fromObject({ level: 'INF', text })).finish()));

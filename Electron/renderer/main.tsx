@@ -15,7 +15,7 @@ import { initialStyleWorkbenchColumns } from './style_workbench_state';
 import { applicationPreferencesHub } from './application_preferences_hub';
 import { projectPreferencesHub } from './project_preferences_hub';
 import { logHub } from './log_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import { setNotificationReporter } from './notification_bridge';
 import { createMessageHandler } from './message_handler';
 import { NotificationProvider, useNotifications } from './notifications';
@@ -80,8 +80,8 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
         notify({ type: 'error', title: 'Project request failed', description: status });
       if (status.startsWith('Application preferences:'))
         notify({ type: 'error', title: 'Application preferences', description: status.slice('Application preferences: '.length) });
-      if (status.startsWith('Button variants:'))
-        notify({ type: 'error', title: 'Button variants', description: status.slice('Button variants: '.length) });
+      if (status.startsWith('Component variants:'))
+        notify({ type: 'error', title: 'Component variants', description: status.slice('Component variants: '.length) });
       if (status.startsWith('Project preferences:'))
         notify({ type: 'error', title: 'Project preferences', description: status.slice('Project preferences: '.length) });
     }, showPrompt, bridge.windowId);
@@ -94,7 +94,7 @@ function RendererMessaging({ children }: { children: React.ReactNode }): React.J
     styleWorkbenchHub.setSender(messages.sendStyleWorkbench);
     styleWorkbenchHub.setRequester(messages.requestStyleWorkbench);
     applicationPreferencesHub.setSender(messages.sendApplicationPreference);
-    buttonVariantHub.setSender(messages.sendButtonVariants);
+    buttonVariantHub.setSender(messages.sendComponentVariants);
     let sentWindowSettings = '';
     const sizeVersions: WindowSizeVersions = { main: 0, loading: 0 };
     const pendingSizes = new Map<WindowVariant, WindowSizeReport>();

@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { sliderVariantHub } from './component_variant_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 
 /** Native range attributes and the slider's registered appearance. */
 export type NativeSliderProps = Omit<React.ComponentPropsWithRef<'input'>, 'type' | 'value' | 'defaultValue' | 'onChange'> & {

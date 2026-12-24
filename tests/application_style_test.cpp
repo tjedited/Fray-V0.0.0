@@ -22,13 +22,18 @@ int main(
     assert(fray::state::writeApplicationLocation(directory, "relative.sqlite") == fray::errors::FAILED_SAVE_STATE);
     assert(fray::state::readApplicationLocation(directory, location) == fray::errors::NONE && location == secondDatabase);
 
-    const auto filename = fray::style::nativeButtonVariantsFile;
+    const auto filename = fray::style::nativeComponentVariantsFile;
     const std::string defaults = R"({"version":1,"variants":[]})";
     const std::string saved = R"({"version":1,"variants":[{"id":"custom-test"}],"text":{"version":1,"variants":[{"id":"custom-text"}],"builtins":[]}})";
     std::string contents;
+    const auto legacy = directory / fray::style::basicComponentsDirectory / "fray_native_button_variants.json";
+    fs::create_directories(legacy.parent_path());
+    { std::ofstream output(legacy); output << "old registry"; }
     assert(fray::style::loadStyleFile(directory, filename, defaults, contents) == fray::errors::NONE && contents == defaults);
-    const auto file = directory / fray::style::buttonDirectory / filename;
+    const auto file = directory / fray::style::basicComponentsDirectory / filename;
+    assert(file.filename() == "fray_native_component_variants.json");
     assert(fs::is_regular_file(file));
+    { std::ifstream input(legacy); std::string old; std::getline(input, old); assert(old == "old registry"); }
     assert(fray::style::saveStyleFile(directory, filename, saved) == fray::errors::NONE);
     assert(fray::style::loadStyleFile(directory, filename, "different defaults", contents) == fray::errors::NONE && contents == saved);
     assert(fray::state::writeApplicationFile(file.parent_path(), filename, "racing defaults", false) == fray::errors::NONE);

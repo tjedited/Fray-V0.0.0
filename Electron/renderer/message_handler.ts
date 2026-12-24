@@ -7,18 +7,18 @@ import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName,
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
   ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
-  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ButtonVariants, WindowSettings as WindowSettingsMessage, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
+  ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ComponentVariants, WindowSettings as WindowSettingsMessage, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from './style_workbench_hub';
 import { systemFontsHub } from './system_fonts_hub';
-import { buttonVariantHub, type ButtonVariantOperation } from './component_variant_hub';
+import { buttonVariantHub, type ComponentVariantOperation } from './component_variant_hub';
 import type { WindowSettingsSet, WindowSizeVersions } from '../shared/window_settings';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
 import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
 import { logHub, type LogPageRequest as PageRequest } from './log_hub';
 import { projectClosingHub } from './project_closing_hub';
 import { consoleHub } from './console_hub';
-import * as log from './log_manager';
+import * as log from './log_functions';
 import { createFrameBuilder } from '../shared/frame_builder';
 import { MESSAGE_FLAG_NO_CONSOLE, MESSAGE_FLAG_NO_LOG } from '../shared/receipt';
 import type { FrayBridge, IncomingMessage, ProjectPathResult, ProjectSelection, PromptResult } from '../shared/types';
@@ -352,7 +352,7 @@ export function createMessageHandler(
   sendLogPage: (request: PageRequest) => void;
   sendNotification: (report: NotificationReport) => void;
   sendApplicationPreference: (change: PreferenceChange) => void;
-  sendButtonVariants: (operation: ButtonVariantOperation) => void;
+  sendComponentVariants: (operation: ComponentVariantOperation) => void;
   sendWindowSettings: (settings: Readonly<WindowSettingsSet>, versions: Readonly<WindowSizeVersions>) => void;
   sendProjectPreference: (id: string, change?: ProjectChange) => void;
   onMessage: (incoming: IncomingMessage<Uint8Array>) => void;
@@ -390,12 +390,12 @@ export function createMessageHandler(
     send(frames.build({ operation: Command.COMMAND_REQUEST_READY, destination: ProcessKind.PROCESS_KIND_BROADCAST }));
   }
 
-  /** Sends a native button registry operation without waiting. @param operation Requested load or save. */
-  function sendButtonVariants(operation: ButtonVariantOperation): void {
-    const payload = ButtonVariants.encode(ButtonVariants.fromObject(operation)).finish();
+  /** Sends a native component registry operation without waiting. @param operation Requested load or save. */
+  function sendComponentVariants(operation: ComponentVariantOperation): void {
+    const payload = ComponentVariants.encode(ComponentVariants.fromObject(operation)).finish();
     send(frames.build({
-      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_BUTTON_VARIANTS_REQUEST,
-      payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_BUTTON_VARIANTS,
+      destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_COMPONENT_VARIANTS_REQUEST,
+      payload, payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_COMPONENT_VARIANTS,
       flags: MESSAGE_FLAG_NO_CONSOLE,
     }));
   }
@@ -506,7 +506,7 @@ export function createMessageHandler(
         flags: MESSAGE_FLAG_NO_CONSOLE,
       }));
     },
-    sendButtonVariants,
+    sendComponentVariants,
     /** Sends independent window settings to Main. @param settings Validated settings. @param versions Last observed native size counters. */
     sendWindowSettings(settings, versions) {
       const payload = WindowSettingsMessage.encode(WindowSettingsMessage.fromObject({
@@ -932,12 +932,12 @@ export function createMessageHandler(
           setStatus(status);
         }
       }
-      if (prefix.operationId === Command.COMMAND_BUTTON_VARIANTS && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
+      if (prefix.operationId === Command.COMMAND_COMPONENT_VARIANTS && prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE) {
         try {
           if (prefix.senderId !== 0 || header.payloadType !== PayloadType.PAYLOAD_TYPE_PROTOBUF ||
-              header.messageType !== MessageType.MESSAGE_TYPE_BUTTON_VARIANTS)
+              header.messageType !== MessageType.MESSAGE_TYPE_COMPONENT_VARIANTS)
             throw new Error('Unexpected component variant registry format.');
-          const result = ButtonVariants.decode(payload);
+          const result = ComponentVariants.decode(payload);
           const edit = Number(result.edit.toString());
           const epoch = Number(result.epoch.toString());
           if (!Number.isSafeInteger(edit) || edit < 0 || !Number.isSafeInteger(epoch) || epoch < 0 ||
@@ -1119,7 +1119,7 @@ export function createMessageHandler(
         styleWorkbenchHub.reset();
         requestApplicationWorkspace();
         requestStyleWorkbench();
-        sendButtonVariants(buttonVariantHub.loadOperation());
+        sendComponentVariants(buttonVariantHub.loadOperation());
         send(frames.build({ operation: Command.COMMAND_APPLICATION_PREFERENCES_REQUEST, destination: kind,
           flags: MESSAGE_FLAG_NO_CONSOLE }));
         projectClosingHub.reset();
