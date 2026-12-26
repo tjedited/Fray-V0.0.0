@@ -1,0 +1,380 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ApplicationStyleManager",
+      "kind": "class",
+      "description": "Coordinates native styles, workbench drafts and linked revisions. It stages file updates alongside journal changes so recovery can finish an interrupted edit, like a work order attached to a revision. See [fray::ApplicationStyleManager::saveNativeComponentVariants](ref:fray::ApplicationStyleManager::saveNativeComponentVariants)."
+    },
+    {
+      "symbol": "application_style_manager.hpp",
+      "kind": "file",
+      "description": "Coordinates native styles, workbench drafts and linked revisions. It stages file updates alongside journal changes so recovery can finish an interrupted edit, like a work order attached to a revision. See [fray::ApplicationStyleManager](ref:fray::ApplicationStyleManager)."
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex& fray::ApplicationStyleManager::_mutex",
+      "description": "Protects the project registry, ordering, closing state, shutdown state, and notifiers."
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::_state",
+      "kind": "variable",
+      "description": "Application store owner used for database-bound work.",
+      "signature": "ApplicationStateManager& fray::ApplicationStyleManager::_state"
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::_registry",
+      "kind": "variable",
+      "description": "Registry for project ownership and active selection.",
+      "signature": "const projects::ProjectRegistry& fray::ApplicationStyleManager::_registry"
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::_history",
+      "kind": "variable",
+      "description": "Coordinates application revisions and transactions.",
+      "signature": "ApplicationHistoryManager& fray::ApplicationStyleManager::_history"
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::ApplicationStyleManager",
+      "kind": "function",
+      "description": "Binds the application-owned dependencies before work begins. The manager borrows its collaborators rather than copying their state, like a desk connected to shared services. See [fray::ApplicationStyleManager::saveNativeComponentVariants](ref:fray::ApplicationStyleManager::saveNativeComponentVariants).",
+      "signature": "fray::ApplicationStyleManager::ApplicationStyleManager (std::mutex &mutex, ApplicationStateManager &state, const projects::ProjectRegistry &registry, ApplicationHistoryManager &history)",
+      "parameters": [
+        {
+          "name": "mutex",
+          "detail": "Shared coordinator lock for store and project changes."
+        },
+        {
+          "name": "state",
+          "detail": "Application store owner."
+        },
+        {
+          "name": "registry",
+          "detail": "Project registration and active selection."
+        },
+        {
+          "name": "history",
+          "detail": "Shared application history transactions."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::loadNativeComponentVariants",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::loadNativeComponentVariants (std::string &contents, F_ulonglong *epoch=nullptr)",
+      "description": "Loads the application-wide native component variant registry. Native variants need a persistent application-level file. The manager completes any pending replacement before reading the file or creating the default registry, like finishing an interrupted filing job before retrieving the catalog. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a recovery, database, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "contents",
+          "detail": "Receives the saved registry."
+        },
+        {
+          "name": "epoch",
+          "detail": "Optional output for the selected database generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::loadWindowSizes",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::loadWindowSizes (std::string &contents)",
+      "description": "Loads normal window dimensions independently of style history. Window sizes must survive restarts without making resize events undoable. The separate Engine-owned file acts like a current measurement card. See [fray::ApplicationStyleManager::saveWindowSizes](ref:fray::ApplicationStyleManager::saveWindowSizes) for updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "contents",
+          "detail": "Receives the saved size document, or an empty object before the first resize."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::saveWindowSizes",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::saveWindowSizes (const WindowSizes &sizes)",
+      "description": "Saves checked normal window dimensions without recording application history. Resize observations need their own durable current values rather than a stream of undo steps. The atomic file writer replaces the measurement card. See [fray::style::saveStyleFile](ref:fray::style::saveStyleFile) for the file operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a validation or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "sizes",
+          "detail": "Dimensions received from Main."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::saveNativeComponentVariants",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::saveNativeComponentVariants (const std::string &before, const std::string &contents, F_ulonglong epoch)",
+      "description": "Records and saves an application-wide native component variant edit. The shared file and its history must survive failures without overwriting newer edits. A guarded transaction stages the replacement before completing the file work order. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked) for recovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale state, recovery, database, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Registry contents on which the edit was based."
+        },
+        {
+          "name": "contents",
+          "detail": "Complete edited registry contents."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the renderer."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::readApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::readApplicationStyleWorkbench (std::optional< history::Node > &head, std::string &drafts, F_ulonglong &epoch, std::string *styles=nullptr)",
+      "description": "Reads comparison columns and their retained unfinished drafts. Drafts must survive removed columns and restarts without making each keystroke an undo step. This reads the journal bookmark and its separate scratchpad together, like checking a desk and its notes. See [fray::ApplicationStyleManager::recordApplicationStyleWorkbench](ref:fray::ApplicationStyleManager::recordApplicationStyleWorkbench) for guarded updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "head",
+          "detail": "Current columns, or empty before the first column change."
+        },
+        {
+          "name": "drafts",
+          "detail": "Retained draft document, or empty before the first draft update."
+        },
+        {
+          "name": "epoch",
+          "detail": "Selected application database generation."
+        },
+        {
+          "name": "styles",
+          "detail": "Optional destination for the recovered shared registry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::recordApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::recordApplicationStyleWorkbench (const std::string &before, const std::string &after, const std::string &draftsBefore, const std::string &draftsAfter, F_ulonglong epoch, const std::string &stylesBefore=\"\", const std::string &stylesAfter=\"\")",
+      "description": "Records comparison column changes and independently persists unfinished drafts. Draft edits should survive restart but must not each become a shared undo action. A guarded transaction files changed columns in history and updates the scratchpad atomically, like saving a journal entry alongside its loose notes. Coordinated style edits link both revisions and stage their file recovery in that same transaction. See [fray::ApplicationStyleManager::readApplicationStyleWorkbench](ref:fray::ApplicationStyleManager::readApplicationStyleWorkbench) for the current documents. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid input, stale state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Previous serialized columns."
+        },
+        {
+          "name": "after",
+          "detail": "Updated serialized columns."
+        },
+        {
+          "name": "draftsBefore",
+          "detail": "Previous serialized drafts, or empty before the first save."
+        },
+        {
+          "name": "draftsAfter",
+          "detail": "Updated serialized drafts."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the editor."
+        },
+        {
+          "name": "stylesBefore",
+          "detail": "Expected shared registry for a coordinated edit, or empty for a layout-only edit."
+        },
+        {
+          "name": "stylesAfter",
+          "detail": "Edited shared registry, or empty for a layout-only edit."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::stepApplicationStyleGroup",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::stepApplicationStyleGroup (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &stylesBefore, const std::string &columnsBefore, std::vector< history::Node > &restored)",
+      "description": "Restores linked styles and slot layout as one guarded history action. Neither bookmark may move alone, and the shared file needs the existing durable recovery intent. The transaction moves both cards and stages their file replacement. See [fray::history::HistoryManager::applyGroup](ref:fray::history::HistoryManager::applyGroup). Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection, database, recovery, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured linked action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Captured application database generation."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project."
+        },
+        {
+          "name": "stylesBefore",
+          "detail": "Displayed synchronized registry."
+        },
+        {
+          "name": "columnsBefore",
+          "detail": "Displayed synchronized slot layout."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives both destination nodes after successful recovery."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::stepApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::stepApplicationStyleWorkbench (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &before, std::optional< history::Node > &restored)",
+      "description": "Applies a selected comparison-column history action without replacing newer drafts. Column undo must not roll back text being edited in the separate scratchpad. The transaction moves the guarded bookmark while leaving its notes intact. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for selecting the action. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured history action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "before",
+          "detail": "Displayed, synchronized column document."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the authoritative destination node on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::stepApplicationStyles",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStyleManager::stepApplicationStyles (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &before, std::optional< history::Node > &restored)",
+      "description": "Applies a selected style-history step and replaces the shared registry. A delayed selection or externally changed file must not overwrite newer styles. The transaction advances history and records a recoverable file work order before replacement. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked). Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection, recovery, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured style action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "before",
+          "detail": "Registry displayed when the history request was sent."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the destination node after successful replacement."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::readStyleWorkbenchDrafts",
+      "kind": "function",
+      "signature": "static F_err fray::ApplicationStyleManager::readStyleWorkbenchDrafts (state::StateManager &state, std::string &drafts)",
+      "description": "Reads the optional Style Editor scratchpad without treating a new database as an error. A scratchpad may not exist until the first draft is saved. This checks the drawer before reading it. See [fray::ApplicationStyleManager::readApplicationStyleWorkbench](ref:fray::ApplicationStyleManager::readApplicationStyleWorkbench) for its caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "drafts",
+          "detail": "Receives the serialized scratchpad, or empty when absent."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStyleManager::writeStyleWorkbenchDrafts",
+      "kind": "function",
+      "signature": "static F_err fray::ApplicationStyleManager::writeStyleWorkbenchDrafts (state::StateManager &state, const std::string &drafts)",
+      "description": "Saves the Style Editor scratchpad inside its enclosing application transaction. Draft text needs durable storage without logging its full contents on every keystroke. This replaces one private scratchpad row, like filing notes without publishing them to the console. See [fray::ApplicationStyleManager::readStyleWorkbenchDrafts](ref:fray::ApplicationStyleManager::readStyleWorkbenchDrafts) for its reader.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "drafts",
+          "detail": "Serialized scratchpad."
+        }
+      ]
+    }
+  ]
+}

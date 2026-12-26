@@ -2,7 +2,7 @@
 #include "project_close_test_helper.hpp"
 #include "project_open_test_helper.hpp"
 #include "project_rename_test_helper.hpp"
-#include "fray/ipc_manager.hpp"
+#include "fray/ipc/ipc_manager.hpp"
 
 #include <sqlite3.h>
 #include <zip.h>
@@ -164,9 +164,8 @@ int main(
         return 0;
     }
     {
-        fray::threads::ThreadManager appThreads;
-        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-        fray::FrayManager app(appThreads);
+        fray::logs::LogManager logManager;
+        fray::FrayManager app;
         app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         fray::ipc::IPCManager ipc(app);
@@ -440,7 +439,7 @@ int main(
         auto queuedResult = queuedChoice.get_future();
         std::thread choiceCaller([&]
         {
-            queuedChoice.set_value(app.resolveDatabase("Choice", fray::DatabaseChoice::create()));
+            queuedChoice.set_value(app.resolveDatabase("Choice", fray::projects::DatabaseChoice::create()));
         });
         const auto enteredChoice = choiceState.entered.get_future().wait_for(5s);
         const auto returnedChoice = queuedResult.wait_for(5s);
@@ -505,7 +504,7 @@ int main(
         assert(shutdownLogState.entered.get_future().wait_for(5s) == std::future_status::ready);
         app.requestShutdown();
         const auto shutdownDeadline = std::chrono::steady_clock::now() + 5s;
-        std::optional<fray::ProjectManager::CloseStatus> shutdownStatus;
+        std::optional<fray::projects::ProjectManager::CloseStatus> shutdownStatus;
         do
         {
             app.advanceShutdown();
@@ -527,9 +526,8 @@ int main(
         stall = nullptr;
     }
     {
-        fray::threads::ThreadManager appThreads;
-        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-        fray::FrayManager app(appThreads);
+        fray::logs::LogManager logManager;
+        fray::FrayManager app;
         app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         logManager.setApplicationFolder(root / "shutdown-opening-logs");
@@ -550,7 +548,7 @@ int main(
         caller.join();
         assert(requestStatus == std::future_status::ready);
         const auto deadline = std::chrono::steady_clock::now() + 5s;
-        std::optional<fray::ProjectManager::CloseStatus> independent;
+        std::optional<fray::projects::ProjectManager::CloseStatus> independent;
         do
         {
             app.advanceShutdown();

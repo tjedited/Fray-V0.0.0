@@ -1,0 +1,521 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ApplicationStateManager",
+      "kind": "class",
+      "description": "Owns application files and named stores. Switching validates a replacement before retiring the current store, like checking a new ledger before closing the old one. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState)."
+    },
+    {
+      "symbol": "application_state_manager.hpp",
+      "kind": "file",
+      "description": "Owns application files and named stores. Switching validates a replacement before retiring the current store, like checking a new ledger before closing the old one. See [fray::ApplicationStateManager](ref:fray::ApplicationStateManager)."
+    },
+    {
+      "symbol": "fray::ShutdownPhase",
+      "kind": "enum",
+      "description": "Progress of an Engine-owned shutdown request.",
+      "sections": [
+        {
+          "title": "running",
+          "body": " Normal application work is accepted.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "stopping",
+          "body": " Local shutdown is progressing.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "ready",
+          "body": " Tracked local work has stopped.",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::applicationPreferencesDomain",
+      "kind": "variable",
+      "signature": "const F_char* fray::applicationPreferencesDomain",
+      "description": "History domain for application preference snapshots."
+    },
+    {
+      "symbol": "fray::applicationWorkspaceDomain",
+      "kind": "variable",
+      "signature": "const F_char* fray::applicationWorkspaceDomain",
+      "description": "History domain for the workspace shown when no project is active."
+    },
+    {
+      "symbol": "fray::applicationStyleDomain",
+      "kind": "variable",
+      "signature": "const F_char* fray::applicationStyleDomain",
+      "description": "History domain for the shared native component variant registry."
+    },
+    {
+      "symbol": "fray::applicationStyleWorkbenchDomain",
+      "kind": "variable",
+      "signature": "const F_char* fray::applicationStyleWorkbenchDomain",
+      "description": "History domain for Style Editor comparison column selections."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex& fray::ApplicationStateManager::_mutex",
+      "description": "Protects the project registry, ordering, closing state, shutdown state, and notifiers."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_applicationId",
+      "kind": "variable",
+      "signature": "const std::string& fray::ApplicationStateManager::_applicationId",
+      "description": "Application identifier supplied when opening projects."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_initialized",
+      "kind": "variable",
+      "signature": "const F_bool& fray::ApplicationStateManager::_initialized",
+      "description": "Whether initialization completed on the controlling thread."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_shutdownPhase",
+      "kind": "variable",
+      "signature": "const ShutdownPhase& fray::ApplicationStateManager::_shutdownPhase",
+      "description": "Shutdown state and project ownership; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_applicationStateFolder",
+      "kind": "variable",
+      "signature": "std::filesystem::path fray::ApplicationStateManager::_applicationStateFolder",
+      "description": "Configured base folder for the location file and default application database."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_applicationDirectory",
+      "kind": "variable",
+      "signature": "std::filesystem::path fray::ApplicationStateManager::_applicationDirectory",
+      "description": "Engine directory containing the selected-database location file."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_files",
+      "kind": "variable",
+      "signature": "std::unique_ptr<files::FileManager> fray::ApplicationStateManager::_files",
+      "description": "Application directory and database ownership; state managers detach before this is destroyed."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_states",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, std::unique_ptr<state::StateManager> > fray::ApplicationStateManager::_states",
+      "description": "Open application state namespaces, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::_applicationHistoryEpoch",
+      "kind": "variable",
+      "signature": "F_ulonglong fray::ApplicationStateManager::_applicationHistoryEpoch",
+      "description": "Changes whenever the selected application database changes; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::ApplicationStateManager",
+      "kind": "function",
+      "description": "Binds the application-owned dependencies before work begins. The manager borrows its collaborators rather than copying their state, like a desk connected to shared services. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "fray::ApplicationStateManager::ApplicationStateManager (std::mutex &mutex, const std::string &applicationId, const F_bool &initialized, const ShutdownPhase &phase)",
+      "parameters": [
+        {
+          "name": "mutex",
+          "detail": "Shared coordinator lock for store and project changes."
+        },
+        {
+          "name": "applicationId",
+          "detail": "Engine application identifier."
+        },
+        {
+          "name": "initialized",
+          "detail": "Initialization flag owned by the coordinator."
+        },
+        {
+          "name": "phase",
+          "detail": "Current staged shutdown phase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::setFolder",
+      "kind": "function",
+      "description": "Stores the configured base directory before opening state, like setting the address of a filing cabinet. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "F_void fray::ApplicationStateManager::setFolder (const std::filesystem::path &folder)",
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Base directory for application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::storeLocked",
+      "kind": "function",
+      "description": "Borrows the open application store or returns null while the shared lock prevents a database switch. The pointer is a temporary checkout, not ownership. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "state::StateManager * fray::ApplicationStateManager::storeLocked () const"
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::filesOpenLocked",
+      "kind": "function",
+      "description": "Checks whether application files are open under the shared lock, like checking the cabinet before using its records. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "F_bool fray::ApplicationStateManager::filesOpenLocked () const"
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::directoryLocked",
+      "kind": "function",
+      "description": "Borrows the resolved Engine directory under the shared lock so style operations use the same root, like a shared address book. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "const std::filesystem::path & fray::ApplicationStateManager::directoryLocked () const"
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::epochLocked",
+      "kind": "function",
+      "description": "Reads the database generation under the shared lock, like a version stamp for rejecting stale edits. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState).",
+      "signature": "F_ulonglong fray::ApplicationStateManager::epochLocked () const"
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::openApplicationState",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::openApplicationState ()",
+      "description": "Opens the application directory and its default state namespace. Application preferences and session state need an authoritative database. The manager opens the selected or default database, validates it and supplies missing defaults, like preparing a central filing cabinet. See [fray::FrayManager::setApplicationStateFolder](ref:fray::FrayManager::setApplicationStateFolder) for the base folder and [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState) for selecting an existing database.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file or state opening error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::switchApplicationState",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::switchApplicationState (const std::filesystem::path &path)",
+      "description": "Selects and persists an existing application database without replacing active state on failure. The user can choose a different authoritative application store without losing the current one on validation failure. The manager validates the absolute path and stages the switch, like checking a replacement cabinet before moving files. See [fray::ApplicationStateManager::switchApplicationStateLocked](ref:fray::ApplicationStateManager::switchApplicationStateLocked) for staging. Previously borrowed application state references become invalid after a successful switch.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Existing application database file."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::applicationStatePath",
+      "kind": "function",
+      "signature": "std::filesystem::path fray::ApplicationStateManager::applicationStatePath ()",
+      "description": "Returns the currently open application database path. Preference displays need the actual selected database location. This reads the path under the manager lock, like checking the active cabinet's label. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState) for selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Database path, or an empty path if application state is not open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::applicationHistoryEpoch",
+      "kind": "function",
+      "signature": "F_ulonglong fray::ApplicationStateManager::applicationHistoryEpoch ()",
+      "description": "Identifies the current application database selection within this Engine session. Queued cross-scope history work must not apply after a database switch. The counter changes when ownership switches, like a generation number on a filing cabinet. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState) for database selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current selection generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::readApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::readApplicationPreferences (ApplicationPreferences &output)",
+      "description": "Reads an authoritative application preferences snapshot. Consumers need a consistent set of saved preferences and the current database path. Values are read under the manager lock before the output is populated, like copying a complete settings card. See [fray::FrayManager::resetApplicationPreferences](ref:fray::FrayManager::resetApplicationPreferences) for resetting values.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "output",
+          "detail": "Receives the complete snapshot on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::openState",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::openState (const std::string &name)",
+      "description": "Opens an additional application state namespace. Application features can keep separate state tables in the same owned files. The manager creates and retains a state manager under lock, like adding another drawer to a cabinet. See [fray::ApplicationStateManager::state](ref:fray::ApplicationStateManager::state) for borrowing an open namespace.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success or if already open; otherwise a state opening error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::state",
+      "kind": "function",
+      "signature": "state::StateManager & fray::ApplicationStateManager::state (const std::string &name)",
+      "description": "Returns a borrowed reference to an open application state namespace. Callers may need direct access to an existing namespace without transferring ownership. The manager looks it up under lock and returns its owned object, like lending access to a cabinet drawer. A successful database switch also invalidates the reference. See [fray::ApplicationStateManager::openState](ref:fray::ApplicationStateManager::openState) for opening.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If the namespace is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "Open state manager; the caller must coordinate its lifetime with shutdown."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to find."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::set",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::set (const std::string &key, const T &value)",
+      "description": "Writes a value in the default application state namespace. Application features need typed persistence without finding the default namespace themselves. The manager looks up the open state and delegates the write, like placing a labeled value in the default drawer. See [fray::state::StateManager::set](ref:fray::state::StateManager::set|F_err fray::state::StateManager::set (const std::string &key, const std::string &value)) for supported values.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Value type supported by StateManager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to write."
+        },
+        {
+          "name": "value",
+          "detail": "Value to persist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::get",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::get (const std::string &key, T &value)",
+      "description": "Reads a value from the default application state namespace. Application features need typed access to persisted values. The manager looks up the open state and delegates the read, like retrieving a labeled value from the default drawer. See [fray::state::StateManager::get](ref:fray::state::StateManager::get|F_err fray::state::StateManager::get (const std::string &key, std::string &value)) for supported values.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Value type supported by StateManager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to read."
+        },
+        {
+          "name": "value",
+          "detail": "Receives the value on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::shutdown",
+      "kind": "function",
+      "signature": "F_void fray::ApplicationStateManager::shutdown ()",
+      "description": "Releases local workers after shutdown is ready. Final teardown must join owned local workers before their resources disappear. It shuts queues, joins workers, closes state, and detaches the log sink before stopping log writes, like clearing an office after its staff leaves. See [fray::FrayManager::advanceShutdown](ref:fray::FrayManager::advanceShutdown) for the normal nonblocking progression. The normal Engine path calls this only after advanceShutdown reports ready. If an owner destroys the manager early, this safety fallback joins its active local workers. Call on the controlling thread, never from a worker being joined."
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::recoverNativeStylesLocked",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::recoverNativeStylesLocked (state::StateManager &state)",
+      "description": "Completes a committed style-file replacement if its expected contents are still present. A crash may interrupt a style history update after SQLite commits but before the file is replaced. The work order is replayed only against its expected or already-replaced file, like checking a label before filing. See [fray::style::stageReplacement](ref:fray::style::stageReplacement). Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a recovery, conflict, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::readPreferenceValues",
+      "kind": "function",
+      "signature": "static F_err fray::ApplicationStateManager::readPreferenceValues (state::StateManager &state, ApplicationPreferences &output)",
+      "description": "Reads the preference values without the selected database path. History must not treat a database switch as a preference edit. The helper copies the three stored values into a snapshot, like copying a settings card without its cabinet label. See [fray::ApplicationStateManager::readApplicationPreferences](ref:fray::ApplicationStateManager::readApplicationPreferences) for the complete public snapshot.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "output",
+          "detail": "Receives the preference values."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::writePreferenceValues",
+      "kind": "function",
+      "signature": "static F_err fray::ApplicationStateManager::writePreferenceValues (state::StateManager &state, const ApplicationPreferences &values)",
+      "description": "Writes all preference values from a history snapshot. Reset and restoration must update the values together without changing the selected database. The helper writes the three fields, like replacing a settings card inside its existing cabinet. See [fray::ApplicationHistoryManager::applicationHistoryTransaction](ref:fray::ApplicationHistoryManager::applicationHistoryTransaction) for the enclosing transaction.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise the first state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "values",
+          "detail": "Preference values to write."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::applyApplicationDefaults",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::applyApplicationDefaults (state::StateManager &state)",
+      "description": "Adds missing application preference defaults without replacing saved values. New or incomplete application state needs valid defaults while retaining user choices. Each absent key is initialized independently, like filling blank fields on an existing form. See [fray::ApplicationStateManager::validateApplicationPreferences](ref:fray::ApplicationStateManager::validateApplicationPreferences) for type checks.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise the first state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open default application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::validateApplicationState",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::validateApplicationState (state::StateManager &state)",
+      "description": "Verifies that an existing state table is an application database. A selected database must not be mistaken for unrelated project state. The manager checks its application-kind marker, like checking a file's label before opening it. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState) for database selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE if the application marker is valid, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open state namespace."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::validateApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::validateApplicationPreferences (state::StateManager &state)",
+      "description": "Validates the types of saved application preferences that are present. Saved preference values must be readable before the database becomes active. The manager reads present keys into their expected types, like checking a form before accepting it. See [fray::ApplicationStateManager::applyApplicationDefaults](ref:fray::ApplicationStateManager::applyApplicationDefaults) for missing values.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when valid, otherwise the first state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open default application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::rebaseNativeStylesLocked",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::rebaseNativeStylesLocked (state::StateManager &state)",
+      "description": "Resets a selected database's style history without changing the shared file. A different database's old style branch must not replace the current shared styles. The reset and marker removal share a savepoint, like clearing one bookmark and its switch notice together. See [fray::ApplicationStateManager::switchApplicationStateLocked](ref:fray::ApplicationStateManager::switchApplicationStateLocked). Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Selected application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::finishStyleRebaseLocked",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::finishStyleRebaseLocked (state::StateManager &state)",
+      "description": "Finishes a database-switch reset if its durable marker remains. A crash between saving the selected path and committing its baseline must not revive stale style history. This checks the marker before opening the journal, like completing an interrupted cabinet move. See [fray::ApplicationStateManager::rebaseNativeStylesLocked](ref:fray::ApplicationStateManager::rebaseNativeStylesLocked). Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Selected application state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationStateManager::switchApplicationStateLocked",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationStateManager::switchApplicationStateLocked (const std::filesystem::path &path, F_bool persist)",
+      "description": "Switches to an existing application database while retaining the current one on failure. A replacement must be validated before the active state is swapped. It validates replacement namespaces and resets their style baseline before exchanging ownership, like preparing a new filing cabinet without replacing the shared catalog. A durable reset marker protects startup if the location file changes before the database transaction commits. See [fray::ApplicationStateManager::switchApplicationState](ref:fray::ApplicationStateManager::switchApplicationState) for the public entry point. Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Existing application database file."
+        },
+        {
+          "name": "persist",
+          "detail": "Whether to update the Engine-adjacent selected-database location."
+        }
+      ]
+    }
+  ]
+}

@@ -41,19 +41,16 @@ F_err main(
 
     fray::logs::enableCapture();
     fray::logs::setApplicationFolder(std::filesystem::path(programPath) / "logs");
-    fray::logs::engineSession("Yeet");
+    fray::logs::engineSession("Fray");
     fray::logs::engineInfo("Starting Engine.");
 
-    fray::threads::ThreadManager threads; // Athos
-    fray::FrayManager app;                // Porthos
-    fray::ipc::IPCManager ipc;            // Aramis
+    fray::FrayManager app;
+    fray::ipc::IPCManager ipc;
 
     app.setApplicationStateFolder(programPath);
     app.setStartupFontReader(fray::fonts::installedFamilies);
-    app.setThreadManager(threads);
     app.setIPCManager(ipc);
 
-    ipc.setThreadManager(threads);
     ipc.setFrayManager(app);
 
     const auto onShutdown = [&](F_err = fray::errors::NONE) { // Tous pour un, un pour tous
@@ -61,6 +58,8 @@ F_err main(
         fray::logs::engineInfo("Exiting Engine.");
         ipc.shutdown();
         app.shutdown();
+        fray::threads::stopAll();
+        fray::threads::joinAll();
     };
 
     ERR(ipc.init(), onShutdown);

@@ -88,7 +88,7 @@ test('generated portal describes Engine headers and Electron modules', () => {
     }
   }
 
-  const messageHeader = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === 'Engine/fray/message.hpp');
+  const messageHeader = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === 'Engine/fray/ipc/message.hpp');
   const isCommand = docs.find((doc) => doc.kind === 'C++ · function' && doc.title === 'fray::message::isCommand');
   assert.ok(isCommand, 'Missing message header function');
   assert.ok(messageHeader.links?.includes(isCommand.id), 'Header must link to its namespace functions');
@@ -109,11 +109,12 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(!silentFlags.sections.some((section) => section.title === 'Details'),
     'A sole description should not be repeated in Details');
   const functionLinks = messageHeader.links.map((id) => byId.get(id)).filter((doc) => doc.kind === 'C++ · function');
-  assert.ok(functionLinks.every((doc) => doc.source.startsWith('Engine/fray/message.hpp:')),
+  assert.ok(functionLinks.every((doc) => doc.source.startsWith('Engine/fray/ipc/message.hpp:')),
     'Header must not link to functions from other files');
   assert.equal(new Set(messageHeader.links).size, messageHeader.links.length, 'Header links must not repeat');
 
-  const threadHeader = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === 'Engine/fray/thread_manager.hpp');
+  const threadHeader = docs.find((doc) =>
+    doc.kind === 'C++ · file' && doc.source === 'Engine/fray/threads/thread_manager.hpp');
   const threadType = (title) => {
     const doc = docs.find((entry) => entry.title === title);
     assert.ok(doc, `Missing ${title}`);
@@ -160,9 +161,8 @@ test('generated portal describes Engine headers and Electron modules', () => {
     assert.equal(byId.get(part.target)?.title, target);
   }
   const size = buildFrame.parameters.find((param) => param.name === 'payloadSize').typeParts[0];
-  assert.equal(size.text, 'size_t');
-  assert.match(size.definition, /sizeof/);
-  assert.equal(size.target, undefined);
+  assert.equal(size.text, 'F_size');
+  assert.equal(byId.get(size.target)?.title, 'F_size');
   assert.ok(parseFrame.parameters.find((param) => param.name === 'out').typeParts.some((part) =>
     part.text === 'InData' && byId.get(part.target)?.title === 'fray::message::InData'));
   for (const doc of docs) {
@@ -182,13 +182,13 @@ test('generated portal describes Engine headers and Electron modules', () => {
       part.text === 'Uid' && byId.get(part.target)?.title === 'fray::identity::Uid')),
     'UID parameter types must link to the UID definition outside message.hpp');
     for (const [source, suggestion] of [
-      ['Engine/fray/uid.hpp', 'fray::message::assignUid'],
-      ['Engine/fray/message_router.hpp', 'fray::message::Prefix'],
-      ['Engine/fray/process_manager.hpp', 'fray::process::spawn'],
-      ['Engine/fray/console_list.hpp', 'fray::console::EntryList'],
-      ['Engine/fray/application_style.hpp', 'fray::style::loadStyleFile'],
-      ['Engine/fray/application_style.hpp', 'fray::style::saveStyleFile'],
-      ['Engine/fray/system_fonts.hpp', 'fray::fonts::installedFamilies'],
+      ['Engine/fray/core/uid.hpp', 'fray::message::assignUid'],
+      ['Engine/fray/ipc/message_router.hpp', 'fray::message::Prefix'],
+      ['Engine/fray/process/process_manager.hpp', 'fray::process::spawn'],
+      ['Engine/fray/fray/console/console_list.hpp', 'fray::console::EntryList'],
+      ['Engine/fray/fray/application/application_style.hpp', 'fray::style::loadStyleFile'],
+      ['Engine/fray/fray/application/application_style.hpp', 'fray::style::saveStyleFile'],
+      ['Engine/fray/utilities/system_fonts.hpp', 'fray::fonts::installedFamilies'],
     ]) {
       const header = docs.find((doc) => doc.kind === 'C++ · file' && doc.source === source);
       const linked = header.descriptionParts?.find((part) => part.text === suggestion && part.target);
@@ -198,7 +198,7 @@ test('generated portal describes Engine headers and Electron modules', () => {
   }
 
   const messagingDocs = docs.filter((doc) =>
-    (doc.source === 'Engine/fray/message.hpp' || doc.source?.startsWith('Engine/fray/message.hpp:')) &&
+    (doc.source === 'Engine/fray/ipc/message.hpp' || doc.source?.startsWith('Engine/fray/ipc/message.hpp:')) &&
     /(?:^|[. ;])see fray::/i.test(doc.description));
   assert.ok(messagingDocs.length > 20, 'Expected messaging descriptions with related-code suggestions');
   for (const doc of messagingDocs) {
@@ -335,7 +335,7 @@ test('routing and readiness documentation links related code without duplicating
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/(neighbor_monitor|outgoing_router)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/ipc\/(neighbor_monitor|outgoing_router)\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   assert.ok(pages.some((doc) => doc.title === 'fray::routing::NeighborMonitor::tick'));
   assert.ok(pages.some((doc) => doc.title === 'fray::routing::OutgoingRouter::send'));
@@ -364,9 +364,10 @@ test('IPC documentation links related code and distinguishes local work from del
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    (doc.title === 'fray::ipc' || /^Engine\/fray\/ipc_manager\.hpp(?::\d+)?$/.test(doc.source || '')) &&
+    (doc.title.startsWith('fray::ipc') || /^Engine\/fray\/ipc\/(ipc_manager|peer_router|shutdown_coordinator|tcp_server)\.hpp$/.test(doc.source || '')) &&
     ['C++ · namespace', 'C++ · file', 'C++ · class', 'C++ · typedef', 'C++ · function'].includes(doc.kind));
-  for (const title of ['fray::ipc', 'ipc_manager.hpp', 'fray::ipc::IPCManager', 'fray::ipc::TCPServer']) {
+  for (const title of ['fray::ipc', 'ipc_manager.hpp', 'fray::ipc::IPCManager', 'fray::ipc::TCPServer',
+    'fray::ipc::PeerRouter', 'fray::ipc::ShutdownCoordinator']) {
     assert.ok(pages.some((doc) => doc.title === title), `Missing IPC reference ${title}`);
   }
   for (const doc of pages) {
@@ -410,7 +411,7 @@ test('thread and log manager documentation links related code and retains lifeti
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/(?:thread_manager\.hpp|logs\/log_manager\.hpp)(?::\d+)?$/
+    /^Engine\/fray\/(?:threads\/thread_manager\.hpp|logs\/log_manager\.hpp)(?::\d+)?$/
       .test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   for (const title of [
@@ -440,7 +441,7 @@ test('storage and logging documentation links related code and keeps important c
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^(?:Engine\/fray\/(?:application_state_location|history_manager)\.hpp|Engine\/fray\/logs\/(?:log_functions|log_manager|log_store)\.hpp)(?::\d+)?$/
+    /^(?:Engine\/fray\/(?:fray\/application\/application_state_location|storage\/history_manager)\.hpp|Engine\/fray\/logs\/(?:log_functions|log_manager|log_store)\.hpp)(?::\d+)?$/
       .test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   for (const title of [
@@ -471,7 +472,7 @@ test('filesystem documentation links related code and retains ownership and deli
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/(file_watcher|file_manager)\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/utilities\/(file_watcher|file_manager)\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · namespace', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   for (const title of [
     'fray::watch', 'fray::files', 'fray::watch::FileWatcher::dispatch',
@@ -502,17 +503,38 @@ test('message handler headers expose their defined methods and related reference
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const byTitle = new Map(docs.map((doc) => [doc.title, doc]));
   const methods = {
-    'project_message_handler.hpp': [
-      'fray::ProjectManager::handleProjectMessage', 'fray::FrayManager::handleProjectMessage',
-      'fray::FrayManager::watchRenames', 'fray::FrayManager::announceActiveProject',
+    'fray/projects/project_message_handler.hpp': [
+      'fray::projects::ProjectManager::handleProjectMessage',
     ],
-    'fray_message_handler.hpp': [
-      'fray::FrayManager::watchProjectOpenings', 'fray::FrayManager::restoreProjects',
-      'fray::FrayManager::requestPrompt', 'fray::FrayManager::handleApplicationMessage',
-      'fray::FrayManager::describeCommand', 'fray::FrayManager::sendConsoleEntry',
-      'fray::FrayManager::recordCommand', 'fray::FrayManager::handleNotification',
-      'fray::FrayManager::addNotification', 'fray::FrayManager::handleReceipt',
-      'fray::FrayManager::forwardLogEntry', 'fray::FrayManager::handleLogMessage',
+    'fray/projects/project_dispatch.hpp': [
+      'fray::FrayManager::handleProjectMessage',
+      'fray::FrayManager::dispatchProjectMessage',
+    ],
+    'fray/projects/project_lifecycle.hpp': [
+      'fray::FrayManager::watchRenames',
+      'fray::FrayManager::announceActiveProject',
+      'fray::FrayManager::watchProjectOpenings',
+      'fray::FrayManager::restoreProjects',
+    ],
+    'fray/console/prompt_manager.hpp': [
+      'fray::PromptManager::request', 'fray::PromptManager::respond',
+      'fray::PromptManager::takeResponse', 'fray::PromptManager::cancel',
+    ],
+    'fray/console/prompt_handler.hpp': [
+      'fray::FrayManager::requestPrompt',
+      'fray::FrayManager::handlePromptResponse',
+    ],
+    'fray/startup/fray_startup.hpp': [
+      'fray::FrayManager::startLoading',
+    ],
+    'fray/fray_message_handler.hpp': [
+      'fray::FrayManager::handleApplicationMessage',
+    ],
+    'fray/console/console_message_handler.hpp': [
+      'fray::ConsoleManager::describeCommand', 'fray::ConsoleManager::sendConsoleEntry',
+      'fray::ConsoleManager::recordCommand', 'fray::ConsoleManager::handleNotification',
+      'fray::ConsoleManager::addNotification', 'fray::ConsoleManager::handleReceipt',
+      'fray::ConsoleManager::forwardLogEntry', 'fray::ConsoleManager::handleLogMessage',
     ],
   };
   const pages = new Set();
@@ -540,9 +562,9 @@ test('message handler headers expose their defined methods and related reference
     assert.ok(!doc.sections.some((section) => /Definition of FrayManager::/.test(section.body)),
       `${doc.title} must not contain a placeholder Details section`);
   }
-  const forward = byTitle.get('fray::FrayManager::forwardLogEntry');
+  const forward = byTitle.get('fray::ConsoleManager::forwardLogEntry');
   assert.match(forward.sections.find((section) => section.title === 'Details').body, /no expiry/);
-  const describe = byTitle.get('fray::FrayManager::describeCommand');
+  const describe = byTitle.get('fray::ConsoleManager::describeCommand');
   assert.match(describe.sections.find((section) => section.title === 'Return value').body, /microseconds/);
   const prompt = byTitle.get('fray::FrayManager::requestPrompt');
   assert.match(prompt.description, /independently/);
@@ -555,7 +577,7 @@ test('state manager reference explains typed storage, ownership, and conversion 
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/state_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/storage\/state_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · function', 'C++ · typedef'].includes(doc.kind));
   const namespace = docs.find((doc) => doc.title === 'fray::state' && doc.kind === 'C++ · namespace');
   assert.ok(namespace);
@@ -578,7 +600,7 @@ test('state manager reference explains typed storage, ownership, and conversion 
   assert.match(find('write').description, /recreate a missing table once/);
   assert.match(find('withDatabase').description, /mutex.*held/i);
   const floatRead = pages.find((doc) => doc.title === 'fray::state::StateManager::get' &&
-    doc.parameters?.some((parameter) => parameter.name === 'value' && parameter.type === 'float &'));
+    doc.parameters?.some((parameter) => parameter.name === 'value' && parameter.type === 'F_float &'));
   assert.ok(floatRead);
   assert.match(floatRead.sections.find((section) => section.title === 'Return value').body, /STATE_VALUE_OUT_OF_RANGE/);
   const binaryWrite = pages.find((doc) => doc.title === 'fray::state::StateManager::set' &&
@@ -596,11 +618,11 @@ test('project manager reference documents asynchronous lifecycle and coordinated
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/project_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/fray\/projects\/project_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · function'].includes(doc.kind));
   const header = pages.find((doc) => doc.kind === 'C++ · file');
   assert.ok(header);
-  const find = (name) => pages.find((doc) => doc.title === `fray::ProjectManager::${name}`);
+  const find = (name) => pages.find((doc) => doc.title === `fray::projects::ProjectManager::${name}`);
   for (const name of ['open', 'resolveDatabase', 'applyName', 'rename', 'close', 'closeNow', 'handleProjectMessage']) {
     assert.ok(find(name), `Missing project manager reference: ${name}`);
   }
@@ -639,12 +661,13 @@ test('Fray manager reference explains asynchronous coordination and local owners
   const docs = JSON.parse(JSON.parse(match[1]));
   const byId = new Map(docs.map((doc) => [doc.id, doc]));
   const pages = docs.filter((doc) =>
-    /^Engine\/fray\/fray_manager\.hpp(?::\d+)?$/.test(doc.source || '') &&
+    /^Engine\/fray\/fray\/(fray_manager|application\/application_(state|history|style)_manager|console\/console_manager|projects\/project_registry)\.hpp(?::\d+)?$/.test(doc.source || '') &&
     ['C++ · file', 'C++ · class', 'C++ · struct', 'C++ · typedef', 'C++ · function'].includes(doc.kind));
   assert.ok(pages.length >= 115, 'Expected manager header, types, and methods');
-  const header = pages.find((doc) => doc.kind === 'C++ · file');
-  assert.ok(header);
   for (const doc of pages) {
+    const header = pages.find((item) => item.kind === 'C++ · file' &&
+      item.source === doc.source.split(':')[0]);
+    assert.ok(header, `Missing header for ${doc.title}`);
     const suggestion = doc.description.match(/\bSee (fray::[A-Za-z0-9_:]+)/)?.[1];
     assert.ok(suggestion, `${doc.title} must suggest related code`);
     const link = doc.descriptionParts?.find((part) => part.text === suggestion && part.target);
@@ -656,7 +679,9 @@ test('Fray manager reference explains asynchronous coordination and local owners
     }
   }
   const find = (name) => {
-    const doc = pages.find((entry) => entry.title === `fray::FrayManager::${name}`);
+    const owner = ['OpeningDecisionStatus', 'OpeningOrigin', 'OpeningStatus', 'ShutdownEntry',
+      'queueLogClose'].includes(name) ? 'fray::projects::ProjectRegistry' : 'fray::FrayManager';
+    const doc = pages.find((entry) => entry.title === `${owner}::${name}`);
     assert.ok(doc, `Missing manager reference ${name}`);
     return doc;
   };

@@ -1,0 +1,42 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::fonts",
+      "kind": "namespace",
+      "description": "Collects and orders font families for application font choices. Platform APIs supply local names, while a shared sorting helper gives callers a consistent order. It is like sorting a catalog after collecting titles from different shelves. [fray::fonts::installedFamilies](ref:fray::fonts::installedFamilies) for the collection step."
+    },
+    {
+      "symbol": "system_fonts.hpp",
+      "kind": "file",
+      "description": "Supplies the application with font family names available on the current computer. Native font APIs provide the installed families rather than relying on a bundled list. This header gathers names on macOS and Windows, filters platform-specific hidden names, and sorts the results. Like a catalog assembled from the local shelves, the list reflects the fonts this machine can offer. [fray::fonts::installedFamilies](ref:fray::fonts::installedFamilies) for the platform behavior."
+    },
+    {
+      "symbol": "fray::fonts::sortFamilies",
+      "kind": "function",
+      "signature": "F_void fray::fonts::sortFamilies (std::vector< std::string > &families)",
+      "description": "Orders family names consistently and removes exact duplicates. Case-insensitive ordering groups similarly spelled names for browsing; an original-name tie-breaker makes the ordering deterministic. The helper sorts and removes identical adjacent strings, like alphabetizing a catalog and discarding duplicate cards. [fray::fonts::installedFamilies](ref:fray::fonts::installedFamilies) for its caller.",
+      "parameters": [
+        {
+          "name": "families",
+          "detail": "Family names in any order; changed in place."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::fonts::installedFamilies",
+      "kind": "function",
+      "signature": "std::vector< std::string > fray::fonts::installedFamilies ()",
+      "description": "Lists font families installed on this computer for the application's font choices. Native enumeration reflects the actual system rather than a fixed bundled list. It queries CoreText on macOS or GDI on Windows, filters hidden names, and sorts the results, like gathering a catalog from local shelves. [fray::fonts::sortFamilies](ref:fray::fonts::sortFamilies) for the ordering step.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Safe to call from any thread; it can take a while, so call it off the message thread. Other platforms return an empty list."
+        },
+        {
+          "title": "Return value",
+          "body": "Family names sorted without regard to case, without duplicates and without hidden system families."
+        }
+      ]
+    }
+  ]
+}

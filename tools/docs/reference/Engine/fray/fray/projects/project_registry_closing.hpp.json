@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_registry_closing.hpp",
+      "kind": "file",
+      "description": "Queues closes and reconciles status even on failure. A guard clears the marker like checking a borrowed key back in. See [fray::projects::ProjectRegistry::queueProjectClose](ref:fray::projects::ProjectRegistry::queueProjectClose)."
+    }
+  ]
+}

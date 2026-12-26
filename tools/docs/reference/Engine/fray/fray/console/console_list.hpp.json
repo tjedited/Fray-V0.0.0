@@ -1,0 +1,155 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::console",
+      "kind": "namespace",
+      "description": "Groups the Engine's in-memory Console entry tracking. Centralizing the recent list lets updates share UIDs, revisions, and receipt bookkeeping. The list adds and updates entries under a mutex, like a dispatch board protected while it is edited. [fray::console::EntryList](ref:fray::console::EntryList) for its bounded storage and receipt handling."
+    },
+    {
+      "symbol": "fray::console::EntryList",
+      "kind": "class",
+      "description": "Holds the Engine's recent Console entries so the Renderer can show their latest known state. UID keys correlate updates with the originating message, and revisions let consumers distinguish newer versions. The list stores entries under a mutex and tracks multicast receipts, like a dispatch board with numbered revisions. [fray::console::EntryList::confirm](ref:fray::console::EntryList::confirm) for receipt updates.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The UID is the one stamped on the message the entry describes, so the Engine, the disk log and the Renderer all refer to the same thing. Every change bumps the entry's revision, which lets the Renderer ignore anything older than what it has. The list is bounded; the oldest entries are forgotten first. Safe to use from any thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::Confirmation",
+      "kind": "struct",
+      "description": "Describes the Console entry produced by a receipt update. The caller needs both the current entry and whether it was newly added to publish the right update. This result pairs the entry with an added flag, like a dispatch note marked as new or revised. [fray::console::EntryList::confirm](ref:fray::console::EntryList::confirm) for the operation that returns it."
+    },
+    {
+      "symbol": "console_list.hpp",
+      "kind": "file",
+      "description": "Maintains the Engine's recent Console entries and observed command receipts. A bounded, revisioned list lets the Renderer display current entries without treating older updates as newer. The list indexes entries by UID, tracks distinct multicast receipts, and evicts old entries when full. Like a limited-size dispatch board, it records updates to recent messages. [fray::console::EntryList](ref:fray::console::EntryList) for the operations and fray::identity::Uid for message identities."
+    },
+    {
+      "symbol": "fray::console::EntryList::_mutex",
+      "kind": "variable",
+      "description": "Guards the entries and their order."
+    },
+    {
+      "symbol": "fray::console::EntryList::_capacity",
+      "kind": "variable",
+      "description": "Most entries kept."
+    },
+    {
+      "symbol": "fray::console::EntryList::_entries",
+      "kind": "variable",
+      "description": "Entries by UID."
+    },
+    {
+      "symbol": "fray::console::EntryList::_receipts",
+      "kind": "variable",
+      "description": "Distinct multicast recipients whose receipts have been observed."
+    },
+    {
+      "symbol": "fray::console::EntryList::_order",
+      "kind": "variable",
+      "description": "UIDs oldest first, used to forget the oldest entry."
+    },
+    {
+      "symbol": "fray::console::EntryList::EntryList",
+      "kind": "function",
+      "signature": "fray::console::EntryList::EntryList (F_size capacity=5000)",
+      "description": "Creates a bounded list for recent Console entries. A capacity prevents unbounded in-memory growth; zero is normalized to one. It starts with no entries, like an empty dispatch board with a fixed number of slots. [fray::console::EntryList::add](ref:fray::console::EntryList::add) for adding entries.",
+      "parameters": [
+        {
+          "name": "capacity",
+          "detail": "Most entries kept before the oldest is forgotten; at least one."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::add",
+      "kind": "function",
+      "signature": "ConsoleEntry fray::console::EntryList::add (ConsoleEntry entry)",
+      "description": "Adds a Console entry without replacing one already known by its UID. Deduplication preserves the current entry when the same message is encountered again. Under the lock, it returns an existing entry or initializes and stores a new one, like filing one card per tracking number. [fray::console::EntryList::confirm](ref:fray::console::EntryList::confirm) for later receipt updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The entry as held, which is the existing one when the UID was already known."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Entry to add, in whatever status it already has; its revision is set to 1."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::confirm",
+      "kind": "function",
+      "signature": "std::optional< Confirmation > fray::console::EntryList::confirm (ConsoleEntry fallback, ProcessKind sender=PROCESS_KIND_UNSPECIFIED, F_ulong senderId=0)",
+      "description": "Records an observed command receipt against its Console entry. Tracking distinct recipients prevents duplicate multicast receipts from advancing the count twice. Under the lock, it adds a fallback entry or updates the existing status and revision, like checking recipients off a dispatch board. [fray::console::EntryList::add](ref:fray::console::EntryList::add) for initial entries.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "A direct entry becomes received. A multicast entry becomes received only after all distinct recipients confirm it. If the UID is unknown, the fallback is received for direct messages and pending for multicast."
+        },
+        {
+          "title": "Return value",
+          "body": "What changed, or nullopt if the entry was already received."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "fallback",
+          "detail": "Entry describing the command, used only when its UID is unknown."
+        },
+        {
+          "name": "sender",
+          "detail": "Process kind that issued the receipt."
+        },
+        {
+          "name": "senderId",
+          "detail": "Instance ID that issued the receipt."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::size",
+      "kind": "function",
+      "signature": "F_size fray::console::EntryList::size () const",
+      "description": "Reports how many recent Console entries are currently held. Locking the list gives a consistent count while other threads update it. It returns the map size, like counting cards on a dispatch board. [fray::console::EntryList::add](ref:fray::console::EntryList::add) for insertion.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Number of entries currently held."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::remember",
+      "kind": "function",
+      "signature": "F_void fray::console::EntryList::remember (const ConsoleEntry &entry)",
+      "description": "Stores a new entry while keeping the recent-entry list within its capacity. Evicting the oldest entries bounds memory use. It records the UID in insertion order and removes old entries and their receipts as needed, like clearing the oldest cards from a full board. [fray::console::EntryList::add](ref:fray::console::EntryList::add) for one caller.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The caller holds the lock."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Entry to store."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::console::EntryList::Confirmation::entry",
+      "kind": "variable",
+      "description": "The entry as held now."
+    },
+    {
+      "symbol": "fray::console::EntryList::Confirmation::added",
+      "kind": "variable",
+      "description": "True when the entry was unknown and has just been added; false when a held entry was updated."
+    }
+  ]
+}

@@ -1,0 +1,1935 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::FrayManager",
+      "kind": "class",
+      "description": "Owns and coordinates projects, their queues, application work, prompts, and logs. Application state and project workers need a single Engine-side authority without making processes wait on one another. The manager records local status and dispatches tasks to separate queues, like a central office coordinating independent desks. See [fray::FrayManager::openProject](ref:fray::FrayManager::openProject) for project startup. Project work runs on separate project threads; drive manager operations from one controlling thread."
+    },
+    {
+      "symbol": "fray::message",
+      "kind": "namespace",
+      "description": "Provides the Engine's common message format so processes can route and interpret the same bytes. The fixed binary prefix makes direct routing inexpensive; a protobuf Header supplies extensible metadata and multicast recipients, followed by opaque payload bytes. Builders and parsers encode and validate those parts. Like a shipping label and packing slip, the prefix and header tell a router where a parcel belongs. See [fray::message::FrameBuilder](ref:fray::message::FrameBuilder) for outgoing frames and [fray::message::parseFrame](ref:fray::message::parseFrame) for incoming frames."
+    },
+    {
+      "symbol": "fray_manager.hpp",
+      "kind": "file",
+      "description": "Coordinates Engine application state, projects, worker queues, prompts, and logs. The Engine needs one owner for application resources and independently progressing project work. The manager tracks queues and state like a central office coordinating separate work desks. See [fray::FrayManager](ref:fray::FrayManager) for ownership and operations."
+    },
+    {
+      "symbol": "fray::FrayManager::OpeningDecision",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::projects::ProjectRegistry::OpeningDecision](ref:fray::projects::ProjectRegistry::OpeningDecision).",
+      "signature": "using fray::FrayManager::OpeningDecision = projects::ProjectRegistry::OpeningDecision"
+    },
+    {
+      "symbol": "fray::FrayManager::OpeningDecisionStatus",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::projects::ProjectRegistry::OpeningDecisionStatus](ref:fray::projects::ProjectRegistry::OpeningDecisionStatus).",
+      "signature": "using fray::FrayManager::OpeningDecisionStatus = projects::ProjectRegistry::OpeningDecisionStatus"
+    },
+    {
+      "symbol": "fray::FrayManager::OpeningOrigin",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::projects::ProjectRegistry::OpeningOrigin](ref:fray::projects::ProjectRegistry::OpeningOrigin).",
+      "signature": "using fray::FrayManager::OpeningOrigin = projects::ProjectRegistry::OpeningOrigin"
+    },
+    {
+      "symbol": "fray::FrayManager::OpeningStatus",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::projects::ProjectRegistry::OpeningStatus](ref:fray::projects::ProjectRegistry::OpeningStatus).",
+      "signature": "using fray::FrayManager::OpeningStatus = projects::ProjectRegistry::OpeningStatus"
+    },
+    {
+      "symbol": "fray::FrayManager::RenameNotifier",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::projects::ProjectRegistry::RenameNotifier](ref:fray::projects::ProjectRegistry::RenameNotifier).",
+      "signature": "using fray::FrayManager::RenameNotifier = projects::ProjectRegistry::RenameNotifier"
+    },
+    {
+      "symbol": "fray::FrayManager::ShutdownPhase",
+      "kind": "typedef",
+      "description": "Preserves the application-facing name while sharing one definition with the owning subsystem, like a second label on the same record. See [fray::ShutdownPhase](ref:fray::ShutdownPhase).",
+      "signature": "using fray::FrayManager::ShutdownPhase = fray::ShutdownPhase"
+    },
+    {
+      "symbol": "fray::FrayManager::_prompts",
+      "kind": "variable",
+      "description": "Owns prompt requests and completed responses for this application.",
+      "signature": "PromptManager fray::FrayManager::_prompts"
+    },
+    {
+      "symbol": "fray::FrayManager::_applicationId",
+      "kind": "variable",
+      "signature": "std::string fray::FrayManager::_applicationId",
+      "description": "Application identifier supplied when opening projects."
+    },
+    {
+      "symbol": "fray::FrayManager::_startup",
+      "kind": "variable",
+      "signature": "std::optional<StartupManager> fray::FrayManager::_startup",
+      "description": "Application-owned startup policy, created during initialization."
+    },
+    {
+      "symbol": "fray::FrayManager::_startupFontReader",
+      "kind": "variable",
+      "signature": "std::optional<std::function<std::vector<std::string>()> > fray::FrayManager::_startupFontReader",
+      "description": "Font reader configured before the startup coordinator exists."
+    },
+    {
+      "symbol": "fray::FrayManager::_initialized",
+      "kind": "variable",
+      "signature": "F_bool fray::FrayManager::_initialized",
+      "description": "Whether initialization completed on the controlling thread."
+    },
+    {
+      "symbol": "fray::FrayManager::_ownsActiveSlot",
+      "kind": "variable",
+      "signature": "F_bool fray::FrayManager::_ownsActiveSlot",
+      "description": "Whether this manager claimed the process-wide active slot."
+    },
+    {
+      "symbol": "fray::FrayManager::_applicationThread",
+      "kind": "variable",
+      "signature": "threads::Id fray::FrayManager::_applicationThread",
+      "description": "Identifier of the application queue worker."
+    },
+    {
+      "symbol": "fray::FrayManager::_applicationQueue",
+      "kind": "variable",
+      "signature": "std::shared_ptr<threads::TaskQueue> fray::FrayManager::_applicationQueue",
+      "description": "Queue for application-level work, separate from project queues."
+    },
+    {
+      "symbol": "fray::FrayManager::_ipcManager",
+      "kind": "variable",
+      "signature": "std::atomic<ipc::IPCManager*> fray::FrayManager::_ipcManager",
+      "description": "Borrowed application transport, configured before initialization."
+    },
+    {
+      "symbol": "fray::FrayManager::_engineLogRecorder",
+      "kind": "variable",
+      "signature": "logs::LogRecorder fray::FrayManager::_engineLogRecorder",
+      "description": "App-owned recording function attached to the Engine log sink."
+    },
+    {
+      "symbol": "fray::FrayManager::_logFunctions",
+      "kind": "variable",
+      "signature": "logs::LogFunctions* fray::FrayManager::_logFunctions",
+      "description": "Process-wide logging facade unless an isolated test manager is configured."
+    },
+    {
+      "symbol": "fray::FrayManager::_testLogFunctions",
+      "kind": "variable",
+      "signature": "std::optional<logs::LogFunctions> fray::FrayManager::_testLogFunctions",
+      "description": "Adapter used by test fixtures that provide an isolated manager."
+    },
+    {
+      "symbol": "fray::FrayManager::_shutdown",
+      "kind": "variable",
+      "signature": "F_bool fray::FrayManager::_shutdown",
+      "description": "Whether shutdown has progressed past application queue termination; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::FrayManager::_shutdownPhase",
+      "kind": "variable",
+      "signature": "ShutdownPhase fray::FrayManager::_shutdownPhase",
+      "description": "Shutdown state and project ownership; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::FrayManager::_activeAnnouncementRevision",
+      "kind": "variable",
+      "signature": "F_ulonglong fray::FrayManager::_activeAnnouncementRevision",
+      "description": "Monotonic ordering for active-project announcements; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::FrayManager::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::FrayManager::_mutex",
+      "description": "Protects the project registry, ordering, closing state, shutdown state, and notifiers."
+    },
+    {
+      "symbol": "fray::FrayManager::_state",
+      "kind": "variable",
+      "description": "Application store owner used for database-bound work.",
+      "signature": "ApplicationStateManager fray::FrayManager::_state"
+    },
+    {
+      "symbol": "fray::FrayManager::_registry",
+      "kind": "variable",
+      "description": "Registry for project ownership and active selection.",
+      "signature": "projects::ProjectRegistry fray::FrayManager::_registry"
+    },
+    {
+      "symbol": "fray::FrayManager::_history",
+      "kind": "variable",
+      "description": "Coordinates application revisions and transactions.",
+      "signature": "ApplicationHistoryManager fray::FrayManager::_history"
+    },
+    {
+      "symbol": "fray::FrayManager::_styles",
+      "kind": "variable",
+      "description": "Coordinates native styles and workbench edits.",
+      "signature": "ApplicationStyleManager fray::FrayManager::_styles"
+    },
+    {
+      "symbol": "fray::FrayManager::_console",
+      "kind": "variable",
+      "description": "Owns Console delivery and entry tracking.",
+      "signature": "ConsoleManager fray::FrayManager::_console"
+    },
+    {
+      "symbol": "fray::FrayManager::_active",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::FrayManager::_active",
+      "description": "Process-wide guard against multiple live managers."
+    },
+    {
+      "symbol": "fray::FrayManager::handlePromptResponse",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::handlePromptResponse (const message::InData &incoming)",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when recorded; otherwise the envelope, decoding or choice validation error."
+        }
+      ],
+      "description": "Checks the sender, destination and payload before passing a decoded reply to the prompt manager, like checking the address on a returned envelope. See [fray::PromptManager::respond](ref:fray::PromptManager::respond) for choice validation.",
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed prompt response message."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::configuredIPC",
+      "kind": "function",
+      "signature": "ipc::IPCManager & fray::FrayManager::configuredIPC () const",
+      "description": "Retrieves the configured application transport. Application operations must not silently proceed without their IPC dependency. It checks the borrowed pointer before returning it, like verifying a courier is assigned. See [fray::FrayManager::setIPCManager](ref:fray::FrayManager::setIPCManager) for configuration.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If IPC has not been configured or has been released."
+        },
+        {
+          "title": "Return value",
+          "body": "Configured IPC manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::handleProjectMessage",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::handleProjectMessage (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Validates and dispatches a project message to its project queue. Project work must run independently on the correct project's worker. The dispatcher validates routing and posts a task, like forwarding an addressed work order. See [fray::projects::ProjectManager::handleProjectMessage](ref:fray::projects::ProjectManager::handleProjectMessage) for processing on the queue.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Layout, history, and close commands first pass through the application queue so their ordering reservations and project dispatch follow the same order as application edits."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed message to route."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager for asynchronous replies; must outlive queued work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::dispatchProjectMessage",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::dispatchProjectMessage (const message::InData &incoming, ipc::IPCManager &ipc, const std::string &actionUid)",
+      "description": "Dispatches a validated project message with an optional preordered action identity. The application worker can reserve a shared history order before forwarding a layout change. This posts the work to the project queue, like delivering a numbered work order. See [fray::FrayManager::handleProjectMessage](ref:fray::FrayManager::handleProjectMessage) for the application-queue entry point.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Close failures receive a reply; failed layout dispatch triggers an active-project resync."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed message to route."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager for asynchronous replies."
+        },
+        {
+          "name": "actionUid",
+          "detail": "Optional preordered layout action identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepCombinedHistory",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::stepCombinedHistory (const HistoryStep &request, ipc::IPCManager &ipc, F_ulong renderer)",
+      "description": "Coordinates an unscoped application and active-project history request. Independent journals need a common ordering without waiting for another worker. The coordinator exchanges guarded selections between queues, like comparing bookmarks before moving one. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for selection.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Each queue captures its own journal before the application queue compares action order. A changed database, project selection, or intervening project dispatch rejects the request rather than applying a stale decision. Missing renderer revisions cannot be safely ordered and are rejected."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "request",
+          "detail": "Validated combined history request."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager for independent results."
+        },
+        {
+          "name": "renderer",
+          "detail": "Destination renderer."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::announceActiveProject",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::announceActiveProject (ipc::IPCManager &ipc)",
+      "description": "Announces the most recently opened eligible project and its saved layout. The renderer needs a current project and layout when the active selection changes. It posts a snapshot from the project queue, like sending an updated workspace card. See [fray::FrayManager::watchRenames](ref:fray::FrayManager::watchRenames) for related notifications. Selects under _mutex, reads layout on the project thread, and queues renderer messages.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "An incrementing announcement revision accompanies even an empty selection so the renderer can order updates."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must outlive queued work and registered callbacks."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::watchProjectOpenings",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::watchProjectOpenings (ipc::IPCManager &ipc)",
+      "description": "Installs independent project-opening result and active-project announcements. Completed opens and restores must update requesters and the renderer without blocking their workers. The callback reacts to opening status changes, like a desk issuing a completion notice. See [fray::projects::sendProjectOpenResult](ref:fray::projects::sendProjectOpenResult) for the targeted result.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Restored projects with errors are reported to the main renderer; successful or still-open projects can trigger an active-project announcement."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must outlive queued work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::watchRenames",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::watchRenames (ipc::IPCManager &ipc)",
+      "description": "Installs callbacks forwarding project renames and resolved opening log tags. The renderer needs project identity updates as operations complete. These callbacks queue notifications, like sending address updates as they are recorded. See [fray::projects::projectRenamedFrame](ref:fray::projects::projectRenamedFrame) for the rename payload. Callbacks capture ipc by reference and are cleared on shutdown.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Shutdown-close notifications are also recorded by the Engine because the renderer may already be closing."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must outlive the callbacks."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::FrayManager",
+      "kind": "function",
+      "signature": "fray::FrayManager::FrayManager (const std::string &applicationId=\"Fray\")",
+      "description": "Constructs an uninitialized application manager. Dependencies must be assigned before local workers begin. The constructor retains the application identity, like naming an office before staffing it. See [fray::FrayManager::init](ref:fray::FrayManager::init) for worker startup.",
+      "parameters": [
+        {
+          "name": "applicationId",
+          "detail": "Identifier passed to projects."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::FrayManager",
+      "kind": "function",
+      "signature": "fray::FrayManager::FrayManager (const FrayManager &)=delete",
+      "description": "Copy construction is disabled because the manager owns running work. Duplicating worker and registry ownership would make cleanup ambiguous. The deleted constructor prevents copies, like prohibiting duplicate ownership of one office. See [fray::FrayManager::shutdown](ref:fray::FrayManager::shutdown) for cleanup.",
+      "parameters": [
+        {
+          "name": "(unnamed)",
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::operator=",
+      "kind": "function",
+      "signature": "FrayManager & fray::FrayManager::operator= (const FrayManager &)=delete",
+      "description": "Copy assignment is disabled because the manager owns running work. Replacing a live manager's resources by copying would make their ownership ambiguous. The deleted assignment prevents this, like prohibiting reassignment of an active office. See [fray::FrayManager::shutdown](ref:fray::FrayManager::shutdown) for cleanup.",
+      "parameters": [
+        {
+          "name": "(unnamed)",
+          "detail": ""
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::~FrayManager",
+      "kind": "function",
+      "signature": "fray::FrayManager::~FrayManager ()",
+      "description": "Shuts down owned work and releases the process-wide manager slot. Local workers and resources must be released before a new manager can claim the slot. Destruction invokes final cleanup and clears the guard, like closing an office before vacating it. The fallback can join active workers. See [fray::FrayManager::shutdown](ref:fray::FrayManager::shutdown) for details."
+    },
+    {
+      "symbol": "fray::FrayManager::setIPCManager",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setIPCManager (ipc::IPCManager &ipc)",
+      "description": "Assigns the application's borrowed IPC manager before initialization. Startup, restoration, and Engine-log delivery share one transport. This retains its address, like assigning one courier to the office. See [fray::FrayManager::stopConsoleDelivery](ref:fray::FrayManager::stopConsoleDelivery) for the delivery lifetime boundary.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If already configured, initialized, or shut down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive through application cleanup."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setTestLogManager",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setTestLogManager (logs::LogManager &manager)",
+      "description": "Adapts an isolated LogManager for tests that need independent lifecycle state. Production automatically uses the process-wide facade. See [fray::logs::LogFunctions::instance](ref:fray::logs::LogFunctions::instance).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If already configured, initialized, or shut down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "manager",
+          "detail": "Test manager that must outlive this application."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setApplicationStateFolder",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setApplicationStateFolder (const std::filesystem::path &folder)",
+      "description": "Configures the base folder for application state before initialization. The Engine needs a location for its database selection file and default database. The manager retains the path until opening state, like noting a cabinet's address before opening it. See [fray::FrayManager::openApplicationState](ref:fray::FrayManager::openApplicationState) for validation and database selection.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If the manager is initialized or shut down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Existing Engine directory; the selected database may be elsewhere."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setStartupFontReader",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setStartupFontReader (std::function< std::vector< std::string >()> reader)",
+      "description": "Selects the installed-font reader before startup begins. Font discovery belongs to the application, while tests can supply a controlled inventory. This passes the reader to the startup coordinator, like assigning a catalog to an inventory clerk. See [fray::StartupManager::setFontReader](ref:fray::StartupManager::setFontReader) for the lifecycle restriction.",
+      "parameters": [
+        {
+          "name": "reader",
+          "detail": "Function run on the font worker."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::init",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::init ()",
+      "description": "Initializes startup, workers, and the configured Engine log sink. Explicit setup allows dependencies to be configured before workers begin. It starts local workers and replays buffered logs, like opening an office after assigning its staff. See [fray::FrayManager::shutdown](ref:fray::FrayManager::shutdown) for cleanup. Call once on the controlling thread. IPC is optional for standalone work but must be configured before initialization for operations that use it. If a log sink is configured, IPC must be initialized first so replay can queue Console messages.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, or FAILED_START if dependencies, worker startup, or sink attachment fail."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::isInitialized",
+      "kind": "function",
+      "signature": "F_bool fray::FrayManager::isInitialized () const",
+      "description": "Reports whether initialization completed and shutdown has not begun. Callers need to distinguish a configured application from one ready to handle messages. It checks the local lifecycle state, like checking whether an office is staffed. See [fray::FrayManager::init](ref:fray::FrayManager::init) for startup. Call on the controlling thread.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the application is initialized and available."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::observeStartupReadiness",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::observeStartupReadiness (ProcessKind kind, F_ulong id, F_bool ready)",
+      "description": "Records an IPC readiness observation for startup. Startup needs independent neighbor reports without exposing its coordinator to the router. This forwards the observation like a report delivered to the startup desk. See [fray::StartupManager::observeReadiness](ref:fray::StartupManager::observeReadiness) for the asynchronous update.",
+      "parameters": [
+        {
+          "name": "kind",
+          "detail": "Neighbor process kind."
+        },
+        {
+          "name": "id",
+          "detail": "Neighbor instance."
+        },
+        {
+          "name": "ready",
+          "detail": "Whether the router considers the neighbor ready."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::startupMainPending",
+      "kind": "function",
+      "signature": "F_bool fray::FrayManager::startupMainPending () const",
+      "description": "Reports whether Main's initial startup queue must be retained. IPC must keep initial launch messages while Main has not yet reported readiness. This reads the startup coordinator's outbox label without exposing its other operations. See [fray::StartupManager::mainPending](ref:fray::StartupManager::mainPending) for the underlying state.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True until Main first reports readiness."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stopStartup",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::stopStartup ()",
+      "description": "Stops local startup workers before IPC is released. The startup coordinator may submit messages through IPC until its workers finish. This closes the startup desk before its mail slot is removed. See [fray::StartupManager::stop](ref:fray::StartupManager::stop) for local worker cleanup."
+    },
+    {
+      "symbol": "fray::FrayManager::startLoading",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::startLoading (const std::string &name, const std::string &version, const std::string &styleRegistry, const std::string &windowSizes)",
+      "description": "Starts the UI startup checklist and font scan without waiting for other processes. The application owns the startup policy while IPC only carries its outgoing messages. This connects the local coordinator to the transport, like giving a startup desk a mail slot. See [fray::StartupManager::start](ref:fray::StartupManager::start) for asynchronous event handling.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when local setup succeeds, otherwise FAILED_START. Later events are handled independently."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Public build name."
+        },
+        {
+          "name": "version",
+          "detail": "Application version."
+        },
+        {
+          "name": "styleRegistry",
+          "detail": "Initial window styles."
+        },
+        {
+          "name": "windowSizes",
+          "detail": "Initial native window sizes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::forwardLogEntry",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::forwardLogEntry (const logs::Entry &entry, ipc::IPCManager &ipc, F_bool includeLoading)",
+      "description": "Sends a prepared log line to the appropriate renderer windows. Live log display is separate from durable storage. The helper serializes and sends the prepared entry, like forwarding a copy of a filed report. See [fray::ConsoleManager::handleLogMessage](ref:fray::ConsoleManager::handleLogMessage) for incoming log handling.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "When included in an active loading window the frame is multicast and has no expiry; otherwise its queue lifetime is five seconds."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Prepared line to forward."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send it; must remain alive during the call."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::queueConsoleEntry",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::queueConsoleEntry (const logs::Entry &entry, ipc::IPCManager *ipc, F_bool includeLoading=true)",
+      "description": "Queues a prepared entry for Console delivery independently of persistence. Display should not wait for a disk write to finish. The Console worker forwards a copied entry, like placing a display card in a separate outbox. Submission is synchronized with Console shutdown before the borrowed IPC pointer is used. See [fray::FrayManager::forwardLogEntry](ref:fray::FrayManager::forwardLogEntry) for forwarding.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Prepared entry copied into the queue."
+        },
+        {
+          "name": "ipc",
+          "detail": "Non-null IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::recordCommand",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::recordCommand (const message::InData &incoming, ipc::IPCManager &ipc, F_bool received)",
+      "description": "Splits a stamped command into its disk log record and its Console entry, honoring the message's flags. Splitting the outputs lets disk retention and display be independently selected. The stamped UID ties the two copies together, like matching a report to its display card. See [fray::FrayManager::handleReceipt](ref:fray::FrayManager::handleReceipt) for later receipt updates. The record is written under the command's UID unless MESSAGE_FLAG_NO_LOG is set; the Console is sent a COMMAND_CONSOLE_ADD unless MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once; neither waits for the other or for delivery.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The Console entry shares the prepared log row's arrival time when a log record is prepared."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Command stamped with its UID."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "received",
+          "detail": "True when the Engine itself is the destination, so the entry is added as already received; false when a receipt from the destination is still to come."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::handleReceipt",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::handleReceipt (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Handles a MSG_RECEIPT: logs it under its own UID and tells the Console the original command arrived. Receipts update observed arrival independently of the original send, without proving command execution. The UID matches the receipt to its Console card, like attaching a delivery slip to an order. See [fray::FrayManager::recordCommand](ref:fray::FrayManager::recordCommand) for the original entry. The log record is skipped when the original had MESSAGE_FLAG_NO_LOG, and the Console message when it had MESSAGE_FLAG_NO_CONSOLE. A known entry gets a COMMAND_CONSOLE_UPDATE; if the Engine no longer holds the UID, a COMMAND_CONSOLE_ADD is sent instead, as already received, built from what the receipt carries. This is the only place a receipt becomes a Console message. Invalid receipts are logged and ignored.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "If the original Console entry is no longer retained, receipt metadata supplies a replacement entry."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Receipt from the destination process, carrying a Receipt payload."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::handleNotification",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::handleNotification (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Handles COMMAND_NOTIFY: logs the notification and adds it to the Console as a notification entry. Central recording keeps the Console and log representations based on the same notification. It validates and forwards the payload like checking a notice before filing it. See [fray::FrayManager::addNotification](ref:fray::FrayManager::addNotification) for shared recording. The log record is skipped when MESSAGE_FLAG_NO_LOG is set and the Console message when MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once. Invalid payloads are logged and ignored.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "A missing title or invalid protobuf payload is logged and ignored."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Notification stamped with its UID."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::addNotification",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::addNotification (ProcessKind sender, NotificationSeverity severity, const std::string &title, const std::string &description, const std::string &project, F_ulong flags, ipc::IPCManager &ipc, const std::string &uid=\"\", ProcessKind destination=PROCESS_KIND_ENGINE)",
+      "description": "Logs a notification and adds it to the Console, as handleNotification does for received ones. Shared content lets Engine-generated and received notifications use the same record. It prepares the two outputs like filing and displaying copies of one notice. See [fray::FrayManager::handleNotification](ref:fray::FrayManager::handleNotification) for received notifications. Safe from any thread; both go onto their own queues and return at once.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "An absent UID is generated locally; severity selects the stored log level."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "sender",
+          "detail": "Process the notification is attributed to."
+        },
+        {
+          "name": "severity",
+          "detail": "Notification severity."
+        },
+        {
+          "name": "title",
+          "detail": "Nonempty title."
+        },
+        {
+          "name": "description",
+          "detail": "Optional detail text."
+        },
+        {
+          "name": "project",
+          "detail": "Stable project ID, or empty for the application."
+        },
+        {
+          "name": "flags",
+          "detail": "Message flags selecting whether it is logged and shown in the Console."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "uid",
+          "detail": "Entry UID; empty generates a new one."
+        },
+        {
+          "name": "destination",
+          "detail": "Process the notification was addressed to."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::describeCommand",
+      "kind": "function",
+      "signature": "ConsoleEntry fray::FrayManager::describeCommand (const message::InData &incoming)",
+      "description": "Describes a command as a Console entry. The Console needs a readable entry before later receipts can update it. This copies routing metadata and marks the entry pending, like creating a tracking card. See [fray::FrayManager::recordCommand](ref:fray::FrayManager::recordCommand) for the caller.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The entry records multicast recipients when present and falls back to the numeric operation for unknown names."
+        },
+        {
+          "title": "Return value",
+          "body": "A pending command entry with its current timestamp in microseconds."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Command stamped with its UID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stopConsoleDelivery",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::stopConsoleDelivery ()",
+      "description": "Stops and drains Console delivery before its IPC manager is destroyed. Queued Console tasks borrow the IPC manager and must finish before it disappears. This closes the queue and joins its local worker, like closing an outbox before removing its courier. See [fray::FrayManager::beginConsoleShutdown](ref:fray::FrayManager::beginConsoleShutdown) for the nonjoining step. Call from the controlling thread, not from the Console worker."
+    },
+    {
+      "symbol": "fray::FrayManager::beginConsoleShutdown",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::beginConsoleShutdown ()",
+      "description": "Stops accepting Console deliveries while allowing its queued work to drain. Shutdown must prevent new deliveries while preserving already queued local work. It marks delivery stopping, releases the Engine-log transport, and shuts the queue, like closing an outbox to new cards. See [fray::FrayManager::consoleStopped](ref:fray::FrayManager::consoleStopped) for local progress."
+    },
+    {
+      "symbol": "fray::FrayManager::consoleStopped",
+      "kind": "function",
+      "signature": "F_bool fray::FrayManager::consoleStopped () const",
+      "description": "Returns whether the Console delivery worker has finished its local queue. Shutdown progression needs to check local delivery without joining an active worker. It queries the thread manager, like checking whether the outbox clerk has left. See [fray::FrayManager::beginConsoleShutdown](ref:fray::FrayManager::beginConsoleShutdown) for initiating the drain.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the local Console worker is no longer running."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::recordLogEntry",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::recordLogEntry (logs::Entry entry, ipc::IPCManager *ipc, F_bool includeLoading=true)",
+      "description": "Identifies a log entry and submits it independently to Console and persistence. A live Console entry and durable log record share prepared content but do not wait on one another. The manager prepares the entry and posts each selected output to its own queue, like filing and displaying copies of a report. See [fray::logs::LogFunctions::persist](ref:fray::logs::LogFunctions::persist) for storage routing. Application writes are submitted before Console delivery so a subsequent history request sees them.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Unstamped log entry."
+        },
+        {
+          "name": "ipc",
+          "detail": "Optional IPC manager used for Console delivery."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stopEngineLogForwarding",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::stopEngineLogForwarding ()",
+      "description": "Stops forwarding newly captured Engine logs while retaining disk logging. Shutdown must stop Engine-log delivery without disabling persistence or other IPC work. It disables forwarding without releasing the shared transport, like closing a delivery window while filing continues. See [fray::FrayManager::stopConsoleDelivery](ref:fray::FrayManager::stopConsoleDelivery) for draining already queued deliveries. Safe from any thread; an in-flight recording may still queue delivery, and the IPC manager must remain alive until Console delivery has stopped."
+    },
+    {
+      "symbol": "fray::FrayManager::recordEngineLog",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::recordEngineLog (const F_char *level, F_long thread, const logs::LogSource &source, const F_char *text, ipc::IPCManager *ipc, F_ulonglong arrivedUs=0, F_bool consoleVisible=true)",
+      "description": "Prepares an Engine log line and independently queues Console delivery and persistence. Engine-originated logs need the same shared recording path as other entries. It assembles metadata into an entry and submits it, like filling out a standard report. See [fray::FrayManager::recordLogEntry](ref:fray::FrayManager::recordLogEntry) for queueing.",
+      "parameters": [
+        {
+          "name": "level",
+          "detail": "Log severity."
+        },
+        {
+          "name": "thread",
+          "detail": "Originating thread identifier."
+        },
+        {
+          "name": "source",
+          "detail": "Log source identity."
+        },
+        {
+          "name": "text",
+          "detail": "Log text."
+        },
+        {
+          "name": "ipc",
+          "detail": "Optional non-owning IPC manager; null stores without forwarding."
+        },
+        {
+          "name": "arrivedUs",
+          "detail": "Captured arrival time in microseconds, or zero to stamp now."
+        },
+        {
+          "name": "consoleVisible",
+          "detail": "Whether this entry may be delivered to the Console."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::openApplicationState",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::openApplicationState ()",
+      "description": "Opens the application directory and its default state namespace. Application preferences and session state need an authoritative database. The manager opens the selected or default database, validates it and supplies missing defaults, like preparing a central filing cabinet. See [fray::FrayManager::setApplicationStateFolder](ref:fray::FrayManager::setApplicationStateFolder) for the base folder and [fray::FrayManager::switchApplicationState](ref:fray::FrayManager::switchApplicationState) for selecting an existing database.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file or state opening error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::switchApplicationState",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::switchApplicationState (const std::filesystem::path &path)",
+      "description": "Selects and persists an existing application database without replacing active state on failure. The user can choose a different authoritative application store without losing the current one on validation failure. The manager validates the absolute path and stages the switch, like checking a replacement cabinet before moving files. See [fray::ApplicationStateManager::switchApplicationStateLocked](ref:fray::ApplicationStateManager::switchApplicationStateLocked) for staging. Previously borrowed application state references become invalid after a successful switch.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Existing application database file."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::applicationStatePath",
+      "kind": "function",
+      "signature": "std::filesystem::path fray::FrayManager::applicationStatePath ()",
+      "description": "Returns the currently open application database path. Preference displays need the actual selected database location. This reads the path under the manager lock, like checking the active cabinet's label. See [fray::FrayManager::switchApplicationState](ref:fray::FrayManager::switchApplicationState) for selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Database path, or an empty path if application state is not open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::applicationHistoryEpoch",
+      "kind": "function",
+      "signature": "F_ulonglong fray::FrayManager::applicationHistoryEpoch ()",
+      "description": "Identifies the current application database selection within this Engine session. Queued cross-scope history work must not apply after a database switch. The counter changes when ownership switches, like a generation number on a filing cabinet. See [fray::FrayManager::switchApplicationState](ref:fray::FrayManager::switchApplicationState) for database selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current selection generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::readApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::readApplicationPreferences (ApplicationPreferences &output)",
+      "description": "Reads an authoritative application preferences snapshot. Consumers need a consistent set of saved preferences and the current database path. Values are read under the manager lock before the output is populated, like copying a complete settings card. See [fray::FrayManager::resetApplicationPreferences](ref:fray::FrayManager::resetApplicationPreferences) for resetting values.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "output",
+          "detail": "Receives the complete snapshot on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::openState",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::openState (const std::string &name)",
+      "description": "Opens an additional application state namespace. Application features can keep separate state tables in the same owned files. The manager creates and retains a state manager under lock, like adding another drawer to a cabinet. See [fray::FrayManager::state](ref:fray::FrayManager::state) for borrowing an open namespace.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success or if already open; otherwise a state opening error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::state",
+      "kind": "function",
+      "signature": "state::StateManager & fray::FrayManager::state (const std::string &name)",
+      "description": "Returns a borrowed reference to an open application state namespace. Callers may need direct access to an existing namespace without transferring ownership. The manager looks it up under lock and returns its owned object, like lending access to a cabinet drawer. A successful database switch also invalidates the reference. See [fray::FrayManager::openState](ref:fray::FrayManager::openState) for opening.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If the namespace is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "Open state manager; the caller must coordinate its lifetime with shutdown."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to find."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::set",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::set (const std::string &key, const T &value)",
+      "description": "Writes a value in the default application state namespace. Application features need typed persistence without finding the default namespace themselves. The manager looks up the open state and delegates the write, like placing a labeled value in the default drawer. See [fray::state::StateManager::set](ref:fray::state::StateManager::set|F_err fray::state::StateManager::set (const std::string &key, const std::string &value)) for supported values.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Value type supported by StateManager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to write."
+        },
+        {
+          "name": "value",
+          "detail": "Value to persist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::get",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::get (const std::string &key, T &value)",
+      "description": "Reads a value from the default application state namespace. Application features need typed access to persisted values. The manager looks up the open state and delegates the read, like retrieving a labeled value from the default drawer. See [fray::state::StateManager::get](ref:fray::state::StateManager::get|F_err fray::state::StateManager::get (const std::string &key, std::string &value)) for supported values.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Value type supported by StateManager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to read."
+        },
+        {
+          "name": "value",
+          "detail": "Receives the value on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::readApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::readApplicationWorkspace (std::optional< history::Node > &head, F_ulonglong &epoch)",
+      "description": "Reads the selected database's projectless workspace history head. Workspace synchronization needs the document and database generation from the same selection. The manager copies the current bookmark under its lock, like reading a card and cabinet label together. See [fray::FrayManager::recordApplicationWorkspace](ref:fray::FrayManager::recordApplicationWorkspace) for guarded edits.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "head",
+          "detail": "Receives the current document node, or empty for a new database."
+        },
+        {
+          "name": "epoch",
+          "detail": "Receives the selected database generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::recordApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::recordApplicationWorkspace (const std::string &before, const std::string &after, F_ulonglong epoch)",
+      "description": "Records one projectless workspace edit in the selected application database. A delayed edit must not overwrite a newer document or enter a different database. The transaction verifies the prior document and generation, then records a baseline and edit as needed, like filing a revised workspace card alongside its previous version. See [fray::FrayManager::readApplicationWorkspace](ref:fray::FrayManager::readApplicationWorkspace) for the database generation. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid input, stale state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Serialized document on which the edit was based."
+        },
+        {
+          "name": "after",
+          "detail": "Serialized document after the edit."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the editor."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::stepApplicationWorkspace (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, std::optional< history::Node > &restored)",
+      "description": "Applies a previously selected projectless workspace history action. A queued decision must not change a workspace after its database or active project changes. The transaction checks the captured generation, project and journal stamp before moving the bookmark, like validating a work order before changing its filing position. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for selecting the action. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured workspace action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the authoritative destination node on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::changeApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::changeApplicationPreferences (const ApplicationPreferenceChange &change)",
+      "description": "Applies one preference change and records its before and after snapshots. Undo needs durable preference values without treating a database switch as an edit. The transaction validates the request, saves a baseline if needed, and records the new card, like filing settings alongside a journal entry. See [fray::FrayManager::stepApplicationPreferences](ref:fray::FrayManager::stepApplicationPreferences). Invoke on the application queue; selecting a database is handled separately.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid request, state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "change",
+          "detail": "One preference change or reset request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::stepApplicationPreferences (F_bool redo, F_bool &changed, const history::Step *selected=nullptr, F_ulonglong selectionEpoch=0, const std::optional< F_longlong > &expectedChanges=std::nullopt, const std::optional< std::string > &expectedProjectId=std::nullopt)",
+      "description": "Restores the preceding or following application preference snapshot. Preferences and their journal head must move together during history navigation. The transaction moves the bookmark and replaces its settings card, like reopening a saved form. See [fray::FrayManager::changeApplicationPreferences](ref:fray::FrayManager::changeApplicationPreferences) for recording. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "changed",
+          "detail": "Set true only when a snapshot was restored."
+        },
+        {
+          "name": "selected",
+          "detail": "Optional previously selected action to apply without selecting again."
+        },
+        {
+          "name": "selectionEpoch",
+          "detail": "Database generation captured when the action was selected."
+        },
+        {
+          "name": "expectedChanges",
+          "detail": "Optional connection counter captured with the selection."
+        },
+        {
+          "name": "expectedProjectId",
+          "detail": "Active project identity to verify, or empty string for no active project; omitted for scoped history."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::resetApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::resetApplicationPreferences ()",
+      "description": "Resets application preferences as one undoable change. A reset must preserve unrelated state and record its previous values. The helper submits a reset to the transactional preference writer, like filing a default settings card. See [fray::FrayManager::changeApplicationPreferences](ref:fray::FrayManager::changeApplicationPreferences) for persistence.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::applicationHistory",
+      "kind": "function",
+      "signature": "history::HistoryManager fray::FrayManager::applicationHistory ()",
+      "description": "Returns a history manager borrowing the open application state store. Application-level history must remain separate from each project's journal and follow database switches. This opens a journal in the current application cabinet using the same storage as project history. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for recording and navigation. Use on the application queue, and do not retain the manager across a database switch or shutdown.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If the application state is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "History manager borrowing the current application state store."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::loadNativeComponentVariants",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::loadNativeComponentVariants (std::string &contents, F_ulonglong *epoch=nullptr)",
+      "description": "Loads the application-wide native component variant registry. Native variants need a persistent application-level file. The manager completes any pending replacement before reading the file or creating the default registry, like finishing an interrupted filing job before retrieving the catalog. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a recovery, database, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "contents",
+          "detail": "Receives the saved registry."
+        },
+        {
+          "name": "epoch",
+          "detail": "Optional output for the selected database generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::loadWindowSizes",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::loadWindowSizes (std::string &contents)",
+      "description": "Loads normal window dimensions independently of style history. Window sizes must survive restarts without making resize events undoable. The separate Engine-owned file acts like a current measurement card. See [fray::FrayManager::saveWindowSizes](ref:fray::FrayManager::saveWindowSizes) for updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "contents",
+          "detail": "Receives the saved size document, or an empty object before the first resize."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::saveWindowSizes",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::saveWindowSizes (const WindowSizes &sizes)",
+      "description": "Saves checked normal window dimensions without recording application history. Resize observations need their own durable current values rather than a stream of undo steps. The atomic file writer replaces the measurement card. See [fray::style::saveStyleFile](ref:fray::style::saveStyleFile) for the file operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a validation or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "sizes",
+          "detail": "Dimensions received from Main."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::saveNativeComponentVariants",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::saveNativeComponentVariants (const std::string &before, const std::string &contents, F_ulonglong epoch)",
+      "description": "Records and saves an application-wide native component variant edit. The shared file and its history must survive failures without overwriting newer edits. A guarded transaction stages the replacement before completing the file work order. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked) for recovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale state, recovery, database, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Registry contents on which the edit was based."
+        },
+        {
+          "name": "contents",
+          "detail": "Complete edited registry contents."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the renderer."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::readApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::readApplicationStyleWorkbench (std::optional< history::Node > &head, std::string &drafts, F_ulonglong &epoch, std::string *styles=nullptr)",
+      "description": "Reads comparison columns and their retained unfinished drafts. Drafts must survive removed columns and restarts without making each keystroke an undo step. This reads the journal bookmark and its separate scratchpad together, like checking a desk and its notes. See [fray::FrayManager::recordApplicationStyleWorkbench](ref:fray::FrayManager::recordApplicationStyleWorkbench) for guarded updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "head",
+          "detail": "Current columns, or empty before the first column change."
+        },
+        {
+          "name": "drafts",
+          "detail": "Retained draft document, or empty before the first draft update."
+        },
+        {
+          "name": "epoch",
+          "detail": "Selected application database generation."
+        },
+        {
+          "name": "styles",
+          "detail": "Optional destination for the recovered shared registry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::recordApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::recordApplicationStyleWorkbench (const std::string &before, const std::string &after, const std::string &draftsBefore, const std::string &draftsAfter, F_ulonglong epoch, const std::string &stylesBefore=\"\", const std::string &stylesAfter=\"\")",
+      "description": "Records comparison column changes and independently persists unfinished drafts. Draft edits should survive restart but must not each become a shared undo action. A guarded transaction files changed columns in history and updates the scratchpad atomically, like saving a journal entry alongside its loose notes. Coordinated style edits link both revisions and stage their file recovery in that same transaction. See [fray::FrayManager::readApplicationStyleWorkbench](ref:fray::FrayManager::readApplicationStyleWorkbench) for the current documents. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid input, stale state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Previous serialized columns."
+        },
+        {
+          "name": "after",
+          "detail": "Updated serialized columns."
+        },
+        {
+          "name": "draftsBefore",
+          "detail": "Previous serialized drafts, or empty before the first save."
+        },
+        {
+          "name": "draftsAfter",
+          "detail": "Updated serialized drafts."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the editor."
+        },
+        {
+          "name": "stylesBefore",
+          "detail": "Expected shared registry for a coordinated edit, or empty for a layout-only edit."
+        },
+        {
+          "name": "stylesAfter",
+          "detail": "Edited shared registry, or empty for a layout-only edit."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepApplicationStyleGroup",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::stepApplicationStyleGroup (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &stylesBefore, const std::string &columnsBefore, std::vector< history::Node > &restored)",
+      "description": "Restores linked styles and slot layout as one guarded history action. Neither bookmark may move alone, and the shared file needs the existing durable recovery intent. The transaction moves both cards and stages their file replacement. See [fray::history::HistoryManager::applyGroup](ref:fray::history::HistoryManager::applyGroup). Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection, database, recovery, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured linked action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Captured application database generation."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project."
+        },
+        {
+          "name": "stylesBefore",
+          "detail": "Displayed synchronized registry."
+        },
+        {
+          "name": "columnsBefore",
+          "detail": "Displayed synchronized slot layout."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives both destination nodes after successful recovery."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepApplicationStyleWorkbench",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::stepApplicationStyleWorkbench (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &before, std::optional< history::Node > &restored)",
+      "description": "Applies a selected comparison-column history action without replacing newer drafts. Column undo must not roll back text being edited in the separate scratchpad. The transaction moves the guarded bookmark while leaving its notes intact. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for selecting the action. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured history action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "before",
+          "detail": "Displayed, synchronized column document."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the authoritative destination node on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::stepApplicationStyles",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::stepApplicationStyles (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, const std::string &before, std::optional< history::Node > &restored)",
+      "description": "Applies a selected style-history step and replaces the shared registry. A delayed selection or externally changed file must not overwrite newer styles. The transaction advances history and records a recoverable file work order before replacement. See [fray::ApplicationStateManager::recoverNativeStylesLocked](ref:fray::ApplicationStateManager::recoverNativeStylesLocked). Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection, recovery, or file error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured style action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "before",
+          "detail": "Registry displayed when the history request was sent."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the destination node after successful replacement."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::requestShutdown",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::requestShutdown ()",
+      "description": "Starts or retries Engine-owned shutdown without joining any worker. Accepted local work and project closes must progress without blocking a process on another. The manager marks shutdown, stops new application work, cancels prompts and advances local state, like starting a closing checklist. See [fray::FrayManager::advanceShutdown](ref:fray::FrayManager::advanceShutdown) for progression. Previously accepted application work drains; new application work is rejected."
+    },
+    {
+      "symbol": "fray::FrayManager::advanceShutdown",
+      "kind": "function",
+      "signature": "ShutdownPhase fray::FrayManager::advanceShutdown ()",
+      "description": "Advances shutdown using only local state and nonblocking queue operations. Pending project and console-independent work must be tracked without joining active workers. The manager snapshots projects, queues closes or cancellations and checks worker progress, like revisiting a closing checklist. A stuck project can keep shutdown in progress. See [fray::FrayManager::shutdownPhase](ref:fray::FrayManager::shutdownPhase) for observation. Pending opens, closes and worker termination are checked independently.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current shutdown phase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::shutdownPhase",
+      "kind": "function",
+      "signature": "ShutdownPhase fray::FrayManager::shutdownPhase ()",
+      "description": "Reads shutdown progress without advancing it. Callers need to observe the Engine's local shutdown state separately from triggering work. It reads the phase under the manager lock, like checking a closing checklist. See [fray::FrayManager::advanceShutdown](ref:fray::FrayManager::advanceShutdown) for progression.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current Engine-local shutdown phase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::shutdown",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::shutdown ()",
+      "description": "Releases local workers after shutdown is ready. Final teardown must join owned local workers before their resources disappear. It shuts queues, joins workers, closes state, and detaches the log sink before stopping log writes, like clearing an office after its staff leaves. See [fray::FrayManager::advanceShutdown](ref:fray::FrayManager::advanceShutdown) for the normal nonblocking progression. The normal Engine path calls this only after advanceShutdown reports ready. If an owner destroys the manager early, this safety fallback joins its active local workers. Call on the controlling thread, never from a worker being joined."
+    },
+    {
+      "symbol": "fray::FrayManager::cancelPrompts",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::cancelPrompts (const std::string &reason, F_bool closing=false)",
+      "description": "Completes outstanding prompts as dismissed with an error through [fray::PromptManager::cancel](ref:fray::PromptManager::cancel). Pending user choices need a local outcome when the requester can no longer continue. The manager marks incomplete responses dismissed and can reject new requests, like cancelling unanswered numbered questions. See [fray::FrayManager::takePromptResponse](ref:fray::FrayManager::takePromptResponse) for consumption.",
+      "parameters": [
+        {
+          "name": "reason",
+          "detail": "Error text placed in each incomplete response."
+        },
+        {
+          "name": "closing",
+          "detail": "Whether to reject future prompt requests."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::takePromptResponse",
+      "kind": "function",
+      "signature": "F_bool fray::FrayManager::takePromptResponse (F_ulonglong requestId, PromptResponse &response)",
+      "description": "Consumes a completed prompt response through [fray::PromptManager::takeResponse](ref:fray::PromptManager::takeResponse). A response arrives independently of the original request and should be consumed only once. The manager moves out a completed response and erases its record, like collecting an answered question. See [fray::FrayManager::requestPrompt](ref:fray::FrayManager::requestPrompt) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if a completed response was removed; false if missing or incomplete."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "requestId",
+          "detail": "Message ID returned by requestPrompt."
+        },
+        {
+          "name": "response",
+          "detail": "Receives the response on success; unchanged otherwise."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::applicationId",
+      "kind": "function",
+      "signature": "const std::string & fray::FrayManager::applicationId () const",
+      "description": "Returns the application identifier by reference. Project and state operations share the manager's application identity. This borrows the stored identifier, like reading an office label. The manager must outlive the reference. See [fray::FrayManager::openProject](ref:fray::FrayManager::openProject) for its use.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Borrowed application identifier."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::postApplication",
+      "kind": "function",
+      "signature": "F_bool fray::FrayManager::postApplication (std::function< F_void()> task)",
+      "description": "Posts work to the application thread without waiting for it. Application work must run independently of routing and project workers. The manager posts a marked task to its queue, like placing work in the application desk's inbox. Acceptance is not completion. See [fray::FrayManager::requestShutdown](ref:fray::FrayManager::requestShutdown) for queue shutdown.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if accepted, false if the queue has shut down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "task",
+          "detail": "Work to enqueue."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::handleApplicationMessage",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::handleApplicationMessage (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Routes an incoming Engine message, dispatching project work asynchronously. The Engine must validate and route requests without requiring processes to wait for each other. It dispatches each recognized command to local state or a worker queue, like a central sorting desk. See [fray::FrayManager::handleProjectMessage](ref:fray::FrayManager::handleProjectMessage) for project-scoped work. Called by the Engine message thread; may stop IPC or enqueue application work.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "A quit begins local shutdown, prompt replies update pending state, and project creation is posted to the application queue. An explicitly scoped application-preferences history step also runs there. No send guarantees that another process received or executed the message."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed incoming message."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used for replies; must outlive queued work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::requestPrompt",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::requestPrompt (ipc::IPCManager &ipc, const PromptRequest &request, F_ulonglong &requestId)",
+      "description": "Sends a renderer prompt and tracks its response through [fray::PromptManager::request](ref:fray::PromptManager::request). A user choice arrives independently of the function that requested it. The method validates and records the request before sending, like filing a numbered question. See [fray::FrayManager::takePromptResponse](ref:fray::FrayManager::takePromptResponse) for consuming a completed response.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Invalid or shutdown-time requests are rejected; a synchronous send failure removes the pending entry."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE if locally queued, otherwise the original prompt, framing or submission error. Only success updates requestId."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send the request."
+        },
+        {
+          "name": "request",
+          "detail": "Prompt with a nonblank title and nonblank labeled buttons."
+        },
+        {
+          "name": "requestId",
+          "detail": "Receives the generated message ID only on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::openProject",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::openProject (const std::string &path, files::ConflictChoice choice=files::ConflictChoice::Ask, F_bool cancelOnDatabaseConflict=false, files::OpenMode mode=files::OpenMode::OpenOrCreate, std::optional< OpeningOrigin > origin=std::nullopt, std::optional< F_size > restoreOrder=std::nullopt, const std::string &expectedId=\"\")",
+      "description": "Queues a project open on its own worker. Project opening and possible conflict resolution must not block other processes or project workers. The manager registers project and log queues, then posts the open and records its eventual status, like assigning a work order to a new desk. Queue acceptance is not completion. See [fray::FrayManager::openingStatus](ref:fray::FrayManager::openingStatus) for the result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, or an immediate validation or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        },
+        {
+          "name": "choice",
+          "detail": "Folder/archive conflict policy."
+        },
+        {
+          "name": "cancelOnDatabaseConflict",
+          "detail": "Whether to cancel a pending database choice automatically."
+        },
+        {
+          "name": "mode",
+          "detail": "Whether to open, create, or resolve an existing folder."
+        },
+        {
+          "name": "origin",
+          "detail": "Optional message origin for publishing the eventual result."
+        },
+        {
+          "name": "restoreOrder",
+          "detail": "Optional saved ordering used for startup restoration."
+        },
+        {
+          "name": "expectedId",
+          "detail": "Optional saved identity that a restored project must match."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::openingStatus",
+      "kind": "function",
+      "signature": "std::optional< OpeningStatus > fray::FrayManager::openingStatus (const std::string &path)",
+      "description": "Reads the latest project-open state for a folder or archive path. An open may still be running after its initial queue submission. The manager resolves the path and copies its status under lock, like checking a work-order card. See [fray::FrayManager::openProject](ref:fray::FrayManager::openProject) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The open state, or nullopt if no open was queued for that path."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setOpeningNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setOpeningNotifier (std::function< F_void(const OpeningStatus &)> notifier)",
+      "description": "Installs a publisher for completed project-open states. Observers need to react when independent project work finishes. The manager stores a notifier under lock for later invocation, like registering a completion notice. See [fray::FrayManager::openingStatus](ref:fray::FrayManager::openingStatus) for status snapshots.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Publisher invoked outside the manager lock; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::databaseCandidates",
+      "kind": "function",
+      "signature": "std::vector< std::string > fray::FrayManager::databaseCandidates (const std::string &name)",
+      "description": "Lists candidate databases for an opening project. A database conflict can require a user choice before an open proceeds. The manager locates the project and returns its candidates, like listing available files for selection. See [fray::FrayManager::resolveDatabase](ref:fray::FrayManager::resolveDatabase) for a choice.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Candidate paths, or an empty vector if no matching project or candidates exist."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::resolveDatabase",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::resolveDatabase (const std::string &name, const projects::DatabaseChoice &choice)",
+      "description": "Queues a database choice on the project thread. Applying a choice belongs to the project worker, not the caller's thread. The manager posts the decision and tracks its result, like sending a selection to a project desk. See [fray::FrayManager::openingDecisionStatus](ref:fray::FrayManager::openingDecisionStatus) for completion. Inspect [openingDecisionStatus()](ref:fray::FrayManager::openingDecisionStatus) for its eventual result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, PROJECT_AMBIGUOUS for an ambiguous name, or FAILED_OPEN_PROJECT for lookup or queue failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        },
+        {
+          "name": "choice",
+          "detail": "Database selection to apply."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::cancelProject",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::cancelProject (const std::string &name)",
+      "description": "Queues cancellation of a pending open and retires it after cancellation. A conflicted open must be cancellable without waiting on its project worker. The manager queues a cancel decision and tracks its outcome, like withdrawing an unfinished work order. See [fray::FrayManager::openingDecisionStatus](ref:fray::FrayManager::openingDecisionStatus) for completion. Inspect [openingDecisionStatus()](ref:fray::FrayManager::openingDecisionStatus) for its eventual result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, PROJECT_AMBIGUOUS for an ambiguous name, or FAILED_OPEN_PROJECT for lookup or queue failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::openingDecisionStatus",
+      "kind": "function",
+      "signature": "std::optional< OpeningDecisionStatus > fray::FrayManager::openingDecisionStatus (const std::string &path)",
+      "description": "Reads the latest queued database-choice action for a project path. Callers need an independent result after a choice or cancellation was queued. The manager copies the recorded action and optional result, like checking a decision card. See [fray::projects::ProjectRegistry::queueOpeningDecision](ref:fray::projects::ProjectRegistry::queueOpeningDecision) for submission. The result remains available after cancellation until the path is opened again.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current action and optional result, or nullopt if no action has been queued for this path."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::project",
+      "kind": "function",
+      "signature": "projects::ProjectManager & fray::FrayManager::project (const std::string &name)",
+      "description": "Returns a non-owning reference to an open project under registry lookup. Callers can access a registered project without taking ownership of it. Lookup enforces a unique match before returning the borrowed object, like lending access to an indexed project file. See [fray::projects::ProjectRegistry::lookup](ref:fray::projects::ProjectRegistry::lookup) for matching rules. The reference is valid only while the project remains registered.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::invalid_argument If the name is ambiguous. std::out_of_range If the project is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "Matching open project."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setClosingNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setClosingNotifier (std::function< F_void(const ProjectClosingStatuses &)> notifier)",
+      "description": "Installs a nonblocking pending-close snapshot notifier and sends its initial snapshot. Observers need current and subsequent closing status even if project workers stall. The manager stores the notifier and publishes a snapshot under lock, like subscribing to a central tracking board. See [fray::projects::ProjectRegistry::publishClosingLocked](ref:fray::projects::ProjectRegistry::publishClosingLocked) for later updates.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback invoked under _mutex; it must only queue work and must not reenter this manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setRenameNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setRenameNotifier (RenameNotifier notifier)",
+      "description": "Installs the rename callback under _mutex unless the manager is marked shut down. Consumers need notifications when a project's registered path changes. The manager retains the callback for later invocation, like subscribing to address-change notices. See [fray::projects::ProjectRegistry::rekey](ref:fray::projects::ProjectRegistry::rekey) for publication.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving project ID, new path key, and name; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setRenameFailureNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setRenameFailureNotifier (std::function< F_void(const std::string &)> notifier)",
+      "description": "Installs a notifier for asynchronously failed project renames. A failure after queue submission needs an independent notification. The manager stores the callback for the failed project's identity, like subscribing to failure notices. See [fray::projects::ProjectRegistry::notifyRenameFailure](ref:fray::projects::ProjectRegistry::notifyRenameFailure) for publication.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving the stable project ID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setShutdownCloseNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setShutdownCloseNotifier (std::function< F_void(const std::string &name, const std::string &id, F_err result, F_bool packaged, const std::string &path)> notifier)",
+      "description": "Installs the callback reporting projects closed by shutdown, under _mutex unless the manager is marked shut down. Shutdown observers need each project's close result and resulting path. The callback is retained for the project worker to invoke, like registering for closing notices. See [fray::FrayManager::advanceShutdown](ref:fray::FrayManager::advanceShutdown) for progression.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving name, ID, result, packaged flag and path; empty clears it. It runs on a project worker and must only queue work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::setLogResolvedNotifier",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::setLogResolvedNotifier (std::function< F_void(const std::string &openingTag, const std::string &id)> notifier)",
+      "description": "Installs the opening-log resolution callback under _mutex unless the manager is marked shut down. Observers need to relate temporary opening logs to the stable project identity. The manager retains a callback carrying both labels, like issuing a replacement claim ticket. See [fray::projects::ProjectRegistry::recordOpen](ref:fray::projects::ProjectRegistry::recordOpen) for resolution.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving the temporary opening tag and project ID; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::requestCloseProject",
+      "kind": "function",
+      "signature": "F_void fray::FrayManager::requestCloseProject (const std::string &target, F_bool package, std::function< F_void(const std::string &, F_err, F_bool)> completion)",
+      "description": "Queues a project close without waiting for completion. A requested close must run independently on the project worker. The manager queues the operation and reports its eventual outcome through the supplied completion, like assigning a closing order. See [fray::projects::ProjectRegistry::queueProjectClose](ref:fray::projects::ProjectRegistry::queueProjectClose) for dispatch.",
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Project path, unique bare name, or empty for the latest project."
+        },
+        {
+          "name": "package",
+          "detail": "Whether to package the project when closing."
+        },
+        {
+          "name": "completion",
+          "detail": "Callback receiving name or target, close result, and whether packaging occurred; runs on the project thread or caller on dispatch failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::closeProject",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::closeProject (const std::string &name)",
+      "description": "Queues a project close and removes its registry entry on success. The project should leave the registry only after a successful close. The manager posts close work and retains retired worker resources for later cleanup, like closing a desk before removing its directory entry. See [fray::FrayManager::closeStatus](ref:fray::FrayManager::closeStatus) for the eventual result. Retired workers are joined later, after they have stopped.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued or a closed entry was removed, otherwise a lookup or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name; a closed registered entry can also be removed."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::closeStatus",
+      "kind": "function",
+      "signature": "std::optional< projects::ProjectManager::CloseStatus > fray::FrayManager::closeStatus (const std::string &name)",
+      "description": "Reads the latest project close state, including after registry removal. Callers need to observe close completion after a project leaves the registry. The manager searches retained statuses by path or unique name, like checking a completed work-order archive. See [fray::FrayManager::closeProject](ref:fray::FrayManager::closeProject) for queueing.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Close state, or nullopt if no unique matching close is recorded."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::close",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::close ()",
+      "description": "Queues all open project closes independently; entries remain registered. Close-all should initiate work across projects without waiting for each worker. The manager tracks an aggregate and posts separate close tasks, like issuing closing orders to several desks. Acceptance is not completion. See [fray::FrayManager::closeAllStatus](ref:fray::FrayManager::closeAllStatus) for the aggregate result. Already queued closes are included; repeated calls while pending add any newly open projects.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when accepted, or FAILED_CLOSE_PROJECT if any dispatch was rejected."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::closeAllStatus",
+      "kind": "function",
+      "signature": "std::optional< projects::ProjectManager::CloseStatus > fray::FrayManager::closeAllStatus ()",
+      "description": "Reads the latest aggregate close state. Callers need to observe whether all queued project closes have finished. The manager copies the aggregate status under lock, like checking a shared closing checklist. See [fray::FrayManager::close](ref:fray::FrayManager::close) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Pending or completed state, or nullopt before the first close-all request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::restoreProjects",
+      "kind": "function",
+      "signature": "F_err fray::FrayManager::restoreProjects ()",
+      "description": "Queues restoration of the saved project session when enabled. Reopening the previous session must not block startup while projects open. The method validates saved identities and paths, then posts opens to the application queue. Session failures and individual project failures are queued for the main renderer without waiting for delivery. It acts like handing a saved list to a clerk. See [fray::FrayManager::watchProjectOpenings](ref:fray::FrayManager::watchProjectOpenings) for results.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If the IPC manager is not configured. Saved paths must be absolute and distinct, and the active identity must belong to the saved session. Session failures are queued for the renderer before returning; individual open failures are reported asynchronously."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE when restoration is disabled, absent, or queued; otherwise a state or dispatch error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::FrayManager::sendConsoleEntry",
+      "kind": "function",
+      "signature": "static F_void fray::FrayManager::sendConsoleEntry (Command operation, const ConsoleEntry &entry, ipc::IPCManager &ipc)",
+      "description": "Sends a Console entry to the Renderer without waiting; a dropped send is not retried. Console updates are delivered independently of the work that produced them. It serializes and queues an add or update frame, like mailing a display card. See [fray::FrayManager::recordCommand](ref:fray::FrayManager::recordCommand) for an entry producer.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The frame has a five-second queue lifetime and is not an acknowledgement of delivery."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "operation",
+          "detail": "COMMAND_CONSOLE_ADD or COMMAND_CONSOLE_UPDATE."
+        },
+        {
+          "name": "entry",
+          "detail": "Entry to send."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send the frame."
+        }
+      ]
+    }
+  ]
+}

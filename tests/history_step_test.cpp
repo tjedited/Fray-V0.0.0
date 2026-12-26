@@ -1,6 +1,6 @@
 #include "project_open_test_helper.hpp"
-#include "fray/fray_manager.hpp"
-#include "fray/project_message_handler.hpp"
+#include "fray/fray/fray_manager.hpp"
+#include "fray/fray/projects/project_message_handler.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -56,7 +56,7 @@ namespace
     }
 
     fray::HistoryRestored restored(
-        const fray::ProjectMessageResult& result)
+        const fray::projects::ProjectMessageResult& result)
     {
         assert(result.status == fray::errors::NONE && result.response);
         assert(result.response->operation == fray::COMMAND_HISTORY_RESTORED);
@@ -71,9 +71,8 @@ int main(int argc, char** argv)
     assert(argc == 2);
     fs::current_path(argv[1]);
     assert(std::freopen("step.log", "w", stdout));
-    fray::threads::ThreadManager appThreads;
-    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-    fray::FrayManager app(appThreads);
+    fray::logs::LogManager logManager;
+    fray::FrayManager app;
     app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     assert(openProjectForTest(app, "Steps") == fray::errors::NONE);
@@ -98,7 +97,7 @@ int main(int argc, char** argv)
     redone = restored(project.handleProjectMessage(step(fray::HISTORY_DIRECTION_REDO, 2)));
     assert(redone.revision() == 4);
     std::optional<fray::history::Node> old;
-    assert(project.history().find(fray::layoutDomain, 3, old) == fray::errors::NONE && old);
+    assert(project.history().find(fray::projects::layoutDomain, 3, old) == fray::errors::NONE && old);
 
     // The renderer's revision wins over the Engine's head, and a domain-scoped step ignores other domains.
     bool created = false;
@@ -107,7 +106,7 @@ int main(int argc, char** argv)
     auto scoped = restored(project.handleProjectMessage(step(fray::HISTORY_DIRECTION_UNDO, 4, "plugin:a")));
     assert(scoped.domain() == "plugin:a" && scoped.revision() == 1);
     auto global = restored(project.handleProjectMessage(step(fray::HISTORY_DIRECTION_UNDO, 4)));
-    assert(global.domain() == fray::layoutDomain && global.revision() == 2);
+    assert(global.domain() == fray::projects::layoutDomain && global.revision() == 2);
 
     // A revision the Engine never recorded is requested from the renderer, then the step finishes on arrival.
     auto pending = project.handleProjectMessage(step(fray::HISTORY_DIRECTION_UNDO, 7));

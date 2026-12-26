@@ -1,6 +1,6 @@
 #include "fray/logs/log_manager.hpp"
 #include "fray/logs/log_functions.hpp"
-#include "fray/ipc_manager.hpp"
+#include "fray/ipc/ipc_manager.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -26,9 +26,8 @@ int main(
 
         if (scenario == "--state-failure")
         {
-            fray::threads::ThreadManager threads;
-            fray::FrayManager app(threads);
-            fray::ipc::IPCManager ipc(threads, app);
+            fray::FrayManager app;
+            fray::ipc::IPCManager ipc(app);
             app.setApplicationStateFolder(failureRoot / "missing");
             app.setIPCManager(ipc);
             assert(ipc.init() == fray::errors::NONE);
@@ -50,7 +49,7 @@ int main(
             };
             assert(start() == fray::errors::FAILED_OPEN_STORE);
             assert(cleanups == 1 && app.applicationStatePath().empty() &&
-                   threads.runningNames().empty());
+                   fray::threads::runningNames().empty());
 
             fray::logs::LogStore failureStore;
             failureStore.setApplicationFolder(failureRoot / "logs");
@@ -79,9 +78,8 @@ int main(
             boost::asio::io_context io;
             boost::asio::ip::tcp::acceptor reserved(
                 io, {boost::asio::ip::tcp::v4(), 0});
-            fray::threads::ThreadManager threads;
-            fray::FrayManager app(threads);
-            fray::ipc::IPCManager ipc(threads, app);
+            fray::FrayManager app;
+            fray::ipc::IPCManager ipc(app);
             app.setApplicationStateFolder(failureRoot);
             app.setIPCManager(ipc);
             assert(ipc.init() == fray::errors::NONE);
@@ -110,7 +108,7 @@ int main(
             };
             assert(start() == fray::errors::FAILED_CREATE_TCP_SERVER);
             assert(cleanups == 1 && output == existing);
-            assert(app.applicationStatePath().empty() && threads.runningNames().empty());
+            assert(app.applicationStatePath().empty() && fray::threads::runningNames().empty());
 
             boost::asio::ip::tcp::acceptor rebound(io);
             rebound.open(boost::asio::ip::tcp::v4());
@@ -136,10 +134,9 @@ int main(
 
         if (scenario == "--shutdown-fallback")
         {
-            fray::threads::ThreadManager threads;
-            fray::FrayManager app(threads);
+            fray::FrayManager app;
             {
-                fray::ipc::IPCManager ipc(threads, app);
+                fray::ipc::IPCManager ipc(app);
                 app.setApplicationStateFolder(failureRoot);
                 app.setIPCManager(ipc);
                 assert(ipc.init() == fray::errors::NONE);
@@ -149,7 +146,7 @@ int main(
                 fray::logs::engineInfo("After IPC shutdown.");
                 assert(!app.applicationStatePath().empty());
             }
-            assert(app.applicationStatePath().empty() && threads.runningNames().empty());
+            assert(app.applicationStatePath().empty() && fray::threads::runningNames().empty());
             fray::logs::LogStore fallbackStore;
             fallbackStore.setApplicationFolder(failureRoot / "logs");
             fray::logs::Query afterShutdown;
@@ -164,74 +161,81 @@ int main(
 
     assert(argc == 2);
     {
-        fray::threads::ThreadManager threads;
-        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
+        fray::logs::LogManager logManager;
         fray::FrayManager app;
         fray::ipc::IPCManager ipc;
-        assert(app.init() == fray::errors::FAILED_START);
-        assert(threads.runningNames().empty());
         assert(ipc.init() == fray::errors::FAILED_START);
-        app.setThreadManager(threads);
         app.setTestLogManager(logManager);
         bool rejectedLogManagerReconfiguration = false;
         try { app.setTestLogManager(logManager); }
         catch (const std::logic_error&) { rejectedLogManagerReconfiguration = true; }
         assert(rejectedLogManagerReconfiguration);
         app.setIPCManager(ipc);
-        ipc.setThreadManager(threads);
         ipc.setFrayManager(app);
         assert(ipc.init() == fray::errors::NONE);
-        assert(threads.runningNames().empty());
+        assert(fray::threads::runningNames().empty());
+        const auto independent = fray::threads::spawn("independent", [](fray::threads::StopToken token)
+        {
+            token.waitFor(10s);
+        });
         assert(app.init() == fray::errors::NONE);
+        assert(fray::threads::running() > 1);
         bool rejectedReconfiguration = false;
         try { app.setIPCManager(ipc); }
         catch (const std::logic_error&) { rejectedReconfiguration = true; }
         assert(rejectedReconfiguration);
         rejectedReconfiguration = false;
-        try { ipc.setThreadManager(threads); }
+        try { ipc.setFrayManager(app); }
         catch (const std::logic_error&) { rejectedReconfiguration = true; }
         assert(rejectedReconfiguration);
         assert(ipc.init() == fray::errors::FAILED_START);
+        fray::message::FrameOptions probe{fray::PROCESS_KIND_ELECTRON_MAIN, fray::COMMAND_TEST};
+        probe.payload = "missing payload type";
+        assert(ipc.sendBuilt(probe) == fray::errors::INVALID_MESSAGE);
         ipc.shutdown();
+        probe.payload.clear();
+        assert(ipc.sendBuilt(probe) == fray::errors::IPC_QUEUE_STOPPED);
         app.shutdown();
-        assert(threads.runningNames().empty());
+        assert(fray::threads::running(independent));
+        assert(fray::threads::runningNames() == std::vector<std::string>{"independent"});
+        fray::threads::stopAll();
+        fray::threads::joinAll();
+        assert(fray::threads::runningNames().empty());
     }
     {
-        fray::threads::ThreadManager threads;
-        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
+        fray::logs::LogManager logManager;
         {
-            fray::FrayManager app(threads);
+            fray::FrayManager app;
             app.setTestLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             app.shutdown();
         }
         {
-            fray::FrayManager app(threads);
+            fray::FrayManager app;
             app.setTestLogManager(logManager);
             assert(app.init() == fray::errors::FAILED_START);
-            assert(threads.runningNames().empty());
+            assert(fray::threads::runningNames().empty());
         }
     }
     {
-        fray::threads::ThreadManager threads;
-        fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-        fray::FrayManager app(threads);
+        fray::logs::LogManager logManager;
+        fray::FrayManager app;
         app.setTestLogManager(logManager);
         {
-            fray::ipc::IPCManager ipc(threads, app);
+            fray::ipc::IPCManager ipc(app);
             app.setIPCManager(ipc);
             assert(app.init() == fray::errors::NONE);
         }
-        assert(threads.runningNames().empty());
+        assert(fray::threads::runningNames().empty());
     }
     {
-        fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager;
-        fray::FrayManager app(threads);
-        fray::ipc::IPCManager ipc(threads, app);
+        logManager.enableCapture();
+        fray::FrayManager app;
+        fray::ipc::IPCManager ipc(app);
         app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::FAILED_START);
-        assert(threads.runningNames().empty());
+        assert(fray::threads::runningNames().empty());
         app.setIPCManager(ipc);
         assert(ipc.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::NONE);
@@ -241,6 +245,9 @@ int main(
     {
         fray::logs::LogManager logManager;
         fray::logs::LogFunctions logs(logManager);
+        logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                   "Before capture: stdout only.");
+        logs.enableCapture();
         const F_long expectedThreadId = fray::logs::getThreadId();
         const fray::logs::LogSource expectedSource{fray::logs::LogSourceKind::project, "project-id"};
         {
@@ -257,6 +264,12 @@ int main(
         assert(fray::logs::currentLogSource().kind == fray::logs::LogSourceKind::application);
         {
             fray::logs::ConsoleSuppression suppressConsole;
+            {
+                fray::logs::ConsoleSuppression nested;
+                fray::logs::CaptureSuppression suppressCapture;
+                logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                           "Suppressed during startup.");
+            }
             logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
                        "Second buffered entry.");
         }
@@ -272,23 +285,22 @@ int main(
         assert(rejectedEmpty);
         std::vector<std::string> messages;
         std::vector<bool> visibility;
-        auto recorder = [&](const F_char *, const F_char* level, F_long thread,
-                const fray::logs::LogSource& source, const F_char* text, std::uint64_t arrivedUs,
-                bool consoleVisible)
+        auto recorder = [&](const fray::logs::CapturedLog& entry)
+        {
+            assert(entry.arrivedUs != 0);
+            if (messages.empty())
             {
-                assert(arrivedUs != 0);
-                if (messages.empty())
-                {
-                    assert(std::string(level) == "WRN");
-                    assert(thread == expectedThreadId && source == expectedSource);
-                }
-                messages.emplace_back(text);
-                visibility.push_back(consoleVisible);
-                if (messages.size() == 1 || messages.back() == "Attached entry.")
-                    logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                               "Recursive recorder diagnostic.");
-            };
+                assert(entry.level == "WRN");
+                assert(entry.thread == expectedThreadId && entry.source == expectedSource);
+            }
+            messages.push_back(entry.text);
+            visibility.push_back(entry.consoleVisible);
+            if (messages.size() == 1 || messages.back() == "Attached entry.")
+                logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                           "Recursive recorder diagnostic.");
+        };
         logManager.attach(recorder);
+        logs.enableCapture();
         bool rejectedDuplicate = false;
         try
         {
@@ -307,17 +319,17 @@ int main(
                                                      "Attached entry.", "Shutdown entry."}));
         assert((visibility == std::vector<bool>{true, false, true, true}));
         logManager.detach();
+        assert(!logs.captureEnabled());
     }
     {
         fray::logs::LogManager logManager;
         fray::logs::LogFunctions logs(logManager);
+        logs.enableCapture();
         std::vector<std::string> messages;
-        logManager.attach(
-            [&](const F_char*, const F_char*, F_long, const fray::logs::LogSource&, const F_char* text,
-                std::uint64_t, bool)
-            {
-                messages.emplace_back(text);
-            });
+        logManager.attach([&](const fray::logs::CapturedLog& entry)
+        {
+            messages.push_back(entry.text);
+        });
         std::thread producer([&]
         {
             logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
@@ -341,9 +353,8 @@ int main(
     std::this_thread::sleep_for(50ms);
 
     {
-        fray::threads::ThreadManager threads;
-        fray::FrayManager app(threads);
-        fray::ipc::IPCManager ipc(threads, app);
+        fray::FrayManager app;
+        fray::ipc::IPCManager ipc(app);
         fray::logs::setApplicationFolder(folder);
         app.setIPCManager(ipc);
         assert(ipc.init() == fray::errors::NONE);
@@ -361,7 +372,7 @@ int main(
             ipc.shutdown();
             ipc.shutdown();
             app.shutdown();
-            assert(threads.runningNames().empty());
+            assert(fray::threads::runningNames().empty());
             fray::logs::engineInfo("Post-detach marker.");
             fray::ipc::TCPServerSP rejected;
             assert(ipc.createTCPServer(fray::ipc::OS_SELECTED_PORT, rejected) == fray::errors::FAILED_CREATE_TCP_SERVER);

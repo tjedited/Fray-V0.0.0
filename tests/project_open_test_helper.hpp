@@ -1,7 +1,7 @@
 #ifndef FRAY_PROJECT_OPEN_TEST_HELPER_HPP
 #define FRAY_PROJECT_OPEN_TEST_HELPER_HPP
 
-#include "fray/fray_manager.hpp"
+#include "fray/fray/fray_manager.hpp"
 
 #include <chrono>
 #include <stdexcept>

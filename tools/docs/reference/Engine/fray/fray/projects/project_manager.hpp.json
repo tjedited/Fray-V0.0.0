@@ -1,0 +1,1231 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_manager.hpp",
+      "kind": "file",
+      "description": "Coordinates one project's files, state stores, watcher, and worker lifecycle. These resources need a single owner to stay consistent through opening, changes, and closing, like a coordinator managing a project workbench. See [fray::projects::ProjectManager](ref:fray::projects::ProjectManager)."
+    },
+    {
+      "symbol": "fray::projects::DatabaseChoice",
+      "kind": "struct",
+      "description": "Chooses an existing candidate database or a new database when opening is ambiguous. Multiple possible databases require an explicit choice instead of silently adopting one. This record carries the selection, like a marked choice on an opening form. See [fray::projects::ProjectManager::resolveDatabase](ref:fray::projects::ProjectManager::resolveDatabase) for applying it."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager",
+      "kind": "class",
+      "description": "Owns a project’s files, state stores, watcher and registered threads. These resources must remain coordinated as the project opens, changes name and closes. The manager orchestrates their lifecycle, like a coordinator looking after a project workbench. See [fray::projects::ProjectManager::open](ref:fray::projects::ProjectManager::open) to begin an opening attempt. Public operations synchronize their own mutable state unless they return a reference or expose queue-owned pendingStep. Opening, closing and file-change handling are intended for the project’s own thread; callers must keep borrowed references valid and coordinate their use."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::CloseStatus",
+      "kind": "struct",
+      "description": "The latest queued close and its result, once finished. Callers need to observe close progress without waiting for the worker. This snapshot pairs the in-progress flag with an optional result, like a work-order status. See [fray::projects::ProjectManager::closeStatus](ref:fray::projects::ProjectManager::closeStatus) for retrieval."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep",
+      "kind": "struct",
+      "description": "Undo/redo request waiting asynchronously for renderer-supplied revisions; used only on the project queue. A history step can need revisions the Engine has not yet recorded. This preserves the request until those revisions arrive, like holding a bookmark request for missing pages. See [fray::projects::stepHistory](ref:fray::projects::stepHistory) for processing."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameRequest",
+      "kind": "struct",
+      "description": "Rename arguments captured before the log worker suspends its session. Queued rename work needs the intended name and the observed file locations together. This record carries that snapshot, like a work order for moving a project. See [fray::projects::ProjectManager::refreshRenameRequest](ref:fray::projects::ProjectManager::refreshRenameRequest) for updates after external changes."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameStatus",
+      "kind": "struct",
+      "description": "The latest queued rename and its result, once finished. A managed rename may finish after the requesting call returns. This snapshot pairs the in-progress flag with an optional result, like a work-order status. See [fray::projects::ProjectManager::renameStatus](ref:fray::projects::ProjectManager::renameStatus) for retrieval."
+    },
+    {
+      "symbol": "fray::projects::layoutDomain",
+      "kind": "variable",
+      "signature": "const F_char* fray::projects::layoutDomain",
+      "description": "History domain used for the default renderer layout."
+    },
+    {
+      "symbol": "fray::projects::maxLayoutBytes",
+      "kind": "variable",
+      "signature": "F_size fray::projects::maxLayoutBytes",
+      "description": "Maximum accepted size in bytes of a serialized workspace layout."
+    },
+    {
+      "symbol": "fray::projects::DatabaseChoice::createNew",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::DatabaseChoice::createNew",
+      "description": "True to create a new database instead of adopting a candidate."
+    },
+    {
+      "symbol": "fray::projects::DatabaseChoice::name",
+      "kind": "variable",
+      "signature": "std::string fray::projects::DatabaseChoice::name",
+      "description": "Candidate database file stem without the .sqlite extension."
+    },
+    {
+      "symbol": "fray::projects::DatabaseChoice::use",
+      "kind": "function",
+      "signature": "static DatabaseChoice fray::projects::DatabaseChoice::use (const std::string &candidate)",
+      "description": "Selects an existing database candidate. The caller can identify which discovered database to adopt. This stores the candidate stem in a choice record, like selecting a file on a form. See [fray::projects::ProjectManager::databaseCandidates](ref:fray::projects::ProjectManager::databaseCandidates) for the offered names.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Choice to adopt the candidate."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "candidate",
+          "detail": "Candidate file stem without .sqlite."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::DatabaseChoice::create",
+      "kind": "function",
+      "signature": "static DatabaseChoice fray::projects::DatabaseChoice::create ()",
+      "description": "Returns a choice to create a new database. A caller may prefer a new store rather than adopting a discovered candidate. The choice sets the creation flag, like selecting a blank form. See [fray::projects::ProjectManager::resolveDatabase](ref:fray::projects::ProjectManager::resolveDatabase) for applying it.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Choice requesting a new database."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::ProjectRegistry",
+      "kind": "friend",
+      "signature": "friend class ProjectRegistry",
+      "description": "No description supplied in the source."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_mutex",
+      "kind": "variable",
+      "signature": "std::recursive_mutex fray::projects::ProjectManager::_mutex",
+      "description": "Protects project lifecycle, state map, file operations and callbacks; recursive for nested operations."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_files",
+      "kind": "variable",
+      "signature": "files::FileManager fray::projects::ProjectManager::_files",
+      "description": "Owns project paths, lock and archive operations, normally guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_states",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, std::unique_ptr<state::StateManager> > fray::projects::ProjectManager::_states",
+      "description": "Owns named state stores; map and lifetimes are guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_applicationId",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::_applicationId",
+      "description": "Application identifier used when opening state stores, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_projectId",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::_projectId",
+      "description": "Persistent project identifier used for logging and identity, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_openingId",
+      "kind": "variable",
+      "signature": "const F_ulonglong fray::projects::ProjectManager::_openingId",
+      "description": "No description supplied in the source."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_open",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::projects::ProjectManager::_open",
+      "description": "Whether a project is open, readable without _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_opening",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::projects::ProjectManager::_opening",
+      "description": "Whether an opening attempt is in progress, readable without _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_closePending",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::projects::ProjectManager::_closePending",
+      "description": "Whether a managed close has been queued, readable without _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_closing",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::_closing",
+      "description": "Whether close has begun and can be retried, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_packageOnClose",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::_packageOnClose",
+      "description": "Whether the current close attempt packages the project, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_newProjectPackageDefault",
+      "kind": "variable",
+      "signature": "std::optional<F_bool> fray::projects::ProjectManager::_newProjectPackageDefault",
+      "description": "Packaging default captured for a newly created project."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_archiveComplete",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::_archiveComplete",
+      "description": "Whether packaging already succeeded during a retriable close, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_pendingDatabase",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::_pendingDatabase",
+      "description": "Whether opening awaits a database choice, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_candidates",
+      "kind": "variable",
+      "signature": "std::vector<std::string> fray::projects::ProjectManager::_candidates",
+      "description": "Candidate database stems for a pending choice, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_watcher",
+      "kind": "variable",
+      "signature": "watch::FileWatcher fray::projects::ProjectManager::_watcher",
+      "description": "Owns project folder watching and dispatch."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_databaseId",
+      "kind": "variable",
+      "signature": "watch::FileId fray::projects::ProjectManager::_databaseId",
+      "description": "File identity used to recognize the project database across renames, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_subscription",
+      "kind": "variable",
+      "signature": "watch::FileWatcher::Subscription fray::projects::ProjectManager::_subscription",
+      "description": "Watcher subscription for project changes, or zero when absent."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_queue",
+      "kind": "variable",
+      "signature": "std::shared_ptr<threads::TaskQueue> fray::projects::ProjectManager::_queue",
+      "description": "Shared project queue used to post watcher work."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_threadMutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::projects::ProjectManager::_threadMutex",
+      "description": "Protects registered-thread bookkeeping."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_registered",
+      "kind": "variable",
+      "signature": "std::vector<threads::Id> fray::projects::ProjectManager::_registered",
+      "description": "IDs registered for this project, guarded by _threadMutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_watcherThread",
+      "kind": "variable",
+      "signature": "threads::Id fray::projects::ProjectManager::_watcherThread",
+      "description": "Registered watcher thread ID, or zero when none exists."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_onRenamed",
+      "kind": "variable",
+      "signature": "std::function<F_void(const std::filesystem::path&)> fray::projects::ProjectManager::_onRenamed",
+      "description": "Owned callback invoked with the new working path while _mutex is held."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_onClosing",
+      "kind": "variable",
+      "signature": "std::function<F_void()> fray::projects::ProjectManager::_onClosing",
+      "description": "Owned callback invoked when close starts while _mutex is held."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_prepareLogClose",
+      "kind": "variable",
+      "signature": "std::function<F_bool()> fray::projects::ProjectManager::_prepareLogClose",
+      "description": "Coordinates the owned log session before project files are closed or packaged."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_renameDispatcher",
+      "kind": "variable",
+      "signature": "std::function<F_bool(RenameRequest)> fray::projects::ProjectManager::_renameDispatcher",
+      "description": "Dispatches a managed rename to its log and project queues."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_renameStatusMutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::projects::ProjectManager::_renameStatusMutex",
+      "description": "Protects the observable rename status."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_renameStatus",
+      "kind": "variable",
+      "signature": "std::optional<RenameStatus> fray::projects::ProjectManager::_renameStatus",
+      "description": "Latest managed or standalone rename state, guarded by _renameStatusMutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_renamePending",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::projects::ProjectManager::_renamePending",
+      "description": "True while a managed rename is in progress."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_renameChanges",
+      "kind": "variable",
+      "signature": "std::vector<watch::Change> fray::projects::ProjectManager::_renameChanges",
+      "description": "Watcher changes received while a rename is pending, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_closeDispatchMutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::projects::ProjectManager::_closeDispatchMutex",
+      "description": "Protects the close dispatcher and the standalone close worker."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_closeDispatcher",
+      "kind": "variable",
+      "signature": "std::function<F_err(F_bool)> fray::projects::ProjectManager::_closeDispatcher",
+      "description": "Manager-provided dispatcher for closing an owned project."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_closeStatus",
+      "kind": "variable",
+      "signature": "std::optional<CloseStatus> fray::projects::ProjectManager::_closeStatus",
+      "description": "Latest close state, guarded by _closeDispatchMutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_standaloneCloseQueue",
+      "kind": "variable",
+      "signature": "std::shared_ptr<threads::TaskQueue> fray::projects::ProjectManager::_standaloneCloseQueue",
+      "description": "Queue used for asynchronous closes of standalone projects."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_standaloneCloseThread",
+      "kind": "variable",
+      "signature": "std::thread fray::projects::ProjectManager::_standaloneCloseThread",
+      "description": "Worker draining the standalone close queue."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::_nextOpeningId",
+      "kind": "variable",
+      "signature": "std::atomic<F_ulonglong> fray::projects::ProjectManager::_nextOpeningId",
+      "description": "No description supplied in the source."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::pendingStep",
+      "kind": "variable",
+      "signature": "std::optional<PendingStep> fray::projects::ProjectManager::pendingStep",
+      "description": "Pending asynchronous history step, accessed only on the project queue."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::validProjectName",
+      "kind": "function",
+      "signature": "static F_bool fray::projects::ProjectManager::validProjectName (const std::string &name)",
+      "description": "Checks whether a project name is a safe single relative component without a .fry suffix. Project names become folder, archive and database names and must not escape their parent directory. It checks the component and suffix, like validating a label before using it on a set of files. See [fray::projects::ProjectManager::rename](ref:fray::projects::ProjectManager::rename) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if valid; false otherwise."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Proposed project name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::looksLikeFrayDatabase",
+      "kind": "function",
+      "signature": "static F_bool fray::projects::ProjectManager::looksLikeFrayDatabase (const std::filesystem::path &path)",
+      "description": "Checks read-only for the current Fray state table and its key, type and value columns. Opening an existing project must distinguish likely Fray databases from unrelated SQLite files. It attempts to prepare a query against the expected columns, like checking a form for required fields. This does not inspect rows or validate column types. See [fray::projects::ProjectManager::prepareDatabase](ref:fray::projects::ProjectManager::prepareDatabase).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if the query prepares successfully; false if opening or validation fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Database file to inspect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::databaseFiles",
+      "kind": "function",
+      "signature": "static std::vector< std::string > fray::projects::ProjectManager::databaseFiles (const std::filesystem::path &folder)",
+      "description": "Lists sorted stems of nonsymlink regular .sqlite files in a folder. Database discovery needs a deterministic list without treating symbolic links as candidates. It scans the folder and sorts matching stems, like preparing an ordered list of possible records. See [fray::projects::ProjectManager::prepareDatabase](ref:fray::projects::ProjectManager::prepareDatabase) for candidate selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Sorted stems collected before any directory iteration error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Directory to inspect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::setDefault",
+      "kind": "function",
+      "signature": "static F_err fray::projects::ProjectManager::setDefault (state::StateManager &state, const std::string &key, const T &value)",
+      "description": "Writes a default only if the state key is absent. Initial settings must not overwrite values already saved by the user. It checks for the key before writing, like filling only blank fields on a form. See [fray::projects::ProjectManager::applyDefaults](ref:fray::projects::ProjectManager::applyDefaults) for the opening defaults. Runs on the opening thread through the state manager.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Type of the default value."
+        },
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success or an existing key; otherwise the state lookup or write error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open state store."
+        },
+        {
+          "name": "key",
+          "detail": "Setting to check."
+        },
+        {
+          "name": "value",
+          "detail": "Default to write if absent."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::newProjectId",
+      "kind": "function",
+      "signature": "static std::string fray::projects::ProjectManager::newProjectId ()",
+      "description": "Generates a hexadecimal project identifier from random-device values. A project needs an identity that can remain stable when its path changes. The helper formats random-device values as hexadecimal, like issuing a new project label. See [fray::projects::ProjectManager::finishOpen](ref:fray::projects::ProjectManager::finishOpen) for persistence.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Generated identifier string."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::locateDatabase",
+      "kind": "function",
+      "signature": "std::string fray::projects::ProjectManager::locateDatabase (const std::filesystem::path &folder) const",
+      "description": "Finds the database by its recorded file identity, including after a rename. A renamed database can no longer be found reliably by its old filename. It checks the current name and candidate identities, like finding a moved file by its serial number. See [fray::watch::fileId](ref:fray::watch::fileId) for identity lookup. Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Database file stem, or an empty string if no match exists."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Current project working folder."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::prepareDatabase",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::prepareDatabase ()",
+      "description": "Selects, snapshots or adopts a project database before opening state. Opening must preserve existing data and avoid guessing when several candidates are valid. It snapshots an existing choice, adopts a sole candidate or leaves a selection pending. This is like preparing a file before opening it. See [fray::projects::ProjectManager::resolveDatabase](ref:fray::projects::ProjectManager::resolveDatabase) for conflicts. Caller must hold _mutex; multiple valid candidates leave a choice pending.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE if ready; errors::DATABASE_CONFLICT for multiple candidates; errors::FAILED_OPEN_PROJECT on file failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::abandon",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::abandon (F_bool removeExtracted)",
+      "description": "Rolls back an unsuccessful open, releases files and clears pending state. Failed opening should not leave a project claim or unresolved conflict behind. It attempts folder cleanup, conflict rollback and file release, like returning resources after a failed setup. See [fray::projects::ProjectManager::cancelOpen](ref:fray::projects::ProjectManager::cancelOpen) for a caller. Caller must hold _mutex; cleanup failures are logged.",
+      "parameters": [
+        {
+          "name": "removeExtracted",
+          "detail": "Whether to remove an extracted working folder."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::reassignProjectId",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::reassignProjectId (const std::string &id)",
+      "description": "Persists a replacement identity for an open copied project. A copied project may need a distinct identity to avoid colliding with an already open project. It saves the reserved identity before updating the cached value, like replacing a duplicate label. See [fray::projects::ProjectManager::id](ref:fray::projects::ProjectManager::id) for the current identity.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "New reserved project identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::applyDefaults",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::applyDefaults (state::StateManager &state)",
+      "description": "Adds missing application and project defaults without replacing existing settings. Newly initialized stores need usable values while existing preferences must survive reopening. It applies defaults one key at a time until an error occurs, like filling blank fields on a form. See [fray::projects::ProjectManager::setDefault](ref:fray::projects::ProjectManager::setDefault) for the individual check. Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success, otherwise the first state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open Fray state store."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::finishOpen",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::finishOpen ()",
+      "description": "Opens Fray state, applies defaults, commits conflict resolution and starts watching. The project is not ready until its state and selected files have been reconciled. This completes initialization and marks the project open, like signing off a prepared workbench. See [fray::projects::ProjectManager::prepareDatabase](ref:fray::projects::ProjectManager::prepareDatabase) for the preceding selection. Caller must hold _mutex; failure abandons the open attempt.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success, errors::FAILED_OPEN_PROJECT on conflict commit failure, or a state error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::startWatching",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::startWatching ()",
+      "description": "Watches the project folder and, when configured, starts a watcher thread that posts to the project queue. External folder and database changes need to reach the project owner. The watcher establishes a baseline and posts work when a project queue is available, like an inspector sending notices to a project desk. See [fray::watch::FileWatcher](ref:fray::watch::FileWatcher) for scanning. Caller must hold _mutex; watch failures are logged."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::stopWatching",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::stopWatching ()",
+      "description": "Stops and joins the watcher thread, removes its subscription and unwatches the folder. Project shutdown must stop observation before releasing the files it watches. It requests and joins the local watcher thread, then clears its callbacks and watch. This is like ending an inspection before closing the workbench. See [fray::projects::ProjectManager::startWatching](ref:fray::projects::ProjectManager::startWatching). Called during close under _mutex; joining waits for the watcher thread to exit."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::startRename",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::startRename (RenameRequest request)",
+      "description": "Starts a rename while holding _mutex, or applies it directly for a standalone project. Managed projects coordinate their file move with the log worker; standalone projects can apply it locally. It validates and dispatches the captured request or performs the rename, like issuing a moving order. See [fray::projects::ProjectManager::finishRename](ref:fray::projects::ProjectManager::finishRename) for the recorded outcome.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Dispatch result for managed projects, or the standalone rename result."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "request",
+          "detail": "Captured project and filesystem rename details."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::finishRename",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::finishRename (F_err result)",
+      "description": "Records the result of a queued rename. Observers need to see completion independently of the original request. It stores the result and clears the pending flag, like updating a work order's status. See [fray::projects::ProjectManager::renameStatus](ref:fray::projects::ProjectManager::renameStatus) for the snapshot.",
+      "parameters": [
+        {
+          "name": "result",
+          "detail": "Rename or dispatch result."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::replayRenameChanges",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::replayRenameChanges ()",
+      "description": "Replays watcher changes received while a rename was in progress. External moves observed during a managed rename must not be lost. It drains the saved changes through the normal handler, like processing deferred notices. See [fray::projects::ProjectManager::onChange](ref:fray::projects::ProjectManager::onChange) for handling."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::refreshRenameRequest",
+      "kind": "function",
+      "signature": "RenameRequest fray::projects::ProjectManager::refreshRenameRequest (RenameRequest request)",
+      "description": "Updates a queued rename for folder moves observed while its log was suspended. Paths may change externally while the log worker prepares for a rename. It polls and incorporates relevant root and database moves, like updating an address on a pending order. See [fray::projects::ProjectManager::replayRenameChanges](ref:fray::projects::ProjectManager::replayRenameChanges) for later event processing. Caller holds _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Request targeting the latest observed location."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "request",
+          "detail": "Original rename request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::onChange",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::onChange (const watch::Change &change)",
+      "description": "Handles project folder and database rename events on the dispatching thread. External changes to a project's folder or database may require the remaining resources to follow. It filters watcher notices and starts or defers rename work, like reconciling changes reported by an inspector. See [fray::projects::ProjectManager::startRename](ref:fray::projects::ProjectManager::startRename) for dispatch. Takes _mutex and may rename project resources.",
+      "parameters": [
+        {
+          "name": "change",
+          "detail": "Watcher event to inspect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::applyName",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::applyName (const std::string &newName, const std::filesystem::path &workspace, F_bool renameFolder, std::string databaseStem)",
+      "description": "Coordinates project folder, database, lock, archive and stored-name changes. A rename must keep related project resources aligned and avoid overwriting existing destinations. It closes state connections, moves files, transfers the lock and reopens state, like moving a coordinated set of records. Filesystem failures trigger rollback attempts before the move is committed; reopen or state-write failures can occur after paths change. See [fray::projects::ProjectManager::startRename](ref:fray::projects::ProjectManager::startRename) for dispatch. Caller must hold _mutex; the watcher and state-store locks remain held during the move and the rename callback runs under _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_RENAME_PROJECT on validation, file or reopen failure, or a state write error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "newName",
+          "detail": "Desired project name."
+        },
+        {
+          "name": "workspace",
+          "detail": "Current folder path, including an externally renamed folder."
+        },
+        {
+          "name": "renameFolder",
+          "detail": "True to rename the folder; false if it was already renamed externally."
+        },
+        {
+          "name": "databaseStem",
+          "detail": "Current database stem, or empty to locate it by identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::closeNow",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::closeNow (F_bool forcePackage=false, F_bool *packaged=nullptr, F_bool leaveWorkingFolder=false)",
+      "description": "Stops watching, closes stores and releases or packages the project under _mutex. Closing must coordinate state, logs and project files while preserving work if packaging fails. The method stops the watcher, closes stores and optionally archives before releasing files. It is like packing and closing a workbench in order. See [fray::projects::ProjectManager::close](ref:fray::projects::ProjectManager::close) for asynchronous dispatch. Intended for the project thread; invokes the closing callback before packaging or deletion. Failed closes can be retried.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_SAVE_PROJECT on archive failure; errors::FAILED_CLOSE_PROJECT for other close failures or a closed project."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "forcePackage",
+          "detail": "Force packaging regardless of the stored preference."
+        },
+        {
+          "name": "packaged",
+          "detail": "Optional output set on success to whether packaging occurred."
+        },
+        {
+          "name": "leaveWorkingFolder",
+          "detail": "Ignore the stored packaging preference when rejecting a restored identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::ProjectManager",
+      "kind": "function",
+      "signature": "fray::projects::ProjectManager::ProjectManager ()=default",
+      "description": "Constructs an initially closed project manager. A new manager has no open project or active project resources. It starts with an empty lifecycle state, like an unassigned workbench. See [fray::projects::ProjectManager::open](ref:fray::projects::ProjectManager::open) to assign a project."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::ProjectManager",
+      "kind": "function",
+      "signature": "fray::projects::ProjectManager::ProjectManager (const ProjectManager &)=delete",
+      "description": "Project managers cannot be copied. Files, state connections and thread ownership must not be duplicated by copying. The deleted constructor keeps a single owner, like issuing one workbench key. See [fray::projects::ProjectManager](ref:fray::projects::ProjectManager) for the owned resources."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::operator=",
+      "kind": "function",
+      "signature": "ProjectManager & fray::projects::ProjectManager::operator= (const ProjectManager &)=delete",
+      "description": "Project managers cannot be copy-assigned. Copy assignment would make ownership of active resources ambiguous. The deleted operation preserves one owner, like refusing to duplicate a workbench key. See [fray::projects::ProjectManager](ref:fray::projects::ProjectManager) for the owned resources."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::~ProjectManager",
+      "kind": "function",
+      "signature": "fray::projects::ProjectManager::~ProjectManager ()",
+      "description": "Closes an open project or cancels a pending database choice, logging close failures. Destruction must clean up owned project resources and any standalone close worker. It shuts down and joins that worker before attempting remaining cleanup, like closing a workbench after its worker exits. The join can wait for an in-progress standalone close. See [fray::projects::ProjectManager::close](ref:fray::projects::ProjectManager::close) for asynchronous requests."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::open",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::open (const std::string &path, const std::string &applicationId, files::ConflictChoice choice=files::ConflictChoice::Ask, std::shared_ptr< threads::TaskQueue > queue=nullptr, files::OpenMode mode=files::OpenMode::OpenOrCreate, std::optional< F_bool > newProjectPackageDefault=std::nullopt)",
+      "description": "Opens or creates a project and its Fray state on the calling thread. Opening must coordinate project files, database selection, state and watching before reporting readiness. It prepares the selected files and initializes state or leaves a database choice pending, like setting up a workbench. See [fray::projects::ProjectManager::resolveDatabase](ref:fray::projects::ProjectManager::resolveDatabase) for a pending choice. Intended for the project thread; takes _mutex, acquires project files and may start watching. A database conflict leaves an open attempt pending for resolveDatabase or cancelOpen.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::DATABASE_CONFLICT if a database choice is needed; otherwise a file, validation or state error, including INVALID_PROJECT_DATABASE, PROJECT_DATABASE_OCCUPIED and PROJECT_FOLDER_EXISTS."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project path to open or create."
+        },
+        {
+          "name": "applicationId",
+          "detail": "Application identifier stored with state."
+        },
+        {
+          "name": "choice",
+          "detail": "How to resolve a folder/archive conflict."
+        },
+        {
+          "name": "queue",
+          "detail": "Shared queue for watcher notifications. Omit for manual polling."
+        },
+        {
+          "name": "mode",
+          "detail": "Whether and how to open or create the project."
+        },
+        {
+          "name": "newProjectPackageDefault",
+          "detail": "Optional application default used only for a newly created project."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::databaseCandidates",
+      "kind": "function",
+      "signature": "std::vector< std::string > fray::projects::ProjectManager::databaseCandidates () const",
+      "description": "Returns a locked copy of database stems offered after DATABASE_CONFLICT. The caller needs the candidate names before resolving an ambiguous open. The method copies the current list under the mutex, like handing over a list of possible records. See [fray::projects::ProjectManager::resolveDatabase](ref:fray::projects::ProjectManager::resolveDatabase) for choosing one.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Copy of the pending candidate stems."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::resolveDatabase",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::resolveDatabase (const DatabaseChoice &choice)",
+      "description": "Resolves a pending database conflict and finishes opening under _mutex. A project with several candidate databases cannot safely choose one on the user's behalf. It validates and snapshots a selected candidate, or creates new state, then finishes opening. This is like completing a selection form. See [fray::projects::ProjectManager::databaseCandidates](ref:fray::projects::ProjectManager::databaseCandidates) for options.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_OPEN_PROJECT for no pending choice, invalid candidate or file failure; otherwise a finish-open state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "choice",
+          "detail": "Candidate to adopt or instruction to create a new database."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::cancelOpen",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::cancelOpen ()",
+      "description": "Abandons a pending database choice under _mutex, removing an extracted folder but leaving the archive untouched. A cancelled choice should release the open attempt without replacing the original archive. It invokes the shared cleanup path, like returning an unopened case to storage. See [fray::projects::ProjectManager::abandon](ref:fray::projects::ProjectManager::abandon) for cleanup.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE if cancelled; errors::FAILED_OPEN_PROJECT if no choice is pending."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::beginOpening",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::beginOpening ()",
+      "description": "Marks the project as opening using an atomic flag. The owner can expose an opening attempt before project work starts. It sets the flag, like marking a work order as in progress. See [fray::projects::ProjectManager::isOpening](ref:fray::projects::ProjectManager::isOpening) for observation."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::isOpening",
+      "kind": "function",
+      "signature": "F_bool fray::projects::ProjectManager::isOpening () const",
+      "description": "Returns whether the atomic opening flag is set. Other threads can inspect opening state without acquiring the project mutex. This reads the flag, like checking whether a work order is in progress. See [fray::projects::ProjectManager::beginOpening](ref:fray::projects::ProjectManager::beginOpening) for the initial mark.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True while the opening flag is set."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::registerThread",
+      "kind": "function",
+      "signature": "threads::Id fray::projects::ProjectManager::registerThread (const std::string &name, std::function< F_void(threads::StopToken)> body)",
+      "description": "Registers and starts a project-owned thread under _threadMutex. Project workers need cooperative stop tracking and project-scoped logging. It spawns and records the worker with its project identity, like adding a named worker to a roster. See [fray::projects::ProjectManager::requestStopThreads](ref:fray::projects::ProjectManager::requestStopThreads) for cooperative shutdown. The thread is tagged with the project ID for logging; the project thread remains alive while registered threads run.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Registered thread ID in the Engine worker registry."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Thread name suffix, prefixed with the project name."
+        },
+        {
+          "name": "body",
+          "detail": "Owned thread function receiving its stop token."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::stopThread",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::stopThread (threads::Id id)",
+      "description": "Removes a thread from registration, requests its stop and joins it. An individually stopped worker must release its resources before the caller proceeds. It removes the roster entry, signals stop and joins the local thread, like signing out a worker after it exits. See [fray::projects::ProjectManager::requestStopThreads](ref:fray::projects::ProjectManager::requestStopThreads) for non-joining stop requests. Releases _threadMutex before joining; do not call from the thread being joined or while holding a lock that thread needs to exit.",
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Registered thread ID to stop and join."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::requestStopThreads",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::requestStopThreads ()",
+      "description": "Requests cooperative termination of registered project threads without joining them. Shutdown can signal workers while observing their eventual completion separately. It sends stop requests to registered threads, like asking the roster to finish work. See [fray::projects::ProjectManager::hasThreads](ref:fray::projects::ProjectManager::hasThreads) for observation."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::hasThreads",
+      "kind": "function",
+      "signature": "F_bool fray::projects::ProjectManager::hasThreads () const",
+      "description": "Returns whether any registered project thread is running, under _threadMutex. Owners need to observe whether project workers remain active after stop is requested. It checks the registered IDs, like checking a roster for workers still on duty. See [fray::projects::ProjectManager::requestStopThreads](ref:fray::projects::ProjectManager::requestStopThreads) for the stop request.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if a registered thread is running; false otherwise."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::setRenameCallback",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::setRenameCallback (std::function< F_void(const std::filesystem::path &)> callback)",
+      "description": "Replaces the callback invoked with the new working path after a rename. Owners can update their project path when a rename completes. The manager stores a callback and invokes it synchronously, like notifying a desk of an address change. See [fray::projects::ProjectManager::applyName](ref:fray::projects::ProjectManager::applyName) for invocation. Takes _mutex; the callback runs synchronously under _mutex and must not wait for work requiring it.",
+      "parameters": [
+        {
+          "name": "callback",
+          "detail": "Owned callback, or empty to disable notification."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::setClosingCallback",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::setClosingCallback (std::function< F_void()> callback)",
+      "description": "Replaces the callback invoked at close start before packaging or deletion. Owners may need to react before the working files are packaged or removed. The callback is stored for the close path, like notifying a desk before closing a workbench. See [fray::projects::ProjectManager::closeNow](ref:fray::projects::ProjectManager::closeNow) for invocation. Takes _mutex; the callback runs synchronously under _mutex and must not wait for work requiring it.",
+      "parameters": [
+        {
+          "name": "callback",
+          "detail": "Owned callback, or empty to disable notification."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::setCloseDispatcher",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::setCloseDispatcher (std::function< F_err(F_bool)> dispatcher)",
+      "description": "Installs the owner-provided asynchronous close dispatcher. A managed project delegates close scheduling to its owner instead of starting a standalone worker. The callback accepts the packaging choice, like forwarding a close order to the owner's queue. See [fray::projects::ProjectManager::close](ref:fray::projects::ProjectManager::close) for dispatch.",
+      "parameters": [
+        {
+          "name": "dispatcher",
+          "detail": "Function accepting the forced-package flag and returning the dispatch result."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::setLogCloseBarrier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::setLogCloseBarrier (std::function< F_bool()> callback)",
+      "description": "Installs the owner-provided project-log close barrier. Project logs must be safely closed before files are packaged or released. The close path checks this callback's result, like confirming a ledger is closed before packing it. See [fray::projects::ProjectManager::closeNow](ref:fray::projects::ProjectManager::closeNow) for the check.",
+      "parameters": [
+        {
+          "name": "callback",
+          "detail": "Function returning true only when the log session is safely closed."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::watcher",
+      "kind": "function",
+      "signature": "watch::FileWatcher & fray::projects::ProjectManager::watcher ()",
+      "description": "Returns a borrowed watcher reference; its lifetime is bounded by this manager. Owners can interact with the project's filesystem observer without taking ownership. The reference exposes the existing watcher, like borrowing the project's inspection register. See [fray::watch::FileWatcher](ref:fray::watch::FileWatcher) for its operations.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Borrowed reference to the project watcher."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::restoreLock",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::restoreLock ()",
+      "description": "Attempts to restore a renamed or deleted project lock while open, under _mutex. An externally removed ownership marker may need to be restored while the project remains open. On POSIX the file manager attempts to reacquire it; on Windows this is a no-op, like checking a claim ticket. See [fray::files::FileManager::restoreLock](ref:fray::files::FileManager::restoreLock) for the recovery attempt."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::pump",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectManager::pump ()",
+      "description": "Dispatches queued watcher events on the calling thread while open, under _mutex. Scanning and event delivery are separate so project changes can be handled on the owner thread. This drains the watcher's notices while the project is available, like processing an inspection inbox. See [fray::projects::ProjectManager::onChange](ref:fray::projects::ProjectManager::onChange) for handling."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::refreshFiles",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::refreshFiles ()",
+      "description": "Polls the watcher and dispatches changes on the calling thread. Standalone callers can explicitly refresh filesystem observations. The method scans and then pumps queued notices, like inspecting and processing a workbench in one pass. See [fray::projects::ProjectManager::pump](ref:fray::projects::ProjectManager::pump) for dispatch.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE; watcher handling logs errors independently."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::rename",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::rename (const std::string &newName)",
+      "description": "Requests a project rename; managed projects complete it on their queues. The project name also determines its working folder and database names. The method validates lifecycle state and starts a coordinated rename, like submitting a moving order. See [fray::projects::ProjectManager::renameStatus](ref:fray::projects::ProjectManager::renameStatus) for the eventual result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued or unchanged; otherwise a validation, dispatch, or standalone rename error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "newName",
+          "detail": "Desired project name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::renameStatus",
+      "kind": "function",
+      "signature": "std::optional< RenameStatus > fray::projects::ProjectManager::renameStatus () const",
+      "description": "Reads the most recent rename state without waiting for its work. Queue acceptance does not mean a managed rename has completed. This returns a locked status snapshot, like checking a work order after submitting it. See [fray::projects::ProjectManager::rename](ref:fray::projects::ProjectManager::rename) for the request.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Rename state, or nullopt if no rename has been started."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::isOpen",
+      "kind": "function",
+      "signature": "F_bool fray::projects::ProjectManager::isOpen () const",
+      "description": "Returns whether the atomic open flag is set. Other threads can inspect whether the project is open without acquiring the project mutex. This reads the lifecycle flag, like checking whether a workbench is assigned. See [fray::projects::ProjectManager::open](ref:fray::projects::ProjectManager::open) for initialization.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the open flag is set."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::name",
+      "kind": "function",
+      "signature": "std::string fray::projects::ProjectManager::name () const",
+      "description": "Returns a copy of the current project name under _mutex. Callers need the current name without borrowing mutable file-manager state. This copies the stored name, like reading the current label on a project case. See [fray::projects::ProjectManager::rename](ref:fray::projects::ProjectManager::rename) for changing the name.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current project name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::id",
+      "kind": "function",
+      "signature": "std::string fray::projects::ProjectManager::id () const",
+      "description": "Returns a copy of the persistent project ID under _mutex. Project consumers need a stable identity independent of its path. This copies the cached identifier, like reading a project case's serial label. See [fray::projects::ProjectManager::reassignProjectId](ref:fray::projects::ProjectManager::reassignProjectId) for copied-project collision handling.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Cached project identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::applicationId",
+      "kind": "function",
+      "signature": "std::string fray::projects::ProjectManager::applicationId () const",
+      "description": "Returns a copy of the application identifier under _mutex. Callers can identify the application associated with the project's stores. This copies the stored identifier, like reading the owner label from a work order. See [fray::projects::ProjectManager::open](ref:fray::projects::ProjectManager::open) for initialization.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current application identifier."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::fileManager",
+      "kind": "function",
+      "signature": "files::FileManager & fray::projects::ProjectManager::fileManager ()",
+      "description": "Returns a borrowed file manager reference; callers must coordinate access and lifetime. Project collaborators can access files without transferring ownership. The reference exposes the existing manager, like borrowing the workbench's file register. See [fray::files::FileManager](ref:fray::files::FileManager) for its operations.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Borrowed reference to the project file manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::openState",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::openState (const std::string &name)",
+      "description": "Opens a named state store if not already open, under _mutex. Project components can keep their state in separate named tables. The manager opens or reuses the requested store, like assigning a labeled drawer in the project cabinet. See [fray::projects::ProjectManager::state](ref:fray::projects::ProjectManager::state) for access to an open store.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success or if already open; errors::FAILED_OPEN_STORE if closed or closing, otherwise the state open error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::state",
+      "kind": "function",
+      "signature": "state::StateManager & fray::projects::ProjectManager::state (const std::string &name)",
+      "description": "Returns a borrowed reference to an open named state store under _mutex. Consumers need access to the named store without taking ownership of it. The lookup returns the existing manager, like borrowing a drawer's key. See [fray::projects::ProjectManager::openState](ref:fray::projects::ProjectManager::openState) for opening a store. The reference is invalidated when its store is replaced or the project closes; coordinate its lifetime with project operations.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If the project or named store is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "Open state manager reference."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "State namespace to look up."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::history",
+      "kind": "function",
+      "signature": "history::HistoryManager fray::projects::ProjectManager::history ()",
+      "description": "Returns a history manager borrowing the open Fray state store. Project history needs the same database connection as the core state store. It constructs a lightweight manager around that borrowed store, like opening a journal in the project cabinet. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for history operations.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If Fray state is not open; the returned manager must not outlive that store."
+        },
+        {
+          "title": "Return value",
+          "body": "History manager borrowing the Fray state store."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::set",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::set (const std::string &key, const T &value)",
+      "description": "Writes Fray state under _mutex; project.info.name instead requests a project rename. Most project settings are stored directly, while the name must stay aligned with project files. The method routes the name to rename and other keys to state storage, like sending a move request instead of merely changing an address label. See [fray::projects::ProjectManager::rename](ref:fray::projects::ProjectManager::rename) for the coordinated operation.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Value type supported by the state store."
+        },
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success or rename dispatch; errors::FAILED_SAVE_STATE if closed or the name is not string-convertible; otherwise a rename or state write error such as errors::INVALID_STATE_KEY or errors::STATE_VALUE_OUT_OF_RANGE."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to write."
+        },
+        {
+          "name": "value",
+          "detail": "Value to persist; project.info.name requires a string-convertible value."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::get",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::get (const std::string &key, T &value)",
+      "description": "Reads Fray state under _mutex. Callers need typed access to the core project's persisted settings. The method delegates to the open Fray store, like retrieving a value from the project's cabinet. See [fray::state::StateManager::read](ref:fray::state::StateManager::read) for type validation.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "T Expected value type."
+        },
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_LOAD_STATE if closed or on other read failures; errors::INVALID_STATE_KEY, errors::STATE_NOT_FOUND, errors::STATE_TYPE_MISMATCH or errors::STATE_VALUE_OUT_OF_RANGE for invalid keys, absent data, type mismatches or out-of-range values."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "key",
+          "detail": "State key to read."
+        },
+        {
+          "name": "value",
+          "detail": "Output receiving the decoded value."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::handleProjectMessage",
+      "kind": "function",
+      "signature": "ProjectMessageResult fray::projects::ProjectManager::handleProjectMessage (const message::InData &incoming, const std::string &actionUid=\"\")",
+      "description": "Handles a close, layout-change or history-step message on the selected project queue. Project operations must be serialized without waiting for the renderer to respond. It validates and handles the command, returning a status and optional reply like a completed work order. See [fray::projects::stepHistory](ref:fray::projects::stepHistory) for history navigation.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Layout updates from the renderer are limited to maxLayoutBytes; a matching update can resume a pending step."
+        },
+        {
+          "title": "Return value",
+          "body": "Status and optional response frame; invalid or unsupported requests report errors::INVALID_MESSAGE, and history failures report errors::FAILED_HISTORY."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Incoming framed request and payload."
+        },
+        {
+          "name": "actionUid",
+          "detail": "Optional Engine-assigned identity for a layout action or history undo."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::close",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectManager::close (F_bool forcePackage=false)",
+      "description": "Requests a project close without waiting for it to finish. Closing may involve queued work and must not make the requester wait for completion. It dispatches the request to the owner or a standalone worker, like submitting a close order. See [fray::projects::ProjectManager::closeStatus](ref:fray::projects::ProjectManager::closeStatus) for the observed result. Keep a standalone project alive until closeStatus() reports completion.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, or FAILED_CLOSE_PROJECT if dispatch is rejected."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "forcePackage",
+          "detail": "Force packaging regardless of the stored preference."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::closeStatus",
+      "kind": "function",
+      "signature": "std::optional< CloseStatus > fray::projects::ProjectManager::closeStatus () const",
+      "description": "Reads the most recent direct or managed close state. Queue acceptance alone does not mean a project has finished closing. This copies the latest status under its mutex, like checking a close order after submission. See [fray::projects::ProjectManager::close](ref:fray::projects::ProjectManager::close) for the request.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The close state, or nullopt if no close has been queued."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::CloseStatus::closing",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::CloseStatus::closing",
+      "description": "True while the close is pending."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::CloseStatus::result",
+      "kind": "variable",
+      "signature": "std::optional<F_err> fray::projects::ProjectManager::CloseStatus::result",
+      "description": "Close result once available."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep::redo",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::PendingStep::redo",
+      "description": "True for redo; false for undo."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep::domain",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::PendingStep::domain",
+      "description": "Requested history domain, or empty to consider all domains."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep::fromRevision",
+      "kind": "variable",
+      "signature": "F_ulonglong fray::projects::ProjectManager::PendingStep::fromRevision",
+      "description": "Renderer layout revision from which to step."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep::rendererId",
+      "kind": "variable",
+      "signature": "F_ulong fray::projects::ProjectManager::PendingStep::rendererId",
+      "description": "Renderer instance that requested the step."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::PendingStep::undoUid",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::PendingStep::undoUid",
+      "description": "Application-ordered undo identity, or empty when no reservation is available."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameRequest::name",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::RenameRequest::name",
+      "description": "Desired project name."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameRequest::workspace",
+      "kind": "variable",
+      "signature": "std::filesystem::path fray::projects::ProjectManager::RenameRequest::workspace",
+      "description": "Current or externally renamed working folder."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameRequest::renameFolder",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::RenameRequest::renameFolder",
+      "description": "Whether the project folder must be renamed."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameRequest::databaseStem",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectManager::RenameRequest::databaseStem",
+      "description": "Observed database stem, or empty to locate it by identity."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameStatus::renaming",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectManager::RenameStatus::renaming",
+      "description": "True while the rename is pending."
+    },
+    {
+      "symbol": "fray::projects::ProjectManager::RenameStatus::result",
+      "kind": "variable",
+      "signature": "std::optional<F_err> fray::projects::ProjectManager::RenameStatus::result",
+      "description": "Rename result once available."
+    }
+  ]
+}

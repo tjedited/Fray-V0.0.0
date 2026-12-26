@@ -1,0 +1,348 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::routing::OutgoingRouter",
+      "kind": "class",
+      "description": "Stores local neighbor readiness and queues outgoing frames without waiting for another process. Keeping state and queues on the router thread lets a later readiness update resume pending work. Ready frames are passed to a local callback; others wait in per-neighbor FIFO queues with optional expiry. Like a set of outbox trays, it holds items until the destination is marked ready. See [fray::routing::NeighborMonitor](ref:fray::routing::NeighborMonitor) for the component that requests readiness transitions.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Nothing here is thread safe: only the router thread may touch it. Nothing waits on a neighbor either. A message for a neighbor that is not ready stays in its queue until a ready transition dispatches it, its time to live runs out, or the owner explicitly discards that queue. Calling the dispatch callback does not establish that the other process received or executed the frame. Key Identifies a neighbor (ordered; for example ProcessKind). Frame The message type held in queues and passed to the deliver callback."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Entry",
+      "kind": "struct",
+      "description": "Holds a pending frame and its queue timing. Recording both arrival and optional expiry supports health snapshots and time-to-live checks. It keeps the frame with its timestamps, like a dated item in an outbox. See [fray::routing::OutgoingRouter::sweep](ref:fray::routing::OutgoingRouter::sweep) for expiry handling."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::QueueHealth",
+      "kind": "struct",
+      "description": "Summarizes one neighbor's pending queue for health reporting. A compact snapshot lets callers inspect backlog without exposing the queued frames. It carries the destination, depth, and oldest age, like a count and timestamp on an outbox tray. See [fray::routing::OutgoingRouter::queueHealth](ref:fray::routing::OutgoingRouter::queueHealth) for snapshot collection."
+    },
+    {
+      "symbol": "outgoing_router.hpp",
+      "kind": "file",
+      "description": "Holds outgoing frames until a neighbor is ready for the local router to dispatch them. Per-neighbor queues let the router continue working instead of waiting for another process. The router records readiness, dispatches through a supplied callback, and removes expired frames. Like an outbox with a separate tray for each destination, it keeps pending frames in order. See [fray::routing::NeighborMonitor](ref:fray::routing::NeighborMonitor) in neighbor_monitor.hpp for readiness and health observations."
+    },
+    {
+      "symbol": "fray::routing::NeighborState",
+      "kind": "enum",
+      "description": "Describes the router's current local assessment of a neighbor's readiness. Distinct states let the router distinguish initial probing, silence, and reported health problems. They label the state recorded per neighbor, like status labels on an outbox. See [fray::routing::NeighborMonitor](ref:fray::routing::NeighborMonitor) for the observations that can change these labels.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "unknown: nothing known yet; probing: readiness requested, no answer yet; ready: messages are delivered at once; suspect: quiet for a while; degraded: heard from but its health looks bad (stalled heartbeat, stuck queue or no report); down: silent too long; unreachable: never answered the initial probe. The owning router decides when to discard a queue. Only ready dispatches immediately; every other state queues messages."
+        },
+        {
+          "title": "unknown",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "probing",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "ready",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "suspect",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "degraded",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "down",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "unreachable",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Clock",
+      "kind": "typedef",
+      "description": "Monotonic clock used for message ages and expiry."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Deliver",
+      "kind": "typedef",
+      "description": "Callback invoked to dispatch a frame to a ready neighbor; receives the neighbor and the frame."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Now",
+      "kind": "typedef",
+      "description": "Callback returning the current time; replaceable for tests."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::_deliver",
+      "kind": "variable",
+      "description": "Sends a frame to a ready neighbor."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::_now",
+      "kind": "variable",
+      "description": "Time source."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::_states",
+      "kind": "variable",
+      "description": "Known state per neighbor; a missing key means unknown."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::_queues",
+      "kind": "variable",
+      "description": "Waiting messages per neighbor, oldest first."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::OutgoingRouter",
+      "kind": "function",
+      "signature": "fray::routing::OutgoingRouter< Key, Frame >::OutgoingRouter (Deliver deliver, Now now=[] { return Clock::now();})",
+      "description": "Creates an empty readiness table and outgoing queue collection. A caller-supplied dispatch callback separates local queue policy from the actual transport. The optional clock supports controlled timing; the initial state is like an empty outbox with no trays. See [fray::routing::OutgoingRouter::send](ref:fray::routing::OutgoingRouter::send) for dispatching or queueing frames.",
+      "parameters": [
+        {
+          "name": "deliver",
+          "detail": "Called synchronously on the router thread to dispatch a frame for a ready neighbor."
+        },
+        {
+          "name": "now",
+          "detail": "Time source; defaults to the steady clock."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::state",
+      "kind": "function",
+      "signature": "NeighborState fray::routing::OutgoingRouter< Key, Frame >::state (Key neighbor) const",
+      "description": "Looks up the router's current readiness assessment for a neighbor. A missing entry is treated as unknown, so callers can inspect new neighbors without inserting them. It reads the local state map, like checking the label on an outbox tray. See [fray::routing::OutgoingRouter::setState](ref:fray::routing::OutgoingRouter::setState) for state changes.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Its state, or NeighborState::unknown if none was recorded."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to look up."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::isReady",
+      "kind": "function",
+      "signature": "F_bool fray::routing::OutgoingRouter< Key, Frame >::isReady (Key neighbor) const",
+      "description": "Checks whether the local readiness table permits immediate dispatch. Restricting dispatch to the ready state keeps other frames queued. It compares the lookup result with NeighborState::ready, like checking whether an outbox tray is marked open. See [fray::routing::OutgoingRouter::state](ref:fray::routing::OutgoingRouter::state) for the full state.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the recorded state is ready."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to inspect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::setState",
+      "kind": "function",
+      "signature": "F_bool fray::routing::OutgoingRouter< Key, Frame >::setState (Key neighbor, NeighborState value)",
+      "description": "Records a neighbor's new local readiness state. Routing ready transitions through markReady ensures queued frames are dispatched in order. Other changes update the state map, like changing a tray's status label. See [fray::routing::OutgoingRouter::markReady](ref:fray::routing::OutgoingRouter::markReady) for the queue-draining path.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "true if the state changed (for ready: it was not ready before); false if unchanged."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to update."
+        },
+        {
+          "name": "value",
+          "detail": "New state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::queued",
+      "kind": "function",
+      "signature": "F_size fray::routing::OutgoingRouter< Key, Frame >::queued (Key neighbor) const",
+      "description": "Counts frames currently waiting for a neighbor. A queue count exposes backlog without removing its contents. It reads the neighbor's deque or returns zero when absent, like counting items in one outbox tray. See [fray::routing::OutgoingRouter::queueHealth](ref:fray::routing::OutgoingRouter::queueHealth) for counts and ages across all queues.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The queue length, 0 if none."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to look up."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::queueHealth",
+      "kind": "function",
+      "signature": "std::vector< QueueHealth > fray::routing::OutgoingRouter< Key, Frame >::queueHealth () const",
+      "description": "Summarizes each non-empty outgoing queue for health reporting. Queue depth and oldest age expose pending work without handing out the frames. It snapshots each non-empty deque using the current clock, like checking the size and oldest item in every outbox tray. See [fray::routing::NeighborMonitor::report](ref:fray::routing::NeighborMonitor::report) for consuming health reports.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "One QueueHealth per neighbor with waiting messages."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::markReady",
+      "kind": "function",
+      "signature": "F_bool fray::routing::OutgoingRouter< Key, Frame >::markReady (Key neighbor)",
+      "description": "Marks a neighbor ready and dispatches its unexpired queued frames in order. Draining on a ready transition resumes pending work without waiting for the other process. It removes the queue and invokes the dispatch callback for each unexpired frame, like emptying an open outbox tray in order. See [fray::routing::OutgoingRouter::send](ref:fray::routing::OutgoingRouter::send) for new frames.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The callback runs synchronously; it does not confirm remote receipt or execution."
+        },
+        {
+          "title": "Return value",
+          "body": "true only when the neighbor was not ready before, so callers act once per transition."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor that became ready."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::markNotReady",
+      "kind": "function",
+      "signature": "F_bool fray::routing::OutgoingRouter< Key, Frame >::markNotReady (Key neighbor)",
+      "description": "Clears a neighbor's recorded readiness while retaining its waiting queue. Keeping pending frames allows later readiness to resume them. The state entry is erased, so new frames queue again, like closing an outbox tray without emptying it. See [fray::routing::OutgoingRouter::markReady](ref:fray::routing::OutgoingRouter::markReady) for reopening the tray.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "true when it was ready before."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor that is no longer ready."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::discardQueue",
+      "kind": "function",
+      "signature": "F_size fray::routing::OutgoingRouter< Key, Frame >::discardQueue (Key neighbor)",
+      "description": "Drops all frames waiting for one neighbor when the owner decides they are no longer useful. Explicit discard keeps this policy with the owner rather than assuming every state change should clear work. It removes the neighbor's deque and returns its size, like emptying one outbox tray. See [fray::routing::NeighborMonitor::tick](ref:fray::routing::NeighborMonitor::tick) for the health transitions an owner can react to.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "How many messages were dropped."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor whose queue is cleared."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::send",
+      "kind": "function",
+      "signature": "F_bool fray::routing::OutgoingRouter< Key, Frame >::send (Key neighbor, Frame frame, F_ulong ttlMs)",
+      "description": "Dispatches a frame through the local callback when ready, or queues it without waiting. Deferring unready destinations keeps the router free to handle other work. It invokes the callback immediately for ready neighbors; otherwise it sweeps expired frames and appends the new frame with an optional deadline, like placing an item in an outbox tray. See [fray::routing::OutgoingRouter::markReady](ref:fray::routing::OutgoingRouter::markReady) for draining a waiting queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "true when the local dispatch callback was invoked immediately; false when the frame was queued."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Destination neighbor."
+        },
+        {
+          "name": "frame",
+          "detail": "Message to send; moved into the queue when not delivered."
+        },
+        {
+          "name": "ttlMs",
+          "detail": "Milliseconds the message may wait in the queue; 0 means the message never expires."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::sweep",
+      "kind": "function",
+      "signature": "F_size fray::routing::OutgoingRouter< Key, Frame >::sweep ()",
+      "description": "Removes queued frames whose time to live has expired. Sweeping prevents stale pending work from remaining indefinitely. It scans all queues, erases expired entries and empty deques, and counts the removals, like clearing outdated items from outbox trays. See [fray::routing::OutgoingRouter::send](ref:fray::routing::OutgoingRouter::send) for assigning a frame's time to live.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "How many were dropped."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Entry::frame",
+      "kind": "variable",
+      "description": "The message itself."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Entry::queuedAt",
+      "kind": "variable",
+      "description": "When it was queued (used for the queue age)."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::Entry::expires",
+      "kind": "variable",
+      "description": "When it expires; empty means never."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::QueueHealth::destination",
+      "kind": "variable",
+      "description": "Neighbor the messages wait for."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::QueueHealth::depth",
+      "kind": "variable",
+      "description": "Number of waiting messages."
+    },
+    {
+      "symbol": "fray::routing::OutgoingRouter::QueueHealth::oldestAgeMs",
+      "kind": "variable",
+      "description": "Age in milliseconds of the oldest waiting message."
+    }
+  ]
+}

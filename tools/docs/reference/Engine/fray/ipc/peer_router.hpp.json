@@ -1,0 +1,184 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ipc::PeerRouter",
+      "kind": "class",
+      "description": "Keeps per-instance queues and health observations consistent on the message worker. It connects the outgoing router to the monitor and reports readiness changes to the application, like a switchboard tracking available lines. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness)."
+    },
+    {
+      "symbol": "peer_router.hpp",
+      "kind": "file",
+      "description": "Keeps readiness and traffic measurements on one worker so ordinary delivery never blocks on a neighbor. The router combines local queues and probes like a dispatcher checking which desks are open. See [fray::ipc::PeerRouter](ref:fray::ipc::PeerRouter)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::Neighbor",
+      "kind": "typedef",
+      "description": "Identifies a neighbor by process kind and instance ID. Readiness and queues must distinguish individual destination instances. This pair acts like a department and desk number. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_application",
+      "kind": "variable",
+      "description": "Borrowed application pointer slot configured before workers start."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_send",
+      "kind": "variable",
+      "description": "Local control-frame submission on the message worker."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_heartbeat",
+      "kind": "variable",
+      "description": "Counter bumped on the message thread by wait(); lets a health report show that thread is alive."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_processedCount",
+      "kind": "variable",
+      "description": "Number of non-readiness messages processed (sent or received); message thread only."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_lastProgress",
+      "kind": "variable",
+      "description": "When _processedCount last changed; message thread only."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_outgoing",
+      "kind": "variable",
+      "description": "Readiness table and waiting-message queues per neighbor instance; delivery writes to every client via transmit()."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::_monitor",
+      "kind": "variable",
+      "description": "Health monitor for neighbors: its callbacks send probes/pings, read the router's state, and apply state changes (marking ready, discarding queues of down neighbors, cancelling prompts if Electron Main is lost). Message thread only."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::sendProbe",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::sendProbe (Neighbor neighbor, routing::MonitorCommand command)",
+      "description": "Checks a neighbor without generating ordinary command traffic. A silent readiness request or ping goes through the local queue, like a roll call rather than an assignment. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness).",
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Process kind and instance ID."
+        },
+        {
+          "name": "command",
+          "detail": "Requested readiness or health check."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::changeState",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::changeState (Neighbor neighbor, routing::NeighborState state)",
+      "description": "Applies a local health transition to queues and startup observations. It releases ready traffic, preserves pending startup work for Main and cancels prompts on loss of Main, like updating a dispatch board when a desk closes. See [fray::ipc::PeerRouter::tick](ref:fray::ipc::PeerRouter::tick).",
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Process kind and instance ID."
+        },
+        {
+          "name": "state",
+          "detail": "New local observation for this neighbor."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::PeerRouter",
+      "kind": "function",
+      "signature": "fray::ipc::PeerRouter::PeerRouter (FrayManager *const &application, std::function< F_err(const message::FrameOptions &)> send, std::function< F_void(Neighbor, const Frame &)> transmit)",
+      "description": "Wires local routing without starting workers. It borrows the configured application slot and retains separate control submission and transport callbacks, like connecting the two sides of a switchboard. The slot and callback targets must outlive the router. See [fray::ipc::PeerRouter::start](ref:fray::ipc::PeerRouter::start).",
+      "parameters": [
+        {
+          "name": "application",
+          "detail": "Borrowed application pointer slot configured before startup."
+        },
+        {
+          "name": "send",
+          "detail": "Builds and queues a silent control frame."
+        },
+        {
+          "name": "transmit",
+          "detail": "Posts an eligible frame to the local transport."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::start",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::start ()",
+      "description": "Begins observing Main on the message worker. Registering its instance before regular probes gives the monitor a first address, like adding the first desk to a directory. See [fray::ipc::PeerRouter::tick](ref:fray::ipc::PeerRouter::tick)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::tick",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::tick ()",
+      "description": "Maintains queues even during idle periods. It expires overdue frames and advances the monitor on the message worker, like a periodic tray inspection. See [fray::ipc::IPCManager::scheduleMonitor](ref:fray::ipc::IPCManager::scheduleMonitor)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::beat",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::beat ()",
+      "description": "Records a local heartbeat so health reports can distinguish a quiet queue from an unresponsive owner. The message worker increments the counter like a clock ticking. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::recordProgress",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::recordProgress ()",
+      "description": "Tracks ordinary traffic separately from health checks. It increments the processed count and resets the age clock, like marking the time of the last completed delivery. See [fray::ipc::PeerRouter::beat](ref:fray::ipc::PeerRouter::beat)."
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::dispatch",
+      "kind": "function",
+      "signature": "F_bool fray::ipc::PeerRouter::dispatch (Neighbor destination, const Frame &frame, F_ulong ttlMs)",
+      "description": "Keeps ordinary messages ordered without waiting for readiness. The outgoing router forwards or retains each frame by destination, like placing mail in the appropriate outbox. See [fray::ipc::IPCManager::route](ref:fray::ipc::IPCManager::route).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if dispatched locally, false if held for readiness. Neither indicates receipt."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "destination",
+          "detail": "Process kind and destination instance."
+        },
+        {
+          "name": "frame",
+          "detail": "Immutable complete frame."
+        },
+        {
+          "name": "ttlMs",
+          "detail": "Queue lifetime in milliseconds; zero means no expiry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::sendReady",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::sendReady (ProcessKind destination, F_ulong destinationId)",
+      "description": "Sends a readiness notification without waiting for the destination. A neighbor needs an independent announcement that the Engine is ready. This queues a silent control frame addressed to that instance, like sending a desk's open notice. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness) for received readiness traffic.",
+      "parameters": [
+        {
+          "name": "destination",
+          "detail": "Process kind receiving the notification."
+        },
+        {
+          "name": "destinationId",
+          "detail": "Recipient instance identifier."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::PeerRouter::handleReadiness",
+      "kind": "function",
+      "signature": "F_void fray::ipc::PeerRouter::handleReadiness (const message::InData &incoming)",
+      "description": "Message thread only. Handles readiness and health traffic from a neighbor. Routing and monitoring need to react to independently arriving control messages. The manager updates local neighbor state and queues replies, like updating a desk directory from notices. See [fray::ipc::IPCManager::scheduleMonitor](ref:fray::ipc::IPCManager::scheduleMonitor) for periodic checks. A READY marks the sender ready and locally dispatches whatever was waiting for it. A REQUEST_READY is answered with a READY sent back to the sender only, so no peer ever has to announce to everyone because someone else asked. A PING is answered with a PONG carrying a health report; a PONG's report is passed to the neighbor monitor. Any message except READY also counts as the sender being heard. Messages from the Engine or broadcast senders are ignored.",
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed incoming message."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::threads",
+      "kind": "namespace",
+      "description": "Groups the Engine's local worker-thread and task-queue utilities. Keeping cancellation, work queues, and thread ownership together gives Engine managers a consistent lifecycle model. The helpers share stop signals and queue tasks without making the posting thread wait for their execution, like a coordinator leaving jobs for workshop workers. See [fray::threads::ThreadManager](ref:fray::threads::ThreadManager) for the registry and [fray::threads::StopToken](ref:fray::threads::StopToken) for cooperative stops."
+    },
+    {
+      "symbol": "thread.hpp",
+      "kind": "file",
+      "description": "Gives Engine subsystems a common way to start, observe and stop workers without passing a registry through constructors. The inline functions use one roster per process, like departments sharing a staff directory. See [fray::threads::manager](ref:fray::threads::manager) for ownership."
+    },
+    {
+      "symbol": "fray::threads::Id",
+      "kind": "typedef",
+      "description": "Worker handle returned by [fray::threads::spawn](ref:fray::threads::spawn). Zero denotes no worker."
+    },
+    {
+      "symbol": "fray::threads::manager",
+      "kind": "function",
+      "description": "Provides one worker registry across translation units without making every registry a singleton. A function-local static creates the shared roster on first use, like opening a sign-in book when the first worker arrives. See [fray::threads::ThreadManager](ref:fray::threads::ThreadManager) for independently constructed registries.",
+      "sections": [
+        { "title": "Return value", "body": "The Engine process's shared thread manager." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::spawn",
+      "kind": "function",
+      "description": "Registers a named worker so its owner can manage it without holding a native thread handle. The shared manager starts the body with a stop token and assigns an ID, like issuing a staff badge. See [fray::threads::requestStop](ref:fray::threads::requestStop) for cancellation.",
+      "parameters": [
+        { "name": "name", "detail": "Diagnostic name for the worker." },
+        { "name": "body", "detail": "Work to run on the new thread with its cooperative stop token." }
+      ],
+      "sections": [
+        { "title": "Return value", "body": "The worker's ID in the process registry." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::running",
+      "kind": "function",
+      "signature": "F_bool fray::threads::running (Id id)",
+      "description": "Checks one worker without joining it. The registry reads its completion flag, like checking whether a worker has clocked out. See [fray::threads::join](ref:fray::threads::join) to release its handle.",
+      "parameters": [
+        { "name": "id", "detail": "Worker ID to check." }
+      ],
+      "sections": [
+        { "title": "Return value", "body": "True for an active registered worker; false for a finished, joined or unknown ID." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::running",
+      "kind": "function",
+      "signature": "F_size fray::threads::running ()",
+      "description": "Counts active Engine workers without blocking on their completion. The registry skips finished entries, like taking attendance for the current shift. See [fray::threads::runningNames](ref:fray::threads::runningNames) for individual names.",
+      "sections": [
+        { "title": "Return value", "body": "The number of registered workers still running at the time of the check." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::runningNames",
+      "kind": "function",
+      "description": "Identifies active workers for diagnostics without exposing registry entries. It copies the names of unfinished workers, like printing the current shift roster. See [fray::threads::ThreadManager::runningNames](ref:fray::threads::ThreadManager::runningNames) for the snapshot.",
+      "sections": [
+        { "title": "Return value", "body": "Diagnostic names of active workers in registration order." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::requestStop",
+      "kind": "function",
+      "description": "Asks one worker to finish without waiting. Its shared token wakes waiters, like ringing a bell at the end of a shift. Queue owners must also close their queues. See [fray::threads::StopToken](ref:fray::threads::StopToken) for how workers observe the request.",
+      "parameters": [
+        { "name": "id", "detail": "Worker to signal. Unknown IDs are ignored." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::join",
+      "kind": "function",
+      "description": "Releases a worker before its resources disappear. The registry removes the handle and waits outside its lock, like signing a worker out before closing the office. See [fray::threads::requestStop](ref:fray::threads::requestStop) to request a stop first.",
+      "parameters": [
+        { "name": "id", "detail": "Worker to join. Do not hold locks it needs to exit." }
+      ],
+      "sections": [
+        { "title": "Return value", "body": "False for a self-join; true otherwise, including for unknown or already joined IDs." }
+      ]
+    },
+    {
+      "symbol": "fray::threads::stopAll",
+      "kind": "function",
+      "description": "Signals every remaining registered worker during Engine shutdown. It requests cooperative stops without joining, like announcing closing time to all staff. Subsystems should normally stop only their own workers. See [fray::threads::joinAll](ref:fray::threads::joinAll) for final cleanup."
+    },
+    {
+      "symbol": "fray::threads::joinAll",
+      "kind": "function",
+      "description": "Finishes process-wide cleanup while worker dependencies are still alive. The controlling thread snapshots registered IDs and joins them individually, like checking names off a closing roster. Workers added later are not included. See [fray::threads::stopAll](ref:fray::threads::stopAll) for the preceding stop request."
+    }
+  ]
+}

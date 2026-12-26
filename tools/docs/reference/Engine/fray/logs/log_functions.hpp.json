@@ -19,7 +19,7 @@
     {
       "symbol": "fray::logs::LogFunctions",
       "kind": "class",
-      "description": "Public facade for logging, history, and source lifecycle operations. The application uses the process-wide instance backed by LogManager::instance; isolated instances can wrap test managers. It forwards client requests without exposing manager internals, like a front desk that delegates to the records office. See [fray::logs::LogFunctions::instance](ref:fray::logs::LogFunctions::instance)."
+      "description": "Public facade for logging, history, and source lifecycle operations. The application shares one manager through this facade; tests can wrap isolated managers. It forwards client requests without exposing manager internals, like a front desk that delegates to the records office. See [fray::logs::LogFunctions::instance](ref:fray::logs::LogFunctions::instance)."
     },
     {
       "symbol": "fray::logs::LogFunctions::LogFunctions",
@@ -258,7 +258,7 @@
     {
       "symbol": "fray::logs::LogFunctions::instance",
       "kind": "function",
-      "description": "Returns the application-wide logging facade backed by LogManager::instance. A single process-lifetime instance keeps public logging calls and FrayManager on the same queues and store. See [fray::logs::LogFunctions](ref:fray::logs::LogFunctions)."
+      "description": "Creates the application manager and its facade once, on first use. The manager starts with capture disabled and outlives the facade, so all callers share the same queues and store, like one records office serving every shift. See [fray::logs::enableCapture](ref:fray::logs::enableCapture) for startup."
     },
     {
       "symbol": "fray::logs::LogFunctions::attach",
@@ -285,7 +285,7 @@
     {
       "symbol": "fray::logs::LogFunctions::captureEnabled",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Reports whether Engine capture was enabled before startup. FrayManager uses this to validate its recorder configuration without reading LogManager state directly. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture)."
+      "description": "Reports whether the manager is buffering entries or delivering them to a recorder. FrayManager uses this to validate recorder configuration before startup. See [fray::logs::LogManager::captureEnabled](ref:fray::logs::LogManager::captureEnabled)."
     },
     {
       "symbol": "fray::logs::LogFunctions::clearSourceRoutes",
@@ -317,7 +317,7 @@
     {
       "symbol": "fray::logs::LogFunctions::discardOpening",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Discards buffered entries for an opening source that did not become stable. The generic identity keeps project handling out of LogStore access at call sites. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "description": "Redirects buffered and late entries to application storage when opening fails. See [fray::logs::LogManager::discardOpening](ref:fray::logs::LogManager::discardOpening).",
       "parameters": [
         {
           "name": "source",
@@ -328,7 +328,7 @@
     {
       "symbol": "fray::logs::LogFunctions::enableCapture",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Enables capture on the process singleton before logging starts. Startup can configure its destination and recorder before accepting early entries, like opening the inbox before work begins. See [fray::logs::LogManager::instance](ref:fray::logs::LogManager::instance) for the process owner.",
+      "description": "Enables capture on the manager behind this facade. Startup can buffer early entries before the recorder attaches, like opening the inbox before work begins. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture).",
       "sections": [
         {
           "title": "Details",
@@ -339,15 +339,11 @@
     {
       "symbol": "fray::logs::LogFunctions::joinSource",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Joins a stopped source queue through its thread manager without exposing its thread ID. See [fray::logs::LogManager::requestSourceStop](ref:fray::logs::LogManager::requestSourceStop).",
+      "description": "Forwards this public request to the shared LogManager. Joins a stopped source queue through the shared thread API without exposing its thread ID. See [fray::logs::LogManager::requestSourceStop](ref:fray::logs::LogManager::requestSourceStop).",
       "parameters": [
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         }
       ]
     },
@@ -440,7 +436,7 @@
     {
       "symbol": "fray::logs::LogFunctions::registerSource",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Associates a stable source identity with the same private state and queues the opening marker before later entries. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource)."
+      "description": "Registers the stable source ID while retaining the temporary tag as an alias to the same worker. See [fray::logs::LogManager::registerSource](ref:fray::logs::LogManager::registerSource)."
     },
     {
       "symbol": "fray::logs::LogFunctions::releaseDeferredClose",
@@ -504,10 +500,6 @@
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         }
       ]
     },
@@ -520,26 +512,16 @@
           "title": "Details",
           "body": "std::logic_error If the log manager has already started or stopped."
         }
-      ],
-      "parameters": [
-        {
-          "name": "threads",
-          "detail": "Registry that owns the worker thread."
-        }
       ]
     },
     {
       "symbol": "fray::logs::LogFunctions::startSource",
       "kind": "function",
-      "description": "Forwards this public request to the shared LogManager. Starts a source queue on the supplied thread manager. Queue and lifecycle state remain owned by LogManager; the caller supplies only the source identity and diagnostic thread name. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "description": "Forwards this public request to the shared LogManager. Starts a source queue through the shared thread API. Queue and lifecycle state remain owned by LogManager; the caller supplies only the source identity and diagnostic thread name. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
       "parameters": [
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         },
         {
           "name": "name",

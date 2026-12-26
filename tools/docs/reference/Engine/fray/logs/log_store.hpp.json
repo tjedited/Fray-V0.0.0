@@ -94,22 +94,12 @@
     {
       "symbol": "fray::logs::LogStore::_mutex",
       "kind": "variable",
-      "description": "Protects folder registrations, opening buffers, and session references."
+      "description": "Protects folder registrations and session references."
     },
     {
       "symbol": "fray::logs::LogStore::_appFolder",
       "kind": "variable",
       "description": "Application log session directory."
-    },
-    {
-      "symbol": "fray::logs::LogStore::_opening",
-      "kind": "variable",
-      "description": "Lines buffered before a project opens, keyed by opening tag."
-    },
-    {
-      "symbol": "fray::logs::LogStore::_resolvedOpening",
-      "kind": "variable",
-      "description": "Resolved opening tags; an empty ID sends late entries to the application log."
     },
     {
       "symbol": "fray::logs::LogStore::_app",
@@ -299,34 +289,6 @@
       ]
     },
     {
-      "symbol": "fray::logs::LogStore::beginOpening",
-      "kind": "function",
-      "description": "Starts buffering entries under a temporary source identity until the owner resolves its stable identity and destination. See [fray::logs::LogStore::openSource](ref:fray::logs::LogStore::openSource).",
-      "parameters": [
-        {
-          "name": "openingSource",
-          "detail": "Temporary identity used to buffer entries while the source opens."
-        }
-      ]
-    },
-    {
-      "symbol": "fray::logs::LogStore::discardOpening",
-      "kind": "function",
-      "description": "Resolves a failed opening to the application source and preserves its buffered diagnostic entries. See [fray::logs::LogStore::openSource](ref:fray::logs::LogStore::openSource).",
-      "sections": [
-        {
-          "title": "Details",
-          "body": "Clears the source context and discards buffered lines even if the application session cannot be opened."
-        }
-      ],
-      "parameters": [
-        {
-          "name": "openingSource",
-          "detail": "Temporary identity used to find and release buffered entries."
-        }
-      ]
-    },
-    {
       "symbol": "fray::logs::LogStore::prepare",
       "kind": "function",
       "description": "Assigns or validates an entry's UID and allocates its arrival timestamp. Stable identity and ordered timestamps let later persistence and display refer to the same entry. The helper generates a missing UID, validates it, and allocates a stamp without accessing SQLite, like labeling and indexing a journal card before filing it. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist) for the next step.",
@@ -350,16 +312,16 @@
     {
       "symbol": "fray::logs::LogStore::persist",
       "kind": "function",
-      "description": "Routes a prepared entry to its source session, opening buffer, or application fallback according to its identity and lifecycle state. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare).",
+      "description": "Writes an already resolved entry to its source session. If no session is available, the application database keeps the entry under its original identity, like a central file retaining the project label. See [fray::logs::LogStore::persistApplication](ref:fray::logs::LogStore::persistApplication).",
       "sections": [
         {
           "title": "Details",
-          "body": "Database insert errors are printed directly to stderr."
+          "body": "Database insert errors are printed directly to stdout."
         }
       ],
       "parameters": [
         {
-          "name": "original",
+          "name": "entry",
           "detail": "Entry returned by prepare."
         }
       ]
@@ -370,7 +332,7 @@
       "description": "Persists a prepared entry specifically to the application session while retaining its original source identity. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist).",
       "parameters": [
         {
-          "name": "original",
+          "name": "entry",
           "detail": "Prepared entry to persist."
         }
       ]
@@ -512,7 +474,7 @@
     {
       "symbol": "fray::logs::LogStore::openSource",
       "kind": "function",
-      "description": "Opens a source session at the supplied destination and transfers buffered opening entries to its stable identity. See [fray::logs::LogStore::beginOpening](ref:fray::logs::LogStore::beginOpening)."
+      "description": "Opens a session for a stable source without holding the registry lock during disk setup. It registers the folder and connection like a filing cabinet labeled with the final ID. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource) for opening buffers."
     },
     {
       "symbol": "fray::logs::LogStore::suspendSource",

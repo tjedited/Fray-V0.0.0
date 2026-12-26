@@ -1,6 +1,53 @@
 {
   "symbols": [
     {
+      "symbol": "fray::logs::LogManager::flushOpeningLogsLocked",
+      "kind": "function",
+      "description": "Moves the opening buffer into one queued batch before releasing the source lock. Later writes cannot pass the batch, like a line behind a delivery cart. Failed openings use the application worker, retaining a stable identity if registered. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::resolveSourceLocked",
+      "kind": "function",
+      "description": "Looks up an opening tag under the source lock and returns its stable key, or the supplied key when no alias exists. Like a forwarding address, this keeps late messages and close checks on the original worker. See [fray::logs::LogManager::registerSource](ref:fray::logs::LogManager::registerSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::OpeningState",
+      "kind": "enum",
+      "description": "Pending sources buffer messages, resolved sources use their worker, and failed openings use the application log."
+    },
+    {
+      "symbol": "fray::logs::Suppressor",
+      "kind": "class",
+      "description": "Temporarily sets a thread-local flag without disturbing other threads or enclosing scopes. The flag accessor selects which behavior to suppress, like muting one channel and restoring its prior setting. Construct and destroy the guard on the same thread. See [fray::logs::CaptureSuppression](ref:fray::logs::CaptureSuppression)."
+    },
+    {
+      "symbol": "fray::logs::Suppressor::_previous",
+      "kind": "variable",
+      "description": "Flag value to restore on scope exit."
+    },
+    {
+      "symbol": "fray::logs::Suppressor::Suppressor",
+      "kind": "function",
+      "signature": "fray::logs::Suppressor< Flag >::Suppressor ()",
+      "description": "Saves the previous flag and sets it to true in one exchange. Nested scopes can then restore their own setting, like stacking temporary mute switches. See [fray::logs::Suppressor](ref:fray::logs::Suppressor)."
+    },
+    {
+      "symbol": "fray::logs::Suppressor::Suppressor",
+      "kind": "function",
+      "signature": "fray::logs::Suppressor< Flag >::Suppressor (const Suppressor &)=delete",
+      "description": "Disallows copying so only one guard restores the previous setting. See [fray::logs::Suppressor](ref:fray::logs::Suppressor)."
+    },
+    {
+      "symbol": "fray::logs::Suppressor::operator=",
+      "kind": "function",
+      "description": "Disallows assignment so an active guard cannot lose its saved flag. See [fray::logs::Suppressor](ref:fray::logs::Suppressor)."
+    },
+    {
+      "symbol": "fray::logs::Suppressor::~Suppressor",
+      "kind": "function",
+      "description": "Restores the saved thread-local value even on early return, like releasing a mute switch without overriding an outer guard. See [fray::logs::Suppressor](ref:fray::logs::Suppressor)."
+    },
+    {
       "symbol": "fray::logs::LogManager::stop",
       "kind": "function",
       "description": "Detaches Engine capture and drains the application log worker. All log-producing threads must be stopped and joined before this call so recorder delivery and queued persistence finish before the manager shuts down. See [fray::logs::LogManager::detach](ref:fray::logs::LogManager::detach) for capture lifetime.",
@@ -20,25 +67,6 @@
       "symbol": "log_manager.hpp",
       "kind": "file",
       "description": "Coordinates process-wide log capture, storage, and independent application/source queues. The application uses one LogManager instance; it relies on ThreadManager for workers and LogStore for persistence, like a records office with separate filing desks. See [fray::logs::LogManager](ref:fray::logs::LogManager)."
-    },
-    {
-      "symbol": "fray::logs::LogManager::Capture",
-      "kind": "enum",
-      "description": "Whether to capture process-wide Engine logging.",
-      "sections": [
-        {
-          "title": "enabled",
-          "body": " Capture Engine logs immediately.",
-          "code": "",
-          "language": "cpp"
-        },
-        {
-          "title": "disabled",
-          "body": "Record explicitly submitted entries without enabling process-wide capture.",
-          "code": "",
-          "language": "cpp"
-        }
-      ]
     },
     {
       "symbol": "fray::logs::LogManager::_store",
@@ -66,17 +94,6 @@
       "description": "Queue for application log writes and history reads."
     },
     {
-      "symbol": "fray::logs::LogManager::LogManager",
-      "kind": "function",
-      "description": "Creates a manager with process-wide capture enabled or disabled. The process singleton starts disabled so startup can configure capture before its first log. This mode selects whether the manager accepts formatted entries, like opening or keeping closed the records inbox. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture) for enabling the singleton.",
-      "parameters": [
-        {
-          "name": "capture",
-          "detail": "Whether this manager captures free-function log output."
-        }
-      ]
-    },
-    {
       "symbol": "fray::logs::LogManager::setApplicationFolder",
       "kind": "function",
       "description": "Selects the application session directory. Application-level logs need a destination separate from source logs. The store retains the folder like an address on the application filing cabinet. See [fray::logs::LogStore::setApplicationFolder](ref:fray::logs::LogStore::setApplicationFolder) for the storage operation.",
@@ -90,7 +107,7 @@
     {
       "symbol": "fray::logs::LogManager::captureEnabled",
       "kind": "function",
-      "description": "Reports whether Engine capture was enabled before startup. FrayManager uses this to validate its recorder configuration without reading LogManager state directly. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture)."
+      "description": "Reports whether capture is buffering or attached. FrayManager uses this to validate recorder setup without reading internal state. Disabled and detached managers return false. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture)."
     },
     {
       "symbol": "fray::logs::LogManager::beginSource",
@@ -106,15 +123,11 @@
     {
       "symbol": "fray::logs::LogManager::startSource",
       "kind": "function",
-      "description": "Starts a source queue on the supplied thread manager. Queue and lifecycle state remain owned by LogManager; the caller supplies only the source identity and diagnostic thread name. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "description": "Starts a source queue through the shared thread API. Queue and lifecycle state remain owned by LogManager; the caller supplies only the source identity and diagnostic thread name. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
       "parameters": [
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         },
         {
           "name": "name",
@@ -125,7 +138,7 @@
     {
       "symbol": "fray::logs::LogManager::discardOpening",
       "kind": "function",
-      "description": "Discards buffered entries for an opening source that did not become stable. The generic identity keeps project handling out of LogStore access at call sites. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "description": "Abandons the opening attempt, not its messages. The application queue takes buffered and late entries even if no source worker started. See [fray::logs::LogManager::flushOpeningLogsLocked](ref:fray::logs::LogManager::flushOpeningLogsLocked).",
       "parameters": [
         {
           "name": "source",
@@ -157,12 +170,6 @@
         {
           "title": "Details",
           "body": "std::logic_error If the log manager has already started or stopped."
-        }
-      ],
-      "parameters": [
-        {
-          "name": "threads",
-          "detail": "Registry that owns the worker thread."
         }
       ]
     },
@@ -260,59 +267,54 @@
       "description": "Application callback attached to process-wide capture."
     },
     {
-      "symbol": "fray::logs::LogManager::_captureEnabled",
-      "kind": "variable",
-      "description": "Whether formatted free-function calls are captured."
+      "symbol": "fray::logs::LogManager::CaptureState",
+      "kind": "enum",
+      "description": "Tracks whether capture is disabled, buffering startup entries, attached to a recorder, or permanently detached."
     },
     {
-      "symbol": "fray::logs::LogManager::_captureDetached",
+      "symbol": "fray::logs::LogManager::_captureState",
       "kind": "variable",
-      "description": "Whether capture has permanently detached during shutdown."
+      "description": "Current capture phase, protected by the capture mutex."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog",
+      "symbol": "fray::logs::CapturedLog",
       "kind": "struct",
       "description": "Owns copied log values while capture waits for a recorder or an entry is replayed. See [fray::logs::LogManager::captureLog](ref:fray::logs::LogManager::captureLog)."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::process",
+      "symbol": "fray::logs::CapturedLog::process",
       "kind": "variable",
       "description": "Process label associated with the entry."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::level",
+      "symbol": "fray::logs::CapturedLog::level",
       "kind": "variable",
       "description": "Severity label associated with the entry."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::thread",
+      "symbol": "fray::logs::CapturedLog::thread",
       "kind": "variable",
       "description": "Logging thread identifier."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::text",
+      "symbol": "fray::logs::CapturedLog::text",
       "kind": "variable",
       "description": "Owned formatted message text."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::arrivedUs",
+      "symbol": "fray::logs::CapturedLog::arrivedUs",
       "kind": "variable",
       "description": "Arrival timestamp in microseconds."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::consoleVisible",
+      "symbol": "fray::logs::CapturedLog::consoleVisible",
       "kind": "variable",
       "description": "Whether the entry may be forwarded to the Console."
     },
     {
-      "symbol": "fray::logs::LogManager::instance",
-      "kind": "function",
-      "description": "Returns the process-lifetime LogManager used by the global LogFunctions facade. A single owner keeps capture and storage state continuous from startup through shutdown, like one records office serving every shift. See [fray::logs::LogFunctions::instance](ref:fray::logs::LogFunctions::instance) for the public facade."
-    },
-    {
       "symbol": "fray::logs::LogManager::enableCapture",
       "kind": "function",
-      "description": "Enables capture on the process singleton before logging starts. Startup can configure its destination and recorder before accepting early entries, like opening the inbox before work begins. See [fray::logs::LogManager::instance](ref:fray::logs::LogManager::instance) for the process owner.",
+      "description": "Capture starts disabled. Enable it before starting workers to buffer subsequent messages until the recorder is ready, like opening an inbox before work begins. Earlier stdout messages are not replayed. See [fray::logs::LogManager::attach](ref:fray::logs::LogManager::attach) for replay.",
       "sections": [
         {
           "title": "Details",
@@ -360,7 +362,7 @@
       "description": "Private LogManager-owned queue and lifecycle state for buffering opening or relocation entries and serializing close operations. External owners retain only the source identity. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose)."
     },
     {
-      "symbol": "fray::logs::LogManager::CapturedLog::source",
+      "symbol": "fray::logs::CapturedLog::source",
       "kind": "variable",
       "description": "Source identity copied with the captured entry."
     },
@@ -370,14 +372,19 @@
       "description": "Protects source-to-state routes and lifecycle flags."
     },
     {
-      "symbol": "fray::logs::LogManager::_sourceRoutes",
+      "symbol": "fray::logs::LogManager::_sources",
       "kind": "variable",
-      "description": "Maps temporary and stable source identities to shared private source state."
+      "description": "One registry entry per source worker, rekeyed when its stable identity is known."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_aliases",
+      "kind": "variable",
+      "description": "Maps temporary opening identities to their stable registry keys."
     },
     {
       "symbol": "fray::logs::LogManager::registerSource",
       "kind": "function",
-      "description": "Associates a stable source identity with the same private state and queues the opening marker before later entries. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource)."
+      "description": "Rekeys a pending worker under its stable ID without replacing its queue or buffer. The old tag remains an alias, like a forwarding address, so existing close checks still find that worker. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource)."
     },
     {
       "symbol": "fray::logs::LogManager::openSource",
@@ -408,25 +415,17 @@
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         }
       ]
     },
     {
       "symbol": "fray::logs::LogManager::joinSource",
       "kind": "function",
-      "description": "Joins a stopped source queue through its thread manager without exposing its thread ID. See [fray::logs::LogManager::requestSourceStop](ref:fray::logs::LogManager::requestSourceStop).",
+      "description": "Joins a stopped source queue through the shared thread API without exposing its thread ID. See [fray::logs::LogManager::requestSourceStop](ref:fray::logs::LogManager::requestSourceStop).",
       "parameters": [
         {
           "name": "source",
           "detail": "Registered source identity."
-        },
-        {
-          "name": "threads",
-          "detail": "Thread manager that owns the worker thread."
         }
       ]
     },
@@ -478,7 +477,7 @@
     },
     {
       "symbol": "fray::logs::ConsoleSuppression",
-      "kind": "class",
+      "kind": "typedef",
       "description": "Temporarily prevents entries from the calling thread from appearing in the Console while leaving capture and persistence enabled. See [fray::logs::consoleSuppressed](ref:fray::logs::consoleSuppressed) for the thread-local flag.",
       "sections": [
         {
@@ -488,13 +487,8 @@
       ]
     },
     {
-      "symbol": "fray::logs::ConsoleSuppression::_previous",
-      "kind": "variable",
-      "description": "Visibility setting restored when the scope ends."
-    },
-    {
       "symbol": "fray::logs::CaptureSuppression",
-      "kind": "class",
+      "kind": "typedef",
       "description": "Temporarily prevents recursively captured log output while a recorder is handling an entry. See [fray::logs::captureSuppressed](ref:fray::logs::captureSuppressed) for the thread-local flag.",
       "sections": [
         {
@@ -504,14 +498,9 @@
       ]
     },
     {
-      "symbol": "fray::logs::CaptureSuppression::_previous",
-      "kind": "variable",
-      "description": "Setting to restore when this scope ends."
-    },
-    {
       "symbol": "fray::logs::LogRecorder",
       "kind": "typedef",
-      "description": "Receives a completed log entry with its process, severity, thread, source identity, arrival time, and Console visibility. The callback copies any borrowed values it needs after returning."
+      "description": "Borrows one [fray::logs::CapturedLog](ref:fray::logs::CapturedLog) for the duration of the call. Copy any values needed after the callback returns."
     },
     {
       "symbol": "fray::logs::consoleSuppressed",
@@ -523,50 +512,6 @@
           "body": "Mutable thread-local suppression flag; false means visible."
         }
       ]
-    },
-    {
-      "symbol": "fray::logs::ConsoleSuppression::ConsoleSuppression",
-      "kind": "function",
-      "signature": "fray::logs::ConsoleSuppression::ConsoleSuppression ()",
-      "description": "Marks subsequent lines on this thread as not Console-visible for this scope. Saving the old flag supports nested visibility scopes. It stores the previous value and sets the suppression flag, like marking notes for the archive only. See [fray::logs::consoleSuppressed](ref:fray::logs::consoleSuppressed)."
-    },
-    {
-      "symbol": "fray::logs::ConsoleSuppression::~ConsoleSuppression",
-      "kind": "function",
-      "description": "Restores the calling thread's previous Console visibility on scope exit. Restoration confines the visibility change to the intended operation. The destructor resets the saved suppression flag, like removing an archive-only stamp. See [fray::logs::consoleSuppressed](ref:fray::logs::consoleSuppressed)."
-    },
-    {
-      "symbol": "fray::logs::ConsoleSuppression::ConsoleSuppression",
-      "kind": "function",
-      "signature": "fray::logs::ConsoleSuppression::ConsoleSuppression (const ConsoleSuppression &)=delete",
-      "description": "Prevents copying a scope responsible for restoring Console visibility. One owner avoids conflicting restoration. The constructor is deleted, like assigning one custodian to a temporary stamp. See [fray::logs::ConsoleSuppression](ref:fray::logs::ConsoleSuppression)."
-    },
-    {
-      "symbol": "fray::logs::ConsoleSuppression::operator=",
-      "kind": "function",
-      "description": "Prevents copy assignment of the Console-visibility scope. One owner preserves the restoration boundary. The operator is deleted, like refusing to duplicate a stamp custodian. See [fray::logs::ConsoleSuppression](ref:fray::logs::ConsoleSuppression)."
-    },
-    {
-      "symbol": "fray::logs::CaptureSuppression::CaptureSuppression",
-      "kind": "function",
-      "signature": "fray::logs::CaptureSuppression::CaptureSuppression ()",
-      "description": "Enables capture suppression for the calling thread. Saving the previous flag supports nested scopes. It records the old value and sets suppression, like applying a temporary \"do not forward\" stamp. See [fray::logs::captureSuppressed](ref:fray::logs::captureSuppressed)."
-    },
-    {
-      "symbol": "fray::logs::CaptureSuppression::CaptureSuppression",
-      "kind": "function",
-      "signature": "fray::logs::CaptureSuppression::CaptureSuppression (const CaptureSuppression &)=delete",
-      "description": "Prevents copying a scope that restores capture suppression. One owner avoids conflicting flag restoration. The constructor is deleted, like assigning one custodian to a temporary capture guard. See [fray::logs::CaptureSuppression](ref:fray::logs::CaptureSuppression)."
-    },
-    {
-      "symbol": "fray::logs::CaptureSuppression::operator=",
-      "kind": "function",
-      "description": "Prevents copy assignment of the capture-suppression scope. One owner preserves the restoration boundary. The operator is deleted, like refusing to duplicate a capture guard. See [fray::logs::CaptureSuppression](ref:fray::logs::CaptureSuppression)."
-    },
-    {
-      "symbol": "fray::logs::CaptureSuppression::~CaptureSuppression",
-      "kind": "function",
-      "description": "Restores the previous capture-suppression flag on scope exit. Restoration keeps temporary suppression from affecting later work. The destructor resets the saved thread-local value, like removing the temporary capture guard. See [fray::logs::captureSuppressed](ref:fray::logs::captureSuppressed)."
     },
     {
       "symbol": "fray::logs::LogScope",

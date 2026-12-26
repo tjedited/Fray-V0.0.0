@@ -1,0 +1,101 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::errors::message",
+      "kind": "function",
+      "description": "Returns the catalog text for a renderer reply without adding the Engine's numeric log prefix. The lookup uses the same list as the error enum so a dialog and its log entry cannot drift apart. It works like reading a label without its inventory number. See [fray::errors::code](ref:fray::errors::code) for the recognized values.",
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Catalog code to look up."
+        }
+      ],
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "A string with static lifetime, or \"Unknown error.\" for an unrecognized code."
+        }
+      ],
+      "signature": "const F_char * fray::errors::message (code err)"
+    },
+    {
+      "symbol": "fray::errors",
+      "kind": "namespace",
+      "description": "Groups the Engine's error codes and their human-readable formatting. Shared codes let callers recognize failures across subsystems. An X-macro list supplies both the enum and the formatter, like a catalog that keeps issue numbers and explanations together. [fray::errors::code](ref:fray::errors::code) for the result values."
+    },
+    {
+      "symbol": "errors.hpp",
+      "kind": "file",
+      "description": "Gives Engine operations a shared vocabulary for reporting failures. A common numeric code lets callers distinguish failure causes without parsing log text, while a single list keeps the codes and their descriptions together. The header generates an enumeration and a formatter from that list, like a catalog pairing each issue number with an explanation. See [fray::errors::description](ref:fray::errors::description|const F_char * fray::errors::description (code err)) for formatting a code and [fray::process::spawn](ref:fray::process::spawn) for one caller."
+    },
+    {
+      "symbol": "fray::errors::code",
+      "kind": "enum",
+      "description": "All Engine error codes, generated from FRAY_ERROR_LIST. NONE is 0 and means success.",
+      "sections": [
+        {
+          "title": "FRAY_ERROR_LIST",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::errors::description",
+      "kind": "function",
+      "signature": "const F_char * fray::errors::description (code err)",
+      "description": "Formats a shared error code so a developer can read its number and meaning. The shared list keeps the text aligned with the enum. The formatter writes the selected message and numeric value to a thread-local buffer, falling back to \"Unknown error\" for other values, like looking up an issue number in a catalog. [fray::errors::code](ref:fray::errors::code) for the recognized values.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Copy the text before another call on the same thread overwrites it."
+        },
+        {
+          "title": "Return value",
+          "body": "Pointer to the thread-local buffer, valid until the next call on this thread or thread exit; unknown values give \"Error <number>: Unknown error.\"."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "The error code to describe."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::errors::description",
+      "kind": "function",
+      "signature": "const F_char * fray::errors::description (F_err err)",
+      "description": "Formats a plain F_err using the same catalog as the enum overload. This overload lets callers use the Engine's common return type without converting it themselves. It casts the value to code and delegates to the enum overload, like forwarding an issue number to the same catalog desk. [fray::errors::code](ref:fray::errors::code) for the known values.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Same thread-local buffer as description(code); see that overload for its lifetime."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Error value, cast to code."
+        }
+      ]
+    },
+    {
+      "symbol": "FRAY_ERROR_LIST",
+      "kind": "define",
+      "description": "X-macro list of every error code: X(NAME, \"description\"). Each entry becomes an enumerator of fray::errors::code (values count up from 0 in list order) and a case in message(). The quoted text is the meaning of the code:",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "NONE: success. GENERAL: unspecified failure. FLAG_1..FLAG_9: generic numbered flag errors. FAILED_SET_STATE, INVALID_APPLICATION_ID, FAILED_SAVE/LOAD/REMOVE_STATE, STATE_NOT_FOUND, INVALID_STATE_KEY, STATE_TYPE_MISMATCH, STATE_VALUE_OUT_OF_RANGE, FAILED_RENAME_STATE_TABLE: state store key/value failures. FAILED_OPEN_STORE, FAILED_CLOSE_STORE, FAILED_HISTORY: store (database) and project history failures. FAILED_OPEN/SAVE/CLOSE/RENAME_PROJECT, PROJECT_CONFLICT, PROJECT_ALREADY_OPEN, DATABASE_CONFLICT, PROJECT_FOLDER/ARCHIVE_EXISTS, PROJECT_BOTH_EXIST, PROJECT_NOT_FOUND, INVALID_PROJECT_DATABASE, PROJECT_DATABASE_OCCUPIED, PROJECT_AMBIGUOUS: project lifecycle and on-disk layout failures. NO_MESSAGE_ROUTER, INVALID_MESSAGE, MESSAGE_TOO_LARGE, UNSUPPORTED_MESSAGE_VERSION: messaging failures. FAILED_START, FAILED_SPAWN_PROCESS, FAILED_OPEN_APPLICATION_STATE, FAILED_RESTORE_PROJECT_SESSION, FAILED_CREATE_TCP_SERVER: process start-up failures. FAILED_STORE_STARTUP_LOGS: startup log entries could not be stored because the log sink was never attached."
+        }
+      ]
+    },
+    {
+      "symbol": "F_err",
+      "kind": "typedef",
+      "description": "Error return type used across the Engine; the value is a fray::errors::code (0 / NONE means success)."
+    }
+  ]
+}

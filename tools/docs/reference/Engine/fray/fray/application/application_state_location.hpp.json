@@ -1,0 +1,98 @@
+{
+  "symbols": [
+    {
+      "symbol": "application_state_location.hpp",
+      "kind": "file",
+      "description": "Keeps the selected application database location and other application-owned files on disk. A small location file lets the Engine find the chosen database again, while atomic replacement avoids exposing partially written application files. The helpers validate paths and content, read the selection, and write through a temporary file. Like a labeled address card and its protective sleeve, they preserve the application's choice. See [fray::state::readApplicationLocation](ref:fray::state::readApplicationLocation) and fray::state::writeApplicationFile for the two operations."
+    },
+    {
+      "symbol": "fray::state::applicationLocationFile",
+      "kind": "variable",
+      "signature": "const F_char* fray::state::applicationLocationFile",
+      "description": "Name of the Engine-adjacent file identifying the selected application database."
+    },
+    {
+      "symbol": "fray::state::readApplicationLocation",
+      "kind": "function",
+      "signature": "F_err fray::state::readApplicationLocation (const std::filesystem::path &directory, std::filesystem::path &result)",
+      "description": "Reads the application's previously selected database path. A separate location file lets the Engine find a database outside its own directory. The helper checks the file and reads a bounded, absolute path, like reading an address from a validated card. See [fray::state::writeApplicationLocation](ref:fray::state::writeApplicationLocation) for recording the selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_OPEN_STORE."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "directory",
+          "detail": "Engine directory containing the location file."
+        },
+        {
+          "name": "result",
+          "detail": "Receives an absolute path, or an empty path when no choice is saved."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::state::writeApplicationFile",
+      "kind": "function",
+      "signature": "F_err fray::state::writeApplicationFile (const std::filesystem::path &directory, const std::string &filename, const std::string &value, F_bool replaceExisting=true)",
+      "description": "Writes an application-owned file without exposing a partially written replacement. A uniquely created temporary file and an atomic filesystem operation protect readers from incomplete contents. The helper validates the name and value, writes and flushes the temporary file, and then replaces or creates the destination, like preparing a new card before swapping it into its sleeve. See [fray::state::writeApplicationLocation](ref:fray::state::writeApplicationLocation) for one caller.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "With replaceExisting false, an already existing destination is left untouched and counts as success."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_SAVE_STATE."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "directory",
+          "detail": "Existing directory containing the file."
+        },
+        {
+          "name": "filename",
+          "detail": "Simple file name within the directory."
+        },
+        {
+          "name": "value",
+          "detail": "Complete file contents."
+        },
+        {
+          "name": "replaceExisting",
+          "detail": "Replace an existing file; otherwise leave it untouched."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::state::writeApplicationLocation",
+      "kind": "function",
+      "signature": "F_err fray::state::writeApplicationLocation (const std::filesystem::path &directory, const std::filesystem::path &database)",
+      "description": "Records the chosen application database path for future Engine starts. Storing an absolute path prevents later working-directory changes from changing its meaning. The helper validates the path and delegates to the atomic application-file writer, like saving a full address on a replaceable card. See [fray::state::readApplicationLocation](ref:fray::state::readApplicationLocation) for loading it.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_SAVE_STATE."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "directory",
+          "detail": "Engine directory containing the location file."
+        },
+        {
+          "name": "database",
+          "detail": "Absolute application database path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::state",
+      "kind": "namespace",
+      "description": "Groups the Engine typed state and application location facilities. Persistent stores separate representation from SQLite ownership, like labeled drawers behind a single filing room. See [fray::state::StateManager](ref:fray::state::StateManager) for the store lifetime."
+    }
+  ]
+}

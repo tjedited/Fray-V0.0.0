@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_registry_logging.hpp",
+      "kind": "file",
+      "description": "Keeps log routing stable through renames. Source aliases follow the project like forwarding addresses. See [fray::projects::ProjectRegistry::attachLog](ref:fray::projects::ProjectRegistry::attachLog)."
+    }
+  ]
+}

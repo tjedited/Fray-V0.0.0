@@ -32,15 +32,12 @@ int main(int argc, char* argv[])
     std::atomic<bool> fontReaderStarted{false};
     std::atomic<bool> fontReaderFinished{false};
     const char* logFolder = std::getenv("FRAY_TEST_LOG_DIR");
-    auto& logManager = fray::logs::LogManager::instance();
-    if (logFolder) logManager.enableCapture();
-    fray::threads::ThreadManager threads;
+    if (logFolder) fray::logs::enableCapture();
     if (argc > 1 && std::string(argv[1]) == "--local-errors")
     {
-        fray::FrayManager app(threads);
-        app.setTestLogManager(logManager);
+        fray::FrayManager app;
         assert(app.startLoading(BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
-        fray::StartupManager startup(threads);
+        fray::StartupManager startup;
         const auto send = [](const fray::message::FrameOptions&) {};
         const auto running = [] { return true; };
         assert(startup.start({}, running, BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
@@ -53,7 +50,7 @@ int main(int argc, char* argv[])
     }
     if (argc > 1 && std::string(argv[1]) == "--readiness-order")
     {
-        fray::StartupManager startup(threads);
+        fray::StartupManager startup;
         std::mutex mutex;
         std::condition_variable changed;
         unsigned publications = 0;
@@ -87,8 +84,7 @@ int main(int argc, char* argv[])
         startup.stop();
         return 0;
     }
-    fray::FrayManager app(threads);
-    app.setTestLogManager(logManager);
+    fray::FrayManager app;
     app.setStartupFontReader([&]
     {
         fontReaderStarted.store(true);
@@ -96,8 +92,8 @@ int main(int argc, char* argv[])
         fontReaderFinished.store(true);
         return std::vector<std::string>{"Startup Test Font"};
     });
-    if (logFolder) logManager.setApplicationFolder(logFolder);
-    fray::ipc::IPCManager ipc(threads, app);
+    if (logFolder) fray::logs::setApplicationFolder(logFolder);
+    fray::ipc::IPCManager ipc(app);
     app.setIPCManager(ipc);
     assert(ipc.init() == fray::errors::NONE);
     assert(app.init() == fray::errors::NONE);
@@ -155,12 +151,14 @@ int main(int argc, char* argv[])
     invalidIntent.clear();
     assert(fray::message::buildFrame(invalidIntentPrefix, header, nullptr, 0, invalidIntent) == fray::errors::NONE);
     boost::asio::write(socket, boost::asio::buffer(invalidIntent));
-    ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 0});
-    ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 1});
+    assert(ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 0}) ==
+           fray::errors::NONE);
+    assert(ipc.sendBuilt({fray::PROCESS_KIND_ELECTRON_RENDERER, fray::COMMAND_TEST, 1}) ==
+           fray::errors::NONE);
     fray::message::FrameOptions multicast{fray::PROCESS_KIND_MULTICAST, fray::COMMAND_TEST};
     multicast.recipients = {{fray::PROCESS_KIND_ENGINE, 0}, {fray::PROCESS_KIND_ELECTRON_RENDERER, 0},
                             {fray::PROCESS_KIND_ELECTRON_RENDERER, 1}};
-    ipc.sendBuilt(multicast);
+    assert(ipc.sendBuilt(multicast) == fray::errors::NONE);
     auto rendererReadyPrefix = prefix;
     rendererReadyPrefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
     std::vector<F_uchar> rendererReady;
@@ -214,13 +212,9 @@ int main(int argc, char* argv[])
             reinterpret_cast<const F_uchar*>(payload.data()), payload.size(), bytes) == fray::errors::NONE);
         boost::asio::write(socket, boost::asio::buffer(bytes));
     };
-    const auto confirm = [&](fray::ProcessKind sender, F_ulong senderId)
+    const auto sendReceipt = [&](fray::ProcessKind sender, F_ulong senderId,
+                                 const fray::Receipt& receipt)
     {
-        fray::Receipt receipt;
-        receipt.set_uid(multicastUid);
-        receipt.set_sender(fray::PROCESS_KIND_ENGINE);
-        receipt.set_destination(fray::PROCESS_KIND_MULTICAST);
-        receipt.set_operation(fray::COMMAND_TEST);
         const auto payload = receipt.SerializeAsString();
         auto receiptPrefix = prefix;
         receiptPrefix.senderKind = sender;
@@ -234,6 +228,15 @@ int main(int argc, char* argv[])
         assert(fray::message::buildFrame(receiptPrefix, receiptHeader,
             reinterpret_cast<const F_uchar*>(payload.data()), payload.size(), bytes) == fray::errors::NONE);
         boost::asio::write(socket, boost::asio::buffer(bytes));
+    };
+    const auto confirm = [&](fray::ProcessKind sender, F_ulong senderId)
+    {
+        fray::Receipt receipt;
+        receipt.set_uid(multicastUid);
+        receipt.set_sender(fray::PROCESS_KIND_ENGINE);
+        receipt.set_destination(fray::PROCESS_KIND_MULTICAST);
+        receipt.set_operation(fray::COMMAND_TEST);
+        sendReceipt(sender, senderId, receipt);
     };
     bool secondReady = false;
     const auto deadline = started + (failStartup ? 3s : stallStartup ? 17s : lateLoading ? 22s : 8s);
@@ -370,6 +373,16 @@ int main(int argc, char* argv[])
                 fray::SystemFonts fonts;
                 assert(fonts.ParseFromArray(data.payload(), static_cast<int>(data.payloadSize())));
                 assert(fonts.families_size() == 1 && fonts.families(0) == "Startup Test Font");
+                if (logFolder)
+                {
+                    fray::Receipt receipt;
+                    receipt.set_uid(fray::identity::hex(received.uid));
+                    receipt.set_sender(fray::PROCESS_KIND_ENGINE);
+                    receipt.set_destination(fray::PROCESS_KIND_ELECTRON_RENDERER);
+                    receipt.set_operation(fray::COMMAND_SYSTEM_FONTS);
+                    receipt.set_flags(data.header.flags());
+                    sendReceipt(fray::PROCESS_KIND_ELECTRON_RENDERER, received.destinationId, receipt);
+                }
                 systemFontsReceived = true;
             }
             if (received.category == fray::MESSAGE_CATEGORY_COMMAND && received.operationId == fray::COMMAND_LOADING_BUILD_INFO)
@@ -568,6 +581,18 @@ int main(int argc, char* argv[])
     {
         fray::logs::LogStore persistedLogs;
         persistedLogs.setApplicationFolder(logFolder);
+        fray::logs::Query fonts;
+        fonts.contains = "COMMAND_SYSTEM_FONTS";
+        const auto commandsOnDisk = persistedLogs.page(fonts);
+        assert(commandsOnDisk.entries.size() == 1);
+        fonts.contains = commandsOnDisk.entries.front().uid;
+        const auto receiptsOnDisk = persistedLogs.page(fonts);
+        assert(receiptsOnDisk.entries.size() == 1);
+        assert(receiptsOnDisk.entries.front().refUid == fonts.contains);
+        fonts.consoleOnly = true;
+        assert(persistedLogs.page(fonts).entries.empty());
+        fonts.contains = "COMMAND_SYSTEM_FONTS";
+        assert(persistedLogs.page(fonts).entries.empty());
         fray::logs::Query routing;
         routing.contains = "routing-after-stop";
         const auto stopped = persistedLogs.page(routing);

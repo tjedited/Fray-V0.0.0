@@ -1,0 +1,89 @@
+{
+  "symbols": [
+    {
+      "symbol": "types.hpp",
+      "kind": "file",
+      "description": "Gives Engine code shared names for primitive types and platform checks. Common aliases keep interfaces consistent across the Engine, while the platform macros let code choose OS-specific implementations. The aliases provide shared names for C++ primitives, the platform's size type, and fixed-width integers; a platform macro selects OS-specific code. Think of it as common labels for Engine types. See F_err in errors.hpp for an error type built on these aliases."
+    },
+    {
+      "symbol": "FRAY_UNKNOWN_OS",
+      "kind": "define",
+      "description": "Platform detection: exactly one of FRAY_WINDOWS, FRAY_MAC, FRAY_LINUX or FRAY_UNKNOWN_OS is defined."
+    },
+    {
+      "symbol": "F_void",
+      "kind": "typedef",
+      "description": "Alias for void."
+    },
+    {
+      "symbol": "F_bool",
+      "kind": "typedef",
+      "description": "Alias for bool."
+    },
+    {
+      "symbol": "F_char",
+      "kind": "typedef",
+      "description": "Alias for char."
+    },
+    {
+      "symbol": "F_uchar",
+      "kind": "typedef",
+      "description": "Alias for unsigned char (a byte)."
+    },
+    {
+      "symbol": "F_size",
+      "kind": "typedef",
+      "description": "Alias for the platform's unsigned object-size type."
+    },
+    {
+      "symbol": "F_short",
+      "kind": "typedef",
+      "description": "Signed 16-bit integer."
+    },
+    {
+      "symbol": "F_ushort",
+      "kind": "typedef",
+      "description": "Unsigned 16-bit integer (used for ports)."
+    },
+    {
+      "symbol": "F_long",
+      "kind": "typedef",
+      "description": "Signed 32-bit integer (also the base of F_err)."
+    },
+    {
+      "symbol": "F_ulong",
+      "kind": "typedef",
+      "description": "Unsigned 32-bit integer."
+    },
+    {
+      "symbol": "F_float",
+      "kind": "typedef",
+      "description": "32-bit floating point."
+    },
+    {
+      "symbol": "F_longlong",
+      "kind": "typedef",
+      "description": "Signed 64-bit integer."
+    },
+    {
+      "symbol": "F_ulonglong",
+      "kind": "typedef",
+      "description": "Unsigned 64-bit integer."
+    },
+    {
+      "symbol": "F_double",
+      "kind": "typedef",
+      "description": "64-bit floating point."
+    },
+    {
+      "symbol": "F_wchar",
+      "kind": "typedef",
+      "description": "Platform wide character: wchar_t on Windows, char elsewhere."
+    },
+    {
+      "symbol": "F_wstring",
+      "kind": "typedef",
+      "description": "Platform C string pointer: wchar_t* on Windows, char* elsewhere."
+    }
+  ]
+}

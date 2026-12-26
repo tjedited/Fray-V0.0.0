@@ -1,9 +1,10 @@
-#include "fray/fray_manager.hpp"
-#include "fray/ipc_manager.hpp"
+#include "fray/fray/fray_manager.hpp"
+#include "fray/ipc/ipc_manager.hpp"
 
 #include <boost/asio.hpp>
 #include <cassert>
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <thread>
 
@@ -24,6 +25,7 @@ static void sendFrame(
     fray::message::Prefix prefix;
     prefix.destinationKind = fray::PROCESS_KIND_ENGINE;
     prefix.senderKind = fray::PROCESS_KIND_ELECTRON_RENDERER;
+    prefix.senderId = fray::message::MAIN_WINDOW_ID;
     prefix.operationId = command;
     if (command == fray::MSG_READY)
         prefix.category = fray::MESSAGE_CATEGORY_MESSAGE;
@@ -77,9 +79,9 @@ static fray::message::InData readPrompt(
 
 int main()
 {
-    fray::threads::ThreadManager appThreads;
-    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-    fray::FrayManager app(appThreads);
+    fray::logs::LogManager logManager;
+    logManager.setApplicationFolder(std::filesystem::absolute("ApplicationLogs"));
+    fray::FrayManager app;
     app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(app);
@@ -98,17 +100,46 @@ int main()
     auto* button = request.add_buttons();
     button->set_label("Yes");
     button->set_value("yes");
-    uint64_t requestId = 0;
-    assert(app.requestPrompt(*ipc, request, requestId));
+    fray::PromptManager prompts;
+    F_ulonglong rejectedId = 0;
+    F_ulonglong requestId = 0;
+    assert(prompts.request(request, requestId, {}) == fray::errors::NO_PROMPT_SENDER);
+    assert(app.requestPrompt(*ipc, {}, requestId) == fray::errors::INVALID_PROMPT_REQUEST);
+    assert(prompts.request(request, requestId, [&](fray::ipc::Frame frame)
+    {
+        fray::message::InData parsed;
+        assert(fray::message::parseFrame(frame, parsed) == fray::errors::NONE);
+        rejectedId = parsed.header.message_id();
+        return fray::errors::NO_MESSAGE_ROUTER;
+    }) == fray::errors::NO_MESSAGE_ROUTER);
+    assert(requestId == 0);
+    prompts.cancel("Disconnected");
+    fray::PromptResponse result;
+    assert(!prompts.takeResponse(rejectedId, result));
+
+    const auto accept = [](fray::ipc::Frame) { return fray::errors::NONE; };
+    assert(prompts.request(request, requestId, accept) == fray::errors::NONE);
+    fray::PromptResponse answer;
+    answer.set_request_id(requestId);
+    answer.set_value("invalid");
+    assert(prompts.respond(answer) == fray::errors::INVALID_PROMPT_CHOICE);
+    answer.set_value("yes");
+    assert(prompts.respond(answer) == fray::errors::NONE);
+    assert(prompts.respond(answer) == fray::errors::UNKNOWN_PROMPT_REQUEST);
+    prompts.cancel("Shutdown", true);
+    assert(prompts.takeResponse(requestId, result) && result.value() == "yes");
+    assert(prompts.request(request, requestId, accept) == fray::errors::APPLICATION_SHUTTING_DOWN);
+
+    assert(app.requestPrompt(*ipc, request, requestId) == fray::errors::NONE);
     const auto sent = readPrompt(socket);
     assert(sent.prefix.destinationKind == fray::PROCESS_KIND_ELECTRON_RENDERER);
+    assert(sent.prefix.destinationId == fray::message::MAIN_WINDOW_ID);
     assert(sent.header.message_id() == requestId);
     fray::PromptResponse response;
     response.set_request_id(requestId);
     response.set_value("invalid");
     sendFrame(socket, fray::COMMAND_PROMPT_RESPONSE, response.SerializeAsString());
     std::this_thread::sleep_for(100ms);
-    fray::PromptResponse result;
     assert(!app.takePromptResponse(requestId, result));
     response.set_value("yes");
     sendFrame(socket, fray::COMMAND_PROMPT_RESPONSE, response.SerializeAsString());
@@ -121,8 +152,8 @@ int main()
     assert(result.value() == "yes");
     assert(!app.takePromptResponse(requestId, result));
 
-    uint64_t cancelledId = 0;
-    assert(app.requestPrompt(*ipc, request, cancelledId));
+    F_ulonglong cancelledId = 0;
+    assert(app.requestPrompt(*ipc, request, cancelledId) == fray::errors::NONE);
     ipc.reset();
     assert(app.takePromptResponse(cancelledId, result));
     assert(result.error() == "Application is shutting down.");

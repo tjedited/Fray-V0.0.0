@@ -72,7 +72,7 @@ test('type targets preserve signature text and source is the final reference sec
     const build = docs.find((doc) => doc.title === 'fray::message::buildFrame');
     const html = renderToStaticMarkup(React.createElement(Reference, { doc: build }));
     assert.match(html, /class="type-trigger[^"]*"[^>]*>F_err<\/button>/);
-    assert.match(html, /class="type-trigger[^"]*"[^>]*>size_t<\/button>/);
+    assert.match(html, /class="type-trigger[^"]*"[^>]*>F_size<\/button>/);
     const signature = html.match(/<pre><code>([\s\S]*?)<\/code><\/pre>/)[1]
       .replace(/<[^>]+>/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>');
     assert.equal(signature, build.signature);
@@ -86,7 +86,7 @@ test('type targets preserve signature text and source is the final reference sec
     assert.match(entryHtml, /id="members"[\s\S]*>worker<\/code>/);
     assert.match(entryHtml, />Promise<\/button>/);
 
-    const header = docs.find((doc) => doc.source === 'Engine/fray/message.hpp' && doc.kind === 'C++ · file');
+    const header = docs.find((doc) => doc.source === 'Engine/fray/ipc/message.hpp' && doc.kind === 'C++ · file');
     const headerHtml = renderToStaticMarkup(React.createElement(Reference, { doc: header }));
     assert.ok(headerHtml.indexOf('id="entries"') < headerHtml.indexOf('id="source"'));
     assert.match(headerHtml, /id="source"[\s\S]*Open original reference[\s\S]*<\/section>$/);
@@ -130,7 +130,7 @@ test('search ranks exact titles and member names before incidental matches', asy
     const { searchableDocs } = await server.ssrLoadModule('/src/data.ts');
     const real = searchReference(searchableDocs, ' MESSAGE.HPP ');
     assert.equal(real[0].title, 'message.hpp');
-    assert.ok(real.some((doc) => doc.source?.startsWith('Engine/fray/message.hpp:')),
+    assert.ok(real.some((doc) => doc.source?.startsWith('Engine/fray/ipc/message.hpp:')),
       'Source-only matches should remain searchable');
 
     const doc = (id, title, extra = {}) => ({
@@ -145,7 +145,7 @@ test('search ranks exact titles and member names before incidental matches', asy
     assert.deepEqual(searchReference([body, containing, prefix, leaf, exact], 'TARGET').map((item) => item.id),
       ['exact', 'leaf', 'prefix', 'containing', 'body']);
     const fillers = Array.from({ length: 120 }, (_, index) =>
-      doc(`filler-${index}`, `Unrelated ${index}`, { source: 'Engine/fray/message.hpp:1' }));
+      doc(`filler-${index}`, `Unrelated ${index}`, { source: 'Engine/fray/ipc/message.hpp:1' }));
     assert.equal(searchReference([...fillers, exact], 'target')[0].id, 'exact');
     assert.equal(searchReference([...fillers, doc('header', 'message.hpp')], 'message.hpp')[0].id, 'header');
     assert.deepEqual(searchReference([body, leaf, exact], '  ').map((item) => item.id), ['body', 'leaf', 'exact']);

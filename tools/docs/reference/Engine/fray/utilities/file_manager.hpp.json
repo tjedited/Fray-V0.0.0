@@ -1,0 +1,743 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::files",
+      "kind": "namespace",
+      "description": "Groups project file ownership and archive management. Project storage needs coordinated paths, locks and packaging without silently replacing another workspace. These types manage the working folder and archive, like a guarded workbench and its storage case. See [fray::files::FileManager](ref:fray::files::FileManager) for the lifecycle."
+    },
+    {
+      "symbol": "fray::files::FileManager",
+      "kind": "class",
+      "description": "Owns one working directory, its database name and a nonblocking file lock. A single owner coordinates project files and their archive while state users are attached. It selects and locks paths, then opens, saves or closes the workspace like a guarded workbench. See [fray::files::FileManager::open](ref:fray::files::FileManager::open) for project selection. Project workspaces additionally have archive paths and packaging operations. Operations run on the calling thread; the class has no internal mutex and callers must serialize access. State managers must detach before saving, closing or destroying this manager."
+    },
+    {
+      "symbol": "fray::files::FileManager::ProjectLock",
+      "kind": "struct",
+      "description": "Owns the operating-system handle and path of a project lock file. Keeping both values allows the manager to release only its own lock. The handle and path form a claim ticket for a project. See [fray::files::FileManager::lockProject](ref:fray::files::FileManager::lockProject) to acquire one."
+    },
+    {
+      "symbol": "file_manager.hpp",
+      "kind": "file",
+      "description": "Manages project working folders, archives, database paths, and file locks. Project data needs a safe working location and a way to package it without competing owners. The manager coordinates locks, folder selection and ZIP archives, like a workbench with a locked storage case. See [fray::files::FileManager](ref:fray::files::FileManager) for its lifecycle."
+    },
+    {
+      "symbol": "fray::files::ConflictChoice",
+      "kind": "enum",
+      "description": "Selects how an archive/folder name conflict is resolved. Ask reports a conflict; Archive selects the archive; Folder selects the folder. See [fray::files::FileManager](ref:fray::files::FileManager) for related code.",
+      "sections": [
+        {
+          "title": "Ask",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "Archive",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "Folder",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::OpenMode",
+      "kind": "enum",
+      "description": "Selects existence and conflict requirements when opening a project. OpenOrCreate opens or creates; CreateNew requires neither representation to exist. OpenExisting requires a representation; OpenSelected and CreateInFolder reject unresolved conflicts. CreateInFolderResolve requires a folder and permits explicit conflict resolution. See [fray::files::FileManager](ref:fray::files::FileManager) for related code.",
+      "sections": [
+        {
+          "title": "OpenOrCreate",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "CreateNew",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "OpenExisting",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "OpenSelected",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "CreateInFolder",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "CreateInFolderResolve",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::_archive",
+      "kind": "variable",
+      "description": "Path of the project archive associated with the workspace. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_workspace",
+      "kind": "variable",
+      "description": "Working folder path; empty when no project is open. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_name",
+      "kind": "variable",
+      "description": "Current project name and database stem. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_databaseFile",
+      "kind": "variable",
+      "description": "Explicit database filename for a directory-backed store; empty for a project. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_existingDatabase",
+      "kind": "variable",
+      "description": "Whether opening state must not create a missing database file. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_archiveExists",
+      "kind": "variable",
+      "description": "Whether the archive is expected to exist. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_extracted",
+      "kind": "variable",
+      "description": "Whether the workspace was extracted from an archive. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_lock",
+      "kind": "variable",
+      "description": "Lock for the selected project archive path. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_extraLock",
+      "kind": "variable",
+      "description": "Temporary lock for the renamed, unselected conflict representation. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_conflictSource",
+      "kind": "variable",
+      "description": "Original path of an unselected representation awaiting conflict commit or rollback. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_conflictDestination",
+      "kind": "variable",
+      "description": "Renamed path of the unselected representation awaiting resolution. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_conflictName",
+      "kind": "variable",
+      "description": "New database stem of the unselected representation. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_conflictFolder",
+      "kind": "variable",
+      "description": "Whether the unselected representation is a folder rather than an archive. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_users",
+      "kind": "variable",
+      "description": "Number of attached state managers; nonzero prevents save and close. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::_lifetime",
+      "kind": "variable",
+      "description": "Lifetime sentinel observed weakly by attached state managers. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::safeRelative",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::safeRelative (const std::string &name)",
+      "description": "Checks whether a project entry name is a safe relative path. Project and archive entries must not escape their intended working folder. This rejects rooted and unsafe components, like checking that a delivery address stays inside a building. See [fray::files::FileManager::filePath](ref:fray::files::FileManager::filePath) for resolving a checked name.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if nonempty, rootless and free of rejected components or characters."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Entry name to validate."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::lockIntact",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::lockIntact (const ProjectLock &lock)",
+      "description": "Checks that a POSIX lock descriptor still names the same empty regular file as its path. A replaced or removed lock path must not be mistaken for the file this manager owns. It compares descriptor and path metadata, like checking a claim ticket against its original marker. See [fray::files::FileManager::restoreLock](ref:fray::files::FileManager::restoreLock) for recovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if the descriptor and path remain valid and match."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "lock",
+          "detail": "Lock to inspect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::unlockProject",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::unlockProject (ProjectLock &lock)",
+      "description": "Removes and releases an owned project lock. Closing or renaming a project must relinquish its ownership marker. It removes the owned file and closes its handle, like returning a claim ticket. See [fray::files::FileManager::lockProject](ref:fray::files::FileManager::lockProject) for acquisition. On POSIX, only unlinks the path if it still identifies the locked file.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if already unlocked or released; false if removal or release fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "lock",
+          "detail": "Lock to release; cleared after successful release."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::pathExists",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::pathExists (const std::filesystem::path &path, F_bool &exists)",
+      "description": "Inspects a path without following its final symbolic link. Collision checks must notice an existing link rather than treating its target as the entry. It reads the path's own status, like checking a label without opening the box. See [fray::files::FileManager::unusedPath](ref:fray::files::FileManager::unusedPath) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if inspected or absent; false on another filesystem error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Path to inspect."
+        },
+        {
+          "name": "exists",
+          "detail": "Receives whether an entry exists on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::unusedPath",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::unusedPath (const std::filesystem::path &parent, const std::string &stem, std::filesystem::path &output)",
+      "description": "Finds an unused numbered folder name with no matching .fry archive. Conflict resolution needs a destination that does not overwrite another project representation. It checks numbered folder and archive pairs, like finding a vacant matched shelf and case. See [fray::files::FileManager::open](ref:fray::files::FileManager::open) for conflict handling.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if found; false on inspection error or exhaustion of the search range."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "parent",
+          "detail": "Parent directory to search."
+        },
+        {
+          "name": "stem",
+          "detail": "Base name before the numeric suffix."
+        },
+        {
+          "name": "output",
+          "detail": "Receives the unused folder path on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::renameExclusive",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::renameExclusive (const std::filesystem::path &from, const std::filesystem::path &to)",
+      "description": "Renames a filesystem entry without replacing an existing destination. Project moves must not overwrite data that appears at the destination. Platform-specific exclusive rename operations enforce the boundary, like moving into an empty slot only. See [fray::files::FileManager::renameFolderDatabase](ref:fray::files::FileManager::renameFolderDatabase) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success; false on failure or an unsupported platform."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "from",
+          "detail": "Existing source path."
+        },
+        {
+          "name": "to",
+          "detail": "Destination path, which must not exist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::renameFolderDatabase",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::renameFolderDatabase (const std::filesystem::path &folder, const std::string &oldName, const std::string &newName)",
+      "description": "Renames a folder’s database and SQLite sidecars without overwriting destinations. A project rename must keep its database and sidecars under the same stem. It checks and moves the related files with rollback on failure, like relabeling a set of folders. See [fray::files::FileManager::renameExclusive](ref:fray::files::FileManager::renameExclusive) for the individual moves. Attempts to reverse completed renames if a later rename fails.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if all required renames succeed; false on inspection, collision or rename failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Folder containing the files."
+        },
+        {
+          "name": "oldName",
+          "detail": "Existing database stem."
+        },
+        {
+          "name": "newName",
+          "detail": "Destination database stem."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::renameArchiveDatabase",
+      "kind": "function",
+      "signature": "static F_bool fray::files::FileManager::renameArchiveDatabase (const std::filesystem::path &path, const std::string &oldName, const std::string &newName)",
+      "description": "Renames database and SQLite sidecar entries within an archive. An unselected archive must retain database names matching its new project name. It updates matching ZIP entries, like relabeling files inside a packed case. See [fray::files::FileManager::renameFolderDatabase](ref:fray::files::FileManager::renameFolderDatabase) for the folder equivalent. Unreadable non-ZIP, inconsistent or truncated archives are left unchanged and treated as success.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if updated or no update is needed; false on other ZIP errors or collisions."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Archive to update."
+        },
+        {
+          "name": "oldName",
+          "detail": "Existing entry stem."
+        },
+        {
+          "name": "newName",
+          "detail": "Destination entry stem."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::lockProject",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::lockProject (const std::filesystem::path &archive, ProjectLock &lock)",
+      "description": "Acquires a nonblocking exclusive lock on the archive path’s .lock file. Exclusive ownership prevents competing managers from operating on the same project. It opens and validates a lock file without waiting, like claiming a workbench before use. See [fray::files::FileManager::unlockProject](ref:fray::files::FileManager::unlockProject) for release. Creates the lock file if needed; rejects non-regular, nonempty or replaced lock files where checked.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if acquired; false on an open, validation or locking failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "archive",
+          "detail": "Archive path whose extension is replaced with .lock."
+        },
+        {
+          "name": "lock",
+          "detail": "Receives the owned handle and path on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::restoreLock",
+      "kind": "function",
+      "signature": "F_void fray::files::FileManager::restoreLock ()",
+      "description": "Attempts to recreate the primary lock if its file was renamed or removed. The manager tries to restore its ownership marker before a project rename. On POSIX it drops a stale handle and reacquires the path, like replacing a missing claim ticket. See [fray::files::FileManager::lockProject](ref:fray::files::FileManager::lockProject) for acquisition. On POSIX, closes the stale descriptor before attempting a nonblocking reacquisition; logs failure."
+    },
+    {
+      "symbol": "fray::files::FileManager::reset",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::reset ()",
+      "description": "Releases both locks and clears the current project and conflict paths. Reset centralizes cleanup after a close or failed open. It releases the claims before clearing paths, like returning keys before emptying a workbench. See [fray::files::FileManager::close](ref:fray::files::FileManager::close) for normal use.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success; false if a lock cannot be released, leaving remaining state uncleared."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::rollbackConflict",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::rollbackConflict ()",
+      "description": "Attempts to restore an unselected conflict representation and its database names. A failed open should not strand the other project under a temporary name. It reverses database and path renames, like putting an unselected case back on its shelf. See [fray::files::FileManager::commitConflict](ref:fray::files::FileManager::commitConflict) for the successful alternative.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if nothing needed restoring or rollback succeeded; false on rename failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::commitConflict",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::commitConflict ()",
+      "description": "Finalizes a conflict rename by releasing its extra lock and clearing rollback state. Once a conflict resolution is accepted, the extra ownership claim is no longer needed. It releases the lock and forgets the rollback paths, like filing a completed rename. See [fray::files::FileManager::rollbackConflict](ref:fray::files::FileManager::rollbackConflict) for reversal.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success; false if the extra lock cannot be released."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::snapshotDatabase",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::snapshotDatabase (const std::string &stem)",
+      "description": "Copies an existing workspace database into snapshots with a timestamp and collision suffix. A backup provides a recovery point before existing project state is opened. It chooses an unused timestamped filename and copies the database, like filing a dated spare. See [fray::files::FileManager::open](ref:fray::files::FileManager::open) for workspace selection. Call while the database is closed; a missing database is not an error.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if absent or copied; false on inspection, directory creation or copy failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "stem",
+          "detail": "Database filename stem."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::removeArchive",
+      "kind": "function",
+      "signature": "F_void fray::files::FileManager::removeArchive ()",
+      "description": "Removes the existing archive while the project is open, logging any failure. Removing a stale archive avoids presenting it as the current working state. The manager deletes the old package and clears its flag on success, like retiring an outdated copy. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) to create a later package. A later save recreates the archive."
+    },
+    {
+      "symbol": "fray::files::FileManager::acquireRename",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::acquireRename (const std::string &newName, ProjectLock &lock)",
+      "description": "Locks the proposed archive path after checking that the archive does not exist. Rename needs an uncontested destination before switching project paths. It checks the destination and claims its lock, like reserving a new shelf before moving a case. See [fray::files::FileManager::commitRename](ref:fray::files::FileManager::commitRename) for the transfer. Attempts to restore the current lock first; locking does not wait for another owner.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if acquired; false if the path exists, cannot be inspected or cannot be locked."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "newName",
+          "detail": "Proposed project name."
+        },
+        {
+          "name": "lock",
+          "detail": "Receives the new lock on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::commitRename",
+      "kind": "function",
+      "signature": "F_void fray::files::FileManager::commitRename (const std::string &newName, const std::filesystem::path &workspace, ProjectLock &lock)",
+      "description": "Transfers a new lock and updates the project name and paths, then releases the old lock. The new project identity must retain an ownership claim throughout a rename. It swaps the claim and updates paths before releasing the old one, like moving keys between labeled cases. See [fray::files::FileManager::acquireRename](ref:fray::files::FileManager::acquireRename) for the new claim.",
+      "parameters": [
+        {
+          "name": "newName",
+          "detail": "New project name."
+        },
+        {
+          "name": "workspace",
+          "detail": "New working folder path."
+        },
+        {
+          "name": "lock",
+          "detail": "New lock, consumed and cleared by this call."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::extract",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::extract ()",
+      "description": "Extracts the archive into a newly created workspace, rejecting unsafe or unsupported entries. Opening an archive requires a working folder without allowing entries to escape or overwrite paths. It validates and copies ZIP entries, like unpacking a case into a fresh workbench. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) for packaging. Attempts to remove the incomplete workspace on failure.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on successful extraction; false on ZIP, validation or filesystem failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::removeWorkingDirectory",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::removeWorkingDirectory ()",
+      "description": "Deletes the workspace tree after checking it does not contain protected locations. Packaged projects may remove their working copy without risking critical directories. It checks protected paths before removal, like clearing a workbench only after checking its location. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) for packaging first. Requires an open project and no attached state managers; does not release project locks.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success; FAILED_CLOSE_PROJECT if unsafe, in use, closed or removal fails."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::attach",
+      "kind": "function",
+      "signature": "F_void fray::files::FileManager::attach ()",
+      "description": "Registers an attached state manager; callers must balance this with detach(). Attached state prevents packaging and closing while the database is in use. The counter tracks one more user, like recording a borrowed key. See [fray::files::FileManager::detach](ref:fray::files::FileManager::detach) for the matching release."
+    },
+    {
+      "symbol": "fray::files::FileManager::detach",
+      "kind": "function",
+      "signature": "F_void fray::files::FileManager::detach ()",
+      "description": "Unregisters an attached state manager; requires a prior unmatched attach(). Releasing state allows the owner to finish closing once all users detach. It decrements the attachment counter, like returning a borrowed key. See [fray::files::FileManager::attach](ref:fray::files::FileManager::attach) for registration."
+    },
+    {
+      "symbol": "fray::files::FileManager::lifetime",
+      "kind": "function",
+      "signature": "std::weak_ptr< int > fray::files::FileManager::lifetime () const",
+      "description": "Returns a weak lifetime sentinel that expires when this manager is destroyed. State managers can detect when their borrowed file owner no longer exists. The weak reference acts like an expiring ownership ticket. See [fray::files::FileManager::attach](ref:fray::files::FileManager::attach) for tracking active users.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Weak reference to the manager's lifetime sentinel."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::FileManager",
+      "kind": "function",
+      "signature": "fray::files::FileManager::FileManager ()=default",
+      "description": "Constructs a closed file manager. A manager starts without ownership of a workspace or lock. The default state is an empty workbench. See [fray::files::FileManager::open](ref:fray::files::FileManager::open) to select a project."
+    },
+    {
+      "symbol": "fray::files::FileManager::FileManager",
+      "kind": "function",
+      "signature": "fray::files::FileManager::FileManager (const FileManager &)=delete",
+      "description": "Copy construction is disabled; project locks have a single owner. Duplicating handles would make lock ownership ambiguous. The deleted constructor keeps one claim holder, like issuing only one key. See [fray::files::FileManager](ref:fray::files::FileManager) for the owned state."
+    },
+    {
+      "symbol": "fray::files::FileManager::operator=",
+      "kind": "function",
+      "signature": "FileManager & fray::files::FileManager::operator= (const FileManager &)=delete",
+      "description": "Copy assignment is disabled; project locks have a single owner. A live manager cannot safely inherit another manager's lock by copying. The deleted assignment keeps each claim unique, like refusing to duplicate a key. See [fray::files::FileManager](ref:fray::files::FileManager) for the owned state."
+    },
+    {
+      "symbol": "fray::files::FileManager::~FileManager",
+      "kind": "function",
+      "signature": "fray::files::FileManager::~FileManager ()",
+      "description": "Invalidates the lifetime sentinel and releases project locks. Attached state must be warned if its file owner disappears. Destruction expires the sentinel and attempts cleanup, like retiring a workbench and returning its keys. See [fray::files::FileManager::lifetime](ref:fray::files::FileManager::lifetime) for the sentinel. Logs if state managers remain attached; closes lock handles if normal reset fails."
+    },
+    {
+      "symbol": "fray::files::FileManager::isOpen",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::isOpen () const",
+      "description": "Returns whether a working directory is associated with this manager. Callers need to distinguish a selected workspace from a closed manager. The check tests the stored path, like checking whether a workbench has been assigned. See [fray::files::FileManager::open](ref:fray::files::FileManager::open) for selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the working directory path is nonempty."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::projectName",
+      "kind": "function",
+      "signature": "const std::string & fray::files::FileManager::projectName () const",
+      "description": "Returns a borrowed reference to the current project or database name. Consumers need the current name without taking ownership of it. The reference exposes the stored label, like reading the workbench label. See [fray::files::FileManager::databaseFileName](ref:fray::files::FileManager::databaseFileName) for the database filename.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Stored name; valid while the manager and its string remain unchanged."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::databaseFileName",
+      "kind": "function",
+      "signature": "std::string fray::files::FileManager::databaseFileName () const",
+      "description": "Returns the database filename within the open directory. State needs the selected filename rather than assuming every store is a project. It uses an explicit filename or derives one from the project stem, like choosing the right file label. See [fray::files::FileManager::openDatabase](ref:fray::files::FileManager::openDatabase) for explicit filenames.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Explicit directory-backed filename, or the project name with a SQLite extension."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::requiresExistingDatabase",
+      "kind": "function",
+      "signature": "F_bool fray::files::FileManager::requiresExistingDatabase () const",
+      "description": "Reports whether state opens must require an existing database. Selecting an existing file must not silently create a replacement if it disappears. This returns the selection flag, like marking a file as required rather than optional. See [fray::files::FileManager::openDatabase](ref:fray::files::FileManager::openDatabase) for that selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True for a file selected with openDatabase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::workingDirectory",
+      "kind": "function",
+      "signature": "const std::filesystem::path & fray::files::FileManager::workingDirectory () const",
+      "description": "Returns a borrowed reference to the working folder path. Owners need the selected folder to access project data. It exposes the stored path, like reading a workbench address. See [fray::files::FileManager::filePath](ref:fray::files::FileManager::filePath) for checked entry paths.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Stored path; valid while the manager and its path remain unchanged."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::archivePath",
+      "kind": "function",
+      "signature": "const std::filesystem::path & fray::files::FileManager::archivePath () const",
+      "description": "Returns a borrowed reference to the archive path. Callers can identify the project's package separately from its working folder. It exposes the stored path, like reading the address of the storage case. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) for packaging.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Stored path; valid while the manager and its path remain unchanged."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::openDirectory",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::openDirectory (const std::filesystem::path &directory, const std::string &name)",
+      "description": "Opens an existing directory for a named state database without project archive operations. Application state needs a directory-backed store without treating it as a project. It validates the directory and claims the database lock, like reserving a cabinet drawer. See [fray::files::FileManager::openDatabase](ref:fray::files::FileManager::openDatabase) for selecting an existing file.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_OPEN_PROJECT."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "directory",
+          "detail": "Existing directory in which to store the database."
+        },
+        {
+          "name": "name",
+          "detail": "Database stem and lock name; must be a single safe path component."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::openDatabase",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::openDatabase (const std::filesystem::path &path)",
+      "description": "Opens an existing named database file without treating its directory as a project. A user-selected database must exist and retain its exact filename. It checks the file and parent, claims a lock and marks the database as required. This is like reserving an existing cabinet drawer. See [fray::files::FileManager::openDirectory](ref:fray::files::FileManager::openDirectory) for named stores.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_OPEN_PROJECT."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Existing regular database file; symbolic links are rejected."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::filePath",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::filePath (const std::string &name, std::filesystem::path &result) const",
+      "description": "Resolves a safe relative project path without accepting symbolic-link components. Project file access must remain inside the working folder. It checks each component before returning the path, like inspecting every door along a route. See [fray::files::FileManager::safeRelative](ref:fray::files::FileManager::safeRelative) for name validation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success; FAILED_OPEN_PROJECT if closed, invalid or inspection fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Relative project entry name."
+        },
+        {
+          "name": "result",
+          "detail": "Receives the resolved path on success; the entry need not exist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::open",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::open (const std::string &path, ConflictChoice choice=ConflictChoice::Ask, OpenMode mode=OpenMode::OpenOrCreate, F_bool deferConflictCommit=false)",
+      "description": "Opens or creates a project workspace and acquires its nonblocking project lock. Project selection must preserve both representations when an archive and folder conflict. It locks, resolves the choice and prepares the folder, like selecting and unpacking a guarded case. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) for packaging the workspace. May extract an archive or rename the unselected representation and its database on conflict. A deferred conflict retains rollback state and an extra lock for the owner to resolve.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success; PROJECT_CONFLICT for unresolved conflicts; PROJECT_NOT_FOUND when required input is missing; PROJECT_BOTH_EXIST, PROJECT_ARCHIVE_EXISTS or PROJECT_FOLDER_EXISTS for CreateNew collisions; FAILED_OPEN_PROJECT for invalid paths, lock or filesystem failures."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Archive or folder path identifying the project."
+        },
+        {
+          "name": "choice",
+          "detail": "Which representation to select when both exist, or Ask to report a conflict."
+        },
+        {
+          "name": "mode",
+          "detail": "Existence and conflict requirements for this open."
+        },
+        {
+          "name": "deferConflictCommit",
+          "detail": "Whether to retain conflict rollback state and its lock."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::save",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::save ()",
+      "description": "Packages the workspace into its .fry archive without deleting the workspace. Packaging creates a portable project while retaining working data if an operation fails. It validates and adds folder entries to a ZIP archive, like packing a case from the workbench. See [fray::files::FileManager::close](ref:fray::files::FileManager::close) for releasing the workspace. Requires an open project and no attached state managers.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success; FAILED_SAVE_PROJECT if closed, in use or archiving fails."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::close",
+      "kind": "function",
+      "signature": "F_err fray::files::FileManager::close ()",
+      "description": "Releases locks and forgets the open project without saving or deleting its workspace. Closing separates ownership cleanup from the decision to package or delete working files. It resets the manager after state users detach, like returning keys while leaving the workbench intact. See [fray::files::FileManager::save](ref:fray::files::FileManager::save) for explicit packaging. Requires no attached state managers.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success; FAILED_CLOSE_PROJECT if closed, in use or lock release fails."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::files::FileManager::ProjectLock::handle",
+      "kind": "variable",
+      "description": "Open locked file descriptor, or -1. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    },
+    {
+      "symbol": "fray::files::FileManager::ProjectLock::path",
+      "kind": "variable",
+      "description": "Path of the locked file. See [fray::files::FileManager](ref:fray::files::FileManager) for related code."
+    }
+  ]
+}

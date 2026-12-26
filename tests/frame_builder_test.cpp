@@ -1,4 +1,4 @@
-#include "fray/message.hpp"
+#include "fray/ipc/message.hpp"
 
 #include <cassert>
 #include <string>

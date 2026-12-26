@@ -1,7 +1,7 @@
 #include <cassert>
 #include <iostream>
 
-#include "fray/console_list.hpp"
+#include "fray/fray/console/console_list.hpp"
 
 /** Builds a pending command entry with the given uid. */
 static fray::ConsoleEntry command(

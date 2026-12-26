@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_dispatch.hpp",
+      "kind": "file",
+      "description": "Resolves project message targets and queues operations on the selected project's worker. FrayManager preserves cross-project progress while reserving history order where needed, like routing each work order to its own desk. See [fray::FrayManager::handleProjectMessage](ref:fray::FrayManager::handleProjectMessage)."
+    }
+  ]
+}

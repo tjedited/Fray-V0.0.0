@@ -1,0 +1,102 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator",
+      "kind": "class",
+      "description": "Keeps asynchronous shutdown work ordered while both IPC workers remain available. It tracks one polling chain, starts Console shutdown once and schedules the terminal command after local work stops, like a supervisor closing a workshop. See [fray::ipc::ShutdownCoordinator::advanceShutdown](ref:fray::ipc::ShutdownCoordinator::advanceShutdown)."
+    },
+    {
+      "symbol": "shutdown_coordinator.hpp",
+      "kind": "file",
+      "description": "Coordinates local shutdown without blocking network callbacks. A timer revisits project and Console progress before the last command is queued, like a closing checklist. See [fray::ipc::ShutdownCoordinator](ref:fray::ipc::ShutdownCoordinator)."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_application",
+      "kind": "variable",
+      "description": "Borrowed application pointer slot configured before workers start."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_io",
+      "kind": "variable",
+      "description": "Borrowed network event loop for the poll timer."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_messages",
+      "kind": "variable",
+      "description": "Borrowed router queue for local shutdown checks."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_close",
+      "kind": "variable",
+      "description": "Queues the final frame and socket drains."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_shutdownCommandSent",
+      "kind": "variable",
+      "description": "True once the terminal Engine command has been scheduled; message thread only."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_shutdownTimer",
+      "kind": "variable",
+      "description": "Fires while shutdown is pending so progress is noticed within milliseconds."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_shutdownPolling",
+      "kind": "variable",
+      "description": "True while the fast shutdown poll is armed; message thread only."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::_shutdownConsoleStarted",
+      "kind": "variable",
+      "description": "True after Console delivery has been asked to drain; message thread only."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::ShutdownCoordinator",
+      "kind": "function",
+      "signature": "fray::ipc::ShutdownCoordinator::ShutdownCoordinator (FrayManager *const &application, boost::asio::io_context &io, threads::TaskQueue &messages, std::function< F_err()> close)",
+      "description": "Connects local shutdown to the existing workers without creating a new one. It borrows the application slot, event loop and message queue and keeps a close operation, like assigning an existing crew a closing checklist. All dependencies must remain valid until the workers stop. See [fray::ipc::ShutdownCoordinator::pollShutdown](ref:fray::ipc::ShutdownCoordinator::pollShutdown).",
+      "parameters": [
+        {
+          "name": "application",
+          "detail": "Borrowed application pointer slot configured before startup."
+        },
+        {
+          "name": "io",
+          "detail": "Network event loop running the poll timer."
+        },
+        {
+          "name": "messages",
+          "detail": "Message queue that serializes shutdown progress."
+        },
+        {
+          "name": "close",
+          "detail": "Local submission of the terminal command and socket drains."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::cancel",
+      "kind": "function",
+      "signature": "F_void fray::ipc::ShutdownCoordinator::cancel ()",
+      "description": "Ends network-side polling when the last server stops. Cancelling the outstanding timer prevents another scheduled review, like turning off a reminder. See [fray::ipc::IPCManager::removeTCPServer](ref:fray::ipc::IPCManager::removeTCPServer)."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::pollShutdown",
+      "kind": "function",
+      "signature": "F_void fray::ipc::ShutdownCoordinator::pollShutdown ()",
+      "description": "Starts a short-interval local poll that advances shutdown until its terminal command is queued. Local shutdown can progress asynchronously while project and console work winds down. The manager arms one polling chain, like scheduling a recurring checklist review. See [fray::ipc::ShutdownCoordinator::armShutdownPoll](ref:fray::ipc::ShutdownCoordinator::armShutdownPoll) for each iteration. Message thread only; repeated calls while polling do nothing."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::armShutdownPoll",
+      "kind": "function",
+      "signature": "F_void fray::ipc::ShutdownCoordinator::armShutdownPoll ()",
+      "description": "Advances shutdown now and re-arms the poll on the network thread while it is still pending. Local shutdown needs timely progress without waiting for another process. It checks the current state and schedules another short timer, like revisiting an unfinished checklist. See [fray::ipc::ShutdownCoordinator::advanceShutdown](ref:fray::ipc::ShutdownCoordinator::advanceShutdown) for the state check."
+    },
+    {
+      "symbol": "fray::ipc::ShutdownCoordinator::advanceShutdown",
+      "kind": "function",
+      "signature": "F_void fray::ipc::ShutdownCoordinator::advanceShutdown ()",
+      "description": "Advances Engine-local shutdown and sends Main an independent terminal command when ready. Project and console work must finish locally before IPC closes. Once ready, the manager queues a silent quit command and bounded socket drains, like mailing a final notice before closing. This does not wait for Main to receive or execute it. See [fray::ipc::TCPServer::drainAndStop](ref:fray::ipc::TCPServer::drainAndStop) for the local drain."
+    }
+  ]
+}

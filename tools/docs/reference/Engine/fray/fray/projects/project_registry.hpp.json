@@ -1,0 +1,1485 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::projects::ProjectRegistry",
+      "kind": "class",
+      "description": "Coordinates project membership, queues, identities and shutdown. Keeping the registry separate from individual projects gives each worker one registration and a single retirement path, like a directory tracking offices as they open and close. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject)."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard",
+      "kind": "struct",
+      "description": "Ensures a queued close clears its closing marker even on early exit. An interrupted close must not leave the manager permanently marking the project as closing. The guard records a result on explicit completion or destruction, like a work-order check-out. See [fray::projects::ProjectRegistry::finishProjectClose](ref:fray::projects::ProjectRegistry::finishProjectClose) for bookkeeping."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry",
+      "kind": "struct",
+      "description": "Associates a project and its queue with its managed worker thread. Queued tasks need the project and its resources to remain alive until they finish. This registry entry holds shared handles and worker IDs, like a personnel and resource record. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject) for creation."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningDecisionStatus",
+      "kind": "struct",
+      "description": "Latest database-choice action and its result, once it finishes. The caller needs to observe completion independently of queue acceptance. An optional result marks pending work, like a work order awaiting a result. See [fray::projects::ProjectRegistry::openingDecisionStatus](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for retrieval."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningOrigin",
+      "kind": "struct",
+      "description": "Address of the process that requested a project open. A completed open needs enough context to report its result to the original requester. This retains the sender and request metadata, like a return address on a work order. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject) for submission."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus",
+      "kind": "struct",
+      "description": "A queued project open and its result, once finished. An open may finish later on its project worker. This snapshot retains the request and optional outcome, like a progress card for a work order. See [fray::projects::ProjectRegistry::openingStatus](ref:fray::projects::ProjectRegistry::openingStatus) for retrieval."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry",
+      "kind": "struct",
+      "description": "Project resources retained while shutdown progresses. Local shutdown must track independent project and log workers without joining active work. This entry records attempted steps and retained resources, like a per-project shutdown checklist. See [fray::projects::ProjectRegistry::advanceShutdown](ref:fray::projects::ProjectRegistry::advanceShutdown) for progression."
+    },
+    {
+      "symbol": "project_registry.hpp",
+      "kind": "file",
+      "description": "Coordinates project membership, queues, identities and shutdown. Keeping the registry separate from individual projects gives each worker one registration and a single retirement path, like a directory tracking offices as they open and close. See [fray::projects::ProjectRegistry](ref:fray::projects::ProjectRegistry)."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningDecision",
+      "kind": "enum",
+      "description": "The queued action applied to a project's database choice.",
+      "sections": [
+        {
+          "title": "resolve",
+          "body": " Apply a selected database.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "cancel",
+          "body": " Cancel the pending open.",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::RenameNotifier",
+      "kind": "typedef",
+      "signature": "using fray::projects::ProjectRegistry::RenameNotifier = std::function< F_void(const std::string& id, const std::string& path, const std::string& name)>",
+      "description": "Callback receiving a renamed project's ID, new path key, and name. Rename observers need a stable identity and updated address together. The callback carries those fields like an address-change notice. See [fray::projects::ProjectRegistry::setRenameNotifier](ref:fray::projects::ProjectRegistry::setRenameNotifier) for registration."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Projects",
+      "kind": "typedef",
+      "signature": "using fray::projects::ProjectRegistry::Projects = std::unordered_map<std::string, Entry>",
+      "description": "Registry mapping canonical project path keys to owned project entries. Lookup and lifecycle operations need one registry keyed consistently by working path. The map associates each key with retained project resources, like an indexed project directory. See [fray::projects::ProjectRegistry::projectKey](ref:fray::projects::ProjectRegistry::projectKey) for key normalization."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex& fray::projects::ProjectRegistry::_mutex",
+      "description": "Protects the project registry, ordering, closing state, shutdown state, and notifiers."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_state",
+      "kind": "variable",
+      "description": "Application store owner used for database-bound work.",
+      "signature": "ApplicationStateManager& fray::projects::ProjectRegistry::_state"
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_applicationId",
+      "kind": "variable",
+      "signature": "const std::string& fray::projects::ProjectRegistry::_applicationId",
+      "description": "Application identifier supplied when opening projects."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_logFunctions",
+      "kind": "variable",
+      "signature": "logs::LogFunctions* const& fray::projects::ProjectRegistry::_logFunctions",
+      "description": "Process-wide logging facade unless an isolated test manager is configured."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_initialized",
+      "kind": "variable",
+      "signature": "const F_bool& fray::projects::ProjectRegistry::_initialized",
+      "description": "Whether initialization completed on the controlling thread."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdown",
+      "kind": "variable",
+      "signature": "const F_bool& fray::projects::ProjectRegistry::_shutdown",
+      "description": "Whether shutdown has progressed past application queue termination; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdownPhase",
+      "kind": "variable",
+      "signature": "ShutdownPhase& fray::projects::ProjectRegistry::_shutdownPhase",
+      "description": "Shutdown state and project ownership; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdownEntries",
+      "kind": "variable",
+      "signature": "std::unordered_map<projects::ProjectManager*, ShutdownEntry> fray::projects::ProjectRegistry::_shutdownEntries",
+      "description": "Project resources tracked until their local workers stop."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdownSession",
+      "kind": "variable",
+      "signature": "ProjectSession fray::projects::ProjectRegistry::_shutdownSession",
+      "description": "Shutdown snapshot and capture state; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdownSessionCaptured",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::_shutdownSessionCaptured",
+      "description": "Whether the shutdown session has been captured."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_renameNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const std::string& id, const std::string& path, const std::string& name)> fray::projects::ProjectRegistry::_renameNotifier",
+      "description": "Rename callback receiving project ID, canonical path key, and name; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_renameFailureNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const std::string& id)> fray::projects::ProjectRegistry::_renameFailureNotifier",
+      "description": "Reports asynchronously failed project renames; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_logResolvedNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const std::string& openingTag, const std::string& id)> fray::projects::ProjectRegistry::_logResolvedNotifier",
+      "description": "Callback mapping an opening log tag to a project ID; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_shutdownCloseNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const std::string& name, const std::string& id, F_err result, F_bool packaged, const std::string& path)> fray::projects::ProjectRegistry::_shutdownCloseNotifier",
+      "description": "Callback reporting a project closed by shutdown: name, ID, result, whether it was packaged, and resulting path; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_projects",
+      "kind": "variable",
+      "signature": "Projects fray::projects::ProjectRegistry::_projects",
+      "description": "Project entries keyed by canonical working path; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_projectLogSources",
+      "kind": "variable",
+      "signature": "std::unordered_map<projects::ProjectManager*, logs::LogSource> fray::projects::ProjectRegistry::_projectLogSources",
+      "description": "Project source identities by object, stable ID/opening tag, and canonical path; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_projectLogIdentities",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, logs::LogSource> fray::projects::ProjectRegistry::_projectLogIdentities",
+      "description": "Maps stable project IDs and temporary opening tags to generic log-source identities. FrayManager resolves this project-owned identity before the generic LogManager routes the entry. See [fray::projects::ProjectRegistry::projectLogSource](ref:fray::projects::ProjectRegistry::projectLogSource)."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_projectLogPaths",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, logs::LogSource> fray::projects::ProjectRegistry::_projectLogPaths",
+      "description": "Maps canonical project working-folder paths to generic log-source identities, keeping filesystem resolution in FrayManager rather than LogManager. See [fray::projects::ProjectRegistry::projectLogSource](ref:fray::projects::ProjectRegistry::projectLogSource)."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_openingDecisions",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, OpeningDecisionStatus> fray::projects::ProjectRegistry::_openingDecisions",
+      "description": "Latest queued database-choice action for each canonical project path, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_openingStatuses",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, OpeningStatus> fray::projects::ProjectRegistry::_openingStatuses",
+      "description": "Latest project open for each canonical path, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_openingNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const OpeningStatus&)> fray::projects::ProjectRegistry::_openingNotifier",
+      "description": "Publisher for opening state changes, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_retiredProjects",
+      "kind": "variable",
+      "signature": "std::vector<Entry> fray::projects::ProjectRegistry::_retiredProjects",
+      "description": "Closed project workers retained until they have both stopped; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_openOrder",
+      "kind": "variable",
+      "signature": "std::vector<projects::ProjectManager*> fray::projects::ProjectRegistry::_openOrder",
+      "description": "Non-owning projects in opening order; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closingProjects",
+      "kind": "variable",
+      "signature": "std::unordered_set<projects::ProjectManager*> fray::projects::ProjectRegistry::_closingProjects",
+      "description": "Non-owning projects with a queued close in progress; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closeStatuses",
+      "kind": "variable",
+      "signature": "std::unordered_map<std::string, projects::ProjectManager::CloseStatus> fray::projects::ProjectRegistry::_closeStatuses",
+      "description": "Latest close state by project path, retained after removal; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closeStatusKeys",
+      "kind": "variable",
+      "signature": "std::unordered_map<projects::ProjectManager*, std::string> fray::projects::ProjectRegistry::_closeStatusKeys",
+      "description": "Original path for each active close, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closeAllStatus",
+      "kind": "variable",
+      "signature": "std::optional<projects::ProjectManager::CloseStatus> fray::projects::ProjectRegistry::_closeAllStatus",
+      "description": "Latest aggregate close state; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closeAllProjects",
+      "kind": "variable",
+      "signature": "std::unordered_set<projects::ProjectManager*> fray::projects::ProjectRegistry::_closeAllProjects",
+      "description": "[Projects](ref:fray::projects::ProjectRegistry::Projects) still included in the active aggregate close; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closeAllFailed",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::_closeAllFailed",
+      "description": "Whether an aggregate close member failed; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closingRevision",
+      "kind": "variable",
+      "signature": "F_ulonglong fray::projects::ProjectRegistry::_closingRevision",
+      "description": "Revision of the pending-close snapshot, guarded by _mutex."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_closingNotifier",
+      "kind": "variable",
+      "signature": "std::function<F_void(const ProjectClosingStatuses&)> fray::projects::ProjectRegistry::_closingNotifier",
+      "description": "Queues a snapshot notification; invoked under _mutex and must not block."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::_acceptedApplicationTask",
+      "kind": "variable",
+      "signature": "ProjectRegistry* fray::projects::ProjectRegistry::_acceptedApplicationTask",
+      "description": "Identifies application work accepted before shutdown on its worker thread."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ProjectRegistry",
+      "kind": "function",
+      "description": "Binds the application-owned dependencies before work begins. The manager borrows its collaborators rather than copying their state, like a desk connected to shared services. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "fray::projects::ProjectRegistry::ProjectRegistry (std::mutex &mutex, ApplicationStateManager &state, const std::string &applicationId, logs::LogFunctions *const &logFunctions, const F_bool &initialized, const F_bool &shutdown, ShutdownPhase &phase)",
+      "parameters": [
+        {
+          "name": "mutex",
+          "detail": "Shared coordinator lock for store and project changes."
+        },
+        {
+          "name": "state",
+          "detail": "Application store owner."
+        },
+        {
+          "name": "applicationId",
+          "detail": "Engine application identifier."
+        },
+        {
+          "name": "logFunctions",
+          "detail": "Configured log service slot."
+        },
+        {
+          "name": "initialized",
+          "detail": "Initialization flag owned by the coordinator."
+        },
+        {
+          "name": "shutdown",
+          "detail": "Final shutdown flag."
+        },
+        {
+          "name": "phase",
+          "detail": "Current staged shutdown phase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::runAccepted",
+      "kind": "function",
+      "description": "Marks previously accepted work on the current thread so it can drain during shutdown. A scoped marker restores the prior admission like a temporary pass. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "F_void fray::projects::ProjectRegistry::runAccepted (const std::function< F_void()> &task)",
+      "parameters": [
+        {
+          "name": "task",
+          "detail": "Local work to execute."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::activeLocked",
+      "kind": "function",
+      "description": "Returns a retained handle only if the requested ID is active under the shared lock, like checking a name against the current register. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "std::shared_ptr< ProjectManager > fray::projects::ProjectRegistry::activeLocked (const std::string &id) const",
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Expected active project identifier."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::activeSnapshotLocked",
+      "kind": "function",
+      "description": "Copies the active project, queue and path under the shared lock so they describe one selection, like a dated snapshot. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "F_void fray::projects::ProjectRegistry::activeSnapshotLocked (std::shared_ptr< ProjectManager > &project, std::shared_ptr< threads::TaskQueue > &queue, std::string &key) const",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project involved in the operation."
+        },
+        {
+          "name": "queue",
+          "detail": "Project worker queue."
+        },
+        {
+          "name": "key",
+          "detail": "Registered project path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::retryShutdownLocked",
+      "kind": "function",
+      "description": "Resets attempted shutdown actions only for projects not already closing, like rescheduling unfinished work. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "F_void fray::projects::ProjectRegistry::retryShutdownLocked ()"
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::clearNotifiers",
+      "kind": "function",
+      "description": "Disconnects observers under the shared lock before workers are retired, like closing a subscription list. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "F_void fray::projects::ProjectRegistry::clearNotifiers ()"
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::guardClose",
+      "kind": "function",
+      "description": "Pairs a dispatched close with completion bookkeeping, like a checkout receipt returned even on early exit. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject).",
+      "signature": "CloseTaskGuard fray::projects::ProjectRegistry::guardClose (ProjectManager &project, const std::shared_ptr< threads::TaskQueue > &queue, F_bool closing)",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project involved in the operation."
+        },
+        {
+          "name": "queue",
+          "detail": "Project worker queue."
+        },
+        {
+          "name": "closing",
+          "detail": "Whether the dispatch is a close request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::openProject",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::openProject (const std::string &path, files::ConflictChoice choice=files::ConflictChoice::Ask, F_bool cancelOnDatabaseConflict=false, files::OpenMode mode=files::OpenMode::OpenOrCreate, std::optional< OpeningOrigin > origin=std::nullopt, std::optional< F_size > restoreOrder=std::nullopt, const std::string &expectedId=\"\")",
+      "description": "Queues a project open on its own worker. Project opening and possible conflict resolution must not block other processes or project workers. The manager registers project and log queues, then posts the open and records its eventual status, like assigning a work order to a new desk. Queue acceptance is not completion. See [fray::projects::ProjectRegistry::openingStatus](ref:fray::projects::ProjectRegistry::openingStatus) for the result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, or an immediate validation or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        },
+        {
+          "name": "choice",
+          "detail": "Folder/archive conflict policy."
+        },
+        {
+          "name": "cancelOnDatabaseConflict",
+          "detail": "Whether to cancel a pending database choice automatically."
+        },
+        {
+          "name": "mode",
+          "detail": "Whether to open, create, or resolve an existing folder."
+        },
+        {
+          "name": "origin",
+          "detail": "Optional message origin for publishing the eventual result."
+        },
+        {
+          "name": "restoreOrder",
+          "detail": "Optional saved ordering used for startup restoration."
+        },
+        {
+          "name": "expectedId",
+          "detail": "Optional saved identity that a restored project must match."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::openingStatus",
+      "kind": "function",
+      "signature": "std::optional< ProjectRegistry::OpeningStatus > fray::projects::ProjectRegistry::openingStatus (const std::string &path)",
+      "description": "Reads the latest project-open state for a folder or archive path. An open may still be running after its initial queue submission. The manager resolves the path and copies its status under lock, like checking a work-order card. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The open state, or nullopt if no open was queued for that path."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setOpeningNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setOpeningNotifier (std::function< F_void(const OpeningStatus &)> notifier)",
+      "description": "Installs a publisher for completed project-open states. Observers need to react when independent project work finishes. The manager stores a notifier under lock for later invocation, like registering a completion notice. See [fray::projects::ProjectRegistry::openingStatus](ref:fray::projects::ProjectRegistry::openingStatus) for status snapshots.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Publisher invoked outside the manager lock; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::databaseCandidates",
+      "kind": "function",
+      "signature": "std::vector< std::string > fray::projects::ProjectRegistry::databaseCandidates (const std::string &name)",
+      "description": "Lists candidate databases for an opening project. A database conflict can require a user choice before an open proceeds. The manager locates the project and returns its candidates, like listing available files for selection. See [fray::projects::ProjectRegistry::resolveDatabase](ref:fray::projects::ProjectRegistry::resolveDatabase) for a choice.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Candidate paths, or an empty vector if no matching project or candidates exist."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::resolveDatabase",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::resolveDatabase (const std::string &name, const projects::DatabaseChoice &choice)",
+      "description": "Queues a database choice on the project thread. Applying a choice belongs to the project worker, not the caller's thread. The manager posts the decision and tracks its result, like sending a selection to a project desk. See [fray::projects::ProjectRegistry::openingDecisionStatus](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for completion. Inspect [openingDecisionStatus()](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for its eventual result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, PROJECT_AMBIGUOUS for an ambiguous name, or FAILED_OPEN_PROJECT for lookup or queue failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        },
+        {
+          "name": "choice",
+          "detail": "Database selection to apply."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::cancelProject",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::cancelProject (const std::string &name)",
+      "description": "Queues cancellation of a pending open and retires it after cancellation. A conflicted open must be cancellable without waiting on its project worker. The manager queues a cancel decision and tracks its outcome, like withdrawing an unfinished work order. See [fray::projects::ProjectRegistry::openingDecisionStatus](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for completion. Inspect [openingDecisionStatus()](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for its eventual result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, PROJECT_AMBIGUOUS for an ambiguous name, or FAILED_OPEN_PROJECT for lookup or queue failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::openingDecisionStatus",
+      "kind": "function",
+      "signature": "std::optional< ProjectRegistry::OpeningDecisionStatus > fray::projects::ProjectRegistry::openingDecisionStatus (const std::string &path)",
+      "description": "Reads the latest queued database-choice action for a project path. Callers need an independent result after a choice or cancellation was queued. The manager copies the recorded action and optional result, like checking a decision card. See [fray::projects::ProjectRegistry::queueOpeningDecision](ref:fray::projects::ProjectRegistry::queueOpeningDecision) for submission. The result remains available after cancellation until the path is opened again.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current action and optional result, or nullopt if no action has been queued for this path."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::project",
+      "kind": "function",
+      "signature": "projects::ProjectManager & fray::projects::ProjectRegistry::project (const std::string &name)",
+      "description": "Returns a non-owning reference to an open project under registry lookup. Callers can access a registered project without taking ownership of it. Lookup enforces a unique match before returning the borrowed object, like lending access to an indexed project file. See [fray::projects::ProjectRegistry::lookup](ref:fray::projects::ProjectRegistry::lookup) for matching rules. The reference is valid only while the project remains registered.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::invalid_argument If the name is ambiguous. std::out_of_range If the project is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "Matching open project."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setClosingNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setClosingNotifier (std::function< F_void(const ProjectClosingStatuses &)> notifier)",
+      "description": "Installs a nonblocking pending-close snapshot notifier and sends its initial snapshot. Observers need current and subsequent closing status even if project workers stall. The manager stores the notifier and publishes a snapshot under lock, like subscribing to a central tracking board. See [fray::projects::ProjectRegistry::publishClosingLocked](ref:fray::projects::ProjectRegistry::publishClosingLocked) for later updates.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback invoked under _mutex; it must only queue work and must not reenter this manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setRenameNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setRenameNotifier (RenameNotifier notifier)",
+      "description": "Installs the rename callback under _mutex unless the manager is marked shut down. Consumers need notifications when a project's registered path changes. The manager retains the callback for later invocation, like subscribing to address-change notices. See [fray::projects::ProjectRegistry::rekey](ref:fray::projects::ProjectRegistry::rekey) for publication.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving project ID, new path key, and name; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setRenameFailureNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setRenameFailureNotifier (std::function< F_void(const std::string &)> notifier)",
+      "description": "Installs a notifier for asynchronously failed project renames. A failure after queue submission needs an independent notification. The manager stores the callback for the failed project's identity, like subscribing to failure notices. See [fray::projects::ProjectRegistry::notifyRenameFailure](ref:fray::projects::ProjectRegistry::notifyRenameFailure) for publication.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving the stable project ID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setShutdownCloseNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setShutdownCloseNotifier (std::function< F_void(const std::string &name, const std::string &id, F_err result, F_bool packaged, const std::string &path)> notifier)",
+      "description": "Installs the callback reporting projects closed by shutdown, under _mutex unless the manager is marked shut down. Shutdown observers need each project's close result and resulting path. The callback is retained for the project worker to invoke, like registering for closing notices. See [fray::projects::ProjectRegistry::advanceShutdown](ref:fray::projects::ProjectRegistry::advanceShutdown) for progression.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving name, ID, result, packaged flag and path; empty clears it. It runs on a project worker and must only queue work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::setLogResolvedNotifier",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::setLogResolvedNotifier (std::function< F_void(const std::string &openingTag, const std::string &id)> notifier)",
+      "description": "Installs the opening-log resolution callback under _mutex unless the manager is marked shut down. Observers need to relate temporary opening logs to the stable project identity. The manager retains a callback carrying both labels, like issuing a replacement claim ticket. See [fray::projects::ProjectRegistry::recordOpen](ref:fray::projects::ProjectRegistry::recordOpen) for resolution.",
+      "parameters": [
+        {
+          "name": "notifier",
+          "detail": "Callback receiving the temporary opening tag and project ID; empty clears it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::requestCloseProject",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::requestCloseProject (const std::string &target, F_bool package, std::function< F_void(const std::string &, F_err, F_bool)> completion)",
+      "description": "Queues a project close without waiting for completion. A requested close must run independently on the project worker. The manager queues the operation and reports its eventual outcome through the supplied completion, like assigning a closing order. See [fray::projects::ProjectRegistry::queueProjectClose](ref:fray::projects::ProjectRegistry::queueProjectClose) for dispatch.",
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Project path, unique bare name, or empty for the latest project."
+        },
+        {
+          "name": "package",
+          "detail": "Whether to package the project when closing."
+        },
+        {
+          "name": "completion",
+          "detail": "Callback receiving name or target, close result, and whether packaging occurred; runs on the project thread or caller on dispatch failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::closeProject",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::closeProject (const std::string &name)",
+      "description": "Queues a project close and removes its registry entry on success. The project should leave the registry only after a successful close. The manager posts close work and retains retired worker resources for later cleanup, like closing a desk before removing its directory entry. See [fray::projects::ProjectRegistry::closeStatus](ref:fray::projects::ProjectRegistry::closeStatus) for the eventual result. Retired workers are joined later, after they have stopped.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued or a closed entry was removed, otherwise a lookup or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name; a closed registered entry can also be removed."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::closeStatus",
+      "kind": "function",
+      "signature": "std::optional< projects::ProjectManager::CloseStatus > fray::projects::ProjectRegistry::closeStatus (const std::string &name)",
+      "description": "Reads the latest project close state, including after registry removal. Callers need to observe close completion after a project leaves the registry. The manager searches retained statuses by path or unique name, like checking a completed work-order archive. See [fray::projects::ProjectRegistry::closeProject](ref:fray::projects::ProjectRegistry::closeProject) for queueing.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Close state, or nullopt if no unique matching close is recorded."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::close",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::close ()",
+      "description": "Queues all open project closes independently; entries remain registered. Close-all should initiate work across projects without waiting for each worker. The manager tracks an aggregate and posts separate close tasks, like issuing closing orders to several desks. Acceptance is not completion. See [fray::projects::ProjectRegistry::closeAllStatus](ref:fray::projects::ProjectRegistry::closeAllStatus) for the aggregate result. Already queued closes are included; repeated calls while pending add any newly open projects.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when accepted, or FAILED_CLOSE_PROJECT if any dispatch was rejected."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::closeAllStatus",
+      "kind": "function",
+      "signature": "std::optional< projects::ProjectManager::CloseStatus > fray::projects::ProjectRegistry::closeAllStatus ()",
+      "description": "Reads the latest aggregate close state. Callers need to observe whether all queued project closes have finished. The manager copies the aggregate status under lock, like checking a shared closing checklist. See [fray::projects::ProjectRegistry::close](ref:fray::projects::ProjectRegistry::close) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Pending or completed state, or nullopt before the first close-all request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::isActiveProjectLocked",
+      "kind": "function",
+      "signature": "F_bool fray::projects::ProjectRegistry::isActiveProjectLocked (const projects::ProjectManager *project) const",
+      "description": "Tests whether a project is the currently active eligible project. Active-project announcements must exclude closed or closing entries. The reverse open-order scan picks the latest eligible project, like selecting the newest active card. See [fray::FrayManager::announceActiveProject](ref:fray::FrayManager::announceActiveProject) for announcements. Caller holds _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when it is the most recently opened non-closing project."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Registered project to check."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::matchesActiveProjectLocked",
+      "kind": "function",
+      "signature": "F_bool fray::projects::ProjectRegistry::matchesActiveProjectLocked (const std::string &id) const",
+      "description": "Checks whether the active project still matches a captured identity. Cross-scope history must not apply after the active workspace changes. The scan compares the current eligible project, like checking a work order's destination. See [fray::projects::ProjectRegistry::isActiveProjectLocked](ref:fray::projects::ProjectRegistry::isActiveProjectLocked) for active-project selection. Caller holds _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the current active project matches."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Expected project identity, or empty when no project is active."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::logProjectIdentity",
+      "kind": "function",
+      "signature": "std::string fray::projects::ProjectRegistry::logProjectIdentity (const std::string &target)",
+      "description": "Resolves a message's project target to its log identity without changing dispatch. Logs need a stable project identity even when a message names a path or a temporary opening. It checks known routes and uniquely matching paths, like matching an address to a file label. Ambiguous or unresolved targets are logged and left unchanged. See [fray::logs::LogFunctions::persist](ref:fray::logs::LogFunctions::persist) for routing.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Stable ID or opening tag when registered; otherwise the original target."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Project path, unique name, stable ID, or opening tag."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::enqueueProjectTask",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::enqueueProjectTask (const std::string &target, F_bool allowLatest, F_bool closing, std::function< F_void(projects::ProjectManager &, const std::shared_ptr< threads::TaskQueue > &)> task, projects::ProjectManager *exact=nullptr)",
+      "description": "Finds an open project and posts work to its queue under _mutex. Project operations need a retained target and serialized worker dispatch. This locks the registry and delegates selection and posting, like handing a work order to the registry desk. See [fray::projects::ProjectRegistry::enqueueProjectTaskLocked](ref:fray::projects::ProjectRegistry::enqueueProjectTaskLocked) for selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE if queued, PROJECT_NOT_FOUND or PROJECT_AMBIGUOUS for lookup failure, or FAILED_CLOSE_PROJECT if closing or the queue is stopped."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Path or unique bare name; empty can select the latest project."
+        },
+        {
+          "name": "allowLatest",
+          "detail": "Whether an empty target selects the most recently opened project."
+        },
+        {
+          "name": "closing",
+          "detail": "Whether to mark the project as closing until the task finishes."
+        },
+        {
+          "name": "task",
+          "detail": "Work receiving the project and its shared queue on the project thread."
+        },
+        {
+          "name": "exact",
+          "detail": "Optional registered project to select instead of target."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::enqueueProjectTaskLocked",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::enqueueProjectTaskLocked (const std::string &target, F_bool allowLatest, F_bool closing, std::function< F_void(projects::ProjectManager &, const std::shared_ptr< threads::TaskQueue > &)> task, projects::ProjectManager *exact)",
+      "description": "Selects and queues project work while the caller holds _mutex. Dispatch must avoid closed or already-closing projects and track close status. It selects a project, retains its resources and posts the task, like putting an addressed order in the right inbox. Queue acceptance is not completion. See [fray::projects::ProjectRegistry::queueLogClose](ref:fray::projects::ProjectRegistry::queueLogClose) for close coordination.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, otherwise a lookup or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Path or unique bare name; empty can select the latest project."
+        },
+        {
+          "name": "allowLatest",
+          "detail": "Whether an empty target selects the latest project."
+        },
+        {
+          "name": "closing",
+          "detail": "Whether this is a close task."
+        },
+        {
+          "name": "task",
+          "detail": "Work receiving the selected project and its queue."
+        },
+        {
+          "name": "exact",
+          "detail": "Optional registered project to select instead of target."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::advanceShutdown",
+      "kind": "function",
+      "signature": "ShutdownPhase fray::projects::ProjectRegistry::advanceShutdown (threads::Id applicationThread)",
+      "description": "Advances shutdown using only local state and nonblocking queue operations. Pending project and console-independent work must be tracked without joining active workers. The manager snapshots projects, queues closes or cancellations and checks worker progress, like revisiting a closing checklist. A stuck project can keep shutdown in progress. See [fray::projects::ProjectRegistry::shutdownPhase](ref:fray::projects::ProjectRegistry::shutdownPhase) for observation. Pending opens, closes and worker termination are checked independently.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current shutdown phase."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "applicationThread",
+          "detail": "Worker whose accepted tasks must drain before project teardown."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::shutdownPhase",
+      "kind": "function",
+      "signature": "ShutdownPhase fray::projects::ProjectRegistry::shutdownPhase ()",
+      "description": "Reads shutdown progress without advancing it. Callers need to observe the Engine's local shutdown state separately from triggering work. It reads the phase under the manager lock, like checking a closing checklist. See [fray::projects::ProjectRegistry::advanceShutdown](ref:fray::projects::ProjectRegistry::advanceShutdown) for progression.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current Engine-local shutdown phase."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::shutdown",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::shutdown ()",
+      "description": "Releases local workers after shutdown is ready. Final teardown must join owned local workers before their resources disappear. It shuts queues, joins workers, closes state, and detaches the log sink before stopping log writes, like clearing an office after its staff leaves. See [fray::projects::ProjectRegistry::advanceShutdown](ref:fray::projects::ProjectRegistry::advanceShutdown) for the normal nonblocking progression. The normal Engine path calls this only after advanceShutdown reports ready. If an owner destroys the manager early, this safety fallback joins its active local workers. Call on the controlling thread, never from a worker being joined."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::projectLogSource",
+      "kind": "function",
+      "signature": "static logs::LogSource fray::projects::ProjectRegistry::projectLogSource (const std::string &id)",
+      "description": "Creates a project log source identity. Project IDs identify logs without exposing their destination paths. It pairs the project category with its stable or temporary ID, like labeling a file without its shelf address. See [fray::logs::LogSource](ref:fray::logs::LogSource) for the shared source identity.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Project log source."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Stable project ID or temporary opening tag."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::closingStatusesLocked",
+      "kind": "function",
+      "signature": "ProjectClosingStatuses fray::projects::ProjectRegistry::closingStatusesLocked ()",
+      "description": "Builds the pending-close snapshot without taking a project lock. Closing status must remain observable even if a project worker stalls. The manager copies registry and shutdown data under its own mutex, like reading a central tracking board. See [fray::projects::ProjectRegistry::publishClosingLocked](ref:fray::projects::ProjectRegistry::publishClosingLocked) for publication. Caller holds _mutex, including when a project worker is stalled.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current revision and projects whose close has been queued."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::publishClosingLocked",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::publishClosingLocked ()",
+      "description": "Publishes the current pending-close snapshot while holding _mutex. Observers need a revisioned view as local close state changes. It increments the revision and invokes the notifier with a snapshot, like updating a tracking board. The notifier must not block or reenter the manager. See [fray::projects::ProjectRegistry::setClosingNotifier](ref:fray::projects::ProjectRegistry::setClosingNotifier) for registration."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::lookup",
+      "kind": "function",
+      "signature": "Projects::iterator fray::projects::ProjectRegistry::lookup (const std::string &target, F_err &error, F_bool includeClosed=false)",
+      "description": "Looks up a project by path or unique bare name; caller must hold _mutex. Project operations need to reject ambiguous names rather than target an arbitrary project. Paths use canonical keys; bare names scan eligible entries, like finding a file by address or unique label. See [fray::projects::ProjectRegistry::find](ref:fray::projects::ProjectRegistry::find) for a shared-ownership copy.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Matching registry iterator, or _projects.end() on failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Project path or bare name."
+        },
+        {
+          "name": "error",
+          "detail": "Receives NONE, PROJECT_NOT_FOUND, or PROJECT_AMBIGUOUS."
+        },
+        {
+          "name": "includeClosed",
+          "detail": "Whether to include entries that are neither open nor opening."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::find",
+      "kind": "function",
+      "signature": "std::optional< Entry > fray::projects::ProjectRegistry::find (const std::string &name, F_err &error, F_bool includeClosed=false)",
+      "description": "Looks up and copies an entry under _mutex. Work outside the registry lock needs retained project and queue ownership. It copies the matching entry while locked, like taking a resource card from the registry. See [fray::projects::ProjectRegistry::lookup](ref:fray::projects::ProjectRegistry::lookup) for matching rules.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Shared-ownership entry copy, or nullopt if no unique match exists."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        },
+        {
+          "name": "error",
+          "detail": "Receives the lookup result."
+        },
+        {
+          "name": "includeClosed",
+          "detail": "Whether to include closed entries."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::queueOpeningDecision",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::queueOpeningDecision (const std::string &name, OpeningDecision action, const projects::DatabaseChoice &choice, F_bool shutdownAction=false)",
+      "description": "Queues a database-choice action and records its result locally. Resolving or cancelling a conflicted open must run on its project worker. The manager records a pending action and posts the work, like adding a decision to a project desk's inbox. Acceptance is not completion. See [fray::projects::ProjectRegistry::openingDecisionStatus](ref:fray::projects::ProjectRegistry::openingDecisionStatus) for the result.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, or a lookup or dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "Project path or unique bare name."
+        },
+        {
+          "name": "action",
+          "detail": "Action to apply."
+        },
+        {
+          "name": "choice",
+          "detail": "Database selection used when resolving."
+        },
+        {
+          "name": "shutdownAction",
+          "detail": "Whether this is the manager's own shutdown cancellation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::retire",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::retire (Entry &entry)",
+      "description": "Shuts down a project queue and joins its worker. Retired local resources must not outlive their worker threads. This stops and joins the project and log workers, like closing a desk after its staff leaves. See [fray::projects::ProjectRegistry::reapRetired](ref:fray::projects::ProjectRegistry::reapRetired) for the non-active-worker path. Call outside _mutex and not on the worker being joined.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Project entry whose worker is retired."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::retainRetiredLocked",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::retainRetiredLocked (Entry entry)",
+      "description": "Stops an entry's queues and retains it until its workers can safely be joined. Removing a registry entry must not destroy resources still used by local workers. It shuts the queues and moves the entry to a retirement list, like holding a closed desk's records until staff leave. See [fray::projects::ProjectRegistry::reapRetired](ref:fray::projects::ProjectRegistry::reapRetired) for later cleanup. Caller holds _mutex; neither worker is joined here.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Removed project entry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::reapRetired",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::reapRetired ()",
+      "description": "Joins already-finished retired workers without waiting for active projects. Retired entries need cleanup without blocking on still-running project work. It selects stopped workers under the registry lock and joins them outside it, like collecting completed work cards. See [fray::projects::ProjectRegistry::retire](ref:fray::projects::ProjectRegistry::retire) for the joins. Call outside _mutex and outside a retired worker."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::forgetProject",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::forgetProject (projects::ProjectManager *project)",
+      "description": "Removes a project from open order and closes its tracked log. Closed projects should no longer be selected as active or keep an open log session. This removes local bookkeeping, like removing a desk from the active roster. See [fray::projects::ProjectRegistry::finishProjectClose](ref:fray::projects::ProjectRegistry::finishProjectClose) for close completion. Caller holds _mutex; this does not remove the registry entry.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Non-owning project pointer to forget."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::saveShutdownSessionLocked",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::saveShutdownSessionLocked ()",
+      "description": "Writes the captured project session to application state. Startup restoration needs the saved list from the Engine's shutdown snapshot. The serialized snapshot is stored in the default state namespace, like filing a roster for the next session. See [fray::projects::ProjectRegistry::captureShutdownSessionLocked](ref:fray::projects::ProjectRegistry::captureShutdownSessionLocked) for capture. Caller holds _mutex.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::captureShutdownSessionLocked",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::captureShutdownSessionLocked ()",
+      "description": "Captures open project identities and paths before shutdown starts closing them. Closing projects clears information needed for later restoration. The manager snapshots eligible projects in open order and saves them, like recording a roster before closing desks. See [fray::FrayManager::restoreProjects](ref:fray::FrayManager::restoreProjects) for restoration. Caller holds _mutex after accepted application work has drained."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::updateShutdownSessionPath",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::updateShutdownSessionPath (const std::string &id, const std::string &path)",
+      "description": "Updates the shutdown snapshot after a queued rename has finished. A project path may change after the initial shutdown snapshot. The manager replaces the matching saved path and persists the snapshot, like correcting a roster address. See [fray::projects::ProjectRegistry::saveShutdownSessionLocked](ref:fray::projects::ProjectRegistry::saveShutdownSessionLocked) for persistence.",
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Stable project identity."
+        },
+        {
+          "name": "path",
+          "detail": "Final working-folder path before close or packaging."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::notifyRenameFailure",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::notifyRenameFailure (const std::string &id)",
+      "description": "Reports an asynchronous rename failure without holding the manager mutex. Observers need to learn about a failed rename after queued work completes. The manager copies the notifier under lock and invokes it afterward, like sending a failure notice outside the registry office. See [fray::projects::ProjectRegistry::setRenameFailureNotifier](ref:fray::projects::ProjectRegistry::setRenameFailureNotifier) for registration.",
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Stable project identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::finishLogRename",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::finishLogRename (const std::string &id, const logs::LogSource &source, const std::shared_ptr< threads::TaskQueue > &queue, const std::shared_ptr< projects::ProjectManager > &project, const std::filesystem::path &folder, F_err result)",
+      "description": "Resumes logging and releases any close deferred behind a rename on the log worker. A project folder move cannot leave its log connection or buffered entries behind. The worker resumes the log, flushes buffered entries and releases deferred close work, like moving a filing desk before reopening it. See [fray::projects::ProjectRegistry::attachLog](ref:fray::projects::ProjectRegistry::attachLog) for rename coordination.",
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Project log identity."
+        },
+        {
+          "name": "source",
+          "detail": "Project log source."
+        },
+        {
+          "name": "queue",
+          "detail": "Project task queue."
+        },
+        {
+          "name": "project",
+          "detail": "Project retained while the rename finishes."
+        },
+        {
+          "name": "folder",
+          "detail": "Final working folder."
+        },
+        {
+          "name": "result",
+          "detail": "Project rename result."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::attachLog",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::attachLog (projects::ProjectManager *project)",
+      "description": "Registers queued project-log rename coordination after opening. Project folder renames and log writes need ordered local coordination. The installed dispatcher suspends logging, runs the rename and resumes logging on the respective queues, like moving a filing desk between tasks. See [fray::projects::ProjectRegistry::finishLogRename](ref:fray::projects::ProjectRegistry::finishLogRename) for completion. Call without holding _mutex because this installs a project callback.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Open project whose log follows folder renames."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::reserveProjectIdentity",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::reserveProjectIdentity (projects::ProjectManager *project)",
+      "description": "Reserves a unique identity and updates a copied project's persisted identity if necessary. Two open projects must not share a stable identity. The registry reserves an unused ID and reassigns copied projects when needed, like issuing distinct file numbers. See [fray::projects::ProjectRegistry::registerOpenedProject](ref:fray::projects::ProjectRegistry::registerOpenedProject) for registration. The registry reservation prevents concurrent project workers from choosing the same identity.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or registration error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Open project to register."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::registerOpenedProject",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::registerOpenedProject (projects::ProjectManager *project)",
+      "description": "Reserves identity and registers a successfully opened project. An opened project needs a unique identity and its own log route before normal operation. It reserves the ID, records the open and attaches rename coordination, like registering a new desk. See [fray::projects::ProjectRegistry::recordOpen](ref:fray::projects::ProjectRegistry::recordOpen) for log and order bookkeeping.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an identity or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project on its own worker."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::recordOpen",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::recordOpen (projects::ProjectManager *project)",
+      "description": "Records an open project, opens its log, and resolves its opening tag. Later project activity needs stable ordering and a stable log identity. The manager updates the registry and opens the project log, like replacing a temporary ticket with a permanent file. See [fray::projects::ProjectRegistry::openingTag](ref:fray::projects::ProjectRegistry::openingTag) for the temporary identity. Opens and flushes the project log without holding the manager mutex. Log entries received during opening are held on the log worker until the session is ready.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project to register if still open and present."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::rekey",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::rekey (projects::ProjectManager *project, const std::filesystem::path &path)",
+      "description": "Updates the registry and notifies listeners after a project rename. A changed working folder must be reflected in project and log path lookups. The manager rekeys the entry and reports the new address, like updating a directory after a move. See [fray::projects::ProjectRegistry::projectKey](ref:fray::projects::ProjectRegistry::projectKey) for normalization. Takes _mutex, retains a colliding closed entry for later retirement, and calls the notifier outside it.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Renamed project."
+        },
+        {
+          "name": "path",
+          "detail": "New working path to canonicalize."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::queueLogClose",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::queueLogClose (const std::shared_ptr< projects::ProjectManager > &project, const std::shared_ptr< threads::TaskQueue > &queue, const logs::LogSource &source, std::function< F_void(projects::ProjectManager &, const std::shared_ptr< threads::TaskQueue > &)> task)",
+      "description": "Closes the project log on its worker, then returns close work to the project queue. A project log must finish local writes before its project closes or packages. The log worker closes its session and posts the continuation; a rename can defer it, like clearing a filing desk before closing the project. See [fray::projects::ProjectRegistry::finishLogRename](ref:fray::projects::ProjectRegistry::finishLogRename) for releasing deferred work.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project retained until the close task runs."
+        },
+        {
+          "name": "queue",
+          "detail": "Project's task queue."
+        },
+        {
+          "name": "source",
+          "detail": "Project log source."
+        },
+        {
+          "name": "task",
+          "detail": "Project close work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::finishCloseAllMemberLocked",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::finishCloseAllMemberLocked (projects::ProjectManager *project, F_err result)",
+      "description": "Records an aggregate member's result while holding _mutex. Close-all needs a single outcome after all included project closes finish. It removes the member and retains whether any failed, like ticking results off a shared checklist. See [fray::projects::ProjectRegistry::closeAllStatus](ref:fray::projects::ProjectRegistry::closeAllStatus) for observation.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project whose close finished or could not be dispatched."
+        },
+        {
+          "name": "result",
+          "detail": "Close result."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::finishProjectClose",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::finishProjectClose (projects::ProjectManager &project, const std::shared_ptr< threads::TaskQueue > &queue, F_err result, F_bool removeOnSuccess=false)",
+      "description": "Clears the closing marker and, on success, forgets the project and stops its queue. A completed close must update per-project and aggregate status even on failure. The manager records the result and releases successful entries as requested, like closing out a work-order card. See [fray::projects::ProjectRegistry::CloseTaskGuard](ref:fray::projects::ProjectRegistry::CloseTaskGuard) for early-exit handling. Takes _mutex and updates any active aggregate close.",
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project whose close finished."
+        },
+        {
+          "name": "queue",
+          "detail": "Project queue to shut down on success."
+        },
+        {
+          "name": "result",
+          "detail": "Close result; NONE indicates success."
+        },
+        {
+          "name": "removeOnSuccess",
+          "detail": "Whether to remove the project from the registry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::queueProjectClose",
+      "kind": "function",
+      "signature": "F_err fray::projects::ProjectRegistry::queueProjectClose (const std::string &target, std::function< F_err(projects::ProjectManager &, F_bool &)> operation, std::function< F_void(const std::string &, F_err, F_bool)> completion, projects::ProjectManager *exact=nullptr, F_bool removeOnSuccess=false)",
+      "description": "Queues a close operation; an empty target selects the latest open project. Closing must be serialized with other work on the selected project. The manager posts the operation and records its result through a guard, like assigning a closing order to a project desk. Queue acceptance is not completion. See [fray::projects::ProjectRegistry::closeStatus](ref:fray::projects::ProjectRegistry::closeStatus) for observation. If supplied, completion runs on the project thread, or on the caller if dispatch fails.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when queued, or the dispatch error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "target",
+          "detail": "Project path, unique bare name, or empty for latest."
+        },
+        {
+          "name": "operation",
+          "detail": "Close work receiving the project and a packaged output flag."
+        },
+        {
+          "name": "completion",
+          "detail": "Callback receiving project name or target, result, and whether packaging occurred."
+        },
+        {
+          "name": "exact",
+          "detail": "Optional registered project to select instead of target."
+        },
+        {
+          "name": "removeOnSuccess",
+          "detail": "Whether successful close removes the registry entry."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::projectKey",
+      "kind": "function",
+      "signature": "static std::string fray::projects::ProjectRegistry::projectKey (const std::string &path, std::error_code &error)",
+      "description": "Canonicalizes a project path, removing a .fry extension. Folder and archive forms must refer to the same project registry key. It weakly canonicalizes the path and strips the archive suffix, like standardizing a filing address. See [fray::projects::ProjectRegistry::lookup](ref:fray::projects::ProjectRegistry::lookup) for registry lookup.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Canonical working-path key, or an empty string on error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "path",
+          "detail": "Project folder or archive path; empty and embedded-NUL paths are invalid."
+        },
+        {
+          "name": "error",
+          "detail": "Receives invalid_argument or a filesystem error on failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::openingTag",
+      "kind": "function",
+      "signature": "static std::string fray::projects::ProjectRegistry::openingTag (const projects::ProjectManager *project)",
+      "description": "Creates the temporary log tag used while a project opens. Opening logs need an identity before a stable project ID is registered. A process-wide sequence gives each opening a distinct claim ticket. See [fray::projects::ProjectRegistry::recordOpen](ref:fray::projects::ProjectRegistry::recordOpen) for resolving the tag.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Temporary opening tag."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Project whose opening sequence identifies this attempt."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::manager",
+      "kind": "variable",
+      "signature": "ProjectRegistry& fray::projects::ProjectRegistry::CloseTaskGuard::manager",
+      "description": "Non-owning manager that tracks the close."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::project",
+      "kind": "variable",
+      "signature": "projects::ProjectManager& fray::projects::ProjectRegistry::CloseTaskGuard::project",
+      "description": "Non-owning project being closed."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::queue",
+      "kind": "variable",
+      "signature": "const std::shared_ptr<threads::TaskQueue>& fray::projects::ProjectRegistry::CloseTaskGuard::queue",
+      "description": "Non-owning reference to the shared project queue handle."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::active",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::CloseTaskGuard::active",
+      "description": "Whether close completion still needs to be recorded."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::removeOnSuccess",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::CloseTaskGuard::removeOnSuccess",
+      "description": "Whether successful completion removes the registered project."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::~CloseTaskGuard",
+      "kind": "function",
+      "signature": "fray::projects::ProjectRegistry::CloseTaskGuard::~CloseTaskGuard ()",
+      "description": "Finishes an active close according to whether the project remains open. Early exits still need a result recorded in manager state. The guard derives a fallback result and finishes the close, like closing an unfinished work-order card. See [fray::projects::ProjectRegistry::finishProjectClose](ref:fray::projects::ProjectRegistry::finishProjectClose) for bookkeeping."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::CloseTaskGuard::finish",
+      "kind": "function",
+      "signature": "F_void fray::projects::ProjectRegistry::CloseTaskGuard::finish (F_err result)",
+      "description": "Records the close result once and disarms the guard. Normal completion should update status without a second destructor update. The guard records the result and clears its active flag, like signing off a work order. See [fray::projects::ProjectRegistry::finishProjectClose](ref:fray::projects::ProjectRegistry::finishProjectClose) for bookkeeping.",
+      "parameters": [
+        {
+          "name": "result",
+          "detail": "Close result; NONE indicates success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::project",
+      "kind": "variable",
+      "signature": "std::shared_ptr<projects::ProjectManager> fray::projects::ProjectRegistry::Entry::project",
+      "description": "Shared ownership of the project, including while queued tasks run."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::queue",
+      "kind": "variable",
+      "signature": "std::shared_ptr<threads::TaskQueue> fray::projects::ProjectRegistry::Entry::queue",
+      "description": "Shared queue serviced by the project thread."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::thread",
+      "kind": "variable",
+      "signature": "threads::Id fray::projects::ProjectRegistry::Entry::thread",
+      "description": "Identifier of the project worker in the thread manager."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::logSource",
+      "kind": "variable",
+      "signature": "std::optional<logs::LogSource> fray::projects::ProjectRegistry::Entry::logSource",
+      "description": "Unique opening handle retained through worker retirement, even when the stable project ID is reopened. See [fray::logs::LogSource](ref:fray::logs::LogSource)."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::path",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectRegistry::Entry::path",
+      "description": "Most recently registered project path."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::id",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectRegistry::Entry::id",
+      "description": "Project identity once known."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::Entry::restoreOrder",
+      "kind": "variable",
+      "signature": "std::optional<F_size> fray::projects::ProjectRegistry::Entry::restoreOrder",
+      "description": "Saved opening order for startup restoration, or empty for a user-opened project."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningDecisionStatus::action",
+      "kind": "variable",
+      "signature": "OpeningDecision fray::projects::ProjectRegistry::OpeningDecisionStatus::action",
+      "description": "Queued action."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningDecisionStatus::result",
+      "kind": "variable",
+      "signature": "std::optional<F_err> fray::projects::ProjectRegistry::OpeningDecisionStatus::result",
+      "description": "Final result, or empty while pending."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningOrigin::sender",
+      "kind": "variable",
+      "signature": "ProcessKind fray::projects::ProjectRegistry::OpeningOrigin::sender",
+      "description": "Requesting process kind."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningOrigin::senderId",
+      "kind": "variable",
+      "signature": "F_ulong fray::projects::ProjectRegistry::OpeningOrigin::senderId",
+      "description": "Requesting process instance."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningOrigin::requestId",
+      "kind": "variable",
+      "signature": "F_ulonglong fray::projects::ProjectRegistry::OpeningOrigin::requestId",
+      "description": "Original request identifier."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningOrigin::creating",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::OpeningOrigin::creating",
+      "description": "Whether the request was for project creation."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus::path",
+      "kind": "variable",
+      "signature": "std::string fray::projects::ProjectRegistry::OpeningStatus::path",
+      "description": "Requested project path."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus::result",
+      "kind": "variable",
+      "signature": "std::optional<F_err> fray::projects::ProjectRegistry::OpeningStatus::result",
+      "description": "Final result, or empty while pending."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus::origin",
+      "kind": "variable",
+      "signature": "std::optional<OpeningOrigin> fray::projects::ProjectRegistry::OpeningStatus::origin",
+      "description": "Requesting process, when supplied."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus::restoring",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::OpeningStatus::restoring",
+      "description": "Whether this open restores a saved session."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::OpeningStatus::remainsOpen",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::OpeningStatus::remainsOpen",
+      "description": "Whether the project remains open after the operation."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry::entry",
+      "kind": "variable",
+      "signature": "Entry fray::projects::ProjectRegistry::ShutdownEntry::entry",
+      "description": "Project and worker resources retained during shutdown."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry::closeAttempted",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::ShutdownEntry::closeAttempted",
+      "description": "Whether a close has been attempted."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry::cancelAttempted",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::ShutdownEntry::cancelAttempted",
+      "description": "Whether an opening cancellation has been attempted."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry::threadsStopRequested",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::ShutdownEntry::threadsStopRequested",
+      "description": "Whether project thread stop was requested."
+    },
+    {
+      "symbol": "fray::projects::ProjectRegistry::ShutdownEntry::logStopping",
+      "kind": "variable",
+      "signature": "F_bool fray::projects::ProjectRegistry::ShutdownEntry::logStopping",
+      "description": "Whether the log worker has been asked to stop."
+    }
+  ]
+}

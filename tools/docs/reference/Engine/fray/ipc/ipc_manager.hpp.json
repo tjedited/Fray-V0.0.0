@@ -1,0 +1,418 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ipc::IPCManager",
+      "kind": "class",
+      "description": "Owns the TCP servers and the threads around them. Routing and socket access need separate local ownership without waiting for other processes. The manager queues frames between its message and network workers, like a sorting desk feeding a mailroom. See [fray::ipc::IPCManager::send](ref:fray::ipc::IPCManager::send) for message submission.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "the network thread runs the io_context and is the only thread that touches sockets; the engine message thread runs the message router, one message at a time, in arrival order. Messages are one-way. Nothing is sent back unless the engine calls send(). The router state (_outgoing, _monitor, counters) belongs to the engine message thread alone."
+        }
+      ]
+    },
+    {
+      "symbol": "ipc_manager.hpp",
+      "kind": "file",
+      "description": "Provides Engine TCP transport and inter-process frame routing. The Engine needs to exchange framed messages while keeping socket work separate from application dispatch. A network worker and a message worker cooperate through local queues, like a mailroom and a sorting desk. See [fray::ipc::IPCManager](ref:fray::ipc::IPCManager) for lifecycle and routing."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_io",
+      "kind": "variable",
+      "description": "Boost io_context run by the network thread."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_monitorTimer",
+      "kind": "variable",
+      "description": "Fires once a second to queue a router sweep and a neighbor-monitor tick."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_servers",
+      "kind": "variable",
+      "description": "Servers owned here; touched on the creating thread before start() and on the network thread afterwards."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_messages",
+      "kind": "variable",
+      "description": "Queue drained in order by the engine message thread."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_started",
+      "kind": "variable",
+      "description": "True once start() has run."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_waited",
+      "kind": "variable",
+      "description": "True once wait() has joined the IPC workers on the controlling thread."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_finished",
+      "kind": "variable",
+      "description": "True after the controlling thread has finished IPC and application shutdown."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_networkThread",
+      "kind": "variable",
+      "description": "ThreadManager id of the network thread."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_messageThread",
+      "kind": "variable",
+      "description": "ThreadManager id of the engine message thread."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_networkMutex",
+      "kind": "variable",
+      "description": "Guards _networkStopped; paired with _networkWake."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_networkWake",
+      "kind": "variable",
+      "description": "Notified when the network thread finishes so wait() can continue."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_networkStopped",
+      "kind": "variable",
+      "description": "True once the network thread has finished (guarded by _networkMutex)."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_application",
+      "kind": "variable",
+      "description": "Borrowed application that handles Engine messages."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_peers",
+      "kind": "variable",
+      "description": "Owns readiness, outboxes and progress counters on the message worker."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_shutdown",
+      "kind": "variable",
+      "description": "Owns polling and terminal-command scheduling."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::_initialized",
+      "kind": "variable",
+      "description": "Whether dependency validation and initialization completed."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::IPCManager",
+      "kind": "function",
+      "signature": "fray::ipc::IPCManager::IPCManager ()=default",
+      "description": "Constructs an uninitialized IPC manager. Dependencies must be assigned before transport work begins. It creates the local transport state without starting workers, like preparing an unopened mailroom. See [fray::ipc::IPCManager::init](ref:fray::ipc::IPCManager::init) for dependency validation."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::IPCManager",
+      "kind": "function",
+      "signature": "fray::ipc::IPCManager::IPCManager (FrayManager &application)",
+      "description": "Creates an IPCManager with its application already assigned. The manager borrows its message destination without starting workers, like addressing a mailroom before opening it. See [fray::ipc::IPCManager::init](ref:fray::ipc::IPCManager::init) for setup.",
+      "parameters": [
+        {
+          "name": "application",
+          "detail": "Receives engine messages; must outlive this object and its destructor's shutdown fallback."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::setFrayManager",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::setFrayManager (FrayManager &application)",
+      "description": "Assigns the application receiving Engine messages before initialization. IPC needs an application destination without owning its lifetime. It retains a borrowed pointer, like addressing incoming work to an office. See [fray::ipc::IPCManager::init](ref:fray::ipc::IPCManager::init) for validation.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If already configured, initialized, or shut down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "application",
+          "detail": "Application that must outlive IPC and its cleanup."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::init",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::init ()",
+      "description": "Validates IPC dependencies before a server or workers can start. Explicit setup supplies transport dependencies before workers start. It checks the application and lifecycle state, like inspecting a mailroom before opening. See [fray::ipc::IPCManager::start](ref:fray::ipc::IPCManager::start) for worker startup. Call once on the controlling thread after configuring dependencies. The application may be initialized afterward, before IPC workers start.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, or FAILED_START for a missing application or invalid state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::~IPCManager",
+      "kind": "function",
+      "signature": "fray::ipc::IPCManager::~IPCManager ()",
+      "description": "Finishes IPC and application shutdown if not already finished. Owned local work must be released before its dependencies disappear. Destruction finishes IPC, then finishes the application as a safety fallback while IPC is still alive, like closing a desk before removing its equipment. Owners should finish both explicitly. This may join local workers. See [fray::ipc::IPCManager::shutdown](ref:fray::ipc::IPCManager::shutdown) for IPC cleanup."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::shutdown",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::shutdown ()",
+      "description": "Stops IPC and releases servers exactly once. The owner needs a single cleanup path whether workers were started or not. It stops and joins started IPC workers and drains Console delivery before closing the message queue, like closing a mailroom after its staff leaves. The owner must also finish application shutdown while IPC is alive. See [fray::ipc::IPCManager::wait](ref:fray::ipc::IPCManager::wait) for the local blocking step. Call on the controlling thread; waits for local workers to finish."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::createTCPServer",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::createTCPServer (F_ushort port, TCPServerSP &server)",
+      "description": "Creates a TCP server and starts it accepting. Must be called before start(). A listening endpoint must be registered before the network worker runs. The manager binds, starts and retains the server, like setting up a reception desk before opening. See [fray::ipc::TCPServer](ref:fray::ipc::TCPServer) for socket handling. Not thread-safe; call from the thread that owns the IPCManager.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success or FAILED_CREATE_TCP_SERVER if IPC is finished, binding fails, or allocation fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "port",
+          "detail": "TCP port to listen on; OS_SELECTED_PORT asks the OS to choose one."
+        },
+        {
+          "name": "server",
+          "detail": "Receives the new server on success; unchanged on failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::start",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::start ()",
+      "description": "Starts the network thread and the engine message thread, then returns. Does nothing if already started. Socket work and application routing need separate local workers. The manager starts both and schedules monitoring, like opening the mailroom and sorting desk together. See [fray::ipc::IPCManager::scheduleMonitor](ref:fray::ipc::IPCManager::scheduleMonitor) for periodic checks. Also starts monitoring Electron Main and the once-a-second monitor timer."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::pollShutdown",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::pollShutdown ()",
+      "description": "Starts a short-interval local poll that advances shutdown until its terminal command is queued. Local shutdown can progress asynchronously while project and console work winds down. The shutdown coordinator arms one polling chain, like scheduling a recurring checklist review. See [fray::ipc::ShutdownCoordinator::armShutdownPoll](ref:fray::ipc::ShutdownCoordinator::armShutdownPoll) for each iteration. Message thread only; repeated calls while polling do nothing."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::wait",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::wait ()",
+      "description": "Blocks until every server has stopped and the queued messages have been handled. The controlling thread must join local workers before their resources are released. A condition variable tracks network completion before local joins, like waiting for staff to leave a closed building. This is a local wait, not an acknowledgment from another process. See [fray::ipc::IPCManager::shutdown](ref:fray::ipc::IPCManager::shutdown) for cleanup. While waiting it posts a heartbeat task to the message thread each second, then joins local workers. Subsequent calls on the controlling thread do nothing. Takes _networkMutex only while checking/waiting (released during the wait). Call from the owning (main) thread, not from the managed threads."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::stop",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::stop ()",
+      "description": "Asks every server to stop (run on the network thread). Safe from any thread; wait() returns once the last one is gone. Shutdown must move socket operations onto their owning worker. It posts a stop task for the servers, like sending a closure instruction to each reception desk. See [fray::ipc::IPCManager::wait](ref:fray::ipc::IPCManager::wait) for local completion."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::send",
+      "kind": "function",
+      "signature": "F_bool fray::ipc::IPCManager::send (Frame frame)",
+      "description": "Hands a message to the router and returns at once. Safe from any thread. Callers need to submit work without waiting on a different process. A local message-thread task routes the shared frame, like handing an envelope to a sorting desk. The router dispatches it locally if its destination is ready, otherwise it waits in that destination's queue for as long as the header's ttl_ms allows (0 = until the destination is ready). Acceptance is not confirmation of receipt or execution. See [fray::ipc::IPCManager::route](ref:fray::ipc::IPCManager::route) for routing.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "true if it was queued for the router; false (and an error is logged) if frame is null or the message thread is shutting down."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Complete frame to send; must not be null."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::sendBuilt",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::sendBuilt (const message::FrameOptions &options)",
+      "description": "Builds an Engine frame from the options and queues it for routing. Safe from any thread. Callers can submit typed message options without constructing frame bytes themselves. The builder creates a frame and hands it to the local queue, like sealing an envelope before sorting. See [fray::ipc::IPCManager::send](ref:fray::ipc::IPCManager::send) for queue semantics. Failures propagate to the submitting caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE if queued; otherwise the original frame construction or local submission error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "options",
+          "detail": "Destination, command, payload and header fields for the message."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::queueMessage",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::queueMessage (Frame frame)",
+      "description": "Called by the network thread: queues a received message for the engine message thread. Socket callbacks should not perform application work or mutate router state. The manager posts the frame for validation and dispatch on the message thread, like handing incoming mail to a sorting desk. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness) for control traffic. On the message thread the frame is validated and routed. Messages for the Engine are logged, readiness is handled, commands go to FrayManager::handleApplicationMessage and receipts to FrayManager::handleReceipt. Messages for Electron Main or Renderer are recorded (disk log and Console) unless their flags opt out, then relayed with their UID. Assigns a UID when needed. Errors are logged.",
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Complete received frame."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::removeTCPServer",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::removeTCPServer (F_ushort port)",
+      "description": "Forgets the server on the port (called by TCPServer::stop on the network thread). The network worker should finish once no server needs its event loop. Removing the last server cancels timers and stops the context, like closing the building after the last desk shuts. See [fray::ipc::IPCManager::networkFinished](ref:fray::ipc::IPCManager::networkFinished) for completion notification. When no servers remain, cancels the monitor timer and stops the io_context so the network thread ends.",
+      "parameters": [
+        {
+          "name": "port",
+          "detail": "Port of the server to remove; nothing is removed if none matches."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::networkFinished",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::networkFinished ()",
+      "description": "Marks the network thread as finished and wakes wait(). Takes _networkMutex briefly. The controlling thread needs a local completion signal even if the network worker throws. The worker sets a guarded flag and notifies the condition variable, like a staff member signing out. See [fray::ipc::IPCManager::wait](ref:fray::ipc::IPCManager::wait) for the local join. Called by the network thread as its last act, including after an exception."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::scheduleMonitor",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::scheduleMonitor ()",
+      "description": "Arms the one-second monitor timer; each firing queues a router sweep and neighbor-monitor tick on the message thread, then re-arms. Queued messages and neighbor health need periodic maintenance without blocking routing. A network timer posts maintenance to the owning message thread, like a recurring reminder sent to a desk. See [fray::ipc::PeerRouter::handleReadiness](ref:fray::ipc::PeerRouter::handleReadiness) for incoming health traffic. Runs on the network thread (timer handler); stops re-arming if the timer is cancelled or errors."
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::closeServers",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::closeServers ()",
+      "description": "Submits the final silent command after earlier local work. The network worker broadcasts the identified frame before starting bounded drains, like sending the last parcel before closing the doors. It does not await Main. See [fray::ipc::TCPServer::drainAndStop](ref:fray::ipc::TCPServer::drainAndStop).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE once posted, otherwise the frame construction or parsing failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::enqueue",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::enqueue (Frame frame)",
+      "description": "Reports local submission failures to callers that need an error code. It validates the pointer and posts routing work, like accepting a sealed envelope at a counter. Success does not prove delivery. See [fray::ipc::IPCManager::send](ref:fray::ipc::IPCManager::send).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE if queued; otherwise the initialization, frame or queue error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Immutable complete frame."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::identify",
+      "kind": "function",
+      "signature": "Frame fray::ipc::IPCManager::identify (const Frame &frame, message::Prefix &prefix)",
+      "description": "Assigns a routing UID without preventing delivery if UID generation fails. Tracked frames need a common identity for logging and routing. The manager attempts to stamp the frame and logs allocation or generation failures, like adding a tracking label when available. See [fray::message::assignUid](ref:fray::message::assignUid) for the stamping operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Identified frame, or the original frame if identity assignment fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Validated frame to identify."
+        },
+        {
+          "name": "prefix",
+          "detail": "Decoded frame prefix, updated when an identity is assigned."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::confirmMulticast",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::confirmMulticast (const message::FrameOptions &options)",
+      "description": "Records local receipt without a network round trip. It builds, parses and identifies a receipt for the Engine recipient, like stamping the office copy. A failure does not suppress other recipients. See [fray::ipc::IPCManager::routeMulticast](ref:fray::ipc::IPCManager::routeMulticast).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on local handling, otherwise the frame construction or parsing failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "options",
+          "detail": "Options used to build the local receipt."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::routeMulticast",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::routeMulticast (const message::InData &incoming, F_bool record)",
+      "description": "Records one multicast command, handles the Engine recipient, and queues one frame to Main. A multicast can target both the Engine and supported remote processes without duplicating its command record. The manager validates recipients, handles the local destination and routes one remote frame, like sorting a shared notice into local and outgoing copies. Invalid recipients and control traffic are rejected. See [fray::ipc::IPCManager::route](ref:fray::ipc::IPCManager::route) for outgoing dispatch.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE for a valid recipient list; otherwise a multicast or recipient error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed, UID-stamped multicast frame."
+        },
+        {
+          "name": "record",
+          "detail": "Whether this arrival needs its command record."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::route",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::route (const Frame &frame)",
+      "description": "Router thread only. Dispatches an outgoing frame locally, or queues it if its destination is not ready. Frames need identity and readiness handling before reaching network queues. The router stamps and classifies each frame, like sorting addressed envelopes into outgoing or holding trays. Dispatch does not confirm receipt or execution. See [fray::ipc::IPCManager::transmit](ref:fray::ipc::IPCManager::transmit) for network submission. Readiness messages and broadcasts always go out at once, because they are how readiness is learned and who is reachable is not known yet. Everything else goes through the outgoing queue. Non-readiness messages also count toward the health progress counters. Assigns a UID when needed before handing the frame to its destination.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on local routing, otherwise the parsing or multicast error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Frame to route; an unparsable frame is logged and dropped."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::transmit",
+      "kind": "function",
+      "signature": "F_void fray::ipc::IPCManager::transmit (Frame frame)",
+      "description": "Posts a frame for broadcast to connected clients. Safe from any thread (posts to the network thread). Only the network worker may operate the socket sessions. A posted task asks each server to broadcast, like forwarding a sorted envelope to the mailroom. Posting does not confirm delivery. See [fray::ipc::TCPServer::broadcast](ref:fray::ipc::TCPServer::broadcast) for session queueing.",
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Frame to broadcast."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::IPCManager::processMessage",
+      "kind": "function",
+      "signature": "F_err fray::ipc::IPCManager::processMessage (const Frame &frame)",
+      "description": "Keeps application work off the network thread. It checks the destination, parses and stamps the frame, then dispatches or relays it, like sorting incoming mail by address. See [fray::ipc::IPCManager::queueMessage](ref:fray::ipc::IPCManager::queueMessage).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE after dispatch or intentional filtering; otherwise the validation or routing failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Immutable complete frame."
+        }
+      ]
+    }
+  ]
+}

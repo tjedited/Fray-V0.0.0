@@ -1,5 +1,5 @@
 #include "project_close_test_helper.hpp"
-#include "fray/project_manager.hpp"
+#include "fray/fray/projects/project_manager.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -19,7 +19,7 @@ int main(int argc, char** argv)
     using fray::files::OpenMode;
 
     {
-        fray::ProjectManager manager;
+        fray::projects::ProjectManager manager;
         assert(manager.open((root / "Async").string(), "Fray") == fray::errors::NONE);
         std::promise<void> entered;
         std::promise<void> release;
@@ -36,27 +36,27 @@ int main(int argc, char** argv)
     }
 
     {
-        fray::ProjectManager manager;
-        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                fray::errors::NONE);
         assert(fs::is_regular_file(project / "Project.sqlite"));
         assert(manager.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
         assert(closeProjectForTest(manager) == fray::errors::NONE);
     }
     {
-        fray::ProjectManager manager;
-        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                fray::errors::PROJECT_FOLDER_EXISTS);
         assert(fs::is_regular_file(project / "Project.sqlite"));
-        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::OpenExisting) ==
+        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::OpenExisting) ==
                fray::errors::NONE);
         assert(closeProjectForTest(manager) == fray::errors::NONE);
         assert(fs::is_directory(project));
     }
     {
         std::ofstream(archive) << "archive marker";
-        fray::ProjectManager manager;
-        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(project.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                fray::errors::PROJECT_BOTH_EXIST);
         assert(fs::is_directory(project) && fs::is_regular_file(archive));
         assert(fs::remove(archive));
@@ -65,12 +65,12 @@ int main(int argc, char** argv)
         const fs::path invalid = root / "Invalid";
         assert(fs::create_directory(invalid));
         std::ofstream(invalid / "marker.txt") << "keep";
-        fray::ProjectManager manager;
-        assert(manager.open(invalid.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::OpenExisting) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(invalid.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::OpenExisting) ==
                fray::errors::INVALID_PROJECT_DATABASE);
         assert(fs::is_regular_file(invalid / "marker.txt"));
         assert(!fs::exists(invalid / "Invalid.sqlite"));
-        assert(manager.open((root / "Missing").string(), "Fray", ConflictChoice::Ask, nullptr, nullptr,
+        assert(manager.open((root / "Missing").string(), "Fray", ConflictChoice::Ask, nullptr,
                             OpenMode::OpenExisting) == fray::errors::PROJECT_NOT_FOUND);
         assert(!fs::exists(root / "Missing"));
     }
@@ -80,8 +80,8 @@ int main(int argc, char** argv)
         assert(fs::create_directory(path));
         std::ofstream(path / "InvalidArchive.sqlite") << "folder marker";
         std::ofstream(archivePath) << "invalid archive";
-        fray::ProjectManager manager;
-        assert(manager.open(path.string(), "Fray", ConflictChoice::Archive, nullptr, nullptr, OpenMode::OpenExisting) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(path.string(), "Fray", ConflictChoice::Archive, nullptr, OpenMode::OpenExisting) ==
                fray::errors::FAILED_OPEN_PROJECT);
         assert(fs::is_regular_file(path / "InvalidArchive.sqlite"));
         assert(fs::is_regular_file(archivePath));
@@ -91,20 +91,20 @@ int main(int argc, char** argv)
         const fs::path path = root / "InvalidFolder";
         const fs::path archivePath = root / "InvalidFolder.fry";
         {
-            fray::ProjectManager manager;
-            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+            fray::projects::ProjectManager manager;
+            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                    fray::errors::NONE);
             assert(closeProjectForTest(manager, true) == fray::errors::NONE);
         }
         assert(fs::create_directory(path));
         std::ofstream(path / "marker") << "invalid folder";
-        fray::ProjectManager manager;
-        assert(manager.open(path.string(), "Fray", ConflictChoice::Folder, nullptr, nullptr, OpenMode::OpenExisting) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(path.string(), "Fray", ConflictChoice::Folder, nullptr, OpenMode::OpenExisting) ==
                fray::errors::INVALID_PROJECT_DATABASE);
         assert(fs::is_regular_file(path / "marker"));
         assert(fs::is_regular_file(archivePath));
         assert(!fs::exists(root / "InvalidFolder-unselected-1.fry"));
-        assert(manager.open(path.string(), "Fray", ConflictChoice::Folder, nullptr, nullptr,
+        assert(manager.open(path.string(), "Fray", ConflictChoice::Folder, nullptr,
                             OpenMode::CreateInFolderResolve) == fray::errors::NONE);
         assert(fs::is_regular_file(path / "InvalidFolder.sqlite"));
         assert(fs::is_regular_file(root / "InvalidFolder-unselected-1.fry"));
@@ -116,24 +116,24 @@ int main(int argc, char** argv)
         const fs::path path = root / "ArchiveChoice";
         const fs::path archivePath = root / "ArchiveChoice.fry";
         {
-            fray::ProjectManager manager;
-            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+            fray::projects::ProjectManager manager;
+            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                    fray::errors::NONE);
             assert(manager.set("project.preferences.packageOnClose", true) == fray::errors::NONE);
             assert(closeProjectForTest(manager) == fray::errors::NONE);
         }
         {
-            fray::ProjectManager manager;
-            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateNew) ==
+            fray::projects::ProjectManager manager;
+            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateNew) ==
                    fray::errors::PROJECT_ARCHIVE_EXISTS);
-            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::OpenExisting) ==
+            assert(manager.open(path.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::OpenExisting) ==
                    fray::errors::NONE);
             assert(closeProjectForTest(manager) == fray::errors::NONE);
         }
         assert(fs::create_directory(path));
         std::ofstream(path / "marker") << "keep";
-        fray::ProjectManager manager;
-        assert(manager.open(path.string(), "Fray", ConflictChoice::Archive, nullptr, nullptr, OpenMode::OpenExisting) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(path.string(), "Fray", ConflictChoice::Archive, nullptr, OpenMode::OpenExisting) ==
                fray::errors::NONE);
         assert(fs::is_regular_file(root / "ArchiveChoice-unselected-1" / "marker"));
         assert(closeProjectForTest(manager) == fray::errors::NONE);
@@ -143,16 +143,16 @@ int main(int argc, char** argv)
         const fs::path folder = root / "CreateHere";
         assert(fs::create_directory(folder));
         std::ofstream(folder / "marker") << "keep";
-        fray::ProjectManager manager;
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, nullptr, OpenMode::OpenSelected) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, OpenMode::OpenSelected) ==
                fray::errors::INVALID_PROJECT_DATABASE);
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateInFolder) ==
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateInFolder) ==
                fray::errors::NONE);
         assert(fs::is_regular_file(folder / "CreateHere.sqlite"));
         assert(fs::is_regular_file(folder / "marker"));
         assert(manager.set("project.preferences.packageOnClose", false) == fray::errors::NONE);
         assert(closeProjectForTest(manager) == fray::errors::NONE);
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateInFolder) ==
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateInFolder) ==
                fray::errors::PROJECT_FOLDER_EXISTS);
         assert(fs::is_regular_file(folder / "CreateHere.sqlite"));
     }
@@ -160,8 +160,8 @@ int main(int argc, char** argv)
         const fs::path folder = root / "BadDatabase";
         assert(fs::create_directory(folder));
         std::ofstream(folder / "BadDatabase.sqlite") << "preserve invalid database";
-        fray::ProjectManager manager;
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateInFolder) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateInFolder) ==
                fray::errors::PROJECT_DATABASE_OCCUPIED);
         std::ifstream input(folder / "BadDatabase.sqlite");
         std::string contents;
@@ -172,8 +172,8 @@ int main(int argc, char** argv)
         const fs::path folder = root / "Sidecar";
         assert(fs::create_directory(folder));
         std::ofstream(folder / "Sidecar.sqlite-wal") << "preserve";
-        fray::ProjectManager manager;
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, nullptr, OpenMode::CreateInFolder) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Ask, nullptr, OpenMode::CreateInFolder) ==
                fray::errors::PROJECT_DATABASE_OCCUPIED);
         assert(fs::is_regular_file(folder / "Sidecar.sqlite-wal"));
         assert(!fs::exists(folder / "Sidecar.sqlite"));
@@ -182,12 +182,12 @@ int main(int argc, char** argv)
         const fs::path folder = root / "Selection";
         assert(fs::create_directory(folder));
         std::ofstream(root / "Selection.fry") << "archive";
-        fray::ProjectManager manager;
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, nullptr, OpenMode::OpenSelected) ==
+        fray::projects::ProjectManager manager;
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, OpenMode::OpenSelected) ==
                fray::errors::PROJECT_CONFLICT);
         assert(fs::is_directory(folder) && fs::is_regular_file(root / "Selection.fry"));
         assert(fs::remove(folder));
-        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, nullptr, OpenMode::OpenSelected) ==
+        assert(manager.open(folder.string(), "Fray", ConflictChoice::Folder, nullptr, OpenMode::OpenSelected) ==
                fray::errors::PROJECT_NOT_FOUND);
         assert(fs::is_regular_file(root / "Selection.fry"));
     }

@@ -1,0 +1,469 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ConsoleManager",
+      "kind": "class",
+      "description": "Owns the Console queue, worker and entry list. Commands, receipts and notifications share a serial delivery path so updates reach the same entry, like a clerk maintaining a single ledger. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand)."
+    },
+    {
+      "symbol": "fray::ipc",
+      "kind": "namespace",
+      "description": "Groups Engine transport and inter-process messaging. [Socket](ref:fray::ipc::Socket) I/O and message routing need distinct ownership so application work does not run inside socket handlers. These types pass framed messages between a network worker and a router, like a mailroom feeding a sorting desk. See [fray::ipc::IPCManager](ref:fray::ipc::IPCManager) for coordination."
+    },
+    {
+      "symbol": "console_manager.hpp",
+      "kind": "file",
+      "description": "Owns the Console queue, worker and entry list. Commands, receipts and notifications share a serial delivery path so updates reach the same entry, like a clerk maintaining a single ledger. See [fray::ConsoleManager](ref:fray::ConsoleManager)."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_initialized",
+      "kind": "variable",
+      "signature": "const F_bool& fray::ConsoleManager::_initialized",
+      "description": "Whether initialization completed on the controlling thread."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_startup",
+      "kind": "variable",
+      "signature": "const std::optional<StartupManager>& fray::ConsoleManager::_startup",
+      "description": "Application-owned startup policy, created during initialization."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_registry",
+      "kind": "variable",
+      "description": "Registry for project ownership and active selection.",
+      "signature": "projects::ProjectRegistry& fray::ConsoleManager::_registry"
+    },
+    {
+      "symbol": "fray::ConsoleManager::_logFunctions",
+      "kind": "variable",
+      "signature": "logs::LogFunctions* const& fray::ConsoleManager::_logFunctions",
+      "description": "Process-wide logging facade unless an isolated test manager is configured."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_consoleThread",
+      "kind": "variable",
+      "signature": "threads::Id fray::ConsoleManager::_consoleThread",
+      "description": "Independent worker for forwarding prepared Console entries."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_consoleQueue",
+      "kind": "variable",
+      "signature": "std::shared_ptr<threads::TaskQueue> fray::ConsoleManager::_consoleQueue",
+      "description": "Queue of Console deliveries; it does not wait for log persistence."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_consoleEntries",
+      "kind": "variable",
+      "signature": "console::EntryList fray::ConsoleManager::_consoleEntries",
+      "description": "Console entries the Engine owns; only the Console worker changes them."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_consoleStopping",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::ConsoleManager::_consoleStopping",
+      "description": "Whether new Console deliveries are disabled during final local teardown."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_consoleLogMutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::ConsoleManager::_consoleLogMutex",
+      "description": "Serializes log delivery submission with Console shutdown."
+    },
+    {
+      "symbol": "fray::ConsoleManager::_engineLogForwarding",
+      "kind": "variable",
+      "signature": "std::atomic<F_bool> fray::ConsoleManager::_engineLogForwarding",
+      "description": "Whether Engine logs may be sent to the Console."
+    },
+    {
+      "symbol": "fray::ConsoleManager::fromProtoSource",
+      "kind": "function",
+      "signature": "static logs::LogSource fray::ConsoleManager::fromProtoSource (const LogSourceIdentity &source)",
+      "description": "Converts a protobuf source identity into the Engine log identity. Persisted and live messages use the same source category and ID. It maps the wire enum and ID into the internal pair, like translating a label between forms. See [fray::ConsoleManager::toProtoSource](ref:fray::ConsoleManager::toProtoSource) for the reverse conversion.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Internal log source."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Protobuf source identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::toProtoSource",
+      "kind": "function",
+      "signature": "static F_void fray::ConsoleManager::toProtoSource (const logs::LogSource &source, LogSourceIdentity &out)",
+      "description": "Copies an Engine log identity into a protobuf source message. Renderer and persistence payloads need the same generic owner identity. It maps the internal category and ID to the wire representation, like copying a label to a form. See [fray::ConsoleManager::fromProtoSource](ref:fray::ConsoleManager::fromProtoSource) for the reverse conversion.",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Internal log source."
+        },
+        {
+          "name": "out",
+          "detail": "Protobuf source identity to populate."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::toProto",
+      "kind": "function",
+      "signature": "static F_void fray::ConsoleManager::toProto (const logs::Entry &entry, LogEntry &out)",
+      "description": "Copies a stored log entry into its protobuf representation. Historical log responses need a serializable representation of stored fields. This copies the entry's metadata into the output message, like transcribing a filed report onto a response form. See [fray::ConsoleManager::handleLogMessage](ref:fray::ConsoleManager::handleLogMessage) for log requests.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Stored log entry."
+        },
+        {
+          "name": "out",
+          "detail": "Protobuf to populate."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::ConsoleManager",
+      "kind": "function",
+      "description": "Binds the application-owned dependencies before work begins. The manager borrows its collaborators rather than copying their state, like a desk connected to shared services. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand).",
+      "signature": "fray::ConsoleManager::ConsoleManager (const F_bool &initialized, const std::optional< StartupManager > &startup, projects::ProjectRegistry &registry, logs::LogFunctions *const &logFunctions)",
+      "parameters": [
+        {
+          "name": "initialized",
+          "detail": "Initialization flag owned by the coordinator."
+        },
+        {
+          "name": "startup",
+          "detail": "Startup coordinator for loading-window delivery."
+        },
+        {
+          "name": "registry",
+          "detail": "Project registration and active selection."
+        },
+        {
+          "name": "logFunctions",
+          "detail": "Configured log service slot."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::start",
+      "kind": "function",
+      "description": "Starts the worker that serializes Console delivery, like opening a staffed service desk. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand).",
+      "signature": "F_void fray::ConsoleManager::start ()"
+    },
+    {
+      "symbol": "fray::ConsoleManager::abortStartup",
+      "kind": "function",
+      "description": "Stops and joins the local Console worker after partial startup, like closing a desk that never opened for service. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand).",
+      "signature": "F_void fray::ConsoleManager::abortStartup ()"
+    },
+    {
+      "symbol": "fray::ConsoleManager::forwarding",
+      "kind": "function",
+      "description": "Reads the atomic forwarding flag so late log entries can still persist without IPC, like switching off a live feed. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand).",
+      "signature": "F_bool fray::ConsoleManager::forwarding () const"
+    },
+    {
+      "symbol": "fray::ConsoleManager::post",
+      "kind": "function",
+      "description": "Submits work to the Console queue. Acceptance is not completion, like dropping a letter into an outbox. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand).",
+      "signature": "F_bool fray::ConsoleManager::post (std::function< F_void()> task)",
+      "parameters": [
+        {
+          "name": "task",
+          "detail": "Local work to execute."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::forwardLogEntry",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::forwardLogEntry (const logs::Entry &entry, ipc::IPCManager &ipc, F_bool includeLoading)",
+      "description": "Sends a prepared log line to the appropriate renderer windows. Live log display is separate from durable storage. The helper serializes and sends the prepared entry, like forwarding a copy of a filed report. See [fray::ConsoleManager::handleLogMessage](ref:fray::ConsoleManager::handleLogMessage) for incoming log handling.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "When included in an active loading window the frame is multicast and has no expiry; otherwise its queue lifetime is five seconds."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Prepared line to forward."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send it; must remain alive during the call."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::queueConsoleEntry",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::queueConsoleEntry (const logs::Entry &entry, ipc::IPCManager *ipc, F_bool includeLoading=true)",
+      "description": "Queues a prepared entry for Console delivery independently of persistence. Display should not wait for a disk write to finish. The Console worker forwards a copied entry, like placing a display card in a separate outbox. Submission is synchronized with Console shutdown before the borrowed IPC pointer is used. See [fray::ConsoleManager::forwardLogEntry](ref:fray::ConsoleManager::forwardLogEntry) for forwarding.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Prepared entry copied into the queue."
+        },
+        {
+          "name": "ipc",
+          "detail": "Non-null IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::recordCommand",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::recordCommand (const message::InData &incoming, ipc::IPCManager &ipc, F_bool received)",
+      "description": "Splits a stamped command into its disk log record and its Console entry, honoring the message's flags. Splitting the outputs lets disk retention and display be independently selected. The stamped UID ties the two copies together, like matching a report to its display card. See [fray::ConsoleManager::handleReceipt](ref:fray::ConsoleManager::handleReceipt) for later receipt updates. The record is written under the command's UID unless MESSAGE_FLAG_NO_LOG is set; the Console is sent a COMMAND_CONSOLE_ADD unless MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once; neither waits for the other or for delivery.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The Console entry shares the prepared log row's arrival time when a log record is prepared."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Command stamped with its UID."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "received",
+          "detail": "True when the Engine itself is the destination, so the entry is added as already received; false when a receipt from the destination is still to come."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::handleReceipt",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::handleReceipt (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Handles a MSG_RECEIPT: logs it under its own UID and tells the Console the original command arrived. Receipts update observed arrival independently of the original send, without proving command execution. The UID matches the receipt to its Console card, like attaching a delivery slip to an order. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand) for the original entry. The log record is skipped when the original had MESSAGE_FLAG_NO_LOG, and the Console message when it had MESSAGE_FLAG_NO_CONSOLE. A known entry gets a COMMAND_CONSOLE_UPDATE; if the Engine no longer holds the UID, a COMMAND_CONSOLE_ADD is sent instead, as already received, built from what the receipt carries. This is the only place a receipt becomes a Console message. Invalid receipts are logged and ignored.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "If the original Console entry is no longer retained, receipt metadata supplies a replacement entry."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Receipt from the destination process, carrying a Receipt payload."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::handleNotification",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::handleNotification (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Handles COMMAND_NOTIFY: logs the notification and adds it to the Console as a notification entry. Central recording keeps the Console and log representations based on the same notification. It validates and forwards the payload like checking a notice before filing it. See [fray::ConsoleManager::addNotification](ref:fray::ConsoleManager::addNotification) for shared recording. The log record is skipped when MESSAGE_FLAG_NO_LOG is set and the Console message when MESSAGE_FLAG_NO_CONSOLE is set. Both go onto their own queues and return at once. Invalid payloads are logged and ignored.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "A missing title or invalid protobuf payload is logged and ignored."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Notification stamped with its UID."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::addNotification",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::addNotification (ProcessKind sender, NotificationSeverity severity, const std::string &title, const std::string &description, const std::string &project, F_ulong flags, ipc::IPCManager &ipc, const std::string &uid=\"\", ProcessKind destination=PROCESS_KIND_ENGINE)",
+      "description": "Logs a notification and adds it to the Console, as handleNotification does for received ones. Shared content lets Engine-generated and received notifications use the same record. It prepares the two outputs like filing and displaying copies of one notice. See [fray::ConsoleManager::handleNotification](ref:fray::ConsoleManager::handleNotification) for received notifications. Safe from any thread; both go onto their own queues and return at once.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "An absent UID is generated locally; severity selects the stored log level."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "sender",
+          "detail": "Process the notification is attributed to."
+        },
+        {
+          "name": "severity",
+          "detail": "Notification severity."
+        },
+        {
+          "name": "title",
+          "detail": "Nonempty title."
+        },
+        {
+          "name": "description",
+          "detail": "Optional detail text."
+        },
+        {
+          "name": "project",
+          "detail": "Stable project ID, or empty for the application."
+        },
+        {
+          "name": "flags",
+          "detail": "Message flags selecting whether it is logged and shown in the Console."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager that must remain alive until stopConsoleDelivery completes."
+        },
+        {
+          "name": "uid",
+          "detail": "Entry UID; empty generates a new one."
+        },
+        {
+          "name": "destination",
+          "detail": "Process the notification was addressed to."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::describeCommand",
+      "kind": "function",
+      "signature": "ConsoleEntry fray::ConsoleManager::describeCommand (const message::InData &incoming)",
+      "description": "Describes a command as a Console entry. The Console needs a readable entry before later receipts can update it. This copies routing metadata and marks the entry pending, like creating a tracking card. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand) for the caller.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The entry records multicast recipients when present and falls back to the numeric operation for unknown names."
+        },
+        {
+          "title": "Return value",
+          "body": "A pending command entry with its current timestamp in microseconds."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Command stamped with its UID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::stopConsoleDelivery",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::stopConsoleDelivery ()",
+      "description": "Stops and drains Console delivery before its IPC manager is destroyed. Queued Console tasks borrow the IPC manager and must finish before it disappears. This closes the queue and joins its local worker, like closing an outbox before removing its courier. See [fray::ConsoleManager::beginConsoleShutdown](ref:fray::ConsoleManager::beginConsoleShutdown) for the nonjoining step. Call from the controlling thread, not from the Console worker."
+    },
+    {
+      "symbol": "fray::ConsoleManager::beginConsoleShutdown",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::beginConsoleShutdown ()",
+      "description": "Stops accepting Console deliveries while allowing its queued work to drain. Shutdown must prevent new deliveries while preserving already queued local work. It marks delivery stopping, releases the Engine-log transport, and shuts the queue, like closing an outbox to new cards. See [fray::ConsoleManager::consoleStopped](ref:fray::ConsoleManager::consoleStopped) for local progress."
+    },
+    {
+      "symbol": "fray::ConsoleManager::consoleStopped",
+      "kind": "function",
+      "signature": "F_bool fray::ConsoleManager::consoleStopped () const",
+      "description": "Returns whether the Console delivery worker has finished its local queue. Shutdown progression needs to check local delivery without joining an active worker. It queries the thread manager, like checking whether the outbox clerk has left. See [fray::ConsoleManager::beginConsoleShutdown](ref:fray::ConsoleManager::beginConsoleShutdown) for initiating the drain.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the local Console worker is no longer running."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::recordLogEntry",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::recordLogEntry (logs::Entry entry, ipc::IPCManager *ipc, F_bool includeLoading=true)",
+      "description": "Identifies a log entry and submits it independently to Console and persistence. A live Console entry and durable log record share prepared content but do not wait on one another. The manager prepares the entry and posts each selected output to its own queue, like filing and displaying copies of a report. See [fray::logs::LogFunctions::persist](ref:fray::logs::LogFunctions::persist) for storage routing. Application writes are submitted before Console delivery so a subsequent history request sees them.",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Unstamped log entry."
+        },
+        {
+          "name": "ipc",
+          "detail": "Optional IPC manager used for Console delivery."
+        },
+        {
+          "name": "includeLoading",
+          "detail": "Whether this line belongs in the startup window."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::stopEngineLogForwarding",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::stopEngineLogForwarding ()",
+      "description": "Stops forwarding newly captured Engine logs while retaining disk logging. Shutdown must stop Engine-log delivery without disabling persistence or other IPC work. It disables forwarding without releasing the shared transport, like closing a delivery window while filing continues. See [fray::ConsoleManager::stopConsoleDelivery](ref:fray::ConsoleManager::stopConsoleDelivery) for draining already queued deliveries. Safe from any thread; an in-flight recording may still queue delivery, and the IPC manager must remain alive until Console delivery has stopped."
+    },
+    {
+      "symbol": "fray::ConsoleManager::handleLogMessage",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::handleLogMessage (const message::InData &incoming, ipc::IPCManager &ipc)",
+      "description": "Stores and forwards incoming log entries or sends a filtered log page. Live and historical log requests share the Engine's log store. It records external lines or builds a bounded page, like filing and retrieving reports. See [fray::ConsoleManager::forwardLogEntry](ref:fray::ConsoleManager::forwardLogEntry) for live delivery.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "History requests default to 200 entries and are capped at 1,000; invalid payloads and unsupported senders are ignored."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Parsed log message."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send renderer messages."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ConsoleManager::sendConsoleEntry",
+      "kind": "function",
+      "signature": "F_void fray::ConsoleManager::sendConsoleEntry (Command operation, const ConsoleEntry &entry, ipc::IPCManager &ipc)",
+      "description": "Sends a Console entry to the Renderer without waiting; a dropped send is not retried. Console updates are delivered independently of the work that produced them. It serializes and queues an add or update frame, like mailing a display card. See [fray::ConsoleManager::recordCommand](ref:fray::ConsoleManager::recordCommand) for an entry producer.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The frame has a five-second queue lifetime and is not an acknowledgement of delivery."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "operation",
+          "detail": "COMMAND_CONSOLE_ADD or COMMAND_CONSOLE_UPDATE."
+        },
+        {
+          "name": "entry",
+          "detail": "Entry to send."
+        },
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to send the frame."
+        }
+      ]
+    }
+  ]
+}

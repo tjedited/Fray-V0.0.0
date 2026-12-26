@@ -534,7 +534,7 @@ class Portal:
                 self.add(id,name,parent=parent,kind='C++ · '+kind,desc=description(brief),sections=secs,signature=signature,parameters=params or None,source=source,legacy=legacy,language='cpp');count+=1
                 descriptions[id]=brief
                 if loc is not None and loc.get('file','').startswith('Engine/') and loc.get('file','').endswith('.hpp'):
-                    self.cpp_type_sources.append((id,m,loc.get('file')=='Engine/fray/message.hpp'))
+                    self.cpp_type_sources.append((id,m,loc.get('file')=='Engine/fray/ipc/message.hpp'))
         for id,brief in descriptions.items():
             parts=description_parts(brief,self.by_id)
             if parts: self.by_id[id]['descriptionParts']=parts

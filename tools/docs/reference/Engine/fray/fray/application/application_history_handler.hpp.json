@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "application_history_handler.hpp",
+      "kind": "file",
+      "description": "Translates application edits and history messages into local operations. Selection checks guard against stale results, like comparing a revision stamp before applying an edit. See [fray::FrayManager::stepCombinedHistory](ref:fray::FrayManager::stepCombinedHistory)."
+    }
+  ]
+}

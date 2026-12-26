@@ -1,0 +1,59 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_lifecycle.hpp",
+      "kind": "file",
+      "description": "Connects project opening, restoration, renames, and active-project changes to independent renderer updates. It keeps lifecycle notifications outside the terminal project message handler, like a status desk reporting work completed by other teams. See [fray::FrayManager::restoreProjects](ref:fray::FrayManager::restoreProjects) and [fray::FrayManager::watchProjectOpenings](ref:fray::FrayManager::watchProjectOpenings)."
+    },
+    {
+      "symbol": "fray::projects::sendProjectOpenResult",
+      "kind": "function",
+      "signature": "F_void fray::projects::sendProjectOpenResult (ipc::IPCManager &ipc, const fray::FrayManager::OpeningOrigin &origin, const std::string &path, F_err result)",
+      "description": "Sends the result of a project-open or create request. Requesters need to distinguish successful opens, conflicts and failures without waiting for project work. It translates the result into a targeted protobuf response, like returning a completed application form. See [fray::FrayManager::watchProjectOpenings](ref:fray::FrayManager::watchProjectOpenings) for completed asynchronous opens.",
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager used for the result."
+        },
+        {
+          "name": "origin",
+          "detail": "Request sender and message identity."
+        },
+        {
+          "name": "path",
+          "detail": "Requested project path."
+        },
+        {
+          "name": "result",
+          "detail": "Project-open result."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::sendProjectRestoreFailure",
+      "kind": "function",
+      "signature": "F_err fray::projects::sendProjectRestoreFailure (ipc::IPCManager &ipc, const std::string &path, F_err result)",
+      "description": "Queues a restoration failure for the main renderer. Session and individual project failures need the same destination and result format. It forwards the available path and error through the project-result sender, like addressing each notice to the same desk. See [fray::projects::sendProjectOpenResult](ref:fray::projects::sendProjectOpenResult) for message construction.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The original error, not message-delivery status."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "ipc",
+          "detail": "IPC manager used to queue the result."
+        },
+        {
+          "name": "path",
+          "detail": "Project path, or empty for a session-level failure."
+        },
+        {
+          "name": "result",
+          "detail": "Original restoration error."
+        }
+      ]
+    }
+  ]
+}

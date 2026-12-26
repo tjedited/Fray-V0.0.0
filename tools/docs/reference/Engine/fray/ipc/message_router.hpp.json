@@ -1,0 +1,61 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::routing",
+      "kind": "namespace",
+      "description": "Groups the Engine's decisions for routing incoming messages. A shared classification separates local handling from relay and unsupported destinations. The router inspects the message prefix, like a mail sorter reading an address label. See [fray::message::Prefix](ref:fray::message::Prefix) for the destination fields it uses."
+    },
+    {
+      "symbol": "message_router.hpp",
+      "kind": "file",
+      "description": "Determines how the Engine should handle a frame addressed to a process. A routing decision based on the prefix avoids decoding the payload just to find its destination. The helper classifies Engine and broadcast messages, Electron destinations, and unsupported kinds. Like a mail sorter, it reads the address before choosing a delivery route. See [fray::message::Prefix](ref:fray::message::Prefix) in message.hpp for the routing fields."
+    },
+    {
+      "symbol": "fray::routing::Destination",
+      "kind": "enum",
+      "description": "Where an incoming message should be handled.",
+      "sections": [
+        {
+          "title": "engine",
+          "body": " Handle in this Engine.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "relay",
+          "body": " Addressed to Electron Main or Renderer: the Engine stamps, logs and relays it, but does not handle it.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "unsupported",
+          "body": " The destination kind is not one the Engine serves; the message is not handled.",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::routeMessage",
+      "kind": "function",
+      "signature": "Destination fray::routing::routeMessage (const message::Prefix &prefix)",
+      "description": "Classifies an incoming frame so the Engine can handle it locally, relay it, or reject its destination. Reading the prefix is enough to route without parsing the payload. Engine and broadcast destinations are handled locally, Electron destinations are relayed, and other kinds produce a warning. Like a mail sorter, it chooses a route from the address label. See [fray::message::Prefix](ref:fray::message::Prefix) for that label.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Pure apart from logging; may run on any thread."
+        },
+        {
+          "title": "Return value",
+          "body": "Destination::engine for engine or broadcast destinations, Destination::relay for Electron Main or Renderer (the Engine is where a stamped message is logged before it reaches them); otherwise logs a warning and returns Destination::unsupported."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Parsed message prefix whose destinationKind (and destinationId, for the log) is inspected."
+        }
+      ]
+    }
+  ]
+}

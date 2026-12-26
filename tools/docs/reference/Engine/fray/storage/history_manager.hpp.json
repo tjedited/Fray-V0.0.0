@@ -1,0 +1,817 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::history",
+      "kind": "namespace",
+      "description": "Groups durable history nodes and operations. Separate domains keep action payloads independent while sharing their owner's database. The manager stores nodes and domain heads, like separate bookmarks in a branching journal. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for recording and looking up actions."
+    },
+    {
+      "symbol": "fray::history::HistoryManager",
+      "kind": "class",
+      "description": "Records and navigates undo/redo history in an owner's state database. Durable per-domain heads preserve independent branches when a domain records after undo. The manager queries nodes and moves heads under the state store's database mutex, like moving bookmarks through a branching journal. See [fray::state::StateManager](ref:fray::state::StateManager) for the database owner.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The referenced state must outlive this manager. Database operations run on the calling thread under the state mutex."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::Node",
+      "kind": "struct",
+      "description": "Represents one recorded action in a domain's history. Keeping the payload opaque lets each domain interpret its own actions. A node carries its identity, parent, revision, global sequence, domain, and payload, like one dated entry in a branching journal. See [fray::history::HistoryManager::record](ref:fray::history::HistoryManager::record) for creating nodes."
+    },
+    {
+      "symbol": "fray::history::Selection",
+      "kind": "struct",
+      "description": "Captures a candidate and the owning connection's change counter. Cross-queue decisions must detect intervening changes even when a head returns to its former node. The counter acts like a stamp on the whole journal, including changes in other domains. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for capture."
+    },
+    {
+      "symbol": "fray::history::Step",
+      "kind": "struct",
+      "description": "Identifies an available history action and the node it would restore. Comparing journals requires the action's order without moving either journal's head first. The action and destination are copied together, like checking which bookmark would move before turning a page. See [fray::history::HistoryManager::peek](ref:fray::history::HistoryManager::peek) for selection."
+    },
+    {
+      "symbol": "history_manager.hpp",
+      "kind": "file",
+      "description": "Stores application or project history so independent domains can navigate undo and redo branches. Per-domain heads and durable nodes retain history without forcing domains to interpret each other's payloads. The manager records nodes in its owner's database and moves heads without deleting branches. Like separate bookmarks in a branching journal, each domain can revisit its own actions. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for recording and navigation."
+    },
+    {
+      "symbol": "fray::history::HistoryManager::Statement",
+      "kind": "typedef",
+      "description": "Owns an SQLite statement and finalizes it on destruction. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::HistoryManager::_state",
+      "kind": "variable",
+      "description": "Non-owning reference to the state store and its database mutex. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::HistoryManager::nodeColumns",
+      "kind": "variable",
+      "description": "Column order expected by readNode, with null parents mapped to zero. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::HistoryManager::prepare",
+      "kind": "function",
+      "signature": "static Statement fray::history::HistoryManager::prepare (sqlite3 *db, const F_char *sql)",
+      "description": "Prepares an SQLite statement for a history operation. An owning statement ensures SQLite resources are finalized when the caller finishes. The helper prepares the SQL and logs failures, like preparing a query card before consulting the journal. See [fray::history::HistoryManager::selectNode](ref:fray::history::HistoryManager::selectNode) for a query caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Owning statement, or a null statement on error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open database connection, protected by its state mutex."
+        },
+        {
+          "name": "sql",
+          "detail": "SQL text to prepare."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::bindText",
+      "kind": "function",
+      "signature": "static F_bool fray::history::HistoryManager::bindText (sqlite3_stmt *statement, int index, const std::string &value)",
+      "description": "Binds history text to an SQLite statement parameter. Copying the text into SQLite keeps the binding valid independently of the caller's string. The helper uses a transient UTF-8 binding, like attaching a copy of a search label to a query. See [fray::history::HistoryManager::selectNode](ref:fray::history::HistoryManager::selectNode) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success; false on an SQLite binding error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "statement",
+          "detail": "Prepared statement."
+        },
+        {
+          "name": "index",
+          "detail": "One-based SQLite parameter index."
+        },
+        {
+          "name": "value",
+          "detail": "Text to copy into the binding."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::run",
+      "kind": "function",
+      "signature": "static F_bool fray::history::HistoryManager::run (sqlite3 *db, const F_char *sql)",
+      "description": "Executes a history SQL statement and reports failure. A shared helper keeps transaction and schema operations consistent. It calls SQLite and logs an error when execution fails, like filing a journal instruction and reporting a rejected one. See [fray::history::HistoryManager::ensureTables](ref:fray::history::HistoryManager::ensureTables) for schema setup.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success; false if execution fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open database connection, protected by its state mutex."
+        },
+        {
+          "name": "sql",
+          "detail": "SQL text to execute."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::ensureTables",
+      "kind": "function",
+      "signature": "static F_bool fray::history::HistoryManager::ensureTables (sqlite3 *db)",
+      "description": "Ensures history tables and stable node identities exist. Separate tables preserve the action tree, bookmarks, and identities across database snapshots. The helper creates tables for a new journal and rejects incomplete existing journals rather than inventing identities or ordering for their entries. See [fray::history::HistoryManager::record](ref:fray::history::HistoryManager::record) for inserting a node.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if the tables exist or were created; false on SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open database connection, protected by its state mutex."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::readNode",
+      "kind": "function",
+      "signature": "static F_bool fray::history::HistoryManager::readNode (sqlite3_stmt *statement, Node &node)",
+      "description": "Copies a history node from the current SQLite result row. A shared column order keeps history queries and node decoding consistent. It reads the ID, domain, revision, parent, sequence, payload, and UID, like transcribing a journal entry. See [fray::history::HistoryManager::selectNode](ref:fray::history::HistoryManager::selectNode) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if the node has a valid identity; false otherwise."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "statement",
+          "detail": "Statement positioned on a node row."
+        },
+        {
+          "name": "node",
+          "detail": "Receives the copied node on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::insertOrder",
+      "kind": "function",
+      "signature": "static F_bool fray::history::HistoryManager::insertOrder (sqlite3 *db, const std::string &uid, F_longlong &sequence)",
+      "description": "Reserves an ordering position for an identified action. Application and project actions need one comparable sequence in the application database. The insert obtains a durable number, like issuing a numbered ticket before forwarding work. See [fray::history::HistoryManager::reserveOrder](ref:fray::history::HistoryManager::reserveOrder) for cross-store use.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success, false on invalid identity or SQLite failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open database protected by its state mutex."
+        },
+        {
+          "name": "uid",
+          "detail": "Stable action identity."
+        },
+        {
+          "name": "sequence",
+          "detail": "Receives the reserved sequence."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::selectNode",
+      "kind": "function",
+      "signature": "static F_err fray::history::HistoryManager::selectNode (sqlite3 *db, const F_char *sql, const std::string &domain, std::optional< F_longlong > number, std::optional< Node > &found)",
+      "description": "Retrieves at most one history node using a supplied query. Centralizing bindings and row decoding keeps navigation queries consistent. It ensures the tables exist, prepares and binds the statement, then reads an optional row, like looking up one journal entry by its index. See [fray::history::HistoryManager::head](ref:fray::history::HistoryManager::head).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success, including no row; errors::FAILED_HISTORY on SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open database connection, protected by its state mutex."
+        },
+        {
+          "name": "sql",
+          "detail": "Query selecting columns in nodeColumns order."
+        },
+        {
+          "name": "domain",
+          "detail": "Domain bound at parameter 1 when nonempty."
+        },
+        {
+          "name": "number",
+          "detail": "Optional integer bound at parameter 2."
+        },
+        {
+          "name": "found",
+          "detail": "Cleared and populated when a row is found."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::HistoryManager",
+      "kind": "function",
+      "signature": "fray::history::HistoryManager::HistoryManager (state::StateManager &state)",
+      "description": "Connects history operations to the project state store. Borrowing the store keeps history and project state in the same database. The manager retains a reference to the owner, like using the journal kept in the project's filing cabinet. See [fray::state::StateManager](ref:fray::state::StateManager) for the database owner.",
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "State store that must outlive this manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::reserveOrder",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::reserveOrder (const std::string &uid, F_longlong &sequence)",
+      "description": "Reserves this store's order for an action recorded by another store. Project workers cannot share the application database sequence directly. The application queue records the action UID before dispatch, like issuing a ticket before sending a job to another desk. See [fray::history::HistoryManager::orderFor](ref:fray::history::HistoryManager::orderFor). An unused reservation is harmless if the other store never records the action.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "uid",
+          "detail": "Stable action identity."
+        },
+        {
+          "name": "sequence",
+          "detail": "Receives the reserved order on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::orderFor",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::orderFor (const std::string &uid, std::optional< F_longlong > &sequence)",
+      "description": "Looks up this store's order for an action identity. A project action may be absent from the currently selected application database. The query returns an optional ticket number, like checking whether a job appears in this office's ledger. See [fray::history::HistoryManager::reserveOrder](ref:fray::history::HistoryManager::reserveOrder) for creating a ticket.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on successful lookup, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "uid",
+          "detail": "Stable action identity."
+        },
+        {
+          "name": "sequence",
+          "detail": "Receives its order, or an empty optional if it is unlinked."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::record",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::record (const std::string &domain, F_ulonglong revision, const std::string &payload, F_bool &created, const std::string &actionUid=\"\")",
+      "description": "Records an action under its domain's current head and advances that head atomically. A savepoint keeps the new node and bookmark consistent, while preserving branches after undo. It rejects invalid input, ignores duplicate domain/revision pairs, inserts a node, and updates the head, like adding a journal entry and moving its bookmark together. See [fray::history::HistoryManager::moveHead](ref:fray::history::HistoryManager::moveHead) for navigating existing nodes.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Database work runs on the calling thread under the state mutex. A surrounding transaction can include the node and its associated state change in the same commit."
+        },
+        {
+          "title": "Return value",
+          "body": "errors::NONE on insertion or duplicate; errors::FAILED_HISTORY for invalid input, a closed store, or database failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Nonempty owning domain."
+        },
+        {
+          "name": "revision",
+          "detail": "Domain revision, at most INT64_MAX."
+        },
+        {
+          "name": "payload",
+          "detail": "Opaque domain data to store."
+        },
+        {
+          "name": "created",
+          "detail": "Set true only when a new node commits; otherwise false."
+        },
+        {
+          "name": "actionUid",
+          "detail": "Optional preassigned action UID; empty generates a new identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::head",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::head (const std::string &domain, std::optional< Node > &node)",
+      "description": "Finds the node currently selected by a domain's head. A head identifies the domain's current position without deleting other branches. The query looks up the head's node under the state mutex, like reading a bookmark in a journal. See [fray::history::HistoryManager::moveHead](ref:fray::history::HistoryManager::moveHead) for changing that position.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to query."
+        },
+        {
+          "name": "node",
+          "detail": "Receives the node, or an empty optional if none exists."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::find",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::find (const std::string &domain, F_ulonglong revision, std::optional< Node > &node)",
+      "description": "Looks up a domain's node by its revision. Domain and revision together identify an action independently of the current head. The query selects the matching node under the state mutex, like finding a numbered journal entry. See [fray::history::HistoryManager::latest](ref:fray::history::HistoryManager::latest) for the highest revision.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to query."
+        },
+        {
+          "name": "revision",
+          "detail": "Revision to look up, converted to an SQLite signed integer."
+        },
+        {
+          "name": "node",
+          "detail": "Receives the node, or an empty optional if not found."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::latest",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::latest (const std::string &domain, std::optional< Node > &node)",
+      "description": "Finds the highest recorded revision in a domain across its branches. The latest revision can differ from the current head after undo. The query orders the domain's nodes by revision under the state mutex, like finding the highest numbered entry regardless of the bookmark. See [fray::history::HistoryManager::head](ref:fray::history::HistoryManager::head).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to query."
+        },
+        {
+          "name": "node",
+          "detail": "Receives the node, or an empty optional if none exists."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::parent",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::parent (const Node &node, std::optional< Node > &found)",
+      "description": "Finds the previous node linked from a history node. Following the stored parent supports undo without deleting newer branches. The query looks up the parent ID under the state mutex, like turning back to the preceding journal entry. See [fray::history::HistoryManager::child](ref:fray::history::HistoryManager::child) for forward navigation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "node",
+          "detail": "Node whose parent identifier is queried."
+        },
+        {
+          "name": "found",
+          "detail": "Receives the parent, or an empty optional if absent."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::child",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::child (const Node &node, std::optional< Node > &found)",
+      "description": "Finds the most recently recorded child of a node for redo. Choosing by recording sequence makes the default forward branch deterministic. The query selects the newest child under the state mutex, like following the latest continuation of a journal entry. See [fray::history::HistoryManager::parent](ref:fray::history::HistoryManager::parent) for undo navigation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful query; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "node",
+          "detail": "Parent node to query."
+        },
+        {
+          "name": "found",
+          "detail": "Receives the child, or an empty optional if absent."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::redoCandidate",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::redoCandidate (const Node &head, std::optional< Step > &selected)",
+      "description": "Finds the most recent eligible undo in one domain. Redo must follow actual undo order rather than the action's original creation order. The query selects an undone child of the current head, like finding the top usable ticket. See [fray::history::HistoryManager::apply](ref:fray::history::HistoryManager::apply) for creating and consuming tickets.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "head",
+          "detail": "Current domain head."
+        },
+        {
+          "name": "selected",
+          "detail": "Receives the eligible redo, or an empty optional."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::heads",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::heads (std::vector< Node > &nodes)",
+      "description": "Reads the currently selected nodes across domains. A combined snapshot lets a caller inspect each domain's current history position. The query gathers nodes referenced by head rows under the state mutex, like reading all bookmarks in a shared journal. See [fray::history::HistoryManager::head](ref:fray::history::HistoryManager::head) for one domain.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_HISTORY on a closed store or SQL failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "nodes",
+          "detail": "Cleared then populated with current nodes; may be partial on SQL failure."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::peek",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::peek (const std::string &domain, F_bool redo, std::optional< Step > &selected)",
+      "description": "Selects an undo or redo candidate without changing the history head. Cross-scope navigation must compare actions before deciding which store to modify. It chooses the newest applied action or most recent eligible undo and its destination, like comparing bookmarks before moving one. See [fray::history::HistoryManager::step](ref:fray::history::HistoryManager::step) for single-store navigation. The owning queue must coordinate history changes across selection and application.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on successful selection, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to step, or empty to consider every domain in this store."
+        },
+        {
+          "name": "redo",
+          "detail": "True to redo, false to undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Receives the action and destination, or an empty optional if no step is available."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::snapshot",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::snapshot (const std::string &domain, F_bool redo, Selection &selected)",
+      "description": "Selects a candidate and captures the database connection's change counter atomically. An asynchronous comparison must detect any intervening database writes, including a head that moved away and back. The state mutex keeps the selection and counter together, like stamping a bookmark before handing it to another desk. See [fray::history::HistoryManager::apply](ref:fray::history::HistoryManager::apply). The selection is valid only for the same open database connection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to step, or empty to consider every domain."
+        },
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Receives the candidate and change counter."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::isCurrent",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::isCurrent (const Selection &selected, F_bool &current)",
+      "description": "Checks whether the open database connection has changed since a selection. A candidate from another queue cannot safely win a comparison after unrelated writes. The counter rejects all intervening writes conservatively, like checking a journal's stamp. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for capture.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "selected",
+          "detail": "Selection to check on the same connection."
+        },
+        {
+          "name": "current",
+          "detail": "Set true only when its counter still matches."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::group",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::group (const Node &first, const Node &second)",
+      "description": "Links two domain revisions into one atomic user action. Separate payload owners still need coordinated undo and redo. The durable link joins two bookmarks without merging their journals. See [fray::history::HistoryManager::applyGroup](ref:fray::history::HistoryManager::applyGroup). Record both nodes and their link in the owner's transaction.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "first",
+          "detail": "First newly recorded action."
+        },
+        {
+          "name": "second",
+          "detail": "Second newly recorded action."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::partner",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::partner (const Node &node, std::optional< Node > &paired)",
+      "description": "Reads a linked action without changing either domain. Owners must detect coordinated actions before restoring independent payloads. This checks the second bookmark's label. See [fray::history::HistoryManager::group](ref:fray::history::HistoryManager::group).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "node",
+          "detail": "Action to inspect."
+        },
+        {
+          "name": "paired",
+          "detail": "Receives its partner, or empty for an ordinary action."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::applyGroup",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::applyGroup (const Selection &selected, F_bool redo, std::vector< Node > &restored)",
+      "description": "Restores both bookmarks of a selected linked action atomically. A stale partner or failed second move must leave both domains unchanged. The savepoint moves the paired bookmarks together. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for the captured guard.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "selected",
+          "detail": "Captured first action and database change counter."
+        },
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives both destination nodes on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::apply",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::apply (const Step &selected, F_bool redo, const std::optional< F_longlong > &expectedChanges=std::nullopt, const std::string &undoUid=\"\")",
+      "description": "Restores an ordinary action while refusing half of a linked action. Linked payload owners must validate and restore both domains together. This prevents moving just one paired bookmark. See [fray::history::HistoryManager::applyGroup](ref:fray::history::HistoryManager::applyGroup).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a grouped action, stale state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "selected",
+          "detail": "Captured ordinary action."
+        },
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "expectedChanges",
+          "detail": "Optional captured database change counter."
+        },
+        {
+          "name": "undoUid",
+          "detail": "Optional preassigned undo identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::step",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::step (const std::string &domain, F_bool redo, std::optional< Node > &target, const std::string &undoUid=\"\")",
+      "description": "Selects and applies one undo or redo across the requested domains. Application and project journals need identical branch and ordering rules. The newest applied action is undone, or the most recent eligible undo is redone, like moving the next eligible bookmark in a journal. See [fray::history::HistoryManager::peek](ref:fray::history::HistoryManager::peek). The owning queue must serialize concurrent history operations around this call.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success, otherwise a history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain to step, or empty to consider every domain in this store."
+        },
+        {
+          "name": "redo",
+          "detail": "True to redo, false to undo."
+        },
+        {
+          "name": "target",
+          "detail": "Receives the restored node, or an empty optional if no step is available."
+        },
+        {
+          "name": "undoUid",
+          "detail": "Optional preassigned identity for an undo."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::resetDomain",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::resetDomain (const std::string &domain)",
+      "description": "Detaches a domain's current head and redo tickets without deleting its nodes. A shared external resource may need a fresh baseline when its application database changes. Links involving the reset domain are detached so its abandoned actions cannot restore another domain. This clears its bookmarks atomically, like shelving a journal without tearing out its pages. See [fray::history::HistoryManager::record](ref:fray::history::HistoryManager::record) for starting the new baseline. The next baseline must use a revision greater than the domain's latest retained node. Use an enclosing transaction when the reset and new baseline must commit together.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a history or state error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Nonempty domain to detach."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::moveHead",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::moveHead (const std::string &domain, F_longlong nodeId)",
+      "description": "Moves a domain's current history position to an existing node. Updating the head rather than deleting nodes preserves alternate branches for later navigation. The operation checks the node belongs to the domain and updates its head under the state mutex, like moving a bookmark without tearing pages out. See [fray::history::HistoryManager::head](ref:fray::history::HistoryManager::head).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_HISTORY if the store is closed, the node is absent, or SQL fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "domain",
+          "detail": "Domain whose head is moved."
+        },
+        {
+          "name": "nodeId",
+          "detail": "Identifier of a node in that domain."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::HistoryManager::applySingle",
+      "kind": "function",
+      "signature": "F_err fray::history::HistoryManager::applySingle (const Step &selected, F_bool redo, const std::optional< F_longlong > &expectedChanges=std::nullopt, const std::string &undoUid=\"\")",
+      "description": "Applies a previously selected undo or redo only if its source head is still current. An independently queued comparison must not overwrite a newer history head. The conditional update verifies the head and parent link together, like moving a bookmark only if it is still on the page inspected earlier. See [fray::history::HistoryManager::peek](ref:fray::history::HistoryManager::peek). The owning queue must still coordinate intervening history operations, including head changes that return to the same node. Apply only to the same database used for selection.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; errors::FAILED_HISTORY for a stale or invalid selection or database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "selected",
+          "detail": "Action and destination returned by peek."
+        },
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "expectedChanges",
+          "detail": "Optional connection counter captured by snapshot."
+        },
+        {
+          "name": "undoUid",
+          "detail": "Optional preassigned undo identity, used to order a project undo in application history."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::history::Node::id",
+      "kind": "variable",
+      "description": "Database identifier of this node. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::uid",
+      "kind": "variable",
+      "description": "Stable identity of this action, retained when its database is copied. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::parentId",
+      "kind": "variable",
+      "description": "Parent node identifier, or 0 for the first node in a domain. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::sequence",
+      "kind": "variable",
+      "description": "Global recording order across domains. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::revision",
+      "kind": "variable",
+      "description": "Recorder-assigned, never-reused revision within the domain. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::domain",
+      "kind": "variable",
+      "description": "Domain that owns and interprets this action. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Node::payload",
+      "kind": "variable",
+      "description": "Opaque action data interpreted by its domain. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Selection::step",
+      "kind": "variable",
+      "description": "Candidate to apply, or empty when no action is eligible. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Selection::changes",
+      "kind": "variable",
+      "description": "SQLite connection change counter at the time of selection. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Step::current",
+      "kind": "variable",
+      "description": "Head that must still be selected when this step is applied. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Step::action",
+      "kind": "variable",
+      "description": "The applied or undone action used to determine ordering. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Step::target",
+      "kind": "variable",
+      "description": "The node to restore if this step is applied. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Step::undoUid",
+      "kind": "variable",
+      "description": "Identity of the undo that made a redo available, empty for an undo. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    },
+    {
+      "symbol": "fray::history::Step::undoSequence",
+      "kind": "variable",
+      "description": "Store-local ordering of that undo, zero for an undo. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for related code."
+    }
+  ]
+}

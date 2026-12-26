@@ -8,7 +8,7 @@
 #include <ctime>
 #include <mutex>
 
-#include "../types.hpp"
+#include "../core/types.hpp"
 
 namespace fray
 {

@@ -1,0 +1,322 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::routing::NeighborMonitor",
+      "kind": "class",
+      "description": "Tracks local observations of neighbor readiness and health and requests state transitions. Periodic probes and health reports distinguish initial silence, lost contact, and stalled work without blocking the router. The monitor keeps timing and report snapshots, reads the owner's state, and requests changes through local callbacks, like a watchkeeper updating a status board. See [fray::routing::OutgoingRouter](ref:fray::routing::OutgoingRouter) for the owner-side readiness table and frame queues.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Not thread safe: all calls and callbacks run on the router (engine message) thread. Never blocks or waits on a neighbor; the clock is injected so time-based rules (3s suspect/degraded, 10s down/unreachable) can be tested. It holds no readiness table itself; the owning router is the source of truth, read through the State callback. Key Identifies a neighbor (ordered; for example ProcessKind)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::HealthReport",
+      "kind": "struct",
+      "description": "Carries a neighbor's reported progress, heartbeat, and queue snapshots. Separate counters and queue data help distinguish a silent or stalled worker from an idle one. The monitor compares consecutive reports and their timing, like checking recurring watch reports. See [fray::routing::NeighborMonitor::report](ref:fray::routing::NeighborMonitor::report) for how a report is recorded."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor",
+      "kind": "struct",
+      "description": "Holds the local timing and latest report for one watched neighbor. Separate timestamps make readiness, silence, heartbeat, and queue-progress checks possible. The monitor updates this record as observations arrive, like a dated watch log for one station. See [fray::routing::NeighborMonitor::report](ref:fray::routing::NeighborMonitor::report) for health updates."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::QueueHealth",
+      "kind": "struct",
+      "description": "Holds a neighbor's reported queue depth and oldest pending age. A compact snapshot lets the monitor detect stalled queued work without inspecting individual messages. It pairs a destination with the reported count and age, like a backlog note on a watchkeeper's board. See [fray::routing::NeighborMonitor::HealthReport](ref:fray::routing::NeighborMonitor::HealthReport) for the enclosing report."
+    },
+    {
+      "symbol": "neighbor_monitor.hpp",
+      "kind": "file",
+      "description": "Observes neighbor readiness and health without waiting for another process. Local timing and incoming reports let the router react to silence or stalled work while continuing to process messages. The monitor requests probes and pings, records observations, and asks its owner to change states. Like a watchkeeper checking periodic signals, it reports what its local observations suggest. See [fray::routing::OutgoingRouter](ref:fray::routing::OutgoingRouter) in outgoing_router.hpp for the readiness table and pending queues."
+    },
+    {
+      "symbol": "fray::routing::MonitorCommand",
+      "kind": "enum",
+      "description": "What the monitor asks its Send callback to transmit: probe = ask for readiness, ping = request a health report.",
+      "sections": [
+        {
+          "title": "probe",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "ping",
+          "body": " ",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Clock",
+      "kind": "typedef",
+      "description": "Monotonic clock."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Now",
+      "kind": "typedef",
+      "description": "Callback returning the current time."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Send",
+      "kind": "typedef",
+      "description": "Callback that transmits a probe or ping to a neighbor."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::State",
+      "kind": "typedef",
+      "description": "Callback returning the router's current state for a neighbor."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Changed",
+      "kind": "typedef",
+      "description": "Callback invoked when the monitor decides a neighbor should be in a different state."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::_send",
+      "kind": "variable",
+      "description": "Transmits probes and pings."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::_state",
+      "kind": "variable",
+      "description": "Reads the router's state for a neighbor."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::_changed",
+      "kind": "variable",
+      "description": "Requests state changes."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::_now",
+      "kind": "variable",
+      "description": "Time source."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::_neighbors",
+      "kind": "variable",
+      "description": "Watched neighbors."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::NeighborMonitor",
+      "kind": "function",
+      "signature": "fray::routing::NeighborMonitor< Key >::NeighborMonitor (Send send, State state, Changed changed, Now now=[] { return Clock::now();})",
+      "description": "Creates a monitor that delegates sending and state ownership to its caller. Local callbacks keep the router's readiness table authoritative without making the monitor wait for a neighbor. It stores those callbacks and a clock before any neighbors are tracked, like assigning a watchkeeper a radio, a status board, and a clock. See [fray::routing::NeighborMonitor::start](ref:fray::routing::NeighborMonitor::start) to begin tracking.",
+      "parameters": [
+        {
+          "name": "send",
+          "detail": "Transmits a probe or ping to a neighbor."
+        },
+        {
+          "name": "state",
+          "detail": "Reads the router's current state for a neighbor."
+        },
+        {
+          "name": "changed",
+          "detail": "Called when the monitor wants a neighbor moved to a new state; the owner applies it."
+        },
+        {
+          "name": "now",
+          "detail": "Time source; defaults to the steady clock."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::start",
+      "kind": "function",
+      "signature": "F_void fray::routing::NeighborMonitor< Key >::start (Key neighbor)",
+      "description": "Begins or restarts monitoring a neighbor and requests the probing state. Resetting the timestamps starts a fresh readiness window without waiting for an answer. It replaces the neighbor's local record and requests probing, like restarting a watch log. See [fray::routing::NeighborMonitor::tick](ref:fray::routing::NeighborMonitor::tick) for subsequent probes and timeout checks.",
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to watch; the next tick() sends probes until it answers or 10 seconds pass."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::observe",
+      "kind": "function",
+      "signature": "F_void fray::routing::NeighborMonitor< Key >::observe (Key neighbor, F_bool ready)",
+      "description": "Records an observed message and may request a readiness transition. Fresh traffic updates local liveness without implying that the neighbor handled any particular request. The monitor records the time and, when appropriate, requests ready or degraded, like noting a signal in a watch log. See [fray::routing::NeighborMonitor::tick](ref:fray::routing::NeighborMonitor::tick) for periodic recovery checks.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Ignored for neighbors not started. A degraded neighbor stays degraded here; tick() recovers it."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor heard from."
+        },
+        {
+          "name": "ready",
+          "detail": "True if the message announced readiness (a READY), which also starts the expectation of health reports."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::report",
+      "kind": "function",
+      "signature": "F_void fray::routing::NeighborMonitor< Key >::report (Key neighbor, HealthReport health)",
+      "description": "Records a neighbor's reported health for later evaluation. Comparing reports over time reveals a stalled heartbeat or queued work without guessing from one snapshot. It updates heartbeat and progress timestamps and stores the latest report, like keeping a watch log of successive status reports. See [fray::routing::NeighborMonitor::tick](ref:fray::routing::NeighborMonitor::tick) for the timing rules.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Ignored for neighbors not started."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor that reported."
+        },
+        {
+          "name": "health",
+          "detail": "The report, moved into the monitor."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::tick",
+      "kind": "function",
+      "signature": "F_void fray::routing::NeighborMonitor< Key >::tick ()",
+      "description": "Applies local timing rules and requests probes or pings for tracked neighbors. Periodic checks let the router detect silence and stale health reports without waiting on replies. The monitor evaluates each tracked record and uses local callbacks for commands and state changes, like a watchkeeper checking the clock and requesting another signal. See [fray::routing::NeighborMonitor::observe](ref:fray::routing::NeighborMonitor::observe) for recording incoming traffic.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "The owner calls this about once a second. Probing neighbors get a probe, or become unreachable after 10 seconds. Ready, suspect, degraded and down neighbors become down after 10 seconds of silence, suspect after 3, degraded if health looks bad, or ready again if a degraded one recovered, and each gets a ping. State changes are requested through the Changed callback."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::hasQueue",
+      "kind": "function",
+      "signature": "static F_bool fray::routing::NeighborMonitor< Key >::hasQueue (const HealthReport &health)",
+      "description": "Checks whether a report contains pending queue work. A nonempty queue makes lack of processing progress relevant; an idle neighbor need not advance its processed count. The helper scans the reported depths, like checking whether any outbox tray has items. See [fray::routing::NeighborMonitor::isDegraded](ref:fray::routing::NeighborMonitor::isDegraded) for the progress rule.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when any reported queue has nonzero depth."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "health",
+          "detail": "Neighbor's latest health report."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::isDegraded",
+      "kind": "function",
+      "signature": "static F_bool fray::routing::NeighborMonitor< Key >::isDegraded (const Neighbor &entry, Clock::time_point now)",
+      "description": "Checks whether a neighbor's reported health indicates a stall or stale information. Heartbeat, report age, and queued-work progress provide distinct signals beyond mere message traffic. The helper evaluates those timestamps against the current time, like checking whether a watch log has gone stale. See [fray::routing::NeighborMonitor::report](ref:fray::routing::NeighborMonitor::report) for the timestamps it updates.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "true if no report arrived 3s after readiness, or the report is older than 3s, the heartbeat has not changed for 3s, or queued work made no progress for 3s."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Neighbor bookkeeping."
+        },
+        {
+          "name": "now",
+          "detail": "Time to evaluate at."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::setState",
+      "kind": "function",
+      "signature": "F_void fray::routing::NeighborMonitor< Key >::setState (Key neighbor, NeighborState state)",
+      "description": "Requests a state change only when the owner's current state differs. Suppressing duplicate transitions avoids repeated owner-side work. It reads the local state and calls Changed when needed, like updating a status board only when its label changes. See [fray::routing::NeighborMonitor::tick](ref:fray::routing::NeighborMonitor::tick) for the transitions it requests.",
+      "parameters": [
+        {
+          "name": "neighbor",
+          "detail": "Neighbor to update."
+        },
+        {
+          "name": "state",
+          "detail": "Desired state."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::HealthReport::processedCount",
+      "kind": "variable",
+      "description": "Messages the neighbor has processed in total."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::HealthReport::progressAgeMs",
+      "kind": "variable",
+      "description": "Milliseconds since the neighbor last made progress."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::HealthReport::heartbeat",
+      "kind": "variable",
+      "description": "Counter the neighbor increments while alive; a stuck value means a stalled thread."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::HealthReport::queues",
+      "kind": "variable",
+      "description": "The neighbor's own waiting queues."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::since",
+      "kind": "variable",
+      "description": "When monitoring (or probing) began."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::lastHeard",
+      "kind": "variable",
+      "description": "When a message was last heard from it."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::healthExpectedSince",
+      "kind": "variable",
+      "description": "When it first announced readiness; after 3s without a report it counts as degraded. Empty until then."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::health",
+      "kind": "variable",
+      "description": "Latest health report, if any."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::healthReceived",
+      "kind": "variable",
+      "description": "When the latest report arrived."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::heartbeatChanged",
+      "kind": "variable",
+      "description": "When the reported heartbeat value last changed."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::Neighbor::queueProgress",
+      "kind": "variable",
+      "description": "When the neighbor last made queue progress (or had nothing queued)."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::QueueHealth::destination",
+      "kind": "variable",
+      "description": "Destination whose queue is reported."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::QueueHealth::depth",
+      "kind": "variable",
+      "description": "Number of frames waiting in the reported queue."
+    },
+    {
+      "symbol": "fray::routing::NeighborMonitor::QueueHealth::oldestAgeMs",
+      "kind": "variable",
+      "description": "Reported age in milliseconds of the oldest queued frame."
+    }
+  ]
+}

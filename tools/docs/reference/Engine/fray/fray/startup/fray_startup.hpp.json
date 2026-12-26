@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray_startup.hpp",
+      "kind": "file",
+      "description": "Connects FrayManager's startup API to the IPC transport and StartupManager. The adapter supplies message delivery and local shutdown readiness without making StartupManager own application dependencies, like connecting a desk to the mailroom. See [fray::FrayManager::startLoading](ref:fray::FrayManager::startLoading)."
+    }
+  ]
+}

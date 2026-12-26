@@ -1,0 +1,146 @@
+{
+  "symbols": [
+    {
+      "symbol": "prompt_manager.hpp",
+      "kind": "file",
+      "description": "Keeps the lifecycle of Engine prompts in one place so IPC code does not manage user choices. Like a numbered inbox, it holds questions and answers until collected. See [fray::PromptManager](ref:fray::PromptManager)."
+    },
+    {
+      "symbol": "fray::PromptManager",
+      "kind": "class",
+      "description": "Owns one application's pending prompts. The caller and renderer proceed independently, so a locked table associates each request ID with its eventual outcome, like a claim ticket. See [fray::PromptManager::request](ref:fray::PromptManager::request)."
+    },
+    {
+      "symbol": "fray::PromptManager::Sender",
+      "kind": "typedef",
+      "description": "Submits a frame locally without retaining the transport or waiting for a reply. Like a drop box, it reports local acceptance only: NONE on success or the submission error. See [fray::PromptManager::request](ref:fray::PromptManager::request)."
+    },
+    {
+      "symbol": "fray::PromptManager::respond",
+      "kind": "function",
+      "signature": "F_err fray::PromptManager::respond (PromptResponse response)",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE when recorded, UNKNOWN_PROMPT_REQUEST for a missing or completed request, or INVALID_PROMPT_CHOICE for a disallowed reply."
+        }
+      ],
+      "description": "Checks a reply against the original buttons and dismissal policy so an invalid choice cannot finish a prompt. It files the first accepted outcome under the request ID, like matching an answer to a numbered question. See [fray::PromptManager::takeResponse](ref:fray::PromptManager::takeResponse).",
+      "parameters": [
+        {
+          "name": "response",
+          "detail": "Decoded reply from the main renderer, including any reported error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::PromptManager::PendingPrompt",
+      "kind": "struct",
+      "description": "Retains a prompt request and its eventual response until consumed. A response can arrive independently after the request was sent. The record keeps request, response and completion state, like a numbered question with space for an answer. See [fray::PromptManager::takeResponse](ref:fray::PromptManager::takeResponse) for consumption."
+    },
+    {
+      "symbol": "fray::PromptManager::PendingPrompt::request",
+      "kind": "variable",
+      "signature": "PromptRequest fray::PromptManager::PendingPrompt::request",
+      "description": "Original request used to validate the response."
+    },
+    {
+      "symbol": "fray::PromptManager::PendingPrompt::response",
+      "kind": "variable",
+      "signature": "PromptResponse fray::PromptManager::PendingPrompt::response",
+      "description": "Renderer response or locally generated cancellation."
+    },
+    {
+      "symbol": "fray::PromptManager::PendingPrompt::completed",
+      "kind": "variable",
+      "signature": "F_bool fray::PromptManager::PendingPrompt::completed",
+      "description": "Whether a response is ready to consume."
+    },
+    {
+      "symbol": "fray::PromptManager::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex fray::PromptManager::_mutex",
+      "description": "Protects pending prompts and prompt shutdown state."
+    },
+    {
+      "symbol": "fray::PromptManager::_pending",
+      "kind": "variable",
+      "signature": "std::unordered_map<F_ulonglong, PendingPrompt> fray::PromptManager::_pending",
+      "description": "Pending prompts indexed by request message ID; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::PromptManager::_closing",
+      "kind": "variable",
+      "signature": "F_bool fray::PromptManager::_closing",
+      "description": "Rejects new prompts after closing begins; guarded by _mutex."
+    },
+    {
+      "symbol": "fray::PromptManager::cancel",
+      "kind": "function",
+      "signature": "F_void fray::PromptManager::cancel (const std::string &reason, F_bool closing=false)",
+      "description": "Completes outstanding prompts as dismissed with an error under _mutex. Pending user choices need a local outcome when the requester can no longer continue. The manager marks incomplete responses dismissed and can reject new requests, like cancelling unanswered numbered questions. See [fray::PromptManager::takeResponse](ref:fray::PromptManager::takeResponse) for consumption.",
+      "parameters": [
+        {
+          "name": "reason",
+          "detail": "Error text placed in each incomplete response."
+        },
+        {
+          "name": "closing",
+          "detail": "Whether to reject future prompt requests."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::PromptManager::takeResponse",
+      "kind": "function",
+      "signature": "F_bool fray::PromptManager::takeResponse (F_ulonglong requestId, PromptResponse &response)",
+      "description": "Consumes a completed prompt response under _mutex. A response arrives independently of the original request and should be consumed only once. The manager moves out a completed response and erases its record, like collecting an answered question. See [fray::PromptManager::request](ref:fray::PromptManager::request) for submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True if a completed response was removed; false if missing or incomplete."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "requestId",
+          "detail": "Message ID returned by request."
+        },
+        {
+          "name": "response",
+          "detail": "Receives the response on success; unchanged otherwise."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::PromptManager::request",
+      "kind": "function",
+      "signature": "F_err fray::PromptManager::request (const PromptRequest &request, F_ulonglong &requestId, const Sender &send)",
+      "description": "Sends a renderer prompt and tracks its response under _mutex. A user choice arrives independently of the function that requested it. The method validates and records the request before sending, like filing a numbered question. See [fray::PromptManager::takeResponse](ref:fray::PromptManager::takeResponse) for consuming a completed response.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Invalid or shutdown-time requests are rejected; a synchronous send failure removes the pending entry."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE if locally queued; otherwise the validation, serialization, framing, registration or sender error. A failed submission removes the pending record and leaves requestId unchanged."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "request",
+          "detail": "Prompt with a nonblank title and nonblank labeled buttons."
+        },
+        {
+          "name": "requestId",
+          "detail": "Receives the generated message ID only on success."
+        },
+        {
+          "name": "send",
+          "detail": "Local queue submission only. Runs under the prompt lock and must not reenter this manager."
+        }
+      ]
+    }
+  ]
+}

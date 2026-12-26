@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_registry_opening.hpp",
+      "kind": "file",
+      "description": "Handles reservation, worker submission and completion without waiting on the project. A keyed opening record tracks progress like a job ticket. See [fray::projects::ProjectRegistry::openProject](ref:fray::projects::ProjectRegistry::openProject)."
+    }
+  ]
+}

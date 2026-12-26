@@ -1,4 +1,4 @@
-#include "fray/application_style.hpp"
+#include "fray/fray/application/application_style.hpp"
 
 #include <cassert>
 #include <filesystem>

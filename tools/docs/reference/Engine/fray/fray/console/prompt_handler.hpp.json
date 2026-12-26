@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "prompt_handler.hpp",
+      "kind": "file",
+      "description": "Connects prompt operations to IPC without giving the prompt manager a transport dependency. It supplies the local sender and checks incoming envelopes before forwarding answers, like a mailroom checking return addresses. See [fray::PromptManager](ref:fray::PromptManager) for request tracking."
+    }
+  ]
+}

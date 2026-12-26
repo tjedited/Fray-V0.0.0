@@ -1,0 +1,142 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_message_handler.hpp",
+      "kind": "file",
+      "description": "Executes project-scoped operations on the project queue and prepares independent response frames. Keeping this terminal execution separate from FrayManager routing makes message ownership clear, like a project desk completing work orders assigned by a dispatcher. See [fray::projects::ProjectManager::handleProjectMessage](ref:fray::projects::ProjectManager::handleProjectMessage)."
+    },
+    {
+      "symbol": "fray::projects::ProjectMessageResult",
+      "kind": "struct",
+      "description": "Project message status and optional response frame. A project operation can finish without producing a message, or return one for later sending. This pairs the status with an optional frame, like a result slip with an optional reply. See [fray::projects::ProjectManager::handleProjectMessage](ref:fray::projects::ProjectManager::handleProjectMessage) for its producer."
+    },
+    {
+      "symbol": "fray::projects::projectPreferencesFrame",
+      "kind": "function",
+      "signature": "message::FrameOptions fray::projects::projectPreferencesFrame (const std::string &id, const std::string &name, F_bool packageOnClose, const std::string &error=\"\")",
+      "description": "Builds a project preferences snapshot or operation error. The renderer needs a consistent representation for both preference updates and failures. This serializes the values into a no-Console frame, like filling out a status card. See [fray::FrayManager::handleApplicationMessage](ref:fray::FrayManager::handleApplicationMessage) for preference requests.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Serialized frame for the main renderer."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Stable project identity."
+        },
+        {
+          "name": "name",
+          "detail": "Current project name, or empty for an error-only update."
+        },
+        {
+          "name": "packageOnClose",
+          "detail": "Current packaging preference."
+        },
+        {
+          "name": "error",
+          "detail": "Error to show, or empty on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::projectRenamedFrame",
+      "kind": "function",
+      "signature": "message::FrameOptions fray::projects::projectRenamedFrame (const std::string &id, const std::string &path, const std::string &name)",
+      "description": "Builds a project-renamed notification for the renderer. The renderer needs the stable identity and new path after a rename. This packages them into a protobuf frame, like sending an updated address card. See [fray::FrayManager::watchRenames](ref:fray::FrayManager::watchRenames) for delivery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Serialized notification frame options."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "detail": "Stable project ID."
+        },
+        {
+          "name": "path",
+          "detail": "New project path key."
+        },
+        {
+          "name": "name",
+          "detail": "New project name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::projectCloseResult",
+      "kind": "function",
+      "signature": "message::FrameOptions fray::projects::projectCloseResult (const message::InData &incoming, const std::string &name, F_err result, F_bool packaged, const std::string &path=\"\", const std::string &id=\"\")",
+      "description": "Builds a close result addressed to the request sender. A close operation needs to report its outcome independently of the original request. It copies the request identity and translates close errors into a response, like returning a completed form. See [fray::projects::ProjectManager::handleProjectMessage](ref:fray::projects::ProjectManager::handleProjectMessage) for the close operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Serialized close-result frame options."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "incoming",
+          "detail": "Original request, supplying sender and message ID."
+        },
+        {
+          "name": "name",
+          "detail": "Project name or requested target."
+        },
+        {
+          "name": "result",
+          "detail": "Close status; non-NONE values produce an error message."
+        },
+        {
+          "name": "packaged",
+          "detail": "Whether an archive was produced."
+        },
+        {
+          "name": "path",
+          "detail": "Resulting archive or working path, if known."
+        },
+        {
+          "name": "id",
+          "detail": "Stable id of the project that was closed, if known."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::stepHistory",
+      "kind": "function",
+      "signature": "ProjectMessageResult fray::projects::stepHistory (ProjectManager &project, const ProjectManager::PendingStep &step)",
+      "description": "Resolves an undo or redo, updating history heads or requesting a missing layout revision. The Engine must reconcile the renderer's displayed revision before stepping project history. It selects the appropriate history node or requests missing revisions without waiting, like finding the right bookmark before turning a page. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for the stored history. Run on the project queue; the renderer-provided revision first selects the layout head.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE with a history request or restoration frame, or FAILED_HISTORY or a move-head error without a response."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "project",
+          "detail": "Open project whose history and pending step may change."
+        },
+        {
+          "name": "step",
+          "detail": "Direction, optional domain, and source layout revision."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::projects::ProjectMessageResult::status",
+      "kind": "variable",
+      "signature": "F_err fray::projects::ProjectMessageResult::status",
+      "description": "Handler result; NONE denotes success."
+    },
+    {
+      "symbol": "fray::projects::ProjectMessageResult::response",
+      "kind": "variable",
+      "signature": "std::optional<message::FrameOptions> fray::projects::ProjectMessageResult::response",
+      "description": "Optional frame to send after handling the message."
+    }
+  ]
+}

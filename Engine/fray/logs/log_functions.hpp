@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "../errors.hpp"
+#include "../core/errors.hpp"
 #include "log.hpp"
 #include "log_manager.hpp"
 
@@ -32,7 +32,8 @@ namespace fray
 
                 static LogFunctions& instance()
                 {
-                    static LogFunctions functions(LogManager::instance());
+                    static LogManager manager;
+                    static LogFunctions functions(manager);
                     return functions;
                 }
 
@@ -72,10 +73,9 @@ namespace fray
 
                 F_void startSource(
                     const LogSource& source,
-                    threads::ThreadManager& threads,
                     const std::string& name)
                 {
-                    _manager.startSource(source, threads, name);
+                    _manager.startSource(source, name);
                 }
 
                 F_void discardOpening(
@@ -106,16 +106,14 @@ namespace fray
                     _manager.detach();
                 }
 
-                F_void start(
-                    threads::ThreadManager& threads)
+                F_void start()
                 {
-                    _manager.start(threads);
+                    _manager.start();
                 }
 
-                F_void stop(
-                    threads::ThreadManager& threads)
+                F_void stop()
                 {
-                    _manager.stop(threads);
+                    _manager.stop();
                 }
 
                 std::optional<Entry> prepare(
@@ -145,17 +143,15 @@ namespace fray
 
                 F_void openSource(
                     const LogSource& source,
-                    const std::filesystem::path& folder,
-                    const LogSource& openingSource)
+                    const std::filesystem::path& folder)
                 {
-                    _manager.openSource(source, folder, openingSource);
+                    _manager.openSource(source, folder);
                 }
 
                 F_void retireSource(
-                    const LogSource& source,
-                    threads::ThreadManager& threads)
+                    const LogSource& source)
                 {
-                    _manager.retireSource(source, threads);
+                    _manager.retireSource(source);
                 }
 
                 F_void requestSourceStop(
@@ -165,17 +161,15 @@ namespace fray
                 }
 
                 F_bool sourceRunning(
-                    const LogSource& source,
-                    threads::ThreadManager& threads)
+                    const LogSource& source)
                 {
-                    return _manager.sourceRunning(source, threads);
+                    return _manager.sourceRunning(source);
                 }
 
                 F_void joinSource(
-                    const LogSource& source,
-                    threads::ThreadManager& threads)
+                    const LogSource& source)
                 {
-                    _manager.joinSource(source, threads);
+                    _manager.joinSource(source);
                 }
 
                 F_bool sourceCloseReady(

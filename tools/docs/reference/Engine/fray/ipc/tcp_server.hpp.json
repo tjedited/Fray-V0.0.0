@@ -1,0 +1,275 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ipc::TCPServer",
+      "kind": "class",
+      "description": "Listens on one TCP port and exchanges frames with the connected clients. Socket operations need an owner that keeps each asynchronous session and write queue alive. The server accepts clients and reads or writes their frames, like a mailroom handling several connections. See [fray::ipc::IPCManager](ref:fray::ipc::IPCManager) for its owner. All members and handlers run on the network thread (the thread running the io_context); the only exceptions are the constructor/destructor and port(). Shared ownership keeps it alive while async operations are pending."
+    },
+    {
+      "symbol": "tcp_server.hpp",
+      "kind": "file",
+      "description": "Isolates socket operations from the application router. The network worker accepts connections, assembles frames and serializes writes per session, like a loading dock handing sealed parcels to a sorter. See [fray::ipc::TCPServer](ref:fray::ipc::TCPServer)."
+    },
+    {
+      "symbol": "fray::ipc::Socket",
+      "kind": "typedef",
+      "description": "Shared TCP client socket; only the network thread may use it. Asynchronous socket operations need the session to remain alive until their handlers complete. This shared pointer holds the socket, like retaining a connection ticket during a transfer. See [fray::ipc::TCPServer](ref:fray::ipc::TCPServer) for session ownership."
+    },
+    {
+      "symbol": "fray::ipc::ConnectionHandler",
+      "kind": "typedef",
+      "description": "Callback invoked on the network thread with each newly accepted client socket. An owner can observe new sessions without moving socket operations to another thread. The callback receives the shared socket, like a connection notice at the network desk. See [fray::ipc::TCPServer::setConnectionHandler](ref:fray::ipc::TCPServer::setConnectionHandler) for registration."
+    },
+    {
+      "symbol": "fray::ipc::TCPServerSP",
+      "kind": "typedef",
+      "description": "Shared pointer to a TCPServer. Asynchronous handlers need the server to remain alive while operations are pending. Shared ownership retains the server, like keeping a reception desk staffed until its tasks finish. See [fray::ipc::IPCManager::createTCPServer](ref:fray::ipc::IPCManager::createTCPServer) for creation."
+    },
+    {
+      "symbol": "fray::ipc::OS_SELECTED_PORT",
+      "kind": "variable",
+      "description": "Requests an available TCP port from the operating system; read the bound port from TCPServer::port()."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_acceptor",
+      "kind": "variable",
+      "description": "Accepts new client connections."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_accepting",
+      "kind": "variable",
+      "description": "False once accepting must stop."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_stopped",
+      "kind": "variable",
+      "description": "True after stop(); all handlers then do nothing."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_draining",
+      "kind": "variable",
+      "description": "True while existing local socket writes drain before stop."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_drainTimer",
+      "kind": "variable",
+      "description": "Limits local socket draining if a write cannot complete."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_port",
+      "kind": "variable",
+      "description": "The port actually bound (resolved by the OS when 0 was requested)."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_sessions",
+      "kind": "variable",
+      "description": "Currently connected client sockets."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_receive",
+      "kind": "variable",
+      "description": "Hands a complete frame to the message queue."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_remove",
+      "kind": "variable",
+      "description": "Notifies the owner when this listener stops."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_connectionHandler",
+      "kind": "variable",
+      "description": "Optional callback run for each accepted client."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::_outgoing",
+      "kind": "variable",
+      "description": "Frames waiting to be written, per session. Only the network thread touches these."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::accept",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::accept ()",
+      "description": "Starts (and re-arms) an asynchronous accept; each client gets a session and starts being read. New clients need to be accepted without blocking the network worker. Successful completions add a session; the loop re-arms, like keeping a reception desk open for arrivals. Does nothing once stopped. See [fray::ipc::TCPServer::startRead](ref:fray::ipc::TCPServer::startRead) for receiving frames."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::startRead",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::startRead (Socket session)",
+      "description": "Reads one frame (prefix, then header + payload) from the client and hands it to IPCManager::queueMessage, then reads the next. The message thread needs complete frames rather than arbitrary TCP chunks. The server reads and validates the prefix before reading the body, like checking a parcel's length before unpacking it. See [fray::ipc::IPCManager::queueMessage](ref:fray::ipc::IPCManager::queueMessage) for dispatch. A read error or malformed prefix closes the session.",
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Client to read from."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::readBody",
+      "kind": "function",
+      "signature": "F_err fray::ipc::TCPServer::readBody (Socket session, const std::array< F_uchar, message::PREFIX_SIZE > &bytes)",
+      "description": "Validates the prefix before allocating space for a body. It copies the prefix and schedules an exact read into the remaining buffer, like reserving a parcel bin after checking its size. Invalid prefixes cause the caller to close the session. See [fray::ipc::TCPServer::startRead](ref:fray::ipc::TCPServer::startRead).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE once scheduled, otherwise a prefix or header size error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Socket on the network worker."
+        },
+        {
+          "name": "bytes",
+          "detail": "Complete fixed-length prefix."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::write",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::write (Socket session, Frame frame)",
+      "description": "Appends a frame to the session's write queue and starts writing if none is in flight. Writes to a socket must preserve frame order and avoid overlapping asynchronous writes. A per-session queue holds frames until their turn, like an outgoing mail tray. See [fray::ipc::TCPServer::writeNext](ref:fray::ipc::TCPServer::writeNext) for the write operation.",
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Client to write to."
+        },
+        {
+          "name": "frame",
+          "detail": "Frame to send."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::writeNext",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::writeNext (Socket session)",
+      "description": "Writes the frame at the front of the session's queue; on completion pops it and writes the next. Only one write is in flight per socket. Serial writes keep bytes from separate frames from interleaving on the same connection. The completion handler advances the queue, like sending one envelope at a time from a tray. See [fray::ipc::TCPServer::write](ref:fray::ipc::TCPServer::write) for enqueueing.",
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Client to write to."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::closeSession",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::closeSession (Socket session)",
+      "description": "Closes the client socket and forgets its session and pending writes (queued frames are lost). A failed or closed connection can no longer carry its queued frames. The server closes the socket and erases its queue, like discarding an undeliverable outgoing tray. See [fray::ipc::TCPServer::stopIfDrained](ref:fray::ipc::TCPServer::stopIfDrained) for shutdown progress.",
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Client to disconnect."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::stopIfDrained",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::stopIfDrained ()",
+      "description": "Stops the server once all locally queued writes have completed. A graceful local shutdown should finish early when no socket writes remain. It checks the session queues before stopping, like closing a mailroom after its trays are empty. This does not confirm peer receipt. See [fray::ipc::TCPServer::drainAndStop](ref:fray::ipc::TCPServer::drainAndStop) for the deadline."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::TCPServer",
+      "kind": "function",
+      "signature": "fray::ipc::TCPServer::TCPServer (boost::asio::io_context &ctx, F_ushort port, std::function< F_void(Frame)> receive, std::function< F_void(F_ushort)> remove)",
+      "description": "Binds a listening IPv4 socket on the port. Throws (boost) if the port cannot be bound. The Engine needs a bound endpoint before it can accept clients. The constructor creates the acceptor and records its actual port, like assigning a reception address. See [fray::ipc::TCPServer::start](ref:fray::ipc::TCPServer::start) for accepting.",
+      "parameters": [
+        {
+          "name": "ctx",
+          "detail": "The io_context whose thread will run this server's handlers."
+        },
+        {
+          "name": "port",
+          "detail": "TCP port to listen on; OS_SELECTED_PORT asks the OS to choose one (read it back with port())."
+        },
+        {
+          "name": "receive",
+          "detail": "Local handoff for complete frames; the receiving owner must outlive active reads."
+        },
+        {
+          "name": "remove",
+          "detail": "Local listener removal callback, invoked with the bound port on stop."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::~TCPServer",
+      "kind": "function",
+      "signature": "fray::ipc::TCPServer::~TCPServer ()",
+      "description": "Logs that the server was destroyed. A lifecycle log makes server ownership transitions visible during diagnosis. Destruction records the bound port, like noting that a reception desk has closed. See [fray::ipc::TCPServer::stop](ref:fray::ipc::TCPServer::stop) for stopping sessions."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::setConnectionHandler",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::setConnectionHandler (ConnectionHandler handler)",
+      "description": "Sets the callback run on the network thread for each accepted client. Set before start(). An owner may need to observe accepted connections. This stores the callback for the accept handler, like registering a reception notification. See [fray::ipc::TCPServer::accept](ref:fray::ipc::TCPServer::accept) for invocation.",
+      "parameters": [
+        {
+          "name": "handler",
+          "detail": "Callback receiving the new client socket."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::start",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::start ()",
+      "description": "Begins accepting clients (called by IPCManager::createTCPServer). Network thread / before the io_context runs. The bound server must start accepting before it can receive frames. It arms the accept loop, like opening a reception desk. See [fray::ipc::TCPServer::accept](ref:fray::ipc::TCPServer::accept) for the loop."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::stop",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::stop ()",
+      "description": "Stops accepting, closes every client, drops pending writes and asks the owning IPCManager to remove this server. Immediate local shutdown must release the listening endpoint and all sessions. It cancels operations and clears queues, like closing a mailroom and discarding unsent mail. See [fray::ipc::TCPServer::drainAndStop](ref:fray::ipc::TCPServer::drainAndStop) for the bounded drain alternative. Network thread only. Idempotent."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::drainAndStop",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::drainAndStop ()",
+      "description": "Stops accepting and drains queued socket writes for at most one second. Network thread only. The terminal Engine command gets a bounded chance to leave local socket queues during shutdown. A timer stops the server if writes do not finish, like closing a mailroom after a short final collection. Draining does not acknowledge peer receipt. See [fray::ipc::TCPServer::stop](ref:fray::ipc::TCPServer::stop) for immediate shutdown."
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::broadcast",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::broadcast (Frame frame)",
+      "description": "Queues a message for every connected client. Network thread only; use IPCManager::send elsewhere. The Engine transport forwards frames to connected sessions without choosing a socket for each destination. It enqueues the same shared frame for each session, like placing copies in outgoing trays. Broadcasts are ignored while stopped or draining. See [fray::ipc::TCPServer::write](ref:fray::ipc::TCPServer::write) for each queue.",
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Frame to write to all clients; ignored once stopped."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::sendTo",
+      "kind": "function",
+      "signature": "F_void fray::ipc::TCPServer::sendTo (Socket session, Frame frame)",
+      "description": "Queues a message for one client. Network thread only. A caller may target one accepted socket rather than broadcasting. It validates the pointers and delegates to the session queue, like placing an envelope in one tray. See [fray::ipc::TCPServer::write](ref:fray::ipc::TCPServer::write) for queueing. Logs an error and sends nothing if session or frame is null.",
+      "parameters": [
+        {
+          "name": "session",
+          "detail": "Client to send to."
+        },
+        {
+          "name": "frame",
+          "detail": "Frame to send."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ipc::TCPServer::port",
+      "kind": "function",
+      "signature": "F_ushort fray::ipc::TCPServer::port () const",
+      "description": "The port the server is listening on (the OS-chosen one if 0 was requested). The owner needs the actual endpoint to pass it to other processes. This returns the recorded bound port, like reading the assigned reception address. See [fray::ipc::IPCManager::createTCPServer](ref:fray::ipc::IPCManager::createTCPServer) for binding.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Bound TCP port."
+        }
+      ]
+    }
+  ]
+}

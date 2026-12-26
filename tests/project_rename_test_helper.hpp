@@ -1,7 +1,7 @@
 #ifndef FRAY_PROJECT_RENAME_TEST_HELPER_HPP
 #define FRAY_PROJECT_RENAME_TEST_HELPER_HPP
 
-#include "fray/project_manager.hpp"
+#include "fray/fray/projects/project_manager.hpp"
 
 #include <chrono>
 #include <stdexcept>
@@ -13,7 +13,7 @@
  * @return Completed rename result.
  */
 inline F_err projectRenameResultForTest(
-    fray::ProjectManager& project)
+    fray::projects::ProjectManager& project)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     do

@@ -1,0 +1,286 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::ApplicationHistoryManager",
+      "kind": "class",
+      "description": "Manages workspace and preference history. A transaction keeps snapshots and the stored values together, like filing both halves of a receipt at once. See [fray::ApplicationHistoryManager::applicationHistoryTransaction](ref:fray::ApplicationHistoryManager::applicationHistoryTransaction)."
+    },
+    {
+      "symbol": "application_history_manager.hpp",
+      "kind": "file",
+      "description": "Manages workspace and preference history. A transaction keeps snapshots and the stored values together, like filing both halves of a receipt at once. See [fray::ApplicationHistoryManager](ref:fray::ApplicationHistoryManager)."
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::_mutex",
+      "kind": "variable",
+      "signature": "std::mutex& fray::ApplicationHistoryManager::_mutex",
+      "description": "Protects the project registry, ordering, closing state, shutdown state, and notifiers."
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::_state",
+      "kind": "variable",
+      "description": "Application store owner used for database-bound work.",
+      "signature": "ApplicationStateManager& fray::ApplicationHistoryManager::_state"
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::_registry",
+      "kind": "variable",
+      "description": "Registry for project ownership and active selection.",
+      "signature": "const projects::ProjectRegistry& fray::ApplicationHistoryManager::_registry"
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::_projectHistoryDispatchRevision",
+      "kind": "variable",
+      "signature": "std::atomic<F_ulonglong> fray::ApplicationHistoryManager::_projectHistoryDispatchRevision",
+      "description": "Counts project-history dispatches, including work queued after a combined selection."
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::ApplicationHistoryManager",
+      "kind": "function",
+      "description": "Binds the application-owned dependencies before work begins. The manager borrows its collaborators rather than copying their state, like a desk connected to shared services. See [fray::ApplicationHistoryManager::applicationHistoryTransaction](ref:fray::ApplicationHistoryManager::applicationHistoryTransaction).",
+      "signature": "fray::ApplicationHistoryManager::ApplicationHistoryManager (std::mutex &mutex, ApplicationStateManager &state, const projects::ProjectRegistry &registry)",
+      "parameters": [
+        {
+          "name": "mutex",
+          "detail": "Shared coordinator lock for store and project changes."
+        },
+        {
+          "name": "state",
+          "detail": "Application store owner."
+        },
+        {
+          "name": "registry",
+          "detail": "Project registration and active selection."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::nextDispatch",
+      "kind": "function",
+      "description": "Advances the atomic dispatch revision so later work invalidates earlier history selections, like issuing a new ticket. See [fray::ApplicationHistoryManager::applicationHistoryTransaction](ref:fray::ApplicationHistoryManager::applicationHistoryTransaction).",
+      "signature": "F_ulonglong fray::ApplicationHistoryManager::nextDispatch ()"
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::currentDispatch",
+      "kind": "function",
+      "description": "Checks the captured revision against the latest dispatch to reject stale work, like checking a ticket number. See [fray::ApplicationHistoryManager::applicationHistoryTransaction](ref:fray::ApplicationHistoryManager::applicationHistoryTransaction).",
+      "signature": "F_bool fray::ApplicationHistoryManager::currentDispatch (F_ulonglong revision) const",
+      "parameters": [
+        {
+          "name": "revision",
+          "detail": "Previously captured dispatch revision."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::readApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::readApplicationWorkspace (std::optional< history::Node > &head, F_ulonglong &epoch)",
+      "description": "Reads the selected database's projectless workspace history head. Workspace synchronization needs the document and database generation from the same selection. The manager copies the current bookmark under its lock, like reading a card and cabinet label together. See [fray::ApplicationHistoryManager::recordApplicationWorkspace](ref:fray::ApplicationHistoryManager::recordApplicationWorkspace) for guarded edits.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "head",
+          "detail": "Receives the current document node, or empty for a new database."
+        },
+        {
+          "name": "epoch",
+          "detail": "Receives the selected database generation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::recordApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::recordApplicationWorkspace (const std::string &before, const std::string &after, F_ulonglong epoch)",
+      "description": "Records one projectless workspace edit in the selected application database. A delayed edit must not overwrite a newer document or enter a different database. The transaction verifies the prior document and generation, then records a baseline and edit as needed, like filing a revised workspace card alongside its previous version. See [fray::ApplicationHistoryManager::readApplicationWorkspace](ref:fray::ApplicationHistoryManager::readApplicationWorkspace) for the database generation. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid input, stale state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "before",
+          "detail": "Serialized document on which the edit was based."
+        },
+        {
+          "name": "after",
+          "detail": "Serialized document after the edit."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation observed by the editor."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::stepApplicationWorkspace",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::stepApplicationWorkspace (F_bool redo, const history::Selection &selected, F_ulonglong epoch, const std::string &projectId, std::optional< history::Node > &restored)",
+      "description": "Applies a previously selected projectless workspace history action. A queued decision must not change a workspace after its database or active project changes. The transaction checks the captured generation, project and journal stamp before moving the bookmark, like validating a work order before changing its filing position. See [fray::history::HistoryManager::snapshot](ref:fray::history::HistoryManager::snapshot) for selecting the action. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale selection or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "selected",
+          "detail": "Captured workspace action and database change counter."
+        },
+        {
+          "name": "epoch",
+          "detail": "Database generation captured with the selection."
+        },
+        {
+          "name": "projectId",
+          "detail": "Expected active project identity, or empty for none."
+        },
+        {
+          "name": "restored",
+          "detail": "Receives the authoritative destination node on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::changeApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::changeApplicationPreferences (const ApplicationPreferenceChange &change)",
+      "description": "Applies one preference change and records its before and after snapshots. Undo needs durable preference values without treating a database switch as an edit. The transaction validates the request, saves a baseline if needed, and records the new card, like filing settings alongside a journal entry. See [fray::ApplicationHistoryManager::stepApplicationPreferences](ref:fray::ApplicationHistoryManager::stepApplicationPreferences). Invoke on the application queue; selecting a database is handled separately.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise an invalid request, state, or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "change",
+          "detail": "One preference change or reset request."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::stepApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::stepApplicationPreferences (F_bool redo, F_bool &changed, const history::Step *selected=nullptr, F_ulonglong selectionEpoch=0, const std::optional< F_longlong > &expectedChanges=std::nullopt, const std::optional< std::string > &expectedProjectId=std::nullopt)",
+      "description": "Restores the preceding or following application preference snapshot. Preferences and their journal head must move together during history navigation. The transaction moves the bookmark and replaces its settings card, like reopening a saved form. See [fray::ApplicationHistoryManager::changeApplicationPreferences](ref:fray::ApplicationHistoryManager::changeApplicationPreferences) for recording. Invoke on the application queue.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "redo",
+          "detail": "True for redo, false for undo."
+        },
+        {
+          "name": "changed",
+          "detail": "Set true only when a snapshot was restored."
+        },
+        {
+          "name": "selected",
+          "detail": "Optional previously selected action to apply without selecting again."
+        },
+        {
+          "name": "selectionEpoch",
+          "detail": "Database generation captured when the action was selected."
+        },
+        {
+          "name": "expectedChanges",
+          "detail": "Optional connection counter captured with the selection."
+        },
+        {
+          "name": "expectedProjectId",
+          "detail": "Active project identity to verify, or empty string for no active project; omitted for scoped history."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::resetApplicationPreferences",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::resetApplicationPreferences ()",
+      "description": "Resets application preferences as one undoable change. A reset must preserve unrelated state and record its previous values. The helper submits a reset to the transactional preference writer, like filing a default settings card. See [fray::ApplicationHistoryManager::changeApplicationPreferences](ref:fray::ApplicationHistoryManager::changeApplicationPreferences) for persistence.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a state or history error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::applicationHistory",
+      "kind": "function",
+      "signature": "history::HistoryManager fray::ApplicationHistoryManager::applicationHistory ()",
+      "description": "Returns a history manager borrowing the open application state store. Application-level history must remain separate from each project's journal and follow database switches. This opens a journal in the current application cabinet using the same storage as project history. See [fray::history::HistoryManager](ref:fray::history::HistoryManager) for recording and navigation. Use on the application queue, and do not retain the manager across a database switch or shutdown.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::out_of_range If the application state is not open."
+        },
+        {
+          "title": "Return value",
+          "body": "History manager borrowing the current application state store."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::applicationHistoryTransactionLocked",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::applicationHistoryTransactionLocked (Function &&function)",
+      "description": "Runs an application state and history operation in one database transaction. A failed state write or journal operation must not leave the two out of sync. The helper holds the state lock and commits or rolls back both, like filing a card and its journal entry together. See [fray::ApplicationHistoryManager::changeApplicationPreferences](ref:fray::ApplicationHistoryManager::changeApplicationPreferences) for a caller. Caller must hold _mutex.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Function Callable receiving the open state and its history manager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on commit, otherwise the operation or transaction error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "function",
+          "detail": "Transaction body."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::ApplicationHistoryManager::applicationHistoryTransaction",
+      "kind": "function",
+      "signature": "F_err fray::ApplicationHistoryManager::applicationHistoryTransaction (Function &&function)",
+      "description": "Runs an application history transaction under the manager lock. Ordinary callers must serialize their database work with application-state switches. This locks the manager before filing the transaction. See [fray::ApplicationHistoryManager::applicationHistoryTransactionLocked](ref:fray::ApplicationHistoryManager::applicationHistoryTransactionLocked) for the transaction itself.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Function Callable receiving the open state and its history manager."
+        },
+        {
+          "title": "Return value",
+          "body": "NONE on commit, otherwise the operation or transaction error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "function",
+          "detail": "Transaction body."
+        }
+      ]
+    }
+  ]
+}

@@ -8,11 +8,15 @@ Put each function parameter on its own line after the opening parenthesis.
 ## Engine and Electron messaging
 
 The Engine launches Electron. Each process uses its own built-in message router; Main does not register one. The
-Engine router delivers application messages directly to its FrayManager. Electron
+Engine router delivers application messages directly to its FrayManager.
+`Engine/fray/ipc/` groups the frame format and routing helpers with `IPCManager`.
+`TCPServer` owns sockets and pending writes, `PeerRouter` owns readiness and queues,
+and `ShutdownCoordinator` advances local shutdown without waiting for Main.
+`sendBuilt()` returns the frame construction or local queue error, not a delivery result. Electron
 process-specific code lives in `Electron/main/` and `Electron/renderer/`.
-Engine application commands are handled in `fray_message_handler.hpp`.
+Engine application commands are handled in `fray/fray_message_handler.hpp`.
 Project-targeted messages are dispatched to the selected project's queue and
-handled in `project_message_handler.hpp`. Close and Package are currently the
+handled in `fray/projects/project_message_handler.hpp`. Close and Package are currently the
 only supported project commands; unsupported commands are logged. Close
 without a target selects the last opened project, while other project messages
 require an explicit target.
@@ -50,7 +54,9 @@ Requests carry a title, optional description, buttons, and an optional dismissib
 flag (default true). Responses are correlated to the request ID and report a
 choice, dismissal, or error. Each process stores the result in its own state;
 requesting a prompt does not register a response callback. Use
-`FrayManager::requestPrompt` and `takePromptResponse` in the Engine,
+`ERR(app.requestPrompt(ipc, request, requestId))` in an `F_err`-returning Engine
+function, then poll `takePromptResponse` independently (`false` means no result yet).
+Use
 `requestPrompt` and `takePromptResult` in Electron Main, or `usePromptMessages`
 in renderer components. Prompts are non-modal, draggable, and shown one at a time.
 Sending a command does not imply delivery or execution, and senders do not
@@ -276,7 +282,8 @@ Notifications reach the Console too: every notification card is reported to the
 Engine with `COMMAND_NOTIFY`, which logs it (`kind` notification, severity in
 `operation`) and adds a notification entry with a severity icon. Cards offer
 "Show in Console", which opens the Console panel. The Engine owns the entry list
-(`console_list.hpp`) and sends `COMMAND_CONSOLE_ADD` and `COMMAND_CONSOLE_UPDATE`
+([`fray/console/console_list.hpp`](Engine/fray/fray/console/console_list.hpp)) and sends
+`COMMAND_CONSOLE_ADD` and `COMMAND_CONSOLE_UPDATE`
 to the renderer, which only displays them (`console_hub.ts`). The Engine router
 only splits the stream. Every non-Engine router (Main, the Renderer, and later
 plug-ins) applies the same rule: a tracked command without a UID is sent to the
@@ -660,13 +667,16 @@ Check Engine timestamp formatting with
 
 ## Project and state management
 
-Each engine process has one `fray::FrayManager`, which can own multiple
-projects. Open a `.fry` archive or a working folder:
+Each engine process has one `fray::FrayManager`. It owns the startup, prompt,
+Console, application state, history and style managers, plus a project registry
+that owns the individual project managers. Callers still include
+`fray/fray/fray_manager.hpp` and use the coordinator's public API. The registry
+and application managers share a lock so switching databases and checking the
+active project remain atomic with history operations. Open a `.fry` archive or
+a working folder:
 
 ```cpp
-fray::threads::ThreadManager threads;
 fray::FrayManager app("Fray");
-app.setThreadManager(threads);
 ERR(app.init());
 ERR(app.openProject("TestProject.fry")); // Queues the open.
 ```
@@ -688,7 +698,7 @@ body contains commas outside parentheses.
 Later, once `app.openingStatus("TestProject.fry")` has a successful result:
 
 ```cpp
-fray::ProjectManager& project = app.project("TestProject");
+fray::projects::ProjectManager& project = app.project("TestProject");
 ERR(project.set("project.info.projectVersion.major", 0));
 ERR(project.set("project.info.projectVersion.minor", 0));
 ERR(project.set("project.info.projectVersion.bug", 0));
@@ -858,7 +868,8 @@ reopen failure is also reported as a rename failure, even if the files moved.
 
 ### Watching files and threads
 
-Each `ProjectManager` has a `watch::FileWatcher` (`file_watcher.hpp`) that
+Each `ProjectManager` has a `watch::FileWatcher`
+([`utilities/file_watcher.hpp`](Engine/fray/utilities/file_watcher.hpp)) that
 compares snapshots of the working folder once a second and reports `Added`,
 `Removed`, `Renamed` (matched by inode / file index) and `Modified` changes.
 Subscribers register a filter and a handler with `subscribe`. The polling
@@ -874,7 +885,10 @@ files in the folder can be edited freely. On macOS and Linux the OS allows
 renaming open files, so renames are detected and followed; on Windows the OS
 blocks renaming a folder that contains open files.
 
-`ThreadManager` (`thread_manager.hpp`) is owned by `FrayManager`. Every project
+The [thread API](Engine/fray/threads/thread.hpp) shares one `ThreadManager` per
+Engine process. Each subsystem stops and joins its own workers. After IPC and
+application shutdown, `main` calls `fray::threads::stopAll()` and
+`fray::threads::joinAll()` for any remaining workers. Every project
 gets its own thread and task queue: `openProject` returns when the work is queued,
 so several projects can load at once. `openingStatus(path)` holds the latest
 result after the project worker finishes. A

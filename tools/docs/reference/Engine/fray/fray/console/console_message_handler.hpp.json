@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "console_message_handler.hpp",
+      "kind": "file",
+      "description": "Converts Console messages to entries and submits updates to IPC. This keeps frame handling separate from worker ownership, like a mailroom for the Console. See [fray::ConsoleManager::handleReceipt](ref:fray::ConsoleManager::handleReceipt)."
+    }
+  ]
+}

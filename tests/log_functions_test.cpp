@@ -52,17 +52,10 @@ int main()
     std::vector<std::string> events;
     auto& logFunctions = fray::logs::LogFunctions::instance();
     logFunctions.enableCapture();
-    logFunctions.attach([&messages, &events](
-        const F_char *,
-        const F_char *level,
-        F_long,
-        const fray::logs::LogSource&,
-        const F_char *message,
-        F_ulonglong,
-        F_bool)
+    logFunctions.attach([&messages, &events](const fray::logs::CapturedLog& entry)
     {
-        messages.emplace_back(message);
-        events.emplace_back(level);
+        messages.push_back(entry.text);
+        events.push_back(entry.level);
     });
     const std::string exactMessage(fray::logs::MESSAGE_SIZE - 1, 'a');
     const std::string oversizedMessage(fray::logs::MESSAGE_SIZE + 10, 'b');

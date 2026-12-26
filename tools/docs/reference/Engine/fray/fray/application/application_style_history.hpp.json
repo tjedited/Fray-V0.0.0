@@ -1,0 +1,158 @@
+{
+  "symbols": [
+    {
+      "symbol": "application_style_history.hpp",
+      "kind": "file",
+      "description": "Stores recovery metadata for the Engine-adjacent style registry. The application database and shared file cannot be committed together. A durable intent records unfinished replacements, like a work order beside a journal. See [fray::style::readRecovery](ref:fray::style::readRecovery)."
+    },
+    {
+      "symbol": "fray::style::Recovery",
+      "kind": "struct",
+      "description": "Pending style-file replacement and database-switch marker. File replacement can be interrupted after history commits. The expected and desired contents make recovery conditional, like checking a work order before filing. See [fray::style::readRecovery](ref:fray::style::readRecovery)."
+    },
+    {
+      "symbol": "fray::style::recordRevision",
+      "kind": "function",
+      "signature": "F_err fray::style::recordRevision (history::HistoryManager &history, const std::string &domain, const std::string &before, const std::string &after, std::optional< history::Node > &action)",
+      "description": "Records a guarded style revision inside the owner's transaction. Ordinary and coordinated edits need identical baseline and exhaustion checks. This files one style card without replacing the file. See [fray::style::stageReplacement](ref:fray::style::stageReplacement) for the recovery work order.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a stale state or history error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "history",
+          "detail": "Application journal."
+        },
+        {
+          "name": "domain",
+          "detail": "Style history domain."
+        },
+        {
+          "name": "before",
+          "detail": "Expected current registry."
+        },
+        {
+          "name": "after",
+          "detail": "Edited registry."
+        },
+        {
+          "name": "action",
+          "detail": "Receives the recorded node, or empty for a no-op."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::ensureRecoveryTable",
+      "kind": "function",
+      "signature": "F_bool fray::style::ensureRecoveryTable (sqlite3 *db)",
+      "description": "Ensures the private style recovery table exists. Recovery metadata needs a stable home separate from logged application state values. This creates a single-row table, like reserving a work-order slot; see fray::style::readRecovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True on success."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open application database."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::readRecovery",
+      "kind": "function",
+      "signature": "F_err fray::style::readRecovery (state::StateManager &state, Recovery &recovery)",
+      "description": "Reads style recovery metadata without creating a pending operation. Startup and database switching must distinguish unfinished work from a clean database. This checks the single work-order slot; see fray::style::stageReplacement.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "recovery",
+          "detail": "Receives the current recovery metadata."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::stageReplacement",
+      "kind": "function",
+      "signature": "F_err fray::style::stageReplacement (state::StateManager &state, const std::string &before, const std::string &after)",
+      "description": "Records an expected and desired style-file replacement. History and its recovery intent must be committed in the same transaction. The insert refuses an existing unfinished job, like requiring an empty work-order slot. See [fray::style::readRecovery](ref:fray::style::readRecovery) for recovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "before",
+          "detail": "Expected current file contents."
+        },
+        {
+          "name": "after",
+          "detail": "Desired replacement contents."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::updateRecovery",
+      "kind": "function",
+      "signature": "F_err fray::style::updateRecovery (state::StateManager &state, F_bool rebase, F_bool clearReplacement)",
+      "description": "Updates the style recovery slot or its database-switch marker. Completed writes and switches must not be replayed after reopening. The update clears selected work-order fields atomically; see fray::style::readRecovery.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a database error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "state",
+          "detail": "Open application state."
+        },
+        {
+          "name": "rebase",
+          "detail": "New switch marker."
+        },
+        {
+          "name": "clearReplacement",
+          "detail": "Whether to discard the pending replacement."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::Recovery::before",
+      "kind": "variable",
+      "signature": "std::optional<std::string> fray::style::Recovery::before",
+      "description": "Expected file contents when a replacement is pending."
+    },
+    {
+      "symbol": "fray::style::Recovery::after",
+      "kind": "variable",
+      "signature": "std::optional<std::string> fray::style::Recovery::after",
+      "description": "Desired file contents when a replacement is pending."
+    },
+    {
+      "symbol": "fray::style::Recovery::rebase",
+      "kind": "variable",
+      "signature": "F_bool fray::style::Recovery::rebase",
+      "description": "Whether a database switch requires a new style baseline."
+    }
+  ]
+}

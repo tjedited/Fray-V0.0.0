@@ -1,7 +1,7 @@
 #ifndef FRAY_PROJECT_CLOSE_TEST_HELPER_HPP
 #define FRAY_PROJECT_CLOSE_TEST_HELPER_HPP
 
-#include "fray/project_manager.hpp"
+#include "fray/fray/projects/project_manager.hpp"
 
 #include <chrono>
 #include <stdexcept>
@@ -13,7 +13,7 @@
  * @return Completed close result.
  */
 inline F_err projectCloseResultForTest(
-    fray::ProjectManager& project)
+    fray::projects::ProjectManager& project)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     do
@@ -33,7 +33,7 @@ inline F_err projectCloseResultForTest(
  * @return Immediate dispatch error or completed close result.
  */
 inline F_err closeProjectForTest(
-    fray::ProjectManager& project,
+    fray::projects::ProjectManager& project,
     bool package = false)
 {
     const F_err queued = project.close(package);

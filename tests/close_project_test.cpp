@@ -1,7 +1,7 @@
 #include "manager_close_test_helper.hpp"
 #include "project_open_test_helper.hpp"
 #include "project_close_test_helper.hpp"
-#include "fray/fray_manager.hpp"
+#include "fray/fray/fray_manager.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -18,9 +18,8 @@ int main(int argc, char** argv)
 {
     assert(argc == 2);
     const fs::path root = argv[1];
-    fray::threads::ThreadManager appThreads;
-    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-    fray::FrayManager app(appThreads);
+    fray::logs::LogManager logManager;
+    fray::FrayManager app;
     app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     std::mutex statusMutex;
@@ -263,7 +262,7 @@ int main(int argc, char** argv)
     assert(app.shutdownPhase() == fray::FrayManager::ShutdownPhase::stopping);
     shutdownRelease.set_value();
     const auto failureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    std::optional<fray::ProjectManager::CloseStatus> shutdownFailure;
+    std::optional<fray::projects::ProjectManager::CloseStatus> shutdownFailure;
     do
     {
         app.advanceShutdown();

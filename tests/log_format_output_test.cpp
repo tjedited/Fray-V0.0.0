@@ -18,16 +18,9 @@ int main()
     std::vector<Entry> entries;
     auto& logFunctions = fray::logs::LogFunctions::instance();
     logFunctions.enableCapture();
-    logFunctions.attach([&entries](
-        const F_char *process,
-        const F_char *level,
-        F_long,
-        const fray::logs::LogSource&,
-        const F_char *message,
-        F_ulonglong,
-        bool)
+    logFunctions.attach([&entries](const fray::logs::CapturedLog& entry)
     {
-        entries.push_back({process, level, message});
+        entries.push_back({entry.process, entry.level, entry.text});
     });
 
     const F_err error = fray::errors::FAILED_OPEN_STORE;
@@ -88,8 +81,8 @@ int main()
     assert(!prepared);
 
     std::puts("LogManager (history request after shutdown):");
-    logFunctions.start(threads);
-    logFunctions.stop(threads);
+    logFunctions.start();
+    logFunctions.stop();
     logFunctions.queueHistory([] { assert(false && "Stopped worker ran a history request"); });
 
     const std::vector<Entry> expected = {

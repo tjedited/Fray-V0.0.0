@@ -1,5 +1,5 @@
-#include "fray/outgoing_router.hpp"
-#include "fray/neighbor_monitor.hpp"
+#include "fray/ipc/outgoing_router.hpp"
+#include "fray/ipc/neighbor_monitor.hpp"
 
 #include <cassert>
 #include <chrono>

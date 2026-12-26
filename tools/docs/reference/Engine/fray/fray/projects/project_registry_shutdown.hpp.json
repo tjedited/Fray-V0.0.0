@@ -1,0 +1,9 @@
+{
+  "symbols": [
+    {
+      "symbol": "project_registry_shutdown.hpp",
+      "kind": "file",
+      "description": "Tracks projects through staged shutdown and final cleanup. It polls each worker like a departure checklist instead of waiting in the router. See [fray::projects::ProjectRegistry::advanceShutdown](ref:fray::projects::ProjectRegistry::advanceShutdown)."
+    }
+  ]
+}

@@ -1,0 +1,602 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::message::FrameBuilder",
+      "kind": "class",
+      "description": "Builds outgoing Engine frames with consistent sender and protocol metadata. A stateless builder centralizes validation and metadata construction for callers on any thread. It converts FrameOptions into a prefix and protobuf header, then delegates serialization to buildFrame, like a shipping desk that fills in the sender's details before packing a parcel. See [fray::message::FrameOptions](ref:fray::message::FrameOptions) for the caller-supplied settings."
+    },
+    {
+      "symbol": "fray::message::FrameOptions",
+      "kind": "struct",
+      "description": "Collects the routing, payload, and metadata choices for an outgoing Engine message. Grouping these options keeps the builder interface manageable as the message format evolves. Callers fill the fields and FrameBuilder validates and converts them into a frame, like filling out a shipping form before packing a parcel. See [fray::message::FrameBuilder::build](ref:fray::message::FrameBuilder::build) for validation and serialization."
+    },
+    {
+      "symbol": "fray::message::InData",
+      "kind": "struct",
+      "description": "Holds a parsed incoming message while keeping its payload bytes alive. Shared ownership avoids copying the payload while callers inspect it. The parsed prefix and protobuf header accompany a shared immutable frame, and the payload accessors point into that frame. It is like keeping the parcel alongside its opened packing slip. See [fray::message::parseFrame](ref:fray::message::parseFrame) for construction."
+    },
+    {
+      "symbol": "fray::message::Prefix",
+      "kind": "struct",
+      "description": "Stores the fixed routing information needed before a frame's header or payload is parsed. A fixed layout allows routers to read destinations and lengths without decoding protobuf data. Fields occupy the byte offsets below and use big-endian integers on the wire. It is the address label on a message parcel; see [fray::message::encodePrefix](ref:fray::message::encodePrefix) and [fray::message::decodePrefix](ref:fray::message::decodePrefix) for its wire format. All integers are big-endian on the wire. Layout: 0 version | 1 destinationKind | 2-5 destinationId | 6 senderKind | 7-10 senderId 11-14 operationId | 15-18 length | 19-22 headerLength | 23-38 uid | 39 category."
+    },
+    {
+      "symbol": "fray::message::detail",
+      "kind": "namespace",
+      "description": "Internal helpers for big-endian encoding."
+    },
+    {
+      "symbol": "message.hpp",
+      "kind": "file",
+      "description": "Gives Engine processes a shared way to exchange messages without confusing routing metadata with payload bytes. A fixed-size prefix lets routers inspect destinations without decoding the entire message, while a protobuf header carries extensible metadata. The helpers validate, assemble, and parse the prefix, header, and payload as one frame. Think of a frame as a parcel with an address label, packing slip, and contents. See [fray::routing::routeMessage](ref:fray::routing::routeMessage) in message_router.hpp for how the Engine uses the prefix to choose where a message goes."
+    },
+    {
+      "symbol": "fray::ipc::Frame",
+      "kind": "typedef",
+      "description": "Shared, immutable, fully built frame (prefix + header + payload); shared between threads without copying. Transport and routing can retain the same frame while asynchronous work is pending. This shared pointer holds the bytes like a sealed envelope passed between desks. See [fray::ipc::IPCManager::send](ref:fray::ipc::IPCManager::send) for router submission."
+    },
+    {
+      "symbol": "fray::message::PREFIX_VERSION",
+      "kind": "variable",
+      "description": "Wire format version written to, and required in, byte 0 of every prefix."
+    },
+    {
+      "symbol": "fray::message::PROTOCOL_VERSION",
+      "kind": "variable",
+      "description": "Version written to the protobuf message header."
+    },
+    {
+      "symbol": "fray::message::LOADING_WINDOW_ID",
+      "kind": "variable",
+      "description": "Renderer instance ID assigned to the loading window."
+    },
+    {
+      "symbol": "fray::message::MAIN_WINDOW_ID",
+      "kind": "variable",
+      "description": "Renderer instance ID assigned to the first application window."
+    },
+    {
+      "symbol": "fray::message::PREFIX_SIZE",
+      "kind": "variable",
+      "description": "Size in bytes of the fixed binary routing prefix."
+    },
+    {
+      "symbol": "fray::message::MAX_FRAME_LENGTH",
+      "kind": "variable",
+      "description": "Largest allowed value of the prefix length field (header + payload). Checked before any buffer is allocated."
+    },
+    {
+      "symbol": "fray::message::SILENT_FLAGS",
+      "kind": "variable",
+      "description": "Flags for frames that are neither logged nor shown in the Console: readiness and health traffic, and the shutdown command."
+    },
+    {
+      "symbol": "fray::message::isCommand",
+      "kind": "function",
+      "signature": "F_bool fray::message::isCommand (const Prefix &prefix, F_ulong id)",
+      "description": "Distinguishes a command from a notification that may use the same numeric identifier. Checking both fields avoids confusing the two identifier namespaces. It compares the prefix category and operation ID, like checking both a form's department and its number. See [fray::message::isNotice](ref:fray::message::isNotice) for notifications.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True only for the matching command category and identifier."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Decoded routing prefix."
+        },
+        {
+          "name": "id",
+          "detail": "Command identifier to match."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::isNotice",
+      "kind": "function",
+      "signature": "F_bool fray::message::isNotice (const Prefix &prefix, F_ulong id)",
+      "description": "Distinguishes a notification from a command that may use the same numeric identifier. Checking both fields avoids confusing the identifier namespaces. It compares the prefix category and operation ID, like checking both a form's department and its number. See [fray::message::isCommand](ref:fray::message::isCommand) for commands.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True only for the matching message category and identifier."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Decoded routing prefix."
+        },
+        {
+          "name": "id",
+          "detail": "Notification identifier to match."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::isControl",
+      "kind": "function",
+      "signature": "F_bool fray::message::isControl (const Prefix &prefix)",
+      "description": "Identifies readiness and health control frames so callers can treat housekeeping separately. The explicit list keeps control traffic distinct from ordinary commands. It checks readiness announcements, readiness requests, pings, and pongs, like recognizing maintenance calls before processing regular mail. See [fray::message::isConsoleCommand](ref:fray::message::isConsoleCommand) for one consumer of this classification.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True for readiness announcements, probes, pings, and pongs."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Decoded routing prefix."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::isConsoleCommand",
+      "kind": "function",
+      "signature": "F_bool fray::message::isConsoleCommand (const Prefix &prefix)",
+      "description": "Identifies commands eligible for Console entries without recursively recording Console traffic. Excluding control, log, notification, and Console commands prevents housekeeping and entry creation from producing more entries. It checks the category and operation against those exclusions, like a mailroom keeping its own inventory notes out of the incoming-mail queue. See [fray::message::isTracked](ref:fray::message::isTracked) for flag handling.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True for commands that get a Console entry and a disk log record under their UID."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Decoded routing prefix."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::wantsLog",
+      "kind": "function",
+      "signature": "F_bool fray::message::wantsLog (F_ulong flags)",
+      "description": "Determines whether a message remains eligible for the disk log. An opt-out flag lets senders suppress logging without changing routing. The function tests the no-log bit, like checking a \"do not file\" stamp. See [fray::message::isTracked](ref:fray::message::isTracked) for how the log and Console choices combine.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "False when MESSAGE_FLAG_NO_LOG is set."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "flags",
+          "detail": "Header flags (MessageFlag bits)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::wantsConsole",
+      "kind": "function",
+      "signature": "F_bool fray::message::wantsConsole (F_ulong flags)",
+      "description": "Determines whether a message remains eligible for the Console. An opt-out flag lets senders suppress display without changing routing. The function tests the no-console bit, like checking a \"do not display\" stamp. See [fray::message::isTracked](ref:fray::message::isTracked) for how the log and Console choices combine.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "False when MESSAGE_FLAG_NO_CONSOLE is set."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "flags",
+          "detail": "Header flags (MessageFlag bits)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::isTracked",
+      "kind": "function",
+      "signature": "F_bool fray::message::isTracked (const Prefix &prefix, F_ulong flags)",
+      "description": "Identifies commands that need either a disk-log record or a Console entry. Combining eligibility with both opt-out flags keeps unrelated or fully silent traffic out of tracking. It requires a Console-eligible command and at least one enabled destination, like filing a form if either of two departments needs it. See [fray::message::isConsoleCommand](ref:fray::message::isConsoleCommand) for the excluded command categories.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True for console commands that have not opted out of both the log and the Console."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Decoded routing prefix."
+        },
+        {
+          "name": "flags",
+          "detail": "Header flags (MessageFlag bits)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::encodePrefix",
+      "kind": "function",
+      "signature": "F_void fray::message::encodePrefix (const Prefix &p, F_uchar *out)",
+      "description": "Writes routing metadata in a form other processes can interpret consistently. Fixed offsets and big-endian integers make the prefix independent of native struct layout. It writes each field and copies the UID into the output buffer, like filling a preprinted address label. See [fray::message::decodePrefix](ref:fray::message::decodePrefix) for the reverse operation and validation.",
+      "parameters": [
+        {
+          "name": "p",
+          "detail": "Prefix to write."
+        },
+        {
+          "name": "out",
+          "detail": "Destination buffer; must hold at least PREFIX_SIZE bytes."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::decodePrefix",
+      "kind": "function",
+      "signature": "F_err fray::message::decodePrefix (const F_uchar *data, F_size size, Prefix &out)",
+      "description": "Rejects malformed or unsupported routing prefixes before callers use their lengths. Decoding into a temporary preserves the caller's output on failure. It checks the version, category, and length bounds before assigning the parsed fields, like checking a shipping label before accepting a parcel. See [fray::message::encodePrefix](ref:fray::message::encodePrefix) for the matching wire layout.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; INVALID_MESSAGE if the category or lengths are invalid; UNSUPPORTED_MESSAGE_VERSION if the version byte is not PREFIX_VERSION; MESSAGE_TOO_LARGE if length exceeds MAX_FRAME_LENGTH."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "data",
+          "detail": "Start of the received bytes."
+        },
+        {
+          "name": "size",
+          "detail": "Number of bytes available at data."
+        },
+        {
+          "name": "out",
+          "detail": "Receives the prefix only when NONE is returned; untouched otherwise."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::assignUid",
+      "kind": "function",
+      "signature": "std::shared_ptr< const std::vector< F_uchar > > fray::message::assignUid (const std::shared_ptr< const std::vector< F_uchar > > &frame, Prefix &prefix)",
+      "description": "Gives an unassigned frame a routing identity while preserving an existing identity. Copying only when needed keeps shared frame bytes immutable. It detects an all-zero UID, generates a UID, updates the prefix and a frame copy, and otherwise returns the original, like adding a tracking number only to parcels that lack one. See [fray::identity::generate](ref:fray::identity::generate) for UID generation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Original frame if already assigned, otherwise a copy with its new UID."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Complete validated frame."
+        },
+        {
+          "name": "prefix",
+          "detail": "Decoded prefix, updated with the assigned UID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::buildFrame",
+      "kind": "function",
+      "signature": "F_err fray::message::buildFrame (Prefix prefix, const Header &header, const F_uchar *payload, F_size payloadSize, std::vector< F_uchar > &out)",
+      "description": "Constructs a complete frame so receivers can separate routing data, metadata, and payload. Validating sizes and versions before allocation and publishing the result only on success protects callers from malformed frames. It fills the prefix lengths, serializes the header, and copies the payload, like packing a parcel after measuring its contents. See [fray::message::parseFrame](ref:fray::message::parseFrame) for the inverse operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; INVALID_MESSAGE for an invalid category, sizes, payload, or header serialization; UNSUPPORTED_MESSAGE_VERSION for an unsupported message version, or MESSAGE_TOO_LARGE if the frame exceeds the limit."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "prefix",
+          "detail": "Routing prefix, taken by value; its length fields are overwritten."
+        },
+        {
+          "name": "header",
+          "detail": "Protobuf header to serialize."
+        },
+        {
+          "name": "payload",
+          "detail": "Opaque payload bytes; may be null only when payloadSize is 0."
+        },
+        {
+          "name": "payloadSize",
+          "detail": "Number of payload bytes."
+        },
+        {
+          "name": "out",
+          "detail": "Receives the frame only on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::processName",
+      "kind": "function",
+      "signature": "const F_char * fray::message::processName (ProcessKind kind)",
+      "description": "Gives a process kind a readable name for message headers and diagnostics. A shared mapping keeps these labels consistent instead of exposing numeric enum values. It selects a static name for known kinds and \"Unknown\" otherwise, like translating a department code on an address label. See [fray::message::processInstanceName](ref:fray::message::processInstanceName) for instance-specific labels.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Static string such as \"Engine\" or \"Electron Main\"; \"Unknown\" for unlisted kinds."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "kind",
+          "detail": "Process kind to name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::processInstanceName",
+      "kind": "function",
+      "signature": "std::string fray::message::processInstanceName (ProcessKind kind, F_ulong id)",
+      "description": "Distinguishes process instances in readiness diagnostics. Including IDs where multiple instances are expected makes reports easier to interpret. It extends the kind name with renderer or plug-in IDs and labels the two known windows, like adding a room number to a department name. See [fray::message::processName](ref:fray::message::processName) for the underlying kind names.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Diagnostic label including IDs for renderers and plug-ins."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "kind",
+          "detail": "Process kind."
+        },
+        {
+          "name": "id",
+          "detail": "Process instance ID."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::nextMessageId",
+      "kind": "function",
+      "signature": "F_ulonglong fray::message::nextMessageId ()",
+      "description": "Allocates message IDs for Engine messages, whose IDs must be unique within the sender. A shared atomic counter allows multiple threads to obtain IDs without a separate lock. It increments a counter starting at one, like issuing numbered tickets from one dispenser. See [fray::message::FrameBuilder::build](ref:fray::message::FrameBuilder::build) for where outgoing messages receive an ID.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The next counter value, starting at 1."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::validMulticastRecipients",
+      "kind": "function",
+      "signature": "F_bool fray::message::validMulticastRecipients (const Header &header)",
+      "description": "Rejects empty, invalid, or repeated multicast destinations before sending a frame. Explicit validation avoids ambiguous or duplicate deliveries. It checks each recipient kind and inserts each kind-and-ID pair into a set, like checking a mailing list for invalid and repeated addresses. See [fray::message::FrameBuilder::build](ref:fray::message::FrameBuilder::build) for the outgoing multicast checks.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "True when the list is nonempty, contains valid process kinds, and has no duplicates."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "header",
+          "detail": "Decoded header containing the recipient list."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::parseFrame",
+      "kind": "function",
+      "signature": "F_err fray::message::parseFrame (std::shared_ptr< const std::vector< F_uchar > > frame, InData &out)",
+      "description": "Validates and parses a received frame so callers can inspect its metadata and payload safely. Keeping a shared immutable frame avoids copying opaque payload bytes while preserving their lifetime. It checks the prefix, exact frame size, protobuf header, and protocol version before publishing InData, like inspecting a parcel and its packing slip before handing it on. See [fray::message::buildFrame](ref:fray::message::buildFrame) for the corresponding frame construction.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; INVALID_MESSAGE if frame is null, the size does not match the prefix length, or the header fails to parse; UNSUPPORTED_MESSAGE_VERSION for an unsupported prefix or message version, or MESSAGE_TOO_LARGE from decodePrefix."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "frame",
+          "detail": "Complete frame (prefix + header + payload); the result shares ownership of it."
+        },
+        {
+          "name": "out",
+          "detail": "Receives the parsed message only on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::FrameBuilder::build",
+      "kind": "function",
+      "signature": "F_err fray::message::FrameBuilder::build (const FrameOptions &options, std::shared_ptr< const std::vector< F_uchar > > &out) const",
+      "description": "Creates a validated outgoing frame with the Engine identified as its sender. Centralizing the common metadata avoids inconsistent headers across callers. It checks the payload and recipients, fills the prefix and header including an ID and timestamp, and delegates to buildFrame, like a shipping clerk completing a label before sealing a parcel. See [fray::message::FrameOptions](ref:fray::message::FrameOptions) for the fields callers can supply.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE on success; INVALID_MESSAGE if a payload has no payloadType or the frame cannot be built; MESSAGE_TOO_LARGE if the frame exceeds MAX_FRAME_LENGTH."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "options",
+          "detail": "Destination, operation, category, payload and header fields."
+        },
+        {
+          "name": "out",
+          "detail": "Receives the shared immutable frame only on success."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::FrameOptions::destination",
+      "kind": "variable",
+      "description": "Kind of process the message is addressed to."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::operation",
+      "kind": "variable",
+      "description": "Identifier written to the prefix in the selected category; 0 = none."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::destinationId",
+      "kind": "variable",
+      "description": "Destination instance id written to the prefix; zero is a valid instance."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::payload",
+      "kind": "variable",
+      "description": "Opaque payload bytes. If non-empty, payloadType must not be PAYLOAD_TYPE_NONE."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::payloadType",
+      "kind": "variable",
+      "description": "How the payload is encoded."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::messageType",
+      "kind": "variable",
+      "description": "Header message type."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::targetProject",
+      "kind": "variable",
+      "description": "Optional project the message targets; set in the header only when present."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::ttlMs",
+      "kind": "variable",
+      "description": "Time-to-live written to the header in milliseconds; 0 = unset."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::category",
+      "kind": "variable",
+      "description": "Namespace of the operation identifier."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::flags",
+      "kind": "variable",
+      "description": "Header flags (MessageFlag bits). 0 logs the message and shows it in the Console, like any other process's message; set MESSAGE_FLAG_NO_LOG or MESSAGE_FLAG_NO_CONSOLE to opt out of one, or both to send it silently."
+    },
+    {
+      "symbol": "fray::message::FrameOptions::recipients",
+      "kind": "variable",
+      "description": "Explicit process instances addressed by a multicast frame."
+    },
+    {
+      "symbol": "fray::message::InData::prefix",
+      "kind": "variable",
+      "description": "Decoded routing prefix."
+    },
+    {
+      "symbol": "fray::message::InData::header",
+      "kind": "variable",
+      "description": "Decoded protobuf header (sender, ids, payload type, and so on)."
+    },
+    {
+      "symbol": "fray::message::InData::frame",
+      "kind": "variable",
+      "description": "The complete raw frame (prefix + header + payload), shared and immutable."
+    },
+    {
+      "symbol": "fray::message::InData::payload",
+      "kind": "function",
+      "signature": "const F_uchar * fray::message::InData::payload () const",
+      "description": "Locates the payload without making another copy of the message. A view avoids allocating for callers that only need to read it. The offset skips the fixed prefix and serialized header, like finding the contents after a parcel's label and packing slip. See [fray::message::InData::payloadSize](ref:fray::message::InData::payloadSize) for the length of this view.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Pointer to the first payload byte; frame must be non-null and held while the pointer is used."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::InData::payloadSize",
+      "kind": "function",
+      "signature": "F_size fray::message::InData::payloadSize () const",
+      "description": "Reports the size of the payload view without decoding the payload. The prefix already records the required lengths, so subtracting the header length avoids scanning. It is like subtracting the packing-slip size from a parcel's contents; see [fray::message::InData::payload](ref:fray::message::InData::payload).",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Payload length in bytes (prefix.length minus headerLength)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::Prefix::version",
+      "kind": "variable",
+      "description": "Wire format version; must equal PREFIX_VERSION to be accepted."
+    },
+    {
+      "symbol": "fray::message::Prefix::destinationKind",
+      "kind": "variable",
+      "description": "Kind of process the message is addressed to."
+    },
+    {
+      "symbol": "fray::message::Prefix::destinationId",
+      "kind": "variable",
+      "description": "Destination instance ID; zero is a valid instance."
+    },
+    {
+      "symbol": "fray::message::Prefix::senderKind",
+      "kind": "variable",
+      "description": "Kind of process that sent the message."
+    },
+    {
+      "symbol": "fray::message::Prefix::senderId",
+      "kind": "variable",
+      "description": "Id of the sending process instance."
+    },
+    {
+      "symbol": "fray::message::Prefix::operationId",
+      "kind": "variable",
+      "description": "Identifier within the namespace selected by category; 0 = none."
+    },
+    {
+      "symbol": "fray::message::Prefix::length",
+      "kind": "variable",
+      "description": "Header and payload bytes after the prefix."
+    },
+    {
+      "symbol": "fray::message::Prefix::headerLength",
+      "kind": "variable",
+      "description": "Bytes of the protobuf Header that follow the prefix; the rest of length is payload."
+    },
+    {
+      "symbol": "fray::message::Prefix::uid",
+      "kind": "variable",
+      "description": "Globally unique routing identity; all zero until assigned by the Engine."
+    },
+    {
+      "symbol": "fray::message::Prefix::category",
+      "kind": "variable",
+      "description": "Whether operationId is a command or a protocol notification."
+    },
+    {
+      "symbol": "fray::message::detail::put32",
+      "kind": "function",
+      "signature": "F_void fray::message::detail::put32 (F_uchar *out, F_ulong v)",
+      "description": "Writes a 32-bit value in the common byte order required by the frame format. Explicit shifts avoid depending on the host's byte order. It writes the most significant byte first, like writing the largest place value first in a number. See [fray::message::detail::get32](ref:fray::message::detail::get32) for decoding.",
+      "parameters": [
+        {
+          "name": "out",
+          "detail": "Destination; must have room for 4 bytes."
+        },
+        {
+          "name": "v",
+          "detail": "Value to write."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::message::detail::get32",
+      "kind": "function",
+      "signature": "F_ulong fray::message::detail::get32 (const F_uchar *in)",
+      "description": "Reads a 32-bit wire value regardless of the host's byte order. Explicit shifts make the byte order unambiguous. It combines four bytes from most to least significant, like assembling a number from its place values. See [fray::message::detail::put32](ref:fray::message::detail::put32) for encoding.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "The decoded value."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "in",
+          "detail": "Source; must hold at least 4 bytes."
+        }
+      ]
+    }
+  ]
+}

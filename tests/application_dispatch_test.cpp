@@ -1,6 +1,6 @@
 #include "project_open_test_helper.hpp"
-#include "fray/fray_manager.hpp"
-#include "fray/ipc_manager.hpp"
+#include "fray/fray/fray_manager.hpp"
+#include "fray/ipc/ipc_manager.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -34,11 +34,10 @@ int main(
     assert(argc == 2);
     fs::current_path(argv[1]);
     assert(std::freopen("dispatch.log", "w", stdout));
-    fray::threads::ThreadManager threads;
-    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-    fray::FrayManager app(threads);
+    fray::logs::LogManager logManager;
+    fray::FrayManager app;
     app.setTestLogManager(logManager);
-    auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
+    auto ipc = std::make_unique<fray::ipc::IPCManager>(app);
     app.setIPCManager(*ipc);
     app.setApplicationStateFolder(fs::current_path());
     assert(app.init() == fray::errors::NONE);
@@ -245,7 +244,7 @@ int main(
         observe([&]
         {
             std::optional<fray::history::Node> head;
-            return combinedProject.history().head(fray::layoutDomain, head) == fray::errors::NONE &&
+            return combinedProject.history().head(fray::projects::layoutDomain, head) == fray::errors::NONE &&
                 head && head->revision == revision;
         });
     };
@@ -292,7 +291,7 @@ int main(
     const auto layoutIs = [&](std::uint64_t revision)
     {
         std::optional<fray::history::Node> head;
-        return combinedProject.history().head(fray::layoutDomain, head) == fray::errors::NONE &&
+        return combinedProject.history().head(fray::projects::layoutDomain, head) == fray::errors::NONE &&
             head && head->revision == revision;
     };
     const auto preferenceIs = [&](bool package)
@@ -339,12 +338,12 @@ int main(
     combinedStep(fray::HISTORY_DIRECTION_UNDO, combinedId, 2, 99);
     combinedLayout(4);
     std::optional<fray::history::Node> fourth, fourthParent;
-    assert(combinedProject.history().find(fray::layoutDomain, 4, fourth) == fray::errors::NONE && fourth);
+    assert(combinedProject.history().find(fray::projects::layoutDomain, 4, fourth) == fray::errors::NONE && fourth);
     assert(combinedProject.history().parent(*fourth, fourthParent) == fray::errors::NONE &&
            fourthParent && fourthParent->revision == 3);
 
     bool unlinkedCreated = false;
-    assert(combinedProject.history().record(fray::layoutDomain, 5, "unlinked", unlinkedCreated) == fray::errors::NONE &&
+    assert(combinedProject.history().record(fray::projects::layoutDomain, 5, "unlinked", unlinkedCreated) == fray::errors::NONE &&
            unlinkedCreated);
     const auto originalDatabase = app.applicationStatePath();
     {
@@ -463,7 +462,7 @@ int main(
     changePreference(preference, fray::message::MAIN_WINDOW_ID);
     fray::HistoryStep scopedUndo;
     scopedUndo.set_direction(fray::HISTORY_DIRECTION_UNDO);
-    scopedUndo.set_domain(fray::layoutDomain);
+    scopedUndo.set_domain(fray::projects::layoutDomain);
     scopedUndo.set_from_revision(6);
     fray::message::Prefix scopedPrefix;
     scopedPrefix.destinationKind = fray::PROCESS_KIND_ENGINE;
@@ -615,7 +614,7 @@ int main(
     const auto layoutDeadline = std::chrono::steady_clock::now() + 10s;
     while ((!layoutNode || layoutNode->revision != 7) && std::chrono::steady_clock::now() < layoutDeadline)
     {
-        assert(app.project("Latest").history().head(fray::layoutDomain, layoutNode) == fray::errors::NONE);
+        assert(app.project("Latest").history().head(fray::projects::layoutDomain, layoutNode) == fray::errors::NONE);
         std::this_thread::sleep_for(10ms);
     }
     assert(layoutNode && layoutNode->revision == 7 && layoutNode->payload == "{\"version\":1}");
@@ -738,7 +737,7 @@ int main(
     assert(!fs::exists("Pending.fry"));
     assert(fs::is_regular_file("Pending/Pending.sqlite"));
     assert(!fs::exists("Pending.lock"));
-    assert(threads.runningNames().empty());
+    assert(fray::threads::runningNames().empty());
     fray::logs::Query logged;
     logged.contains = "shutdown-log-";
     logged.limit = 1000;

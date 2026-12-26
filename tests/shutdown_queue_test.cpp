@@ -1,6 +1,6 @@
 #include "manager_close_test_helper.hpp"
 #include "project_open_test_helper.hpp"
-#include "fray/fray_manager.hpp"
+#include "fray/fray/fray_manager.hpp"
 
 #include <sqlite3.h>
 
@@ -38,9 +38,8 @@ int main(
 {
     assert(argc == 2);
     const fs::path root = fs::absolute(argv[1]);
-    fray::threads::ThreadManager appThreads;
-    fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
-    fray::FrayManager app(appThreads);
+    fray::logs::LogManager logManager;
+    fray::FrayManager app;
     app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     logManager.setApplicationFolder(root / "app-logs");

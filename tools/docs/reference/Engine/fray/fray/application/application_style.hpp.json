@@ -1,0 +1,93 @@
+{
+  "symbols": [
+    {
+      "symbol": "application_style.hpp",
+      "kind": "file",
+      "description": "Persists application component variants alongside the Engine. Keeping editable files separate from packaged defaults lets changes survive application restarts. The helpers validate each file and its contents, create defaults when needed, and use the shared application-file writer for saves. Like personal recipe cards, saved styles can change without altering packaged originals. See [fray::style::loadStyleFile](ref:fray::style::loadStyleFile) and [fray::style::saveStyleFile](ref:fray::style::saveStyleFile)."
+    },
+    {
+      "symbol": "fray::style::basicComponentsDirectory",
+      "kind": "variable",
+      "signature": "const std::filesystem::path fray::style::basicComponentsDirectory",
+      "description": "Relative directory of editable basic component styles."
+    },
+    {
+      "symbol": "fray::style::nativeComponentVariantsFile",
+      "kind": "variable",
+      "signature": "const F_char* fray::style::nativeComponentVariantsFile",
+      "description": "Application-wide native component variant registry."
+    },
+    {
+      "symbol": "fray::style::windowSizesFile",
+      "kind": "variable",
+      "signature": "const F_char* fray::style::windowSizesFile",
+      "description": "Non-history normal dimensions for the native windows."
+    },
+    {
+      "symbol": "fray::style::saveStyleFile",
+      "kind": "function",
+      "signature": "F_err fray::style::saveStyleFile (const std::filesystem::path &engineDirectory, const F_char *filename, const std::string &css)",
+      "description": "Saves an application style file without exposing a partially written replacement. The shared atomic writer protects readers from incomplete replacements. This helper validates the directory, file type, size, and text before writing, like checking a recipe before replacing the saved copy. See [fray::state::writeApplicationFile](ref:fray::state::writeApplicationFile) for the underlying file operation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise FAILED_SAVE_STATE."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "engineDirectory",
+          "detail": "Directory containing the Engine's application files."
+        },
+        {
+          "name": "filename",
+          "detail": "Simple file name within the application styles directory."
+        },
+        {
+          "name": "css",
+          "detail": "Complete file contents."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::loadStyleFile",
+      "kind": "function",
+      "signature": "F_err fray::style::loadStyleFile (const std::filesystem::path &engineDirectory, const F_char *filename, const std::string &defaults, std::string &css, F_bool createIfMissing=true)",
+      "description": "Loads an application style file, creating a copy of the defaults when none exists. Starting from packaged defaults provides a usable stylesheet while preserving later edits. The helper checks the path and file contents, creates missing defaults, and reads the complete file, like opening a personal recipe copy or making one from the original. See [fray::style::saveStyleFile](ref:fray::style::saveStyleFile) for edits.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "NONE on success, otherwise a read or save error."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "engineDirectory",
+          "detail": "Directory containing the Engine's application files."
+        },
+        {
+          "name": "filename",
+          "detail": "Simple file name within the application styles directory."
+        },
+        {
+          "name": "defaults",
+          "detail": "Packaged contents used only when no file exists."
+        },
+        {
+          "name": "css",
+          "detail": "Receives the complete saved contents."
+        },
+        {
+          "name": "createIfMissing",
+          "detail": "Whether to create defaults when the file is absent."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::style::maximumStyleSize",
+      "kind": "variable",
+      "signature": "F_size fray::style::maximumStyleSize",
+      "description": "Maximum accepted application style file size, shared by loading and saving validation."
+    }
+  ]
+}
