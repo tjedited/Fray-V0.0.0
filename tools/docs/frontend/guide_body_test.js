@@ -166,7 +166,8 @@ test('reference navigation places Engine declarations under their files and type
     const reference = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: 'state' }));
     assert.ok(reference.includes('<h3>Reference</h3>'));
     assert.ok(!reference.includes('href="#state"'), 'Project State must not be duplicated in Reference');
-    const header = docs.find((doc) => doc.title === 'message.hpp' && doc.parent === 'engine');
+    const header = docs.find((doc) =>
+      doc.kind === 'C++ · file' && doc.source === 'Engine/fray/ipc/message.hpp');
     const functionDoc = docs.find((doc) => doc.title === 'fray::message::parseFrame');
     const mainDoc = docs.find((doc) => doc.parent === 'main');
     const rendererDoc = docs.find((doc) => doc.parent === 'renderer');
@@ -195,22 +196,27 @@ test('reference navigation places Engine declarations under their files and type
     assert.ok(memberNav.includes(`href="#${memberParent.id}/${member.id}" aria-current="location"`));
     assert.ok(memberNav.indexOf(`id="nav-${memberParent.id}"`) < memberNav.indexOf(`href="#${memberParent.id}/${member.id}"`));
     const nav = renderToStaticMarkup(React.createElement(ReferenceNavigation, { activeId: functionDoc.id }));
-    const engine = docs.find((doc) => doc.id === 'engine');
     const files = docs.filter((doc) => doc.kind === 'C++ · file' && doc.source?.startsWith('Engine/'));
     const byId = new Map(docs.map((doc) => [doc.id, doc]));
-    const orderedFiles = [];
-    for (const section of engine.sections) {
-      for (const match of section.body.matchAll(/\]\(#([^)]+)\)/g)) {
-        const target = byId.get(match[1]);
-        const file = target && files.find((entry) => entry.source === target.source?.replace(/:\d+$/, ''));
-        if (file && !orderedFiles.includes(file)) orderedFiles.push(file);
+    for (const file of files) {
+      const sourceParts = file.source.split('/');
+      const directories = sourceParts.slice(1, -1);
+      let parent = file.parent;
+      for (let index = directories.length - 1; index >= 0; index--) {
+        const folder = byId.get(parent);
+        assert.equal(folder?.kind, 'C++ · folder', `${file.source} must be grouped by ${directories[index]}`);
+        assert.equal(folder.title, directories[index]);
+        assert.equal(folder.source, `Engine/${directories.slice(0, index + 1).join('/')}/`);
+        parent = folder.parent;
       }
+      assert.equal(parent, 'engine', `${file.source} must end at the Engine root`);
     }
-    assert.equal(orderedFiles.length, files.length, 'Every Engine file must appear in the narrative');
-    const positions = orderedFiles.map((file) => nav.indexOf(`href="#${file.id}"`));
-    assert.ok(positions.every((position) => position >= 0));
-    assert.ok(positions.every((position, index) => !index || positions[index - 1] < position),
-      'Engine files must follow their first appearance in the narrative');
+    const ipcFolder = docs.find((doc) => doc.source === 'Engine/fray/ipc/');
+    const frayFolder = docs.find((doc) => doc.source === 'Engine/fray/');
+    assert.ok(nav.includes(`id="nav-${frayFolder.id}"`));
+    assert.ok(nav.includes(`id="nav-${ipcFolder.id}"`));
+    assert.ok(nav.indexOf(`id="nav-${frayFolder.id}"`) < nav.indexOf(`id="nav-${ipcFolder.id}"`));
+    assert.ok(nav.indexOf(`id="nav-${ipcFolder.id}"`) < nav.indexOf(`href="#${header.id}"`));
     assert.ok(nav.indexOf(`id="nav-${header.id}"`) < nav.indexOf(`href="#${functionDoc.id}" aria-current="page"`));
     const owner = docs.find((doc) => doc.title === 'fray::threads::ThreadManager');
     const method = docs.find((doc) => doc.title === 'fray::threads::ThreadManager::requestStop');
@@ -381,6 +387,13 @@ test('page navigation uses the sidebar titles for reference roots', async () => 
     globalThis.location = previousLocation;
     await server.close();
   }
+});
+
+test('documentation headings use Omnium without changing the logo artwork', () => {
+  const css = readFileSync(new URL('./src/theme.css', import.meta.url), 'utf8');
+  assert.match(css, /h1,h2,h3,h4,h5,h6\{font-family:omnium,var\(--sans\);font-weight:700\}/);
+  assert.match(css, /\.actual-logo\{position:relative;background:none;mask:none;-webkit-mask:none\}/);
+  assert.doesNotMatch(css, /\.actual-logo[^{]*\{[^}]*font-family/);
 });
 
 test('Project State derives progress, search and section navigation from the feature checklist', async () => {

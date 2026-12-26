@@ -115,14 +115,14 @@ class Code extends React.Component<{code:string;language?:string;parts?:TypePart
 function Overview(){return <>
 <h1>Create with<br/>precision<span className="accent">.</span></h1><p className="lead">Understand Fray from the inside out. Explore its architecture, native Engine, interface and the contracts that connect them.</p><div className="hero-actions"><a className="primary" href="#architecture">Explore architecture <Icon name="arrow" size={16}/></a><a className="secondary" href="#engine">API reference <Icon name="chevron" size={15}/></a></div></>}
 const referenceById=new Map(docs.filter(doc=>doc.category==='Reference').map(doc=>[doc.id,doc]));
-const engineFiles=new Map([...referenceById.values()].filter(doc=>doc.kind==='C++ · file'&&doc.parent==='engine').map(doc=>[doc.source,doc]));
+const engineFiles=new Map([...referenceById.values()].filter(doc=>doc.kind==='C++ · file').map(doc=>[doc.source,doc]));
 /** Selects the sidebar owner without changing canonical reference links.
  * @param doc Reference page to locate.
  * @returns Its source file for Engine declarations, or its existing parent.
  */
 function navigationParent(doc:Doc):string|undefined {
  const owner=doc.parent?referenceById.get(doc.parent):undefined;
- if(doc.language==='cpp'&&doc.kind!=='C++ · file'&&doc.kind!=='C++ · namespace'&&
+ if(doc.language==='cpp'&&doc.kind!=='C++ · file'&&doc.kind!=='C++ · folder'&&
     (doc.parent==='engine'||owner?.kind==='C++ · namespace')) {
   const file=engineFiles.get(doc.source?.replace(/:\d+$/,''));
   if(file)return file.id;
@@ -161,12 +161,16 @@ for(const root of processRoots) {
 for(const root of processRoots) {
  const order=processOrder.get(root)!;
  referenceChildren.get(root)?.sort((a,b)=>
-  (root==='engine'?(a.kind==='C++ · file'?0:1)-(b.kind==='C++ · file'?0:1):0)||
+  (root==='engine'?(a.kind==='C++ · folder'?0:1)-(b.kind==='C++ · folder'?0:1):0)||
   (order.get(a.id)??Number.MAX_SAFE_INTEGER)-(order.get(b.id)??Number.MAX_SAFE_INTEGER)||
   a.title.localeCompare(b.title));
 }
 for(const [parent,children] of referenceChildren) {
- if(referenceById.get(parent)?.language==='cpp'||referenceById.get(parent)?.title.startsWith('main/')||referenceById.get(parent)?.title.startsWith('renderer/'))
+ const owner=referenceById.get(parent);
+ if(owner?.kind==='C++ · folder') children.sort((a,b)=>
+  (a.kind==='C++ · folder'?0:1)-(b.kind==='C++ · folder'?0:1)||
+  (a.source||a.title).localeCompare(b.source||b.title));
+ else if(owner?.kind==='C++ · file'||owner?.title.startsWith('main/')||owner?.title.startsWith('renderer/'))
   children.sort((a,b)=>(narrativeOrder.get(a.id)??Number.MAX_SAFE_INTEGER)-(narrativeOrder.get(b.id)??Number.MAX_SAFE_INTEGER));
 }
 const referenceGroups = [

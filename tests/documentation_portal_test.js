@@ -263,6 +263,37 @@ test('generated portal describes Engine headers and Electron modules', () => {
   assert.ok(nativeIconButton?.description, 'Native Icon Button reference must be present');
 });
 
+test('description symbol and file references link unique targets', () => {
+  const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
+  const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);
+  assert.ok(match);
+  const docs = JSON.parse(JSON.parse(match[1]));
+  const byTitle = new Map();
+  for (const doc of docs) {
+    const matches = byTitle.get(doc.title) || [];
+    matches.push(doc);
+    byTitle.set(doc.title, matches);
+  }
+  const references = /\bfray::[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\b|\b(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:hpp|cpp|ts|tsx|js)\b/g;
+  for (const doc of docs) {
+    for (const entry of [doc, ...(doc.members || [])]) {
+      const linked = new Set((entry.descriptionParts || [])
+        .filter((part) => part.target)
+        .map((part) => part.text));
+      for (const candidate of entry.description.matchAll(references)) {
+        const title = candidate[0].includes('/') ? candidate[0].split('/').at(-1) : candidate[0];
+        if (byTitle.get(title)?.length === 1)
+          assert.ok(linked.has(candidate[0]), `${entry.title} must link ${candidate[0]}`);
+      }
+    }
+  }
+  const recovery = docs.find((doc) => doc.title === 'fray::style::ensureRecoveryTable');
+  assert.ok(recovery.descriptionParts.some((part) =>
+    part.text === 'fray::style::readRecovery' &&
+    docs.some((doc) => doc.id === part.target && doc.title === part.text)),
+  'Style recovery descriptions must link related helpers');
+});
+
 test('Main thread manager and Engine entry point have linked lifecycle documentation', () => {
   const source = readFileSync(new URL('../tools/docs/frontend/src/generated.ts', import.meta.url), 'utf8');
   const match = source.match(/JSON\.parse\(("(?:\\.|[^"\\])*")\);/);

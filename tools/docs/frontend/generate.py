@@ -90,6 +90,31 @@ def description_parts(el, known_ids):
     if ''.join(part['text'] for part in parts)!=description(el):
         raise ValueError('Doxygen description text changed while preserving references')
     return parts if any(part.get('target') for part in parts) else []
+def description_auto_parts(value, existing, docs):
+    """Link unique symbol and file names in plain description fragments."""
+    targets={}
+    for doc in docs:
+        targets.setdefault(doc.get('title',''),[]).append(doc['id'])
+    source=existing or ([{'text':value}] if value else [])
+    pattern=re.compile(
+        r'\bfray::[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\b'
+        r'|\b(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:hpp|cpp|ts|tsx|js)\b'
+    )
+    result=[]
+    for part in source:
+        if part.get('target') or not part.get('text'):
+            result.append(part)
+            continue
+        text=part['text']; cursor=0
+        for match in pattern.finditer(text):
+            name=match.group()
+            title=Path(name).name if '/' in name else name
+            ids=targets.get(title,[])
+            if len(ids)!=1: continue
+            if match.start()>cursor: result.append({'text':text[cursor:match.start()]})
+            result.append({'text':name,'target':ids[0]}); cursor=match.end()
+        if cursor<len(text): result.append({'text':text[cursor:]})
+    return result if any(part.get('target') for part in result) else []
 def stable(prefix, value):
     return prefix+'-'+hashlib.sha256(value.encode()).hexdigest()[:20]
 def proto_type_parts(value, declarations):
@@ -576,6 +601,36 @@ class Portal:
             if signature:
                 parts=cpp_signature_parts(signature,text(member.find('definition')),cpp_type_parts(member.find('type'),self.by_id,message_proto),doc.get('parameters') or [])
                 if parts: doc['signatureParts']=parts
+    def cpp_folders(self):
+        """Nest Engine files beneath generated pages for their source folders."""
+        files=[
+            doc for doc in self.docs
+            if doc.get('kind')=='C++ · file'
+            and doc.get('source','').startswith('Engine/')
+        ]
+        for doc in files:
+            parts=Path(doc['source']).relative_to('Engine').parts
+            parent='engine'
+            relative=[]
+            for name in parts[:-1]:
+                relative.append(name)
+                path='/'.join(('Engine',*relative))
+                id=stable('cpp-folder',path)
+                if id not in self.by_id:
+                    self.add(
+                        id,
+                        name,
+                        parent=parent,
+                        kind='C++ · folder',
+                        desc=f'Source files in `{path}/`. The folder hierarchy mirrors the Engine tree.',
+                        source=path+'/',
+                        language='cpp')
+                parent=id
+            old_parent=self.by_id.get(doc.get('parent'))
+            if old_parent and doc['id'] in old_parent.get('links',[]):
+                old_parent['links'].remove(doc['id'])
+            doc['parent']=parent
+            self.by_id[parent].setdefault('links',[]).append(doc['id'])
     def consolidate_members(self):
         """Move fields and interface properties onto their owning reference pages."""
         removed=set(); member_targets={}
@@ -602,6 +657,14 @@ class Portal:
             for entry in [doc,*doc.get('members',[])]:
                 for piece in entry.get('descriptionParts',[]):
                     if piece.get('target') in member_targets: piece['target']=member_targets[piece['target']]
+    def link_descriptions(self):
+        """Add unique reference links to plain symbols and filenames in descriptions."""
+        for doc in self.docs:
+            for entry in [doc,*doc.get('members',[])]:
+                description=entry.get('description','')
+                parts=description_auto_parts(
+                    description, entry.get('descriptionParts'), self.docs)
+                if parts: entry['descriptionParts']=parts
     def typescript(self, data, definitions=None):
         """Add TypeDoc entries under their top-level process directory."""
         count=0; targets={}; descriptions={}; description_prefixes={}; type_sources={}
@@ -733,6 +796,7 @@ def main():
     p.group('tests','Tests','check','Tests listed from the repository.',legacy='tests.html')
     external=json.loads(subprocess.check_output(['node',str(HERE/'external-types.mjs'),str(args.typedoc)],cwd=root,text=True))
     cpp=p.cpp(args.xml)
+    p.cpp_folders()
     apply_cpp_reference_docs(p.docs,args.reference_docs)
     ts=p.typescript(json.loads(args.typedoc.read_text()),external)
     for id,filename,description in [
@@ -751,6 +815,7 @@ def main():
         p.add(stable('test',f.name),f.name,parent='tests',kind='Test · '+('Node' if f.suffix=='.js' else 'C++'),desc='Test source in tests/.',source='tests/'+f.name,sections=[section('How to run',command)],legacy='tests.html')
     if not tests: raise ValueError('No test files were found')
     p.consolidate_members()
+    p.link_descriptions()
     # Serialize as data rather than a huge TypeScript array literal. This avoids
     # compiler union expansion while retaining the Doc[] type at the API boundary.
     payload = json.dumps(p.docs, ensure_ascii=True, separators=(',', ':'))
