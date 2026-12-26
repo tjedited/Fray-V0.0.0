@@ -27,7 +27,7 @@ namespace fray
     {
         if (!_startup)
         {
-            log::engineError("Cannot start application startup before FrayManager initialization.");
+            logs::engineError("Cannot start application startup before FrayManager initialization.");
             return errors::FAILED_START;
         }
         try
@@ -40,12 +40,12 @@ namespace fray
         }
         catch (const std::logic_error& error)
         {
-            log::engineError("Cannot start application startup: %s", error.what());
+            logs::engineError("Cannot start application startup: %s", error.what());
             return errors::FAILED_START;
         }
         catch (const std::bad_alloc& error)
         {
-            log::engineError("Cannot start application startup: %s", error.what());
+            logs::engineError("Cannot start application startup: %s", error.what());
             return errors::FAILED_START;
         }
     }
@@ -206,7 +206,7 @@ namespace fray
             const auto jsonStatus = google::protobuf::util::MessageToJsonString(preferences, &payload);
             if (!jsonStatus.ok())
             {
-                log::engineError("Cannot encode restored application preferences: %s", jsonStatus.ToString().c_str());
+                logs::engineError("Cannot encode restored application preferences: %s", jsonStatus.ToString().c_str());
                 return errors::FAILED_HISTORY;
             }
             restored.set_payload(payload);
@@ -317,7 +317,7 @@ namespace fray
         {
             if (!request.style_epoch() || request.style_epoch() != epoch)
             {
-                log::engineError("Cannot apply combined style history: renderer styles are unsynchronized.");
+                logs::engineError("Cannot apply combined style history: renderer styles are unsynchronized.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Component styles have unsaved changes or are still synchronizing.");
                 return;
@@ -326,7 +326,7 @@ namespace fray
             if (application.stepApplicationStyles(request.direction() == HISTORY_DIRECTION_REDO,
                                                   selected, epoch, request.project_id(), request.style_before(), head) != errors::NONE || !head)
             {
-                log::engineError("Cannot apply combined application style history.");
+                logs::engineError("Cannot apply combined application style history.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Could not restore application style history. See the Engine log.");
                 return;
@@ -338,7 +338,7 @@ namespace fray
         {
             if (!request.workbench_epoch() || request.workbench_epoch() != epoch)
             {
-                log::engineError("Cannot apply combined style workbench history: renderer workbench is unsynchronized.");
+                logs::engineError("Cannot apply combined style workbench history: renderer workbench is unsynchronized.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Style workbench changes are unsaved or still synchronizing.");
                 return;
@@ -348,7 +348,7 @@ namespace fray
                                                           selected, epoch, request.project_id(),
                                                           request.workbench_before(), head) != errors::NONE || !head)
             {
-                log::engineError("Cannot apply combined style workbench history.");
+                logs::engineError("Cannot apply combined style workbench history.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Could not restore style workbench history. Please try again.");
                 return;
@@ -362,7 +362,7 @@ namespace fray
             if (application.stepApplicationWorkspace(request.direction() == HISTORY_DIRECTION_REDO,
                                                      selected, epoch, request.project_id(), head) != errors::NONE || !head)
             {
-                log::engineError("Cannot apply combined application workspace history.");
+                logs::engineError("Cannot apply combined application workspace history.");
                 sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                           "Could not restore application workspace history. Please try again.");
                 return;
@@ -372,7 +372,7 @@ namespace fray
         }
         if (!selected.step || selected.step->action.domain != applicationPreferencesDomain)
         {
-            log::engineError("Cannot apply combined application history: unsupported domain.");
+            logs::engineError("Cannot apply combined application history: unsupported domain.");
             sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                       "The selected application history domain cannot be restored.");
             return;
@@ -383,7 +383,7 @@ namespace fray
                 request.project_id()) != errors::NONE ||
             !changed)
         {
-            log::engineError("Cannot apply combined application history: selection is stale or unavailable.");
+            logs::engineError("Cannot apply combined application history: selection is stale or unavailable.");
             sendCombinedHistoryResult(ipc, renderer, request, std::nullopt,
                                       "Could not restore application history. Please try again.");
             return;
@@ -398,7 +398,7 @@ namespace fray
         }
         catch (const std::out_of_range&)
         {
-            log::engineError("Cannot read restored application history: store is not open.");
+            logs::engineError("Cannot read restored application history: store is not open.");
             status = errors::FAILED_HISTORY;
         }
         std::string payload;
@@ -407,7 +407,7 @@ namespace fray
             const auto json = google::protobuf::util::MessageToJsonString(preferences, &payload);
             if (!json.ok())
             {
-                log::engineError("Cannot encode restored application preferences: %s", json.ToString().c_str());
+                logs::engineError("Cannot encode restored application preferences: %s", json.ToString().c_str());
                 status = errors::FAILED_HISTORY;
             }
         }
@@ -434,7 +434,7 @@ namespace fray
     {
         const auto fail = [&ipc, renderer, request](const std::string& reason)
         {
-            log::engineError("Cannot step combined history: %s", reason.c_str());
+            logs::engineError("Cannot step combined history: %s", reason.c_str());
             sendCombinedHistoryResult(ipc, renderer, request, std::nullopt, reason);
         };
         if (!postApplication([this, &ipc, renderer, request, fail]
@@ -767,7 +767,7 @@ namespace fray
         if (result != errors::NONE || bytes.size() > 1024 * 1024 ||
             !session.ParseFromArray(bytes.data(), static_cast<int>(bytes.size())))
         {
-            log::engineError("Cannot restore projects: saved session is invalid.");
+            logs::engineError("Cannot restore projects: saved session is invalid.");
             return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
         }
         std::unordered_set<std::string> paths;
@@ -779,7 +779,7 @@ namespace fray
                 project.path().find('\0') != std::string::npos || !path.is_absolute() ||
                 !paths.insert(path.lexically_normal().string()).second)
             {
-                log::engineError("Cannot restore projects: saved project identity or path is invalid.");
+                logs::engineError("Cannot restore projects: saved project identity or path is invalid.");
                 return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
             }
             ids.insert(project.id());
@@ -787,7 +787,7 @@ namespace fray
         if ((session.projects().empty() && !session.active_id().empty()) ||
             (!session.projects().empty() && !ids.count(session.active_id())))
         {
-            log::engineError("Cannot restore projects: saved active project is invalid.");
+            logs::engineError("Cannot restore projects: saved active project is invalid.");
             return sendProjectRestoreFailure(ipc, "", errors::FAILED_LOAD_STATE);
         }
         watchProjectOpenings(ipc);
@@ -810,7 +810,7 @@ namespace fray
             }
         }))
         {
-            log::engineError("Cannot queue project restoration: application worker is stopping.");
+            logs::engineError("Cannot queue project restoration: application worker is stopping.");
             return sendProjectRestoreFailure(ipc, "", errors::FAILED_OPEN_PROJECT);
         }
         return errors::NONE;
@@ -832,7 +832,7 @@ namespace fray
             std::any_of(request.buttons().begin(), request.buttons().end(),
                         [&](const PromptButton& button) { return blank(button.label()); }))
         {
-            log::engineError("Cannot request prompt: title and labeled buttons are required.");
+            logs::engineError("Cannot request prompt: title and labeled buttons are required.");
             return false;
         }
         message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_PROMPT_REQUEST, message::MAIN_WINDOW_ID};
@@ -844,13 +844,13 @@ namespace fray
         message::InData parsed;
         if (built != errors::NONE || message::parseFrame(frame, parsed) != errors::NONE)
         {
-            log::engineError("Cannot build prompt request.");
+            logs::engineError("Cannot build prompt request.");
             return false;
         }
         std::lock_guard<std::mutex> lock(_promptMutex);
         if (_promptClosing)
         {
-            log::engineError("Cannot request prompt: application is shutting down.");
+            logs::engineError("Cannot request prompt: application is shutting down.");
             return false;
         }
         const uint64_t id = parsed.header.message_id();
@@ -876,7 +876,7 @@ namespace fray
         const auto& prefix = incoming.prefix;
         if (prefix.category != MESSAGE_CATEGORY_COMMAND)
         {
-            log::engineWarn("Cannot handle application operation: expected a command.");
+            logs::engineWarn("Cannot handle application operation: expected a command.");
             return;
         }
         if (prefix.operationId == COMMAND_QUIT)
@@ -887,10 +887,10 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_NONE ||
                 incoming.header.has_target_project() || incoming.payloadSize() != 0)
             {
-                log::engineError("Cannot request shutdown: invalid quit command.");
+                logs::engineError("Cannot request shutdown: invalid quit command.");
                 return;
             }
-            log::engineInfo("Quit requested by the UI.");
+            logs::engineInfo("Quit requested by the UI.");
             requestShutdown();
             ipc.pollShutdown();
             return;
@@ -907,7 +907,7 @@ namespace fray
                 incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.header.message_type() != MESSAGE_TYPE_NONE ||
                 incoming.header.has_target_project() || incoming.payloadSize() != 0)
             {
-                log::engineError("Cannot show loading window: invalid readiness intent.");
+                logs::engineError("Cannot show loading window: invalid readiness intent.");
                 return;
             }
             _startup->loadingReadyToShow();
@@ -920,7 +920,7 @@ namespace fray
                 incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.header.message_type() != MESSAGE_TYPE_NONE ||
                 incoming.header.has_target_project() || incoming.payloadSize() != 0)
             {
-                log::engineError("Cannot record main frame readiness: invalid announcement.");
+                logs::engineError("Cannot record main frame readiness: invalid announcement.");
                 return;
             }
             _startup->mainFrameIsReady();
@@ -935,7 +935,7 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_STARTUP_FAILURE || incoming.header.has_target_project() ||
                 !failure.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) || failure.error().empty())
             {
-                log::engineError("Cannot record startup failure: invalid announcement.");
+                logs::engineError("Cannot record startup failure: invalid announcement.");
                 return;
             }
             _startup->startupFailed(failure.error());
@@ -955,15 +955,15 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_WINDOW_SIZES ||
                 !sizes.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
             {
-                log::engineError("Cannot save window sizes: invalid message.");
+                logs::engineError("Cannot save window sizes: invalid message.");
                 return;
             }
             if (!postApplication([this, sizes]
             {
                 if (saveWindowSizes(sizes) != errors::NONE)
-                    log::engineError("Cannot persist window sizes.");
+                    logs::engineError("Cannot persist window sizes.");
             }))
-                log::engineError("Cannot save window sizes: application worker is stopping.");
+                logs::engineError("Cannot save window sizes: application worker is stopping.");
             return;
         }
         if (prefix.operationId == COMMAND_COMPONENT_VARIANTS_REQUEST)
@@ -981,7 +981,7 @@ namespace fray
                 (request.save() ? (request.edit() == 0 || request.epoch() == 0)
                                 : (!request.before().empty() || request.epoch() != 0)))
             {
-                log::engineError("Cannot handle component variants: invalid request.");
+                logs::engineError("Cannot handle component variants: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
@@ -1013,7 +1013,7 @@ namespace fray
                 deliver(result);
             }))
             {
-                log::engineError("Cannot handle component variants: application worker is stopping.");
+                logs::engineError("Cannot handle component variants: application worker is stopping.");
                 ComponentVariants result;
                 result.set_save(request.save());
                 result.set_edit(request.edit());
@@ -1039,7 +1039,7 @@ namespace fray
                                    !request.drafts_before().empty() || !request.drafts().empty() ||
                                    request.style_edit() != 0 || !request.styles_before().empty() || !request.styles().empty())))
             {
-                log::engineError("Cannot handle style workbench: invalid request.");
+                logs::engineError("Cannot handle style workbench: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
@@ -1051,12 +1051,12 @@ namespace fray
                                                       request.styles_before(), request.styles())
                     : errors::NONE;
                 if (result != errors::NONE)
-                    log::engineError("Cannot update style workbench: %s", errors::description(result));
+                    logs::engineError("Cannot update style workbench: %s", errors::description(result));
                 sendStyleWorkbench(*this, ipc, renderer, request.edit(), result == errors::NONE ? "" :
                     "Could not save the style workbench.", request.snapshot_id(), request.style_edit());
             }))
             {
-                log::engineError("Cannot handle style workbench: application worker is stopping.");
+                logs::engineError("Cannot handle style workbench: application worker is stopping.");
                 sendStyleWorkbench(*this, ipc, renderer, request.edit(),
                                    "Style workbench is unavailable during shutdown.", request.snapshot_id(), request.style_edit());
             }
@@ -1075,7 +1075,7 @@ namespace fray
                                 : (request.edit() != 0 || request.epoch() != 0 ||
                                    !request.before().empty() || !request.layout().empty())))
             {
-                log::engineError("Cannot handle application workspace: invalid request.");
+                logs::engineError("Cannot handle application workspace: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
@@ -1084,12 +1084,12 @@ namespace fray
                 const F_err result = request.save()
                     ? recordApplicationWorkspace(request.before(), request.layout(), request.epoch()) : errors::NONE;
                 if (result != errors::NONE)
-                    log::engineError("Cannot update application workspace: %s", errors::description(result));
+                    logs::engineError("Cannot update application workspace: %s", errors::description(result));
                 sendApplicationWorkspace(*this, ipc, renderer, request.edit(), result == errors::NONE ? "" :
                     "Could not save the application workspace. The saved workspace has been reloaded.");
             }))
             {
-                log::engineError("Cannot handle application workspace: application worker is stopping.");
+                logs::engineError("Cannot handle application workspace: application worker is stopping.");
                 sendApplicationWorkspace(*this, ipc, renderer, request.edit(),
                                          "Application workspace is unavailable during shutdown.");
             }
@@ -1110,7 +1110,7 @@ namespace fray
                 (!changing && (incoming.header.payload_type() != PAYLOAD_TYPE_NONE ||
                                incoming.header.message_type() != MESSAGE_TYPE_NONE || incoming.payloadSize() != 0)))
             {
-                log::engineError("Cannot handle application preferences: invalid request.");
+                logs::engineError("Cannot handle application preferences: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
@@ -1125,7 +1125,7 @@ namespace fray
                         : changeApplicationPreferences(change);
                 }
                 if (result != errors::NONE)
-                    log::engineError("Cannot update application preferences: %s", errors::description(result));
+                    logs::engineError("Cannot update application preferences: %s", errors::description(result));
                 sendApplicationPreferences(*this, ipc, renderer, result == errors::NONE ? "" :
                     "Could not update application preferences. See the Engine log.");
                 if (result == errors::NONE && changing && change.change_case() == ApplicationPreferenceChange::kDatabasePath &&
@@ -1136,7 +1136,7 @@ namespace fray
                 }
             }))
             {
-                log::engineError("Cannot handle application preferences: application worker is stopping.");
+                logs::engineError("Cannot handle application preferences: application worker is stopping.");
                 sendApplicationPreferences(*this, ipc, renderer, "Application preferences are unavailable during shutdown.");
             }
             return;
@@ -1151,7 +1151,7 @@ namespace fray
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 (request.direction() != HISTORY_DIRECTION_UNDO && request.direction() != HISTORY_DIRECTION_REDO))
             {
-                log::engineError("Cannot step application history: invalid request.");
+                logs::engineError("Cannot step application history: invalid request.");
                 return;
             }
             const auto renderer = prefix.senderId;
@@ -1167,7 +1167,7 @@ namespace fray
                     (!request.workbench_epoch() && !request.workbench_before().empty()) ||
                     (request.project_id().empty() && request.from_revision() != 0))
                 {
-                    log::engineError("Cannot step combined history: invalid request.");
+                    logs::engineError("Cannot step combined history: invalid request.");
                     return;
                 }
                 stepCombinedHistory(request, ipc, renderer);
@@ -1176,7 +1176,7 @@ namespace fray
             if (request.domain() != applicationPreferencesDomain || request.from_revision() != 0 ||
                 !request.project_id().empty() || request.request_id() != 0)
             {
-                log::engineError("Cannot step application history: invalid request.");
+                logs::engineError("Cannot step application history: invalid request.");
                 return;
             }
             const bool redo = request.direction() == HISTORY_DIRECTION_REDO;
@@ -1196,13 +1196,13 @@ namespace fray
                     }
                     catch (const std::out_of_range&)
                     {
-                        log::engineError("Cannot read application history: store is not open.");
+                        logs::engineError("Cannot read application history: store is not open.");
                         status = errors::FAILED_HISTORY;
                     }
                 }
                 if (status != errors::NONE)
                 {
-                    log::engineError("Cannot step application preferences history: %s", errors::description(status));
+                    logs::engineError("Cannot step application preferences history: %s", errors::description(status));
                     sendApplicationPreferences(*this, ipc, renderer, "Could not restore application preferences. See the Engine log.");
                     return;
                 }
@@ -1217,7 +1217,7 @@ namespace fray
                 sendApplicationPreferences(*this, ipc, renderer);
             }))
             {
-                log::engineError("Cannot step application preferences history: application worker is stopping.");
+                logs::engineError("Cannot step application preferences history: application worker is stopping.");
                 sendApplicationPreferences(*this, ipc, renderer, "Application preferences are unavailable during shutdown.");
             }
             return;
@@ -1228,7 +1228,7 @@ namespace fray
                 prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
                 incoming.header.payload_type() != PAYLOAD_TYPE_NONE || incoming.payloadSize() != 0)
             {
-                log::engineError("Cannot request project closing statuses: invalid request.");
+                logs::engineError("Cannot request project closing statuses: invalid request.");
                 return;
             }
             setClosingNotifier([this, &ipc](const ProjectClosingStatuses& statuses)
@@ -1261,14 +1261,14 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_PROMPT_RESPONSE ||
                 !response.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
             {
-                log::engineError("Cannot handle prompt response: invalid sender or payload.");
+                logs::engineError("Cannot handle prompt response: invalid sender or payload.");
                 return;
             }
             std::lock_guard<std::mutex> lock(_promptMutex);
             const auto found = _pendingPrompts.find(response.request_id());
             if (found == _pendingPrompts.end() || found->second.completed)
             {
-                log::engineError("Cannot handle prompt response: unknown request.");
+                logs::engineError("Cannot handle prompt response: unknown request.");
                 return;
             }
             const auto& request = found->second.request;
@@ -1278,7 +1278,7 @@ namespace fray
                 ((response.dismissed() && request.has_dismissible() && !request.dismissible()) ||
                  (!response.dismissed() && !validChoice)))
             {
-                log::engineError("Cannot handle prompt response: invalid choice.");
+                logs::engineError("Cannot handle prompt response: invalid choice.");
                 return;
             }
             found->second.response = std::move(response);
@@ -1303,7 +1303,7 @@ namespace fray
                 prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId != message::MAIN_WINDOW_ID ||
                 incoming.header.has_target_project() || !parsed || id.empty() || id.find('\0') != std::string::npos)
             {
-                log::engineError("Cannot handle project preferences: invalid request.");
+                logs::engineError("Cannot handle project preferences: invalid request.");
                 return;
             }
             watchRenames(ipc);
@@ -1341,7 +1341,7 @@ namespace fray
                                 changed = project.set("project.preferences.packageOnClose", change.package_on_close());
                             if (changed != errors::NONE)
                             {
-                                log::engineError("Cannot update project preferences: %s", errors::description(changed));
+                                logs::engineError("Cannot update project preferences: %s", errors::description(changed));
                                 ipc.sendBuilt(projectPreferencesFrame(id, "", false,
                                     "Could not update project preferences. See the Engine log."));
                                 return;
@@ -1361,7 +1361,7 @@ namespace fray
             }
             if (result != errors::NONE)
             {
-                log::engineError("Cannot update project preferences: project is not active or unavailable.");
+                logs::engineError("Cannot update project preferences: project is not active or unavailable.");
                 ipc.sendBuilt(projectPreferencesFrame(id, "", false, "The active project is unavailable."));
             }
             return;
@@ -1377,7 +1377,7 @@ namespace fray
             if (prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN &&
                 prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER)
             {
-                log::engineError("Cannot create project: unsupported sender.");
+                logs::engineError("Cannot create project: unsupported sender.");
                 return;
             }
             const OpeningOrigin requestOrigin{prefix.senderKind, prefix.senderId, incoming.header.message_id(), true};
@@ -1388,7 +1388,7 @@ namespace fray
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 !ProjectCreateChoice_IsValid(request.choice()))
             {
-                log::engineError("Cannot create project: invalid request.");
+                logs::engineError("Cannot create project: invalid request.");
                 sendProjectOpenResult(ipc, requestOrigin, "", errors::INVALID_MESSAGE);
                 return;
             }
@@ -1397,7 +1397,7 @@ namespace fray
             if (path.find('\0') != std::string::npos || !target.is_absolute() ||
                 !ProjectManager::validProjectName(target.filename().string()))
             {
-                log::engineError("Cannot create project: invalid absolute path.");
+                logs::engineError("Cannot create project: invalid absolute path.");
                 sendProjectOpenResult(ipc, requestOrigin, path, errors::INVALID_MESSAGE);
                 return;
             }
@@ -1424,7 +1424,7 @@ namespace fray
                     sendProjectOpenResult(ipc, origin, path, result);
             }))
             {
-                log::engineError("Cannot create project: application thread is shutting down.");
+                logs::engineError("Cannot create project: application thread is shutting down.");
                 sendProjectOpenResult(ipc, origin, path, errors::FAILED_OPEN_PROJECT);
             }
             return;
@@ -1448,7 +1448,9 @@ namespace fray
         if (prefix.destinationKind == PROCESS_KIND_MULTICAST)
             *entry.mutable_recipients() = incoming.header.recipients();
         if (incoming.header.has_target_project())
-            entry.set_project(logProjectIdentity(incoming.header.target_project()));
+            toProtoSource(
+                projectLogSource(logProjectIdentity(incoming.header.target_project())),
+                *entry.mutable_source());
         const std::string& name = Command_Name(static_cast<int>(prefix.operationId));
         entry.set_title(name.empty() ? "COMMAND_" + std::to_string(prefix.operationId) : name);
         entry.set_detail(std::string("From ") + message::processName(prefix.senderKind) + " to " +
@@ -1491,7 +1493,7 @@ namespace fray
             stored.uid = entry.uid();
             stored.process = static_cast<int>(incoming.prefix.senderKind);
             stored.level = "INF";
-            stored.project = entry.project();
+            stored.source = fromProtoSource(entry.source());
             stored.kind = LOG_ENTRY_KIND_COMMAND;
             stored.destination = static_cast<int>(incoming.prefix.destinationKind);
             stored.operation = incoming.prefix.operationId;
@@ -1532,7 +1534,7 @@ namespace fray
             !notification.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
             notification.title().empty())
         {
-            log::engineError("Invalid notification from %s.", message::processName(incoming.prefix.senderKind));
+            logs::engineError("Invalid notification from %s.", message::processName(incoming.prefix.senderKind));
             return;
         }
         addNotification(
@@ -1568,7 +1570,9 @@ namespace fray
         entry.set_kind(CONSOLE_ENTRY_KIND_NOTIFICATION);
         entry.set_sender(sender);
         entry.set_destination(destination);
-        entry.set_project(project);
+        toProtoSource(
+            project.empty() ? logs::LogSource{} : projectLogSource(project),
+            *entry.mutable_source());
         entry.set_title(title);
         entry.set_detail(description);
         entry.set_severity(severity);
@@ -1579,7 +1583,7 @@ namespace fray
             stored.process = static_cast<int>(sender);
             stored.level = severity == NOTIFICATION_SEVERITY_ERROR ? "ERR"
                          : severity == NOTIFICATION_SEVERITY_WARNING ? "WRN" : "INF";
-            stored.project = entry.project();
+            stored.source = fromProtoSource(entry.source());
             stored.kind = LOG_ENTRY_KIND_NOTIFICATION;
             stored.operation = static_cast<std::uint64_t>(severity);
             stored.text = title + (description.empty() ? "" : "\n" + description);
@@ -1611,7 +1615,7 @@ namespace fray
             !receipt.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
             receipt.uid().empty())
         {
-            log::engineError("Invalid receipt from %s.", message::processName(incoming.prefix.senderKind));
+            logs::engineError("Invalid receipt from %s.", message::processName(incoming.prefix.senderKind));
             return;
         }
         const std::string project = incoming.header.has_target_project()
@@ -1622,7 +1626,7 @@ namespace fray
             stored.uid = identity::hex(incoming.prefix.uid);
             stored.process = static_cast<int>(incoming.prefix.senderKind);
             stored.level = "INF";
-            stored.project = project;
+            stored.source = project.empty() ? logs::LogSource{} : projectLogSource(project);
             stored.kind = LOG_ENTRY_KIND_RECEIPT;
             stored.destination = static_cast<int>(receipt.destination());
             stored.operation = receipt.operation();
@@ -1642,7 +1646,9 @@ namespace fray
         fallback.set_kind(CONSOLE_ENTRY_KIND_COMMAND);
         fallback.set_sender(receipt.sender());
         fallback.set_destination(receipt.destination());
-        fallback.set_project(project);
+        toProtoSource(
+            project.empty() ? logs::LogSource{} : projectLogSource(project),
+            *fallback.mutable_source());
         const std::string& name = Command_Name(static_cast<int>(receipt.operation()));
         fallback.set_title(name.empty() ? "COMMAND_" + std::to_string(receipt.operation()) : name);
         fallback.set_detail(std::string("From ") + message::processName(receipt.sender()) + " to " +
@@ -1706,7 +1712,7 @@ namespace fray
             stored.process = static_cast<int>(prefix.senderKind);
             stored.level = entry.level();
             stored.thread = entry.thread();
-            stored.project = entry.project();
+            stored.source = fromProtoSource(entry.source());
             stored.text = entry.text();
             stored.consoleVisible = message::wantsConsole(incoming.header.flags());
             const bool includeLoading = prefix.senderKind == PROCESS_KIND_ELECTRON_MAIN ||
@@ -1725,8 +1731,8 @@ namespace fray
             query.processes.push_back(process);
         for (const auto& level : request.levels())
             query.levels.push_back(level);
-        query.filterProject = request.has_project();
-        query.project = request.project();
+        if (request.has_source())
+            query.source = fromProtoSource(request.source());
         query.contains = request.contains();
         query.consoleOnly = true;
         const logs::Page page = _logManager->page(query);

@@ -18,7 +18,7 @@ export function setSink(next: Sink | undefined): void {
 
 /** Prints a renderer log line and forwards it once when a sink is installed. @param level Short severity label. @param message Log text. @sideEffects Writes to the matching console method and may synchronously invoke the sink. */
 function printf(level: string, message: string): void {
-  const print = level === 'ERR' || level === 'FTL' ? console.error : level === 'WRN' ? console.warn : console.info;
+  const print = level === 'ERR' ? console.error : level === 'WRN' ? console.warn : console.info;
   print(`[RND] [${level}] ${message}`);
   if (sink && !inSink) {
     inSink = true;
@@ -38,5 +38,3 @@ export const electronInfo = (message: string): void => printf('INF', message);
 export const electronWarn = (message: string): void => printf('WRN', message);
 /** Logs a renderer error. @param message Text to print and forward. @sideEffects Prints locally and forwards through the configured sink. */
 export const electronError = (message: string): void => printf('ERR', message);
-/** Logs a fatal renderer error. @param message Text to print and forward. @sideEffects Prints locally and forwards through the configured sink. */
-export const electronFatal = (message: string): void => printf('FTL', message);

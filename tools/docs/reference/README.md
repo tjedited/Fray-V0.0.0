@@ -44,8 +44,9 @@ portal's usual `title` and `body` fields, with optional `code`, `language` and
 description. The generator fails on unknown symbols, ambiguous overloads, unknown
 parameters, duplicate entries or invalid data rather than silently dropping docs.
 Use `[label](ref:Exact symbol title)` in descriptions or Markdown sections to link
-to another reference entry; the generator resolves it and rejects missing or
-ambiguous titles.
+to another reference entry. For overloaded symbols, add `|Exact generated signature`
+after the title. The generator resolves the target and rejects missing or ambiguous
+references.
 
 The generated reference is rebuilt in CI by the existing documentation workflow;
 no separate publishing step is needed.

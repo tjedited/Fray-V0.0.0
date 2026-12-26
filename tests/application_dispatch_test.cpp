@@ -651,7 +651,7 @@ int main(
     app.requestCloseProject(first, false, [&](const std::string&, F_err result, bool)
     {
         assert(result == fray::errors::NONE);
-        fray::log::engineInfo("First project queue marker.");
+        fray::logs::engineInfo("First project queue marker.");
         firstClosed.set_value();
     });
     assert(firstDone.wait_for(10s) == std::future_status::ready);
@@ -664,7 +664,7 @@ int main(
     app.requestCloseProject(second, false, [&](const std::string&, F_err result, bool)
     {
         assert(result == fray::errors::NONE);
-        fray::log::engineInfo("Second project queue marker.");
+        fray::logs::engineInfo("Second project queue marker.");
         secondClosed.set_value();
     });
     assert(secondDone.wait_for(10s) == std::future_status::ready);
@@ -727,7 +727,7 @@ int main(
     for (int i = 0; i < 500; ++i)
     {
         const auto text = "shutdown-log-" + std::to_string(i);
-        app.recordEngineLog("INF", 0, "", text.c_str(), nullptr);
+        app.recordEngineLog("INF", 0, {}, text.c_str(), nullptr);
     }
     auto shuttingDown = std::async(std::launch::async, [&] { ipc.reset(); });
     assert(shuttingDown.wait_for(100ms) == std::future_status::timeout);

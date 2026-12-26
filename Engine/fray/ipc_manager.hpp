@@ -25,7 +25,7 @@
 #include <limits>
 #include <string>
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "message.hpp"
 #include "message_router.hpp"
 #include "neighbor_monitor.hpp"
@@ -178,7 +178,7 @@ namespace fray
             {
                 // Port 0 asks the OS for a free port; read back the one it chose.
                 _port = _acceptor.local_endpoint().port();
-                fray::log::engineInfo("Constructed server on port %d.", _port);
+                fray::logs::engineInfo("Constructed server on port %d.", _port);
             }
 
             /**
@@ -189,7 +189,7 @@ namespace fray
              */
             ~TCPServer()
             {
-                fray::log::engineInfo("Destroyed TCPServer on port %d.", _port);
+                fray::logs::engineInfo("Destroyed TCPServer on port %d.", _port);
             }
 
             /**
@@ -247,7 +247,7 @@ namespace fray
             {
                 if (!session || !frame)
                 {
-                    fray::log::engineError("Cannot send a message without a session and frame.");
+                    fray::logs::engineError("Cannot send a message without a session and frame.");
                     return;
                 }
                 write(std::move(session), std::move(frame));
@@ -342,7 +342,7 @@ namespace fray
                 {
                     const F_ulong id = command == routing::MonitorCommand::probe ? COMMAND_REQUEST_READY : COMMAND_PING;
                     if (command == routing::MonitorCommand::probe)
-                        fray::log::engineInfo("Sending readiness probe to %s.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
+                        fray::logs::engineInfo("Sending readiness probe to %s.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
                     message::FrameOptions options{neighbor.first, id, neighbor.second};
                     options.flags = message::SILENT_FLAGS;
                     sendBuilt(options);
@@ -356,7 +356,7 @@ namespace fray
                         if (_outgoing.markReady(neighbor) &&
                             (previous == routing::NeighborState::suspect || previous == routing::NeighborState::degraded ||
                              previous == routing::NeighborState::down))
-                            fray::log::engineInfo("%s recovered and is ready.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
+                            fray::logs::engineInfo("%s recovered and is ready.", message::processInstanceName(neighbor.first, neighbor.second).c_str());
                     }
                     else
                     {
@@ -374,7 +374,7 @@ namespace fray
                         const char *name = state == routing::NeighborState::suspect ? "SUSPECT" :
                             state == routing::NeighborState::degraded ? "DEGRADED" :
                             state == routing::NeighborState::down ? "DOWN" : "UNREACHABLE";
-                        fray::log::engineWarn("%s is %s.", message::processName(neighbor.first), name);
+                        fray::logs::engineWarn("%s is %s.", message::processName(neighbor.first), name);
                     }
                     if (state == routing::NeighborState::ready)
                         _application->observeStartupReadiness(neighbor.first, neighbor.second, true);
@@ -467,7 +467,7 @@ namespace fray
             {
                 if (_initialized || _finished || !_application || (!_threads && !_useOwnedThreads))
                 {
-                    fray::log::engineError("IPC cannot initialize without its application and thread manager.");
+                    fray::logs::engineError("IPC cannot initialize without its application and thread manager.");
                     return errors::FAILED_START;
                 }
                 if (_useOwnedThreads)
@@ -478,13 +478,13 @@ namespace fray
                     }
                     catch (const std::bad_alloc& error)
                     {
-                        fray::log::engineError("Cannot initialize IPCManager: %s", error.what());
+                        fray::logs::engineError("Cannot initialize IPCManager: %s", error.what());
                         return errors::FAILED_START;
                     }
                     _threads = _ownedThreads.get();
                 }
                 _initialized = true;
-                fray::log::engineInfo("Constructed IPCManager.");
+                fray::logs::engineInfo("Constructed IPCManager.");
                 return errors::NONE;
             }
 
@@ -535,7 +535,7 @@ namespace fray
                 }
                 _application->stopStartup();
                 _servers.clear();
-                fray::log::engineInfo("Shutting down IPCManager.");
+                fray::logs::engineInfo("Shutting down IPCManager.");
                 if (!_started && _application->isInitialized())
                     _application->stopConsoleDelivery();
                 _messages.shutdown();
@@ -557,7 +557,7 @@ namespace fray
             {
                 if (!_initialized || _finished)
                 {
-                    fray::log::engineError("Cannot create a server before IPC initialization or after shutdown.");
+                    fray::logs::engineError("Cannot create a server before IPC initialization or after shutdown.");
                     return errors::FAILED_CREATE_TCP_SERVER;
                 }
                 try
@@ -571,12 +571,12 @@ namespace fray
                 }
                 catch (const boost::system::system_error& error)
                 {
-                    fray::log::engineError("Cannot create TCP server: %s", error.what());
+                    fray::logs::engineError("Cannot create TCP server: %s", error.what());
                     return errors::FAILED_CREATE_TCP_SERVER;
                 }
                 catch (const std::bad_alloc& error)
                 {
-                    fray::log::engineError("Cannot allocate TCP server: %s", error.what());
+                    fray::logs::engineError("Cannot allocate TCP server: %s", error.what());
                     return errors::FAILED_CREATE_TCP_SERVER;
                 }
             }
@@ -600,7 +600,7 @@ namespace fray
                 // Stop io_context when no servers remain.
                 if (_servers.empty())
                 {
-                    fray::log::engineInfo("No servers remaining; stopping io_context.");
+                    fray::logs::engineInfo("No servers remaining; stopping io_context.");
                     _monitorTimer.cancel();
                     _shutdownTimer.cancel();
                     _io.stop();
@@ -618,7 +618,7 @@ namespace fray
             {
                 if (!_initialized || _finished)
                 {
-                    fray::log::engineError("Cannot start IPC before initialization or after shutdown.");
+                    fray::logs::engineError("Cannot start IPC before initialization or after shutdown.");
                     return;
                 }
                 if (_started)
@@ -667,7 +667,7 @@ namespace fray
                     if (error == boost::asio::error::operation_aborted) return;
                     if (error)
                     {
-                        fray::log::engineError("Monitor timer failed: %s", error.message().c_str());
+                        fray::logs::engineError("Monitor timer failed: %s", error.message().c_str());
                         return;
                     }
                     _messages.post([this] { _outgoing.sweep(); _monitor.tick(); advanceShutdown(); });
@@ -743,14 +743,14 @@ namespace fray
                     if (result != errors::NONE)
                     {
                         _shutdownCommandSent = false;
-                        fray::log::engineError("Cannot build Engine close command: %s", errors::description(result));
+                        fray::logs::engineError("Cannot build Engine close command: %s", errors::description(result));
                         return;
                     }
                     message::InData parsed;
                     if (message::parseFrame(frame, parsed) != errors::NONE)
                     {
                         _shutdownCommandSent = false;
-                        fray::log::engineError("Cannot parse Engine close command.");
+                        fray::logs::engineError("Cannot parse Engine close command.");
                         return;
                     }
                     const Frame identified = identify(frame, parsed.prefix);
@@ -767,7 +767,7 @@ namespace fray
                 }))
                 {
                     _shutdownCommandSent = false;
-                    fray::log::engineError("Cannot queue Engine close command: message thread is stopped.");
+                    fray::logs::engineError("Cannot queue Engine close command: message thread is stopped.");
                 }
             }
 
@@ -786,7 +786,7 @@ namespace fray
                     return;
                 if (!_initialized || !_started)
                 {
-                    fray::log::engineError("Cannot wait for IPC before its workers have started.");
+                    fray::logs::engineError("Cannot wait for IPC before its workers have started.");
                     return;
                 }
                 {
@@ -836,17 +836,17 @@ namespace fray
             {
                 if (!_initialized)
                 {
-                    fray::log::engineError("Cannot send a message before IPC initialization.");
+                    fray::logs::engineError("Cannot send a message before IPC initialization.");
                     return false;
                 }
                 if (!frame)
                 {
-                    fray::log::engineError("Cannot send an empty frame pointer.");
+                    fray::logs::engineError("Cannot send an empty frame pointer.");
                     return false;
                 }
                 if (!_messages.post([this, frame = std::move(frame)]() { route(frame); }))
                 {
-                    fray::log::engineError("Cannot send message: message thread is shutting down.");
+                    fray::logs::engineError("Cannot send message: message thread is shutting down.");
                     return false;
                 }
                 return true;
@@ -867,7 +867,7 @@ namespace fray
                 const F_err err = message::FrameBuilder{}.build(options, frame);
                 if (err != errors::NONE)
                 {
-                    fray::log::engineError("Cannot build message: %s", errors::description(err));
+                    fray::logs::engineError("Cannot build message: %s", errors::description(err));
                     return;
                 }
                 send(std::move(frame));
@@ -910,12 +910,12 @@ namespace fray
                 }
                 catch (const std::runtime_error& error)
                 {
-                    fray::log::engineError("Cannot assign message UID: %s", error.what());
+                    fray::logs::engineError("Cannot assign message UID: %s", error.what());
                     return frame;
                 }
                 catch (const std::bad_alloc& error)
                 {
-                    fray::log::engineError("Cannot assign message UID: %s", error.what());
+                    fray::logs::engineError("Cannot assign message UID: %s", error.what());
                     return frame;
                 }
             }
@@ -936,7 +936,7 @@ namespace fray
                 if (prefix.destinationId != 0 || message::isControl(prefix) ||
                     !message::validMulticastRecipients(incoming.header))
                 {
-                    fray::log::engineError("Cannot route multicast: invalid recipient list or control operation.");
+                    fray::logs::engineError("Cannot route multicast: invalid recipient list or control operation.");
                     return;
                 }
                 bool engine = false;
@@ -950,7 +950,7 @@ namespace fray
                         remote = true;
                     else
                     {
-                        fray::log::engineError("Cannot route multicast: unsupported recipient %d:%u.",
+                        fray::logs::engineError("Cannot route multicast: unsupported recipient %d:%u.",
                             static_cast<int>(recipient.kind()), recipient.id());
                         return;
                     }
@@ -981,7 +981,7 @@ namespace fray
                         message::InData confirmation;
                         if (message::FrameBuilder{}.build(options, frame) != errors::NONE ||
                             message::parseFrame(frame, confirmation) != errors::NONE)
-                            fray::log::engineError("Cannot build Engine multicast receipt.");
+                            fray::logs::engineError("Cannot build Engine multicast receipt.");
                         else
                         {
                             confirmation.frame = identify(frame, confirmation.prefix);
@@ -996,13 +996,13 @@ namespace fray
                     else if (message::isNotice(prefix, MSG_RECEIPT))
                         _application->handleReceipt(local, *this);
                     else
-                        fray::log::engineWarn("Cannot handle multicast protocol message: unknown id=%u.", prefix.operationId);
+                        fray::logs::engineWarn("Cannot handle multicast protocol message: unknown id=%u.", prefix.operationId);
                 }
                 if (remote && !_outgoing.send({PROCESS_KIND_ELECTRON_MAIN, 0}, incoming.frame, incoming.header.ttl_ms()) &&
                     !message::isCommand(prefix, COMMAND_LOG_ENTRY))
                 {
-                    fray::log::ConsoleSuppression suppressConsole;
-                    fray::log::engineInfo("Electron Main is not ready; the multicast message is waiting.");
+                    fray::logs::ConsoleSuppression suppressConsole;
+                    fray::logs::engineInfo("Electron Main is not ready; the multicast message is waiting.");
                 }
             }
 
@@ -1024,7 +1024,7 @@ namespace fray
                 const F_err err = message::parseFrame(frame, outgoing);
                 if (err != fray::errors::NONE)
                 {
-                    fray::log::engineError("Cannot send message: %s", fray::errors::description(err));
+                    fray::logs::engineError("Cannot send message: %s", fray::errors::description(err));
                     return;
                 }
                 const Frame identified = identify(frame, outgoing.prefix);
@@ -1051,8 +1051,8 @@ namespace fray
                 else if (!_outgoing.send({prefix.destinationKind, prefix.destinationId}, identified, outgoing.header.ttl_ms()) &&
                          !message::isCommand(prefix, COMMAND_LOG_ENTRY)) // a log line about a log line would never end
                 {
-                    fray::log::ConsoleSuppression suppressConsole;
-                    fray::log::engineInfo("%s is not ready; the message is waiting.",
+                    fray::logs::ConsoleSuppression suppressConsole;
+                    fray::logs::engineInfo("%s is not ready; the message is waiting.",
                         message::processInstanceName(prefix.destinationKind, prefix.destinationId).c_str());
                 }
             }
@@ -1103,7 +1103,7 @@ namespace fray
                     _application->observeStartupReadiness(sender.first, sender.second, _outgoing.isReady(sender));
                     if (!wasReady && _outgoing.isReady(sender))
                     {
-                        fray::log::engineInfo("%s is connected to the Engine.",
+                        fray::logs::engineInfo("%s is connected to the Engine.",
                             message::processInstanceName(prefix.senderKind, prefix.senderId).c_str());
                         sendReady(prefix.senderKind, prefix.senderId);
                     }
@@ -1141,7 +1141,7 @@ namespace fray
                         incoming.header.message_type() != MESSAGE_TYPE_HEALTH_REPORT ||
                         !report.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
                     {
-                        fray::log::engineError("Invalid health report from %s.", message::processName(prefix.senderKind));
+                        fray::logs::engineError("Invalid health report from %s.", message::processName(prefix.senderKind));
                     }
                     else
                     {
@@ -1176,7 +1176,7 @@ namespace fray
                     F_err err = message::decodePrefix(frame->data(), frame->size(), prefix);
                     if (err != fray::errors::NONE)
                     {
-                        fray::log::engineError("Message processing failed: %s", fray::errors::description(err));
+                        fray::logs::engineError("Message processing failed: %s", fray::errors::description(err));
                         return;
                     }
                     const bool multicast = prefix.destinationKind == PROCESS_KIND_MULTICAST;
@@ -1188,7 +1188,7 @@ namespace fray
                     message::InData incoming;
                     err = message::parseFrame(frame, incoming);
                     if (err != fray::errors::NONE)
-                        fray::log::engineError("Message processing failed: %s", fray::errors::description(err));
+                        fray::logs::engineError("Message processing failed: %s", fray::errors::description(err));
                     else
                     {
                         incoming.frame = identify(incoming.frame, incoming.prefix);
@@ -1220,9 +1220,9 @@ namespace fray
                         else if (message::isNotice(prefix, MSG_RECEIPT))
                             _application->handleReceipt(incoming, *this);
                         else if (prefix.category == MESSAGE_CATEGORY_MESSAGE && !message::isNotice(prefix, MSG_READY))
-                            fray::log::engineWarn("Cannot handle protocol message: unknown id=%u.", prefix.operationId);
+                            fray::logs::engineWarn("Cannot handle protocol message: unknown id=%u.", prefix.operationId);
                     } }))
-                    fray::log::engineError("Cannot queue message: message thread is shutting down.");
+                    fray::logs::engineError("Cannot queue message: message thread is shutting down.");
             }
         };
 
@@ -1242,7 +1242,7 @@ namespace fray
         if (_stopped || !_accepting) return;
         if (!ec)
         {
-            fray::log::engineInfo("Client connected.");
+            fray::logs::engineInfo("Client connected.");
             auto session = std::make_shared<boost::asio::ip::tcp::socket>(std::move(sock));
             _sessions.insert(session);
             if (_connectionHandler)
@@ -1268,7 +1268,7 @@ namespace fray
                     if (ec)
                     {
                         if ((ec != boost::asio::error::eof || bytesRead != 0) && ec != boost::asio::error::operation_aborted)
-                            fray::log::engineError("Failed to read message prefix: %s", ec.message().c_str());
+                            fray::logs::engineError("Failed to read message prefix: %s", ec.message().c_str());
                         closeSession(session);
                         return;
                     }
@@ -1277,13 +1277,13 @@ namespace fray
                     const F_err err = message::decodePrefix(prefixBytes->data(), prefixBytes->size(), prefix);
                     if (err != errors::NONE)
                     {
-                        fray::log::engineError("Invalid message prefix: %s", errors::description(err));
+                        fray::logs::engineError("Invalid message prefix: %s", errors::description(err));
                         closeSession(session);
                         return;
                     }
                     if (prefix.headerLength > static_cast<F_ulong>(std::numeric_limits<int>::max()))
                     {
-                        fray::log::engineError("Message header exceeds the protobuf size limit.");
+                        fray::logs::engineError("Message header exceeds the protobuf size limit.");
                         closeSession(session);
                         return;
                     }
@@ -1299,7 +1299,7 @@ namespace fray
                             if (ec2)
                             {
                                 if (ec2 != boost::asio::error::operation_aborted)
-                                    fray::log::engineError("Failed to read message body: %s", ec2.message().c_str());
+                                    fray::logs::engineError("Failed to read message body: %s", ec2.message().c_str());
                                 closeSession(session);
                                 return;
                             }
@@ -1349,7 +1349,7 @@ namespace fray
                     if (ec)
                     {
                         if (ec != boost::asio::error::operation_aborted)
-                            fray::log::engineError("Failed to write message: %s", ec.message().c_str());
+                            fray::logs::engineError("Failed to write message: %s", ec.message().c_str());
                         closeSession(session);
                         return;
                     }
@@ -1389,7 +1389,7 @@ namespace fray
                 return;
             _draining = true;
             if (_sessions.empty())
-                fray::log::engineWarn("No clients are connected to receive the Engine close command on port %d.", _port);
+                fray::logs::engineWarn("No clients are connected to receive the Engine close command on port %d.", _port);
             _accepting = false;
             boost::system::error_code ec;
             _acceptor.cancel(ec);
@@ -1401,9 +1401,9 @@ namespace fray
                 if (error == boost::asio::error::operation_aborted)
                     return;
                 if (error)
-                    fray::log::engineError("Cannot monitor socket drain: %s", error.message().c_str());
+                    fray::logs::engineError("Cannot monitor socket drain: %s", error.message().c_str());
                 else
-                    fray::log::engineWarn("Socket writes did not drain before the shutdown deadline.");
+                    fray::logs::engineWarn("Socket writes did not drain before the shutdown deadline.");
                 stop();
             });
             stopIfDrained();
@@ -1433,7 +1433,7 @@ namespace fray
             _sessions.clear();
             _outgoing.clear();
 
-            fray::log::engineInfo("Stopped TCPServer on port %d.", _port);
+            fray::logs::engineInfo("Stopped TCPServer on port %d.", _port);
 
             if (_manager)
                 _manager->removeTCPServer(_port);

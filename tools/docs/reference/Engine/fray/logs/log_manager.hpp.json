@@ -1,0 +1,494 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::logs::LogManager::stop",
+      "kind": "function",
+      "description": "Detaches Engine capture and drains the application log worker. All log-producing threads must be stopped and joined before this call so recorder delivery and queued persistence finish before the manager shuts down. See [fray::logs::LogManager::detach](ref:fray::logs::LogManager::detach) for capture lifetime.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Stop and join IPC and application/source log producers before stopping the log manager."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager",
+      "kind": "class",
+      "description": "Owns Engine log capture, persistence, and independent queues keyed by generic source identity. It routes work without owning project or plug-in filesystem mappings. See [fray::logs::LogManager::persist](ref:fray::logs::LogManager::persist)."
+    },
+    {
+      "symbol": "log_manager.hpp",
+      "kind": "file",
+      "description": "Owns Engine log capture, persistence, and independent logging queues. The Engine needs one lifetime for early diagnostics and the workers that file session records. This manager keeps the inbox, filing store, and source routes together like a records office. See [fray::logs::LogManager](ref:fray::logs::LogManager) for the logging lifecycle."
+    },
+    {
+      "symbol": "fray::logs::LogManager::Capture",
+      "kind": "enum",
+      "description": "Whether to capture process-wide Engine logging.",
+      "sections": [
+        {
+          "title": "enabled",
+          "body": " Capture Engine logs immediately.",
+          "code": "",
+          "language": "cpp"
+        },
+        {
+          "title": "disabled",
+          "body": "Record explicitly submitted entries without enabling process-wide capture.",
+          "code": "",
+          "language": "cpp"
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::_store",
+      "kind": "variable",
+      "description": "Persistent application and source sessions."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_thread",
+      "kind": "variable",
+      "description": "Worker for application log writes and history reads."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_started",
+      "kind": "variable",
+      "description": "Whether this manager has started or shut down its application worker."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_stopped",
+      "kind": "variable",
+      "description": "Whether the application log worker has been shut down."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_queue",
+      "kind": "variable",
+      "description": "Queue for application log writes and history reads."
+    },
+    {
+      "symbol": "fray::logs::LogManager::LogManager",
+      "kind": "function",
+      "description": "Creates a manager with process-wide capture enabled or disabled. The process singleton starts disabled so startup can configure capture before its first log. This mode selects whether the manager accepts formatted entries, like opening or keeping closed the records inbox. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture) for enabling the singleton.",
+      "parameters": [
+        {
+          "name": "capture",
+          "detail": "Whether this manager captures free-function log output."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::setApplicationFolder",
+      "kind": "function",
+      "description": "Selects the application session directory. Application-level logs need a destination separate from source logs. The store retains the folder like an address on the application filing cabinet. See [fray::logs::LogStore::setApplicationFolder](ref:fray::logs::LogStore::setApplicationFolder) for the storage operation.",
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Folder containing application log sessions."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::captureEnabled",
+      "kind": "function",
+      "description": "Reports whether Engine capture was enabled before startup. FrayManager uses this to validate its recorder configuration without reading LogManager state directly. See [fray::logs::LogManager::enableCapture](ref:fray::logs::LogManager::enableCapture)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::beginSource",
+      "kind": "function",
+      "description": "Creates LogManager-owned state for a temporary source identity and begins buffering entries while it opens. The manager retains its queue and lifecycle state so callers need only keep the source identity. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Temporary identity used while the source is opening."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::startSource",
+      "kind": "function",
+      "description": "Starts a source queue on the supplied thread manager. Queue and lifecycle state remain owned by LogManager; the caller supplies only the source identity and diagnostic thread name. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        },
+        {
+          "name": "threads",
+          "detail": "Thread manager that owns the worker thread."
+        },
+        {
+          "name": "name",
+          "detail": "Worker name shown in thread diagnostics."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::discardOpening",
+      "kind": "function",
+      "description": "Discards buffered entries for an opening source that did not become stable. The generic identity keeps project handling out of LogStore access at call sites. See [fray::logs::LogManager::beginSource](ref:fray::logs::LogManager::beginSource).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Temporary source identity to discard."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::closeSource",
+      "kind": "function",
+      "description": "Closes the persisted session for a source identity. The store remains encapsulated behind LogManager's generic lifecycle API. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Stable source identity to close."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::clearSourceRoutes",
+      "kind": "function",
+      "description": "Removes source routes after their workers have stopped. Keeping route cleanup inside LogManager protects its routing map from external access. See [fray::logs::LogManager::retireSource](ref:fray::logs::LogManager::retireSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::start",
+      "kind": "function",
+      "description": "Starts the application log worker. Persistence and history must not block the Console or source workers. The thread drains its own queue like a clerk assigned to the application filing desk. See [fray::logs::LogManager::stop](ref:fray::logs::LogManager::stop) for draining and joining the worker.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "std::logic_error If the log manager has already started or stopped."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "threads",
+          "detail": "Registry that owns the worker thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::attach",
+      "kind": "function",
+      "description": "Connects captured entries to the application recording path. Buffered startup entries need replay once local workers are ready. The manager replays pending entries and retains the recorder until detach, like staffing the startup inbox. See [fray::logs::LogManager::detach](ref:fray::logs::LogManager::detach) for the lifetime boundary.",
+      "parameters": [
+        {
+          "name": "recorder",
+          "detail": "Recorder whose dependencies must outlive it being attached."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::prepare",
+      "kind": "function",
+      "description": "Assigns identity and arrival ordering to a log entry. Persistence and Console delivery need to share the same prepared record. The store stamps the entry like numbering a report before distributing copies. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare) for validation and ordering.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Prepared entry, or empty when preparation fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Entry to prepare."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::page",
+      "kind": "function",
+      "description": "Reads a page from the application and source sessions. Console history combines records from independent storage locations. The store merges matching entries like collecting one page from several filing cabinets. See [fray::logs::LogManager::queueHistory](ref:fray::logs::LogManager::queueHistory) for ordered asynchronous submission.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Merged page of matching entries."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "query",
+          "detail": "Page filters and cursor."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::queueHistory",
+      "kind": "function",
+      "description": "Places barriers on active source queues before scheduling a combined history read, so accepted writes are visible without blocking the caller. See [fray::logs::LogManager::page](ref:fray::logs::LogManager::page).",
+      "parameters": [
+        {
+          "name": "task",
+          "detail": "History work to execute on the application log worker."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::releaseDeferredClose",
+      "kind": "function",
+      "description": "Releases a source close deferred while its destination was being relocated. A close accepted during the move must run after relocation completion is reported. The worker takes and invokes the pending local continuation like finishing a delayed work order. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose) for deferral.",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::persist",
+      "kind": "function",
+      "description": "Queues a prepared entry on its source worker or the application worker, buffering it while that source opens or relocates. See [fray::logs::LogManager::prepare](ref:fray::logs::LogManager::prepare).",
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Prepared entry to persist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::_outputMutex",
+      "kind": "variable",
+      "description": "Serializes formatted terminal output."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_captureMutex",
+      "kind": "variable",
+      "description": "Protects startup capture, recorder setup, and detach state."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_pendingStartupLogs",
+      "kind": "variable",
+      "description": "Captured entries waiting for the application recorder."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_recorder",
+      "kind": "variable",
+      "description": "Application callback attached to process-wide capture."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_captureEnabled",
+      "kind": "variable",
+      "description": "Whether formatted free-function calls are captured."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_captureDetached",
+      "kind": "variable",
+      "description": "Whether capture has permanently detached during shutdown."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog",
+      "kind": "struct",
+      "description": "Owns copied log values while capture waits for a recorder or an entry is replayed. See [fray::logs::LogManager::captureLog](ref:fray::logs::LogManager::captureLog)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::process",
+      "kind": "variable",
+      "description": "Process label associated with the entry."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::level",
+      "kind": "variable",
+      "description": "Severity label associated with the entry."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::thread",
+      "kind": "variable",
+      "description": "Logging thread identifier."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::text",
+      "kind": "variable",
+      "description": "Owned formatted message text."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::arrivedUs",
+      "kind": "variable",
+      "description": "Arrival timestamp in microseconds."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::consoleVisible",
+      "kind": "variable",
+      "description": "Whether the entry may be forwarded to the Console."
+    },
+    {
+      "symbol": "fray::logs::LogManager::instance",
+      "kind": "function",
+      "description": "Returns the process-lifetime LogManager used by the free logging functions. A single owner keeps capture and storage state continuous from startup through shutdown, like one records office serving every shift. See [fray::logs::LogManager::write](ref:fray::logs::LogManager::write) for routed output."
+    },
+    {
+      "symbol": "fray::logs::LogManager::enableCapture",
+      "kind": "function",
+      "description": "Enables capture on the process singleton before logging starts. Startup can configure its destination and recorder before accepting early entries, like opening the inbox before work begins. See [fray::logs::LogManager::instance](ref:fray::logs::LogManager::instance) for the process owner.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Throws std::logic_error if capture is already detached or logging has started."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::write",
+      "kind": "function",
+      "description": "Formats and prints one diagnostic line, then captures it when enabled. The manager serializes terminal output and passes the entry to its recorder or startup buffer, like printing a labeled note and placing a copy in the records inbox. See [fray::logs::LogManager::attach](ref:fray::logs::LogManager::attach) for recorder setup.",
+      "parameters": [
+        {
+          "name": "PID",
+          "detail": "Process label such as ENG or ELC."
+        },
+        {
+          "name": "PIDColor",
+          "detail": "ANSI color for the process label."
+        },
+        {
+          "name": "level",
+          "detail": "Severity label such as INF or ERR."
+        },
+        {
+          "name": "levelColor",
+          "detail": "ANSI color for the severity label."
+        },
+        {
+          "name": "message",
+          "detail": "Formatted message text."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::detach",
+      "kind": "function",
+      "description": "Permanently detaches the recorder and discards any unclaimed startup entries. Shutdown needs a clear boundary after which callbacks cannot reach application workers, like closing the records inbox. See [fray::logs::LogManager::stop](ref:fray::logs::LogManager::stop) for worker shutdown.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Repeated calls are harmless. Pending startup entries are reported as an error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::captureLog",
+      "kind": "function",
+      "description": "Copies a formatted entry into the startup buffer or invokes the attached recorder. Separating capture from output keeps process labels and arrival context intact while startup workers are unavailable, like storing an incoming note before assigning a clerk. See [fray::logs::LogManager::attach](ref:fray::logs::LogManager::attach) for replay."
+    },
+    {
+      "symbol": "fray::logs::LogManager::SourceState",
+      "kind": "struct",
+      "description": "Private LogManager-owned queue and lifecycle state for buffering opening or relocation entries and serializing close operations. External owners retain only the source identity. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::CapturedLog::source",
+      "kind": "variable",
+      "description": "Source identity copied with the captured entry."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_sourceMutex",
+      "kind": "variable",
+      "description": "Protects source-to-state routes and lifecycle flags."
+    },
+    {
+      "symbol": "fray::logs::LogManager::_sourceRoutes",
+      "kind": "variable",
+      "description": "Maps temporary and stable source identities to shared private source state."
+    },
+    {
+      "symbol": "fray::logs::LogManager::registerSource",
+      "kind": "function",
+      "description": "Associates a stable source identity with the same private state and queues the opening marker before later entries. See [fray::logs::LogManager::openSource](ref:fray::logs::LogManager::openSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::openSource",
+      "kind": "function",
+      "description": "Opens a source session at the folder supplied by its owner and releases entries buffered during opening. See [fray::logs::LogManager::registerSource](ref:fray::logs::LogManager::registerSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::retireSource",
+      "kind": "function",
+      "description": "Removes all aliases for a source, shuts down its queue, and joins its thread after queued work drains. LogManager owns the state throughout the lifecycle. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::requestSourceStop",
+      "kind": "function",
+      "description": "Stops accepting source entries and shuts down the source queue while leaving final joining to its owner. See [fray::logs::LogManager::sourceRunning](ref:fray::logs::LogManager::sourceRunning).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::sourceRunning",
+      "kind": "function",
+      "description": "Checks whether a source queue remains active so shutdown can progress without inspecting its thread ID. See [fray::logs::LogManager::joinSource](ref:fray::logs::LogManager::joinSource).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        },
+        {
+          "name": "threads",
+          "detail": "Thread manager that owns the worker thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::joinSource",
+      "kind": "function",
+      "description": "Joins a stopped source queue through its thread manager without exposing its thread ID. See [fray::logs::LogManager::requestSourceStop](ref:fray::logs::LogManager::requestSourceStop).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        },
+        {
+          "name": "threads",
+          "detail": "Thread manager that owns the worker thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::sourceCloseReady",
+      "kind": "function",
+      "description": "Reads whether a source session close completed successfully. Project close barriers use this query without reaching into a worker's atomic state. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::queueSourceClose",
+      "kind": "function",
+      "description": "Queues a source-session close after earlier writes, deferring it while relocation is active. See [fray::logs::LogManager::queueSourceOperation](ref:fray::logs::LogManager::queueSourceOperation)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::queueSourceOperation",
+      "kind": "function",
+      "description": "Queues a source operation unless close has begun, preserving order without blocking the caller. See [fray::logs::LogManager::queueSourceClose](ref:fray::logs::LogManager::queueSourceClose)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::postSourceContinuation",
+      "kind": "function",
+      "description": "Queues an already-accepted lifecycle continuation even after close begins. Rename completion must resume the source or release a deferred close in order, like finishing a move that began before shutdown. See [fray::logs::LogManager::queueSourceOperation](ref:fray::logs::LogManager::queueSourceOperation).",
+      "parameters": [
+        {
+          "name": "source",
+          "detail": "Registered source identity."
+        },
+        {
+          "name": "task",
+          "detail": "Continuation to queue after previously accepted source work."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogManager::suspendSource",
+      "kind": "function",
+      "description": "Closes the source session before its owner relocates the destination folder. See [fray::logs::LogManager::resumeSource](ref:fray::logs::LogManager::resumeSource)."
+    },
+    {
+      "symbol": "fray::logs::LogManager::resumeSource",
+      "kind": "function",
+      "description": "Reopens a relocated source session and falls back to application storage if reopening fails. See [fray::logs::LogManager::suspendSource](ref:fray::logs::LogManager::suspendSource)."
+    }
+  ]
+}

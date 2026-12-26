@@ -1,7 +1,7 @@
 "use strict";
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const node_worker_threads = require("node:worker_threads");
-const log_manager = require("./log_manager.js");
+const log_functions = require("./log_functions.js");
 class ThreadManager {
   /** Active workers indexed by their unique logical names. */
   threads = /* @__PURE__ */ new Map();
@@ -22,10 +22,10 @@ class ThreadManager {
     if (this.threads.has(name)) throw new Error(`Thread already registered: ${name}`);
     const worker = new node_worker_threads.Worker(filename, { workerData, transferList });
     const exit = new Promise((resolve) => {
-      worker.on("error", (err) => log_manager.electronError("Thread %s failed: %s", name, err.message));
+      worker.on("error", (err) => log_functions.electronError("Thread %s failed: %s", name, err.message));
       worker.once("exit", (code) => {
         this.threads.delete(name);
-        if (code !== 0) log_manager.electronError("Thread %s exited with code %d.", name, code);
+        if (code !== 0) log_functions.electronError("Thread %s exited with code %d.", name, code);
         resolve(code);
       });
     });

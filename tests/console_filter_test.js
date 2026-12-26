@@ -8,7 +8,7 @@ const line = {
   process: 3,
   level: 'WRN',
   thread: 7,
-  project: 'project-123',
+  source: { type: 1, id: 'project-123' },
   text: 'Connection closed',
 };
 

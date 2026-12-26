@@ -10,6 +10,8 @@ release/
 # Log files
 *.log
 logs/
+!Engine/fray/logs/
+!tools/docs/reference/Engine/fray/logs/
 
 # Temporary files
 tmp/

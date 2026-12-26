@@ -17,7 +17,7 @@
 #include <string>
 
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -63,19 +63,19 @@ namespace fray
             }
             if (error || !std::filesystem::is_regular_file(status))
             {
-                log::engineError("Cannot read application database location: invalid file.");
+                logs::engineError("Cannot read application database location: invalid file.");
                 return errors::FAILED_OPEN_STORE;
             }
             const auto size = std::filesystem::file_size(location, error);
             if (error || size == 0 || size > 32768)
             {
-                log::engineError("Cannot read application database location: invalid file size.");
+                logs::engineError("Cannot read application database location: invalid file size.");
                 return errors::FAILED_OPEN_STORE;
             }
             std::ifstream input(location, std::ios::binary);
             if (!input)
             {
-                log::engineError("Cannot open application database location.");
+                logs::engineError("Cannot open application database location.");
                 return errors::FAILED_OPEN_STORE;
             }
             std::string value(static_cast<std::size_t>(size), '\0');
@@ -84,7 +84,7 @@ namespace fray
                 input.bad() || value.find('\0') != std::string::npos ||
                 !std::filesystem::path(value).is_absolute())
             {
-                log::engineError("Cannot read application database location: invalid path.");
+                logs::engineError("Cannot read application database location: invalid path.");
                 return errors::FAILED_OPEN_STORE;
             }
             result = std::filesystem::path(value);
@@ -115,7 +115,7 @@ namespace fray
                 filename == "." || filename == ".." || value.size() > 1024 * 1024 ||
                 value.find('\0') != std::string::npos)
             {
-                log::engineError("Cannot save application file: invalid name or contents.");
+                logs::engineError("Cannot save application file: invalid name or contents.");
                 return errors::FAILED_SAVE_STATE;
             }
             static std::atomic<unsigned long> sequence{0};
@@ -138,7 +138,7 @@ namespace fray
             }
             if (file == INVALID_HANDLE_VALUE)
             {
-                log::engineError("Cannot create temporary application file.");
+                logs::engineError("Cannot create temporary application file.");
                 return errors::FAILED_SAVE_STATE;
             }
             DWORD written = 0;
@@ -166,7 +166,7 @@ namespace fray
             }
             if (file < 0)
             {
-                log::engineError("Cannot create temporary application file: %s", std::strerror(errno));
+                logs::engineError("Cannot create temporary application file: %s", std::strerror(errno));
                 return errors::FAILED_SAVE_STATE;
             }
             std::size_t offset = 0;
@@ -196,17 +196,17 @@ namespace fray
                 std::filesystem::remove(temporary, cleanup);
                 if (cleanup)
                 {
-                    log::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
+                    logs::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
                     return errors::FAILED_SAVE_STATE;
                 }
             }
             if (!replaced)
             {
-                log::engineError("Cannot save application file.");
+                logs::engineError("Cannot save application file.");
                 std::error_code cleanup;
                 std::filesystem::remove(temporary, cleanup);
                 if (cleanup)
-                    log::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
+                    logs::engineError("Cannot remove temporary application file: %s", cleanup.message().c_str());
                 return errors::FAILED_SAVE_STATE;
             }
             return errors::NONE;
@@ -229,7 +229,7 @@ namespace fray
             if (!database.is_absolute() || value.empty() || value.size() > 32768 ||
                 value.find('\0') != std::string::npos)
             {
-                log::engineError("Cannot save application database location: invalid path.");
+                logs::engineError("Cannot save application database location: invalid path.");
                 return errors::FAILED_SAVE_STATE;
             }
             return writeApplicationFile(directory, applicationLocationFile, value);

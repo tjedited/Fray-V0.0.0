@@ -18,8 +18,6 @@ const ANSI_BG_WHITE = "\x1b[47m";
 const ANSI_BG_ORANGE = "\x1b[48;5;208m";
 /** ANSI background sequence used for error level labels. */
 const ANSI_BG_RED = "\x1b[41m";
-/** ANSI background sequence used for fatal level labels. */
-const ANSI_BG_MAGENTA = "\x1b[45m";
 
 /**
  * Format the current local time as HH:MM:SS.mmm.
@@ -135,14 +133,6 @@ function electronWarn(fmt: string, ...args: unknown[]): void {
 function electronError(fmt: string, ...args: unknown[]): void {
     printf("ELC", ANSI_FG_YELLOW, "ERR", ANSI_BG_RED, format(fmt, ...args));
 }
-/** Print a fatal Electron log line.
- * @param fmt printf-style message template.
- * @param args Values inserted into supported format tokens in order.
- * @returns Nothing; prints synchronously, and only Electron-labeled lines may be sent to the configured sink.
- */
-function electronFatal(fmt: string, ...args: unknown[]): void {
-    printf("ELC", ANSI_FG_YELLOW, "FTL", ANSI_BG_MAGENTA, format(fmt, ...args));
-}
 /** Print an informational Engine-labeled log line.
  * @param fmt printf-style message template.
  * @param args Values inserted into supported format tokens in order.
@@ -167,14 +157,6 @@ function engineWarn(fmt: string, ...args: unknown[]): void {
 function engineError(fmt: string, ...args: unknown[]): void {
     printf("ENG", ANSI_FG_BLUE, "ERR", ANSI_BG_RED, format(fmt, ...args));
 }
-/** Print a fatal Engine-labeled log line.
- * @param fmt printf-style message template.
- * @param args Values inserted into supported format tokens in order.
- * @returns Nothing; prints synchronously as Engine output and is not forwarded to the Electron sink.
- */
-function engineFatal(fmt: string, ...args: unknown[]): void {
-    printf("ENG", ANSI_FG_BLUE, "FTL", ANSI_BG_MAGENTA, format(fmt, ...args));
-}
 
 /**
  * Replace printf-style %s, %d, %i, and %f tokens from left to right.
@@ -194,9 +176,7 @@ export {
     electronLogOnlyInfo,
     electronWarn,
     electronError,
-    electronFatal,
     engineInfo,
     engineWarn,
-    engineError,
-    engineFatal
+    engineError
 };

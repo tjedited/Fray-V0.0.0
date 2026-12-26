@@ -25,7 +25,7 @@
 
 #include "types.hpp"
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "file_manager.hpp"
 
 namespace fray
@@ -112,7 +112,7 @@ namespace fray
                 {
                     if (_files == nullptr || _filesLifetime.expired())
                     {
-                        fray::log::engineError("Cannot access state: its file manager has been destroyed.");
+                        fray::logs::engineError("Cannot access state: its file manager has been destroyed.");
                         return false;
                     }
                     return true;
@@ -183,7 +183,7 @@ namespace fray
                         "(type = 5 AND typeof(value) = 'blob')))";
                     if (sqlite3_exec(_db, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to create state table: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to create state table: %s", sqlite3_errmsg(_db));
                         return false;
                     }
                     return true;
@@ -204,7 +204,7 @@ namespace fray
                     if (result == SQLITE_OK)
                         _db = nullptr;
                     else
-                        fray::log::engineError("Failed to close store: %s", sqlite3_errstr(result));
+                        fray::logs::engineError("Failed to close store: %s", sqlite3_errstr(result));
                 }
 
                 /**
@@ -217,7 +217,7 @@ namespace fray
                 F_void rollback()
                 {
                     if (sqlite3_exec(_db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
-                        fray::log::engineError("Failed to roll back store transaction: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to roll back store transaction: %s", sqlite3_errmsg(_db));
                 }
 
                 /**
@@ -233,7 +233,7 @@ namespace fray
                 {
                     if (key.empty() || key.find('\0') != std::string::npos)
                     {
-                        fray::log::engineError("State key must be nonempty and contain no null characters.");
+                        fray::logs::engineError("State key must be nonempty and contain no null characters.");
                         return false;
                     }
                     return true;
@@ -261,13 +261,13 @@ namespace fray
                     if (prepared != SQLITE_OK ||
                         sqlite3_bind_text(statement.get(), 1, name, -1, SQLITE_STATIC) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to inspect state tables: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to inspect state tables: %s", sqlite3_errmsg(_db));
                         return false;
                     }
                     const int result = sqlite3_step(statement.get());
                     if (result != SQLITE_ROW && result != SQLITE_DONE)
                     {
-                        fray::log::engineError("Failed to inspect state tables: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to inspect state tables: %s", sqlite3_errmsg(_db));
                         return false;
                     }
                     if (result == SQLITE_ROW)
@@ -275,7 +275,7 @@ namespace fray
                         const auto* type = reinterpret_cast<const F_char*>(sqlite3_column_text(statement.get(), 0));
                         if (type == nullptr || std::strcmp(type, "table") != 0)
                         {
-                            fray::log::engineError("Cannot open store: %s is not a table.", name);
+                            fray::logs::engineError("Cannot open store: %s is not a table.", name);
                             return false;
                         }
                     }
@@ -304,7 +304,7 @@ namespace fray
                     if (prepared != SQLITE_OK ||
                         sqlite3_bind_text(statement.get(), 1, table, -1, SQLITE_STATIC) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to inspect state schema: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to inspect state schema: %s", sqlite3_errmsg(_db));
                         return false;
                     }
                     std::size_t count = 0;
@@ -319,14 +319,14 @@ namespace fray
                                     found = true;
                         if (!found)
                         {
-                            fray::log::engineError("Invalid state table: unexpected column in %s.", table);
+                            fray::logs::engineError("Invalid state table: unexpected column in %s.", table);
                             return false;
                         }
                         ++count;
                     }
                     if (result != SQLITE_DONE || count != expected.size())
                     {
-                        fray::log::engineError("Invalid state schema for %s.", table);
+                        fray::logs::engineError("Invalid state schema for %s.", table);
                         return false;
                     }
                     return true;
@@ -355,10 +355,10 @@ namespace fray
                         return failure;
                     if (!exists)
                     {
-                        fray::log::engineError("State table not found.");
+                        fray::logs::engineError("State table not found.");
                         return fray::errors::STATE_NOT_FOUND;
                     }
-                    fray::log::engineError("Failed to %s state: %s", operation, error.c_str());
+                    fray::logs::engineError("Failed to %s state: %s", operation, error.c_str());
                     return failure;
                 }
 
@@ -429,7 +429,7 @@ namespace fray
                             formatted += hex[byte & 15];
                         }
                     }
-                    fray::log::engineInfo("Set state \"" + escaped(key) + "\" = " + formatted);
+                    fray::logs::engineInfo("Set state \"%s\" = %s", escaped(key).c_str(), formatted.c_str());
                 }
 
                 /**
@@ -451,7 +451,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot save state: store is not open.");
+                        fray::logs::engineError("Cannot save state: store is not open.");
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     if (!projectAvailable())
@@ -460,7 +460,7 @@ namespace fray
                         return fray::errors::INVALID_STATE_KEY;
                     if (const auto* real = std::get_if<double>(&value); real != nullptr && !std::isfinite(*real))
                     {
-                        fray::log::engineError("Cannot save a non-finite floating-point value.");
+                        fray::logs::engineError("Cannot save a non-finite floating-point value.");
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     sqlite3_stmt* raw = nullptr;
@@ -478,12 +478,12 @@ namespace fray
                             return fray::errors::FAILED_SAVE_STATE;
                         if (exists)
                         {
-                            fray::log::engineError("Failed to save state: %s", error.c_str());
+                            fray::logs::engineError("Failed to save state: %s", error.c_str());
                             return fray::errors::FAILED_SAVE_STATE;
                         }
                         if (!retry || !createTable(_table))
                         {
-                            fray::log::engineError("Failed to save state: %s", error.c_str());
+                            fray::logs::engineError("Failed to save state: %s", error.c_str());
                             return fray::errors::FAILED_SAVE_STATE;
                         }
                         retry = false;
@@ -492,7 +492,7 @@ namespace fray
                     Statement statement(raw, sqlite3_finalize);
                     if (prepared != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to save state: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to save state: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     int bound = sqlite3_bind_text64(statement.get(), 1, key.data(), key.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
@@ -518,7 +518,7 @@ namespace fray
                     }
                     if (bound != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to save state: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to save state: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     if (sqlite3_step(statement.get()) != SQLITE_DONE)
@@ -530,7 +530,7 @@ namespace fray
                             return fray::errors::FAILED_SAVE_STATE;
                         if (!exists && retry && createTable(_table))
                             return write(key, value, false);
-                        fray::log::engineError("Failed to save state: %s", error.c_str());
+                        fray::logs::engineError("Failed to save state: %s", error.c_str());
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     statement.reset();
@@ -558,7 +558,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot load state: store is not open.");
+                        fray::logs::engineError("Cannot load state: store is not open.");
                         return fray::errors::FAILED_LOAD_STATE;
                     }
                     if (!projectAvailable())
@@ -575,13 +575,13 @@ namespace fray
                     }
                     if (sqlite3_bind_text64(statement.get(), 1, key.data(), key.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to load state: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to load state: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_LOAD_STATE;
                     }
                     const int result = sqlite3_step(statement.get());
                     if (result == SQLITE_DONE)
                     {
-                        fray::log::engineError("State key not found: %s", key.c_str());
+                        fray::logs::engineError("State key not found: %s", key.c_str());
                         return fray::errors::STATE_NOT_FOUND;
                     }
                     if (result != SQLITE_ROW)
@@ -590,7 +590,7 @@ namespace fray
                     }
                     if (sqlite3_column_type(statement.get(), 0) != SQLITE_INTEGER)
                     {
-                        fray::log::engineError("Failed to load state: invalid value type.");
+                        fray::logs::engineError("Failed to load state: invalid value type.");
                         return fray::errors::FAILED_LOAD_STATE;
                     }
                     const sqlite3_int64 storedType = sqlite3_column_int64(statement.get(), 0);
@@ -598,7 +598,7 @@ namespace fray
                         return invalidStoredValue();
                     if (storedType != expectedType)
                     {
-                        fray::log::engineError("Cannot load state: value type does not match.");
+                        fray::logs::engineError("Cannot load state: value type does not match.");
                         return fray::errors::STATE_TYPE_MISMATCH;
                     }
                     if constexpr (std::is_same_v<T, std::string>)
@@ -657,7 +657,7 @@ namespace fray
                  */
                 F_err invalidStoredValue()
                 {
-                    fray::log::engineError("Failed to load state: invalid stored value.");
+                    fray::logs::engineError("Failed to load state: invalid stored value.");
                     return fray::errors::FAILED_LOAD_STATE;
                 }
 
@@ -699,7 +699,7 @@ namespace fray
                     {
                         const int result = sqlite3_close_v2(_db);
                         if (result != SQLITE_OK)
-                            fray::log::engineError("Failed to close store: %s", sqlite3_errstr(result));
+                            fray::logs::engineError("Failed to close store: %s", sqlite3_errstr(result));
                     }
                     releaseProject();
                 }
@@ -725,12 +725,12 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (!files.isOpen())
                     {
-                        fray::log::engineError("Cannot open state: file manager is not open.");
+                        fray::logs::engineError("Cannot open state: file manager is not open.");
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     if (_db != nullptr || table.empty() || table.find('\0') != std::string::npos)
                     {
-                        fray::log::engineError("Cannot open store: invalid table or a database is already open.");
+                        fray::logs::engineError("Cannot open store: invalid table or a database is already open.");
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     std::filesystem::path path;
@@ -741,7 +741,7 @@ namespace fray
                     if ((pathError && pathError != std::errc::no_such_file_or_directory) ||
                         std::filesystem::is_symlink(status))
                     {
-                        fray::log::engineError("Cannot open project database: invalid file path.");
+                        fray::logs::engineError("Cannot open project database: invalid file path.");
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     const std::string filename = path.string();
@@ -749,14 +749,14 @@ namespace fray
                     const int result = sqlite3_open_v2(filename.c_str(), &_db, flags, nullptr);
                     if (result != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to open store: %s",
+                        fray::logs::engineError("Failed to open store: %s",
                             _db != nullptr ? sqlite3_errmsg(_db) : sqlite3_errstr(result));
                         closeAfterOpenFailure();
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     if (sqlite3_exec(_db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to begin store initialization: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to begin store initialization: %s", sqlite3_errmsg(_db));
                         closeAfterOpenFailure();
                         return fray::errors::FAILED_OPEN_STORE;
                     }
@@ -768,14 +768,14 @@ namespace fray
                         (!requireExistingTable && !createTable(requestedTable)))
                     {
                         if (requireExistingTable && !exists)
-                            fray::log::engineError("Cannot open store: required state table does not exist.");
+                            fray::logs::engineError("Cannot open store: required state table does not exist.");
                         rollback();
                         closeAfterOpenFailure();
                         return fray::errors::FAILED_OPEN_STORE;
                     }
                     if (sqlite3_exec(_db, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to commit store initialization: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to commit store initialization: %s", sqlite3_errmsg(_db));
                         rollback();
                         closeAfterOpenFailure();
                         return fray::errors::FAILED_OPEN_STORE;
@@ -837,7 +837,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot use the database: store is not open.");
+                        fray::logs::engineError("Cannot use the database: store is not open.");
                         return fray::errors::FAILED_HISTORY;
                     }
                     return function(_db);
@@ -865,13 +865,13 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot close store: no database is open.");
+                        fray::logs::engineError("Cannot close store: no database is open.");
                         return fray::errors::FAILED_CLOSE_STORE;
                     }
                     const int result = sqlite3_close_v2(_db);
                     if (result != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to close store: %s", sqlite3_errstr(result));
+                        fray::logs::engineError("Failed to close store: %s", sqlite3_errstr(result));
                         return fray::errors::FAILED_CLOSE_STORE;
                     }
                     _db = nullptr;
@@ -909,7 +909,7 @@ namespace fray
                 {
                     if (value == nullptr)
                     {
-                        fray::log::engineError("Cannot save state: string value is null.");
+                        fray::logs::engineError("Cannot save state: string value is null.");
                         return fray::errors::FAILED_SAVE_STATE;
                     }
                     return set(key, std::string(value));
@@ -974,7 +974,7 @@ namespace fray
                         if (static_cast<std::uintmax_t>(value) >
                             static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max()))
                         {
-                            fray::log::engineError("Cannot save state: integer is out of range.");
+                            fray::logs::engineError("Cannot save state: integer is out of range.");
                             return fray::errors::STATE_VALUE_OUT_OF_RANGE;
                         }
                     }
@@ -1051,7 +1051,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot inspect state: store is not open.");
+                        fray::logs::engineError("Cannot inspect state: store is not open.");
                         return fray::errors::FAILED_LOAD_STATE;
                     }
                     if (!projectAvailable())
@@ -1066,7 +1066,7 @@ namespace fray
                         return statementFailure(statement, "inspect", fray::errors::FAILED_LOAD_STATE);
                     if (sqlite3_bind_text64(statement.get(), 1, key.data(), key.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to inspect state: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to inspect state: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_LOAD_STATE;
                     }
                     const int result = sqlite3_step(statement.get());
@@ -1097,7 +1097,7 @@ namespace fray
                     if (std::abs(stored) > std::numeric_limits<float>::max() ||
                         (stored != 0 && std::abs(stored) < std::numeric_limits<float>::denorm_min()))
                     {
-                        fray::log::engineError("Cannot load state: floating-point value is out of range.");
+                        fray::logs::engineError("Cannot load state: floating-point value is out of range.");
                         return fray::errors::STATE_VALUE_OUT_OF_RANGE;
                     }
                     value = static_cast<float>(stored);
@@ -1135,7 +1135,7 @@ namespace fray
                                   static_cast<std::uint64_t>(stored) <= std::numeric_limits<T>::max();
                     if (!inRange)
                     {
-                        fray::log::engineError("Cannot load state: integer is out of range.");
+                        fray::logs::engineError("Cannot load state: integer is out of range.");
                         return fray::errors::STATE_VALUE_OUT_OF_RANGE;
                     }
                     value = static_cast<T>(stored);
@@ -1157,7 +1157,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot remove state: store is not open.");
+                        fray::logs::engineError("Cannot remove state: store is not open.");
                         return fray::errors::FAILED_REMOVE_STATE;
                     }
                     if (!projectAvailable())
@@ -1174,7 +1174,7 @@ namespace fray
                     }
                     if (sqlite3_bind_text64(statement.get(), 1, key.data(), key.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to remove state: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to remove state: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_REMOVE_STATE;
                     }
                     if (sqlite3_step(statement.get()) != SQLITE_DONE)
@@ -1183,7 +1183,7 @@ namespace fray
                     }
                     if (sqlite3_changes(_db) == 0)
                     {
-                        fray::log::engineError("State key not found: %s", key.c_str());
+                        fray::logs::engineError("State key not found: %s", key.c_str());
                         return fray::errors::STATE_NOT_FOUND;
                     }
                     statement.reset();
@@ -1203,7 +1203,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr)
                     {
-                        fray::log::engineError("Cannot remove state table: store is not open.");
+                        fray::logs::engineError("Cannot remove state table: store is not open.");
                         return fray::errors::FAILED_REMOVE_STATE;
                     }
                     if (!projectAvailable())
@@ -1213,13 +1213,13 @@ namespace fray
                         return fray::errors::FAILED_REMOVE_STATE;
                     if (!exists)
                     {
-                        fray::log::engineError("State table not found.");
+                        fray::logs::engineError("State table not found.");
                         return fray::errors::STATE_NOT_FOUND;
                     }
                     const std::string sql = "DROP TABLE " + _table;
                     if (sqlite3_exec(_db, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to remove state table: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to remove state table: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_REMOVE_STATE;
                     }
                     return fray::errors::NONE;
@@ -1240,7 +1240,7 @@ namespace fray
                     std::lock_guard<std::recursive_mutex> lock(_mutex);
                     if (_db == nullptr || name.empty() || name.find('\0') != std::string::npos)
                     {
-                        fray::log::engineError("Cannot rename state table: store is not open or name is invalid.");
+                        fray::logs::engineError("Cannot rename state table: store is not open or name is invalid.");
                         return fray::errors::FAILED_RENAME_STATE_TABLE;
                     }
                     if (!projectAvailable())
@@ -1250,7 +1250,7 @@ namespace fray
                         return fray::errors::FAILED_RENAME_STATE_TABLE;
                     if (!exists)
                     {
-                        fray::log::engineError("State table not found.");
+                        fray::logs::engineError("State table not found.");
                         return fray::errors::STATE_NOT_FOUND;
                     }
                     const std::string renamed = tableName(name);
@@ -1260,13 +1260,13 @@ namespace fray
                         return fray::errors::FAILED_RENAME_STATE_TABLE;
                     if (exists)
                     {
-                        fray::log::engineError("Cannot rename state table: destination already exists.");
+                        fray::logs::engineError("Cannot rename state table: destination already exists.");
                         return fray::errors::FAILED_RENAME_STATE_TABLE;
                     }
                     const std::string sql = "ALTER TABLE " + _table + " RENAME TO " + renamed;
                     if (sqlite3_exec(_db, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        fray::log::engineError("Failed to rename state table: %s", sqlite3_errmsg(_db));
+                        fray::logs::engineError("Failed to rename state table: %s", sqlite3_errmsg(_db));
                         return fray::errors::FAILED_RENAME_STATE_TABLE;
                     }
                     _table = renamed;

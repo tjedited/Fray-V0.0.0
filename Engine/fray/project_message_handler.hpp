@@ -203,7 +203,7 @@ namespace fray
     {
         if (incoming.prefix.category != MESSAGE_CATEGORY_COMMAND)
         {
-            log::engineError("Cannot handle project message: expected a command.");
+            logs::engineError("Cannot handle project message: expected a command.");
             return {errors::INVALID_MESSAGE, std::nullopt};
         }
         if (incoming.prefix.operationId == COMMAND_CLOSE_PROJECT)
@@ -213,7 +213,7 @@ namespace fray
                 incoming.header.message_type() != MESSAGE_TYPE_PROJECT_CLOSE_REQUEST ||
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))
             {
-                log::engineError("Cannot close project: invalid request.");
+                logs::engineError("Cannot close project: invalid request.");
                 return {errors::INVALID_MESSAGE, projectCloseResult(incoming, name(), errors::INVALID_MESSAGE, false)};
             }
             const std::string projectName = name();
@@ -235,7 +235,7 @@ namespace fray
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 request.layout().empty() || request.layout().size() > maxLayoutBytes)
             {
-                log::engineError("Cannot record layout: invalid request.");
+                logs::engineError("Cannot record layout: invalid request.");
                 return {errors::INVALID_MESSAGE, std::nullopt};
             }
             bool created = false;
@@ -246,7 +246,7 @@ namespace fray
             }
             catch (const std::out_of_range&)
             {
-                log::engineError("Cannot record layout: project is not open.");
+                logs::engineError("Cannot record layout: project is not open.");
                 result = errors::FAILED_HISTORY;
             }
             if (result == errors::NONE && pendingStep && pendingStep->fromRevision == request.revision())
@@ -266,7 +266,7 @@ namespace fray
                 !request.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())) ||
                 (request.direction() != HISTORY_DIRECTION_UNDO && request.direction() != HISTORY_DIRECTION_REDO))
             {
-                log::engineError("Cannot step history: invalid request.");
+                logs::engineError("Cannot step history: invalid request.");
                 return {errors::INVALID_MESSAGE, std::nullopt};
             }
             PendingStep step;
@@ -281,11 +281,11 @@ namespace fray
             }
             catch (const std::out_of_range&)
             {
-                log::engineError("Cannot step history: project is not open.");
+                logs::engineError("Cannot step history: project is not open.");
                 return {errors::FAILED_HISTORY, std::nullopt};
             }
         }
-        log::engineError("Cannot handle project message: unsupported command %u.", incoming.prefix.operationId);
+        logs::engineError("Cannot handle project message: unsupported command %u.", incoming.prefix.operationId);
         return {errors::INVALID_MESSAGE, std::nullopt};
     }
 
@@ -303,16 +303,18 @@ namespace fray
         {
             ipc.sendBuilt(projectPreferencesFrame(id, "", false, "Could not rename project. See the Engine log."));
         });
-        // Lines logged while a project opened carry a temporary tag; the renderer learns whose they are.
+        // Lines logged while a source opens carry a temporary identity; the renderer learns its stable owner.
         setLogResolvedNotifier([&ipc](const std::string& openingTag, const std::string& id)
         {
-            LogProjectResolved payload;
-            payload.set_opening_tag(openingTag);
-            payload.set_project(id);
-            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_PROJECT_RESOLVED, message::MAIN_WINDOW_ID};
+            LogSourceResolved payload;
+            payload.mutable_opening_source()->set_type(LOG_SOURCE_TYPE_PROJECT);
+            payload.mutable_opening_source()->set_id(openingTag);
+            payload.mutable_source()->set_type(LOG_SOURCE_TYPE_PROJECT);
+            payload.mutable_source()->set_id(id);
+            message::FrameOptions options{PROCESS_KIND_ELECTRON_RENDERER, COMMAND_LOG_SOURCE_RESOLVED, message::MAIN_WINDOW_ID};
             options.payload = payload.SerializeAsString();
             options.payloadType = PAYLOAD_TYPE_PROTOBUF;
-            options.messageType = MESSAGE_TYPE_LOG_PROJECT_RESOLVED;
+            options.messageType = MESSAGE_TYPE_LOG_SOURCE_RESOLVED;
             options.ttlMs = 5000;
             ipc.sendBuilt(options);
         });
@@ -410,11 +412,11 @@ namespace fray
             }
             catch (const std::out_of_range&)
             {
-                log::engineError("Cannot read the saved layout: project is not open.");
+                logs::engineError("Cannot read the saved layout: project is not open.");
             }
             send(payload);
         }))
-            log::engineError("Cannot announce active project: project queue is stopped.");
+            logs::engineError("Cannot announce active project: project queue is stopped.");
     }
 
     /**
@@ -465,7 +467,7 @@ namespace fray
                 }
                 catch (const std::out_of_range&)
                 {
-                    log::engineError("Cannot order project history: application state is unavailable.");
+                    logs::engineError("Cannot order project history: application state is unavailable.");
                 }
                 if (result != errors::NONE)
                 {
@@ -479,7 +481,7 @@ namespace fray
             dispatchProjectMessage(incoming, ipc, actionUid);
         }))
         {
-            log::engineError("Cannot dispatch project message: application worker is stopping.");
+            logs::engineError("Cannot dispatch project message: application worker is stopping.");
             if (operation == COMMAND_CLOSE_PROJECT)
                 ipc.sendBuilt(projectCloseResult(incoming, incoming.header.target_project(), errors::FAILED_CLOSE_PROJECT, false));
             else if (operation == COMMAND_LAYOUT_CHANGED)
@@ -500,7 +502,7 @@ namespace fray
         if (closing && prefix.senderKind != PROCESS_KIND_ELECTRON_MAIN &&
             prefix.senderKind != PROCESS_KIND_ELECTRON_RENDERER)
         {
-            log::engineError("Cannot handle project message: unsupported sender.");
+            logs::engineError("Cannot handle project message: unsupported sender.");
             return;
         }
         const std::string target = incoming.header.target_project();
@@ -510,7 +512,7 @@ namespace fray
                          incoming.header.message_type() != MESSAGE_TYPE_PROJECT_CLOSE_REQUEST ||
                          !closeRequest.ParseFromArray(incoming.payload(), static_cast<int>(incoming.payloadSize())))))
         {
-            log::engineError("Cannot handle project message: invalid request.");
+            logs::engineError("Cannot handle project message: invalid request.");
             if (closing)
                 ipc.sendBuilt(projectCloseResult(incoming, target, errors::INVALID_MESSAGE, false));
             return;

@@ -4,7 +4,7 @@ const electron = require("electron");
 const node_fs = require("node:fs");
 const path = require("node:path");
 const node_os = require("node:os");
-const log_manager = require("./log_manager.js");
+const log_functions = require("./log_functions.js");
 const ipc_manager = require("./ipc_manager.js");
 const thread_manager = require("./thread_manager.js");
 const message = require("./message.js");
@@ -42,8 +42,8 @@ const applicationIcon = electron.nativeImage.createFromPath(path__namespace.join
 ));
 electron.app.setName("Fray");
 process.title = "Fray";
-log_manager.electronInfo("Starting Electron.");
-if (applicationIcon.isEmpty()) log_manager.electronError("Cannot load the Fray application icon.");
+log_functions.electronInfo("Starting Electron.");
+if (applicationIcon.isEmpty()) log_functions.electronError("Cannot load the Fray application icon.");
 const enginePort = Number(process.env.FRAY_ENGINE_PORT);
 const threads = new thread_manager.ThreadManager();
 let ipc = null;
@@ -91,13 +91,13 @@ function finishRendererShutdown() {
 }
 function send(frame) {
   if (!ipc || shuttingDown) {
-    log_manager.electronWarn("Cannot send: IPC is not available.");
+    log_functions.electronWarn("Cannot send: IPC is not available.");
     return;
   }
   try {
     ipc.send(frame);
   } catch (error) {
-    log_manager.electronWarn("Cannot send: %s", error.message);
+    log_functions.electronWarn("Cannot send: %s", error.message);
   }
 }
 function reportStartupFailure(error) {
@@ -122,7 +122,7 @@ function reportLoadingFailure(error) {
     buttons: ["Quit"],
     noLink: true
   }).then(() => electron.app.quit()).catch((failure) => {
-    log_manager.electronError("Cannot show startup failure: %s", failure instanceof Error ? failure.message : String(failure));
+    log_functions.electronError("Cannot show startup failure: %s", failure instanceof Error ? failure.message : String(failure));
   });
 }
 const messages = message_handler.createMessageHandler(
@@ -189,7 +189,7 @@ function observeWindowSize(win, variant) {
   const current = windowSettings[variant];
   if (width === (current.width ?? window_settings.defaultWindowSizes[variant].width) && height === (current.height ?? window_settings.defaultWindowSizes[variant].height)) return;
   if (!Number.isInteger(width) || width < 1 || width > 1e5 || !Number.isInteger(height) || height < 1 || height > 1e5) {
-    log_manager.electronError("Cannot record native window size: invalid dimensions.");
+    log_functions.electronError("Cannot record native window size: invalid dimensions.");
     return;
   }
   windowSettings = { ...windowSettings, [variant]: { ...current, width, height } };
@@ -224,7 +224,7 @@ function requestLoadingShutdown() {
 function closeLoadingWindow() {
   if (loadingShutdownFinished || loadingShutdownTimer) return;
   loadingShutdownTimer = setTimeout(() => {
-    log_manager.electronError("Loading renderer did not shut down within 1000ms; forcing the window closed.");
+    log_functions.electronError("Loading renderer did not shut down within 1000ms; forcing the window closed.");
     finishLoadingShutdown();
   }, 1e3);
   requestLoadingShutdown();
@@ -232,7 +232,7 @@ function closeLoadingWindow() {
 function showMainWindowIfReady() {
   if (mainShown || shuttingDown || loadingShutdownTimer && !loadingShutdownFinished || !mainShowRequested || !mainDisplayReady || !window || window.isDestroyed()) return;
   mainShown = true;
-  log_manager.electronInfo("Showing the window.");
+  log_functions.electronInfo("Showing the window.");
   window.show();
 }
 function requestMainWindow() {
@@ -242,7 +242,7 @@ function requestMainWindow() {
 }
 function closeMainWindow() {
   if (!window || window.isDestroyed()) {
-    log_manager.electronWarn("Cannot close main window: it does not exist.");
+    log_functions.electronWarn("Cannot close main window: it does not exist.");
     return;
   }
   if (mainCloseRequested) return;
@@ -254,21 +254,21 @@ function closeMainWindow() {
     return;
   }
   rendererShutdownTimer = setTimeout(() => {
-    log_manager.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
+    log_functions.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
     finishRendererShutdown();
   }, 1e3);
   requestRendererShutdown();
 }
 function handleWindowCommand(operation, windowId, styleRegistry, windowSizes) {
   if (shuttingDown) {
-    log_manager.electronWarn("Cannot control window during shutdown.");
+    log_functions.electronWarn("Cannot control window during shutdown.");
     return;
   }
   const isLoading = windowId === window_ids.LOADING_WINDOW_ID;
   const win = isLoading ? loadingWindow : window;
   if (operation === message.Command.COMMAND_WINDOW_LAUNCH) {
     if (win && !win.isDestroyed()) {
-      log_manager.electronWarn("Cannot launch window %d: it already exists.", windowId);
+      log_functions.electronWarn("Cannot launch window %d: it already exists.", windowId);
       return;
     }
     try {
@@ -289,7 +289,7 @@ function handleWindowCommand(operation, windowId, styleRegistry, windowSizes) {
       else createMainWindow();
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      log_manager.electronError("Cannot launch window %d: %s", windowId, detail);
+      log_functions.electronError("Cannot launch window %d: %s", windowId, detail);
       if (isLoading) {
         reportLoadingFailure(`Loading window failed to launch: ${detail}`);
         finishLoadingShutdown();
@@ -300,11 +300,11 @@ function handleWindowCommand(operation, windowId, styleRegistry, windowSizes) {
     return;
   }
   if (!win || win.isDestroyed()) {
-    log_manager.electronWarn("Cannot control window %d: it does not exist.", windowId);
+    log_functions.electronWarn("Cannot control window %d: it does not exist.", windowId);
     return;
   }
   if (isLoading && loadingShutdownTimer && !loadingShutdownFinished || !isLoading && mainCloseRequested) {
-    log_manager.electronWarn("Cannot control window %d: it is closing.", windowId);
+    log_functions.electronWarn("Cannot control window %d: it is closing.", windowId);
     return;
   }
   if (operation === message.Command.COMMAND_WINDOW_CLOSE) {
@@ -332,7 +332,7 @@ function sendHeldLogFrames() {
     }
   }
 }
-log_manager.setSink((level, text, consoleVisible) => {
+log_functions.setSink((level, text, consoleVisible) => {
   const frame = frames.build({
     destination: ProcessKind.PROCESS_KIND_ENGINE,
     operation: message.Command.COMMAND_LOG_ENTRY,
@@ -355,10 +355,10 @@ const requestPrompt = messages.requestPrompt;
 const takePromptResult = messages.takePromptResult;
 function connectToEngine() {
   if (!enginePort) {
-    log_manager.electronError("FRAY_ENGINE_PORT is not set; start Electron through the engine.");
+    log_functions.electronError("FRAY_ENGINE_PORT is not set; start Electron through the engine.");
     return;
   }
-  log_manager.electronInfo("Starting IPC threads.");
+  log_functions.electronInfo("Starting IPC threads.");
   ipc = new ipc_manager.IPCManager("127.0.0.1", enginePort, threads);
   sendHeldLogFrames();
   ipc.on("connected", () => {
@@ -378,7 +378,7 @@ function sendToRenderer(frame, broadcast = false, destinationId) {
   try {
     prefix = message.decodePrefix(Buffer.from(frame instanceof ArrayBuffer ? new Uint8Array(frame) : frame));
   } catch (error) {
-    log_manager.electronError("Cannot forward invalid renderer frame: %s", error.message);
+    log_functions.electronError("Cannot forward invalid renderer frame: %s", error.message);
     return;
   }
   const targetId = destinationId ?? prefix.destinationId;
@@ -392,16 +392,16 @@ function sendToRenderer(frame, broadcast = false, destinationId) {
     if (candidate.id === window_ids.LOADING_WINDOW_ID && loadingShutdownTimer) continue;
     if (!candidate.win || candidate.win.isDestroyed() || candidate.state !== "ready" || shuttingDown) {
       if (!broadcast && candidate.win && !candidate.win.isDestroyed() && !shuttingDown && candidate.state === "starting" && prefix.senderKind === SELF && message.isCommand(prefix, message.Command.COMMAND_REQUEST_READY)) {
-        log_manager.electronLogOnlyInfo("Readiness probe skipped: renderer %d is starting.", candidate.id);
+        log_functions.electronLogOnlyInfo("Readiness probe skipped: renderer %d is starting.", candidate.id);
         continue;
       }
-      if (!broadcast) log_manager.electronWarn("Cannot forward frame: renderer %d is not ready.", candidate.id);
+      if (!broadcast) log_functions.electronWarn("Cannot forward frame: renderer %d is not ready.", candidate.id);
       continue;
     }
     candidate.win.webContents.send("fray:frame", new Uint8Array(frame));
   }
   if (!broadcast && !candidates.some((candidate) => candidate.id === targetId))
-    log_manager.electronWarn("Cannot forward frame: renderer %d does not exist.", targetId);
+    log_functions.electronWarn("Cannot forward frame: renderer %d does not exist.", targetId);
 }
 function requestRendererShutdown() {
   if (!window || window.isDestroyed() || rendererState === "stopped" || rendererState === "gone")
@@ -414,11 +414,11 @@ function requestRendererShutdown() {
 electron.ipcMain.on("fray:frame", (event, frame) => {
   const senderId = event.sender === loadingWindow?.webContents ? window_ids.LOADING_WINDOW_ID : event.sender === window?.webContents ? window_ids.MAIN_WINDOW_ID : void 0;
   if (senderId === void 0) {
-    log_manager.electronError("Rejected frame from an unknown renderer.");
+    log_functions.electronError("Rejected frame from an unknown renderer.");
     return;
   }
   if (!(frame instanceof Uint8Array)) {
-    log_manager.electronError("Rejected renderer frame: expected bytes.");
+    log_functions.electronError("Rejected renderer frame: expected bytes.");
     return;
   }
   try {
@@ -426,17 +426,17 @@ electron.ipcMain.on("fray:frame", (event, frame) => {
     if (prefix.senderKind !== ProcessKind.PROCESS_KIND_ELECTRON_RENDERER || prefix.senderId !== senderId)
       throw new Error("sender identity does not match the window.");
   } catch (error) {
-    log_manager.electronError("Rejected renderer frame: %s", error.message);
+    log_functions.electronError("Rejected renderer frame: %s", error.message);
     return;
   }
   if (!ipc || shuttingDown) {
-    log_manager.electronError("Cannot route renderer frame: IPC is not available.");
+    log_functions.electronError("Cannot route renderer frame: IPC is not available.");
     return;
   }
   try {
     ipc.routeRendererFrame(frame);
   } catch (error) {
-    log_manager.electronError("Cannot route renderer frame: %s", error.message);
+    log_functions.electronError("Cannot route renderer frame: %s", error.message);
   }
 });
 electron.ipcMain.on("fray:choose-new-project-path", messages.onChooseNewProjectPath);
@@ -444,11 +444,11 @@ electron.ipcMain.on("fray:choose-application-preference-path", messages.onChoose
 electron.ipcMain.on("fray:choose-open-project-path", messages.onChooseOpenProjectPath);
 electron.ipcMain.on("fray:reveal-path", (event, target) => {
   if (!window || event.sender !== window.webContents) {
-    log_manager.electronError("Rejected reveal request from an unknown renderer.");
+    log_functions.electronError("Rejected reveal request from an unknown renderer.");
     return;
   }
   if (typeof target !== "string" || !path__namespace.isAbsolute(target) || !node_fs.existsSync(target)) {
-    log_manager.electronError("Rejected reveal request: expected an existing absolute path.");
+    log_functions.electronError("Rejected reveal request: expected an existing absolute path.");
     return;
   }
   electron.shell.showItemInFolder(target);
@@ -456,11 +456,11 @@ electron.ipcMain.on("fray:reveal-path", (event, target) => {
 const maxEntryMenuText = 1e6;
 electron.ipcMain.on("fray:entry-menu", (event, text) => {
   if (!window || event.sender !== window.webContents) {
-    log_manager.electronError("Rejected entry menu request from an unknown renderer.");
+    log_functions.electronError("Rejected entry menu request from an unknown renderer.");
     return;
   }
   if (typeof text !== "string" || text.length > maxEntryMenuText) {
-    log_manager.electronError("Rejected entry menu request: expected text of a sane length.");
+    log_functions.electronError("Rejected entry menu request: expected text of a sane length.");
     return;
   }
   electron.Menu.buildFromTemplate([
@@ -471,11 +471,11 @@ electron.ipcMain.on("fray:entry-menu", (event, text) => {
 electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, editCss, textEditing, canReset, colorMenu) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents) {
-    log_manager.electronError("Rejected property menu request from an unknown renderer.");
+    log_functions.electronError("Rejected property menu request from an unknown renderer.");
     return;
   }
   if (typeof id !== "string" || !id || id.length > 128 || typeof text !== "string" || text.length > maxEntryMenuText || typeof canPaste !== "boolean" || typeof editCss !== "boolean" || typeof textEditing !== "boolean" || typeof canReset !== "boolean" || colorMenu !== void 0 && !validColorFormatMenu(colorMenu)) {
-    log_manager.electronError("Rejected property menu request: invalid identity, values, or menu state.");
+    log_functions.electronError("Rejected property menu request: invalid identity, values, or menu state.");
     return;
   }
   const clipboardItems = textEditing ? [
@@ -494,7 +494,7 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
       click: () => {
         void electron.clipboard.readText().then((value) => {
           if (!owner.isDestroyed()) owner.webContents.send("fray:style-property-menu-action", id, "paste", value);
-        }).catch((problem) => log_manager.electronError(`Could not read property clipboard: ${String(problem)}`));
+        }).catch((problem) => log_functions.electronError(`Could not read property clipboard: ${String(problem)}`));
       }
     },
     { label: "Select All", click: () => {
@@ -516,7 +516,7 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
 electron.ipcMain.on("fray:drag-drop-list-menu", (event, id, canDelete, canCreateItem, canCreateSlot) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents || typeof id !== "string" || !id || id.length > 256 || typeof canDelete !== "boolean" || typeof canCreateItem !== "boolean" || typeof canCreateSlot !== "boolean") {
-    log_manager.electronError("Rejected invalid drag-and-drop list menu request.");
+    log_functions.electronError("Rejected invalid drag-and-drop list menu request.");
     return;
   }
   const send2 = (action) => {
@@ -547,7 +547,7 @@ electron.ipcMain.on("fray:color-field-format-menu", (event, id, format) => {
   const owner = window;
   const request = { id, format };
   if (!owner || event.sender !== owner.webContents || !validColorFormatMenu(request)) {
-    log_manager.electronError("Rejected invalid color format menu request.");
+    log_functions.electronError("Rejected invalid color format menu request.");
     return;
   }
   electron.Menu.buildFromTemplate([colorFormatMenu(owner, request)]).popup({ window: owner });
@@ -555,11 +555,11 @@ electron.ipcMain.on("fray:color-field-format-menu", (event, id, format) => {
 const panelCount = 5;
 electron.ipcMain.on("fray:panel-menu", (event, report) => {
   if (!window || event.sender !== window.webContents) {
-    log_manager.electronError("Rejected panel menu state from an unknown renderer.");
+    log_functions.electronError("Rejected panel menu state from an unknown renderer.");
     return;
   }
   if (!report || typeof report.enabled !== "boolean" || typeof report.styleEditorVisible !== "boolean" || !Array.isArray(report.visible) || !report.visible.every((n) => Number.isInteger(n) && n >= 1 && n <= panelCount)) {
-    log_manager.electronError("Rejected invalid panel menu state.");
+    log_functions.electronError("Rejected invalid panel menu state.");
     return;
   }
   const menu = electron.Menu.getApplicationMenu();
@@ -577,25 +577,25 @@ electron.ipcMain.on("fray:panel-menu", (event, report) => {
 electron.ipcMain.on("fray:renderer-state", (event, report) => {
   const isLoading = !!loadingWindow && event.sender === loadingWindow.webContents;
   if (!isLoading && (!window || event.sender !== window.webContents)) {
-    log_manager.electronError("Rejected state from an unknown renderer.");
+    log_functions.electronError("Rejected state from an unknown renderer.");
     return;
   }
   if (!report || !["starting", "ready", "stopping", "stopped", "failed"].includes(report.state) || !Array.isArray(report.threads) || !report.threads.every((name) => typeof name === "string")) {
-    log_manager.electronError("Rejected invalid renderer thread state.");
+    log_functions.electronError("Rejected invalid renderer thread state.");
     return;
   }
   if (isLoading) {
     loadingState = report.state;
     loadingThreads = report.threads;
     if (loadingState === "failed" && !loadingShutdownTimer && !shuttingDown) {
-      log_manager.electronError("Loading Renderer messaging failed.");
+      log_functions.electronError("Loading Renderer messaging failed.");
       reportLoadingFailure("Loading window messaging failed.");
       finishLoadingShutdown();
       return;
     }
     if (loadingState !== "ready") ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.LOADING_WINDOW_ID);
     if (loadingState === "stopped" && loadingThreads.length) {
-      log_manager.electronError("Loading renderer reported stopped with threads still running: %s.", loadingThreads.join(", "));
+      log_functions.electronError("Loading renderer reported stopped with threads still running: %s.", loadingThreads.join(", "));
       loadingState = "failed";
     }
     if (loadingShutdownTimer) requestLoadingShutdown();
@@ -609,14 +609,14 @@ electron.ipcMain.on("fray:renderer-state", (event, report) => {
   rendererThreads = report.threads;
   if (rendererState === "stopped") {
     if (rendererThreads.length) {
-      log_manager.electronError("Renderer reported stopped with threads still running: %s.", rendererThreads.join(", "));
+      log_functions.electronError("Renderer reported stopped with threads still running: %s.", rendererThreads.join(", "));
       rendererState = "failed";
     } else {
       finishRendererShutdown();
     }
   }
   if (rendererState === "failed" && (shuttingDown || mainCloseRequested) && rendererThreads.length === 0) {
-    log_manager.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
+    log_functions.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
     finishRendererShutdown();
   }
   if (shuttingDown || mainCloseRequested) requestRendererShutdown();
@@ -656,14 +656,14 @@ function createLoadingWindow() {
   observeWindowSize(win, "loading");
   win.webContents.on("render-process-gone", (_event, details) => {
     if (loadingWindow !== win) return;
-    log_manager.electronError("Loading renderer process exited (%s).", details.reason);
+    log_functions.electronError("Loading renderer process exited (%s).", details.reason);
     reportLoadingFailure(`Loading window process exited (${details.reason}).`);
     loadingState = "gone";
     finishLoadingShutdown();
   });
   win.loadURL("http://localhost:5173/loading.html").catch((error) => {
     if (loadingWindow !== win) return;
-    log_manager.electronError("Loading window failed to load: %s", error.message);
+    log_functions.electronError("Loading window failed to load: %s", error.message);
     reportLoadingFailure(`Loading window failed to load: ${error.message}`);
     loadingState = "gone";
     finishLoadingShutdown();
@@ -719,8 +719,8 @@ function createMainWindow() {
   });
   win.webContents.on("console-message", (event) => {
     if (/^\[RND\] \[(\w+)\] /.test(event.message)) return;
-    if (event.level === "error") log_manager.electronError("Renderer: %s", event.message);
-    else if (event.level === "warning") log_manager.electronWarn("Renderer: %s", event.message);
+    if (event.level === "error") log_functions.electronError("Renderer: %s", event.message);
+    else if (event.level === "warning") log_functions.electronWarn("Renderer: %s", event.message);
   });
   win.on("close", (event) => {
     if (!shutdownComplete) {
@@ -731,7 +731,7 @@ function createMainWindow() {
   win.webContents.on("render-process-gone", (_event, details) => {
     if (window !== win) return;
     messages.cancelPrompts("Renderer process exited.");
-    log_manager.electronError("Renderer process exited (%s); its threads could not report a clean shutdown.", details.reason);
+    log_functions.electronError("Renderer process exited (%s); its threads could not report a clean shutdown.", details.reason);
     reportStartupFailure(`Application Renderer exited (${details.reason}).`);
     rendererState = "gone";
     ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
@@ -742,7 +742,7 @@ function createMainWindow() {
     if (!isMainFrame || isSameDocument) return;
     messages.cancelPrompts("Renderer navigated.");
     if (rendererState !== "starting" && rendererState !== "stopped" && rendererState !== "gone")
-      log_manager.electronWarn("Renderer navigated without a coordinated worker shutdown.");
+      log_functions.electronWarn("Renderer navigated without a coordinated worker shutdown.");
     rendererState = "starting";
     ipc?.markNotReady(ProcessKind.PROCESS_KIND_ELECTRON_RENDERER, window_ids.MAIN_WINDOW_ID);
     rendererThreads = [];
@@ -752,7 +752,7 @@ function createMainWindow() {
   win.on("closed", () => {
     if (window !== win) return;
     if (rendererState !== "stopped" && rendererState !== "gone") {
-      log_manager.electronError("Renderer window was destroyed before its threads reported a clean shutdown.");
+      log_functions.electronError("Renderer window was destroyed before its threads reported a clean shutdown.");
       rendererState = "gone";
       finishRendererShutdown();
     }
@@ -760,7 +760,7 @@ function createMainWindow() {
   win.webContents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
     if (window !== win) return;
     if (!isMainFrame) return;
-    log_manager.electronError("Renderer failed to load (%d): %s.", code, description);
+    log_functions.electronError("Renderer failed to load (%d): %s.", code, description);
     reportStartupFailure(`Application window failed to load (${code}): ${description}`);
     mainDisplayReady = true;
     showMainWindowIfReady();
@@ -779,12 +779,12 @@ function beginShutdown() {
   if (!window || window.isDestroyed() || rendererState === "stopped" || rendererState === "gone")
     finishRendererShutdown();
   if (rendererState === "failed" && rendererThreads.length === 0) {
-    log_manager.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
+    log_functions.electronError("Renderer threads stopped after a failure; shutdown was not clean.");
     finishRendererShutdown();
   }
   if (!rendererShutdownFinished && !rendererShutdownTimer) {
     rendererShutdownTimer = setTimeout(() => {
-      log_manager.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
+      log_functions.electronError("Renderer did not shut down within 1000ms; forcing the window closed.");
       rendererState = "gone";
       if (window && !window.isDestroyed()) window.destroy();
       finishRendererShutdown();
@@ -795,7 +795,7 @@ function beginShutdown() {
     if (!ipc) return;
     return ipc.close();
   }).catch((err) => {
-    log_manager.electronError("Failed to stop IPC threads: %s", err.message);
+    log_functions.electronError("Failed to stop IPC threads: %s", err.message);
   }).finally(() => {
     ipcShutdownFinished = true;
     finishShutdown();
@@ -806,24 +806,24 @@ electron.app.on("before-quit", (event) => {
   event.preventDefault();
   if (shuttingDown) return;
   if (!ipc) {
-    log_manager.electronError("Cannot request shutdown: Engine IPC is unavailable.");
+    log_functions.electronError("Cannot request shutdown: Engine IPC is unavailable.");
     return;
   }
   if (!ipc.connected)
-    log_manager.electronWarn("Engine is disconnected; the shutdown command will be queued locally.");
-  log_manager.electronInfo("Requesting Engine shutdown.");
+    log_functions.electronWarn("Engine is disconnected; the shutdown command will be queued locally.");
+  log_functions.electronInfo("Requesting Engine shutdown.");
   send(frames.build({ operation: message.Command.COMMAND_QUIT, destination: ProcessKind.PROCESS_KIND_ENGINE }));
 });
 const sendHistoryStep = (direction) => {
   if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-    log_manager.electronWarn(`Cannot ${direction}: renderer is not ready.`);
+    log_functions.electronWarn(`Cannot ${direction}: renderer is not ready.`);
     return;
   }
   window.webContents.send("fray:history-step", direction);
 };
 electron.app.whenReady().then(() => {
   if (process.platform === "darwin") {
-    if (!electron.app.dock) log_manager.electronError("Cannot set the Fray Dock icon: Dock is unavailable.");
+    if (!electron.app.dock) log_functions.electronError("Cannot set the Fray Dock icon: Dock is unavailable.");
     else if (!applicationIcon.isEmpty()) electron.app.dock.setIcon(applicationIcon);
   }
   const menu = [
@@ -833,7 +833,7 @@ electron.app.whenReady().then(() => {
         /** Forward the New Project menu action when Renderer is ready. */
         { label: "New Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot create project: renderer is not ready.");
+            log_functions.electronWarn("Cannot create project: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:new-project");
@@ -841,7 +841,7 @@ electron.app.whenReady().then(() => {
         /** Forward the Open Project menu action when Renderer is ready. */
         { label: "Open Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot open project: renderer is not ready.");
+            log_functions.electronWarn("Cannot open project: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:open-project");
@@ -849,7 +849,7 @@ electron.app.whenReady().then(() => {
         /** Open the built-in application preferences panel. */
         { label: "Application Preferences", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot open application preferences: renderer is not ready.");
+            log_functions.electronWarn("Cannot open application preferences: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:application-preferences");
@@ -857,7 +857,7 @@ electron.app.whenReady().then(() => {
         /** Open preferences for the renderer's active project. */
         { id: "project-preferences", label: "Project Preferences", enabled: false, click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot open project preferences: renderer is not ready.");
+            log_functions.electronWarn("Cannot open project preferences: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:project-preferences");
@@ -865,7 +865,7 @@ electron.app.whenReady().then(() => {
         /** Forward a non-packaging project close request when Renderer is ready. */
         { label: "Close Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot close project: renderer is not ready.");
+            log_functions.electronWarn("Cannot close project: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:close-project", false);
@@ -873,7 +873,7 @@ electron.app.whenReady().then(() => {
         /** Forward a packaging project close request when Renderer is ready. */
         { label: "Package Project", click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot package project: renderer is not ready.");
+            log_functions.electronWarn("Cannot package project: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:close-project", true);
@@ -911,7 +911,7 @@ electron.app.whenReady().then(() => {
         /** Forward this panel's one-based number to Renderer when it is ready. */
         click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot toggle panel: renderer is not ready.");
+            log_functions.electronWarn("Cannot toggle panel: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:toggle-panel", index + 1);
@@ -924,7 +924,7 @@ electron.app.whenReady().then(() => {
         /** Opens the built-in application Style Editor. */
         click: () => {
           if (!window || window.isDestroyed() || rendererState !== "ready" || shuttingDown) {
-            log_manager.electronWarn("Cannot open Style Editor: renderer is not ready.");
+            log_functions.electronWarn("Cannot open Style Editor: renderer is not ready.");
             return;
           }
           window.webContents.send("fray:style-editor");
@@ -939,7 +939,7 @@ electron.app.whenReady().then(() => {
   connectToEngine();
 });
 electron.app.on("window-all-closed", () => {
-  log_manager.electronInfo("All windows are closed.");
+  log_functions.electronInfo("All windows are closed.");
 });
 exports.requestPrompt = requestPrompt;
 exports.takePromptResult = takePromptResult;

@@ -23,7 +23,7 @@
 #include <zip.h>
 
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -248,7 +248,7 @@ namespace fray
                     if (lock.handle < 0)
 #endif
                     {
-                        fray::log::engineError("Cannot lock project: %s", lockPath.string().c_str());
+                        fray::logs::engineError("Cannot lock project: %s", lockPath.string().c_str());
                         return false;
                     }
                     lock.path = lockPath;
@@ -290,7 +290,7 @@ namespace fray
                     ::close(_lock.handle);
                     _lock = ProjectLock();
                     if (lockProject(_archive, _lock))
-                        fray::log::engineInfo("Project lock was missing and has been recreated.");
+                        fray::logs::engineInfo("Project lock was missing and has been recreated.");
 #endif
                 }
 
@@ -312,12 +312,12 @@ namespace fray
                     FILE_DISPOSITION_INFO disposition = {TRUE};
                     if (!SetFileInformationByHandle(lock.handle, FileDispositionInfo, &disposition, sizeof(disposition)))
                     {
-                        fray::log::engineError("Cannot remove project lock: %s", lock.path.string().c_str());
+                        fray::logs::engineError("Cannot remove project lock: %s", lock.path.string().c_str());
                         return false;
                     }
                     if (!CloseHandle(lock.handle))
                     {
-                        fray::log::engineError("Cannot release project lock: %s", lock.path.string().c_str());
+                        fray::logs::engineError("Cannot release project lock: %s", lock.path.string().c_str());
                         return false;
                     }
                     lock.handle = INVALID_HANDLE_VALUE;
@@ -327,7 +327,7 @@ namespace fray
                     // A lock that was renamed or deleted by the user is no longer ours to remove.
                     if (lockIntact(lock) && ::unlink(lock.path.c_str()) != 0)
                     {
-                        fray::log::engineError("Cannot remove project lock: %s", lock.path.string().c_str());
+                        fray::logs::engineError("Cannot remove project lock: %s", lock.path.string().c_str());
                         return false;
                     }
                     ::close(lock.handle);
@@ -377,7 +377,7 @@ namespace fray
                         : renameArchiveDatabase(_conflictDestination, _conflictName, _name);
                     if (!databaseRestored)
                     {
-                        fray::log::engineError("Cannot restore the unselected project's database name.");
+                        fray::logs::engineError("Cannot restore the unselected project's database name.");
                         return false;
                     }
                     if (!renameExclusive(_conflictDestination, _conflictSource))
@@ -386,8 +386,8 @@ namespace fray
                             ? renameFolderDatabase(_conflictDestination, _name, _conflictName)
                             : renameArchiveDatabase(_conflictDestination, _name, _conflictName);
                         if (!reverted)
-                            fray::log::engineError("Cannot restore the renamed project's database name.");
-                        fray::log::engineError("Cannot restore the unselected project to %s.",
+                            fray::logs::engineError("Cannot restore the renamed project's database name.");
+                        fray::logs::engineError("Cannot restore the unselected project to %s.",
                                                _conflictSource.string().c_str());
                         return false;
                     }
@@ -446,7 +446,7 @@ namespace fray
                     std::filesystem::create_directory(folder, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot create snapshots folder: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot create snapshots folder: %s", error.message().c_str());
                         return false;
                     }
                     auto target = folder / (stem + "-" + stamp + ".sqlite");
@@ -461,7 +461,7 @@ namespace fray
                     std::filesystem::copy_file(database, target, std::filesystem::copy_options::none, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot snapshot project database: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot snapshot project database: %s", error.message().c_str());
                         return false;
                     }
                     return true;
@@ -481,7 +481,7 @@ namespace fray
                     std::error_code error;
                     std::filesystem::remove(_archive, error);
                     if (error)
-                        fray::log::engineError("Cannot remove %s while the project is open: %s",
+                        fray::logs::engineError("Cannot remove %s while the project is open: %s",
                                                _archive.string().c_str(), error.message().c_str());
                     else
                         _archiveExists = false;
@@ -508,7 +508,7 @@ namespace fray
                         return false;
                     if (exists)
                     {
-                        fray::log::engineError("Cannot rename project: %s already exists.", newArchive.string().c_str());
+                        fray::logs::engineError("Cannot rename project: %s already exists.", newArchive.string().c_str());
                         return false;
                     }
                     return lockProject(newArchive, lock);
@@ -535,7 +535,7 @@ namespace fray
                     _workspace = workspace;
                     _archive = _archive.parent_path() / (newName + ".fry");
                     if (!unlockProject(previous))
-                        fray::log::engineError("The previous project lock could not be removed.");
+                        fray::logs::engineError("The previous project lock could not be removed.");
                 }
 
                 /**
@@ -555,7 +555,7 @@ namespace fray
                     const auto status = std::filesystem::symlink_status(path, error);
                     if (error && error != std::errc::no_such_file_or_directory)
                     {
-                        fray::log::engineError("Cannot inspect project path: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot inspect project path: %s", error.message().c_str());
                         return false;
                     }
                     exists = status.type() != std::filesystem::file_type::not_found;
@@ -590,7 +590,7 @@ namespace fray
                             return true;
                         }
                     }
-                    fray::log::engineError("Cannot find an unused project path.");
+                    fray::logs::engineError("Cannot find an unused project path.");
                     return false;
                 }
 
@@ -622,7 +622,7 @@ namespace fray
 #else
                     const std::error_code error = std::make_error_code(std::errc::operation_not_supported);
 #endif
-                    fray::log::engineError("Cannot rename %s to %s: %s",
+                    fray::logs::engineError("Cannot rename %s to %s: %s",
                         from.string().c_str(), to.string().c_str(), error.message().c_str());
                     return false;
                 }
@@ -653,7 +653,7 @@ namespace fray
                             return false;
                         if (exists && destinationExists)
                         {
-                            fray::log::engineError("Cannot rename project database: destination already exists: %s",
+                            fray::logs::engineError("Cannot rename project database: destination already exists: %s",
                                                    to.string().c_str());
                             return false;
                         }
@@ -669,7 +669,7 @@ namespace fray
                             {
                                 --completed;
                                 if (!renameExclusive(renamed[completed].second, renamed[completed].first))
-                                    fray::log::engineError("Could not restore a renamed project database file.");
+                                    fray::logs::engineError("Could not restore a renamed project database file.");
                             }
                             return false;
                         }
@@ -699,11 +699,11 @@ namespace fray
                     {
                         if (error == ZIP_ER_NOZIP || error == ZIP_ER_INCONS || error == ZIP_ER_EOF)
                         {
-                            fray::log::engineInfo("Unselected file is not a readable ZIP; leaving its contents unchanged: %s",
+                            fray::logs::engineInfo("Unselected file is not a readable ZIP; leaving its contents unchanged: %s",
                                                   path.string().c_str());
                             return true;
                         }
-                        fray::log::engineError("Cannot open renamed project archive (zip error %d).", error);
+                        fray::logs::engineError("Cannot open renamed project archive (zip error %d).", error);
                         return false;
                     }
                     bool changed = false;
@@ -716,27 +716,27 @@ namespace fray
                         {
                             if (zip_error_code_zip(zip_get_error(archive)) == ZIP_ER_NOENT)
                                 continue;
-                            fray::log::engineError("Cannot inspect renamed project archive: %s", zip_strerror(archive));
+                            fray::logs::engineError("Cannot inspect renamed project archive: %s", zip_strerror(archive));
                             zip_discard(archive);
                             return false;
                         }
                         if (zip_name_locate(archive, to.c_str(), 0) >= 0)
                         {
-                            fray::log::engineError("Cannot rename archived project database: destination already exists: %s",
+                            fray::logs::engineError("Cannot rename archived project database: destination already exists: %s",
                                                    to.c_str());
                             zip_discard(archive);
                             return false;
                         }
                         if (zip_error_code_zip(zip_get_error(archive)) != ZIP_ER_NOENT)
                         {
-                            fray::log::engineError("Cannot inspect renamed project archive: %s", zip_strerror(archive));
+                            fray::logs::engineError("Cannot inspect renamed project archive: %s", zip_strerror(archive));
                             zip_discard(archive);
                             return false;
                         }
                         if (zip_file_rename(archive, static_cast<zip_uint64_t>(index),
                                             to.c_str(), ZIP_FL_ENC_UTF_8) != 0)
                         {
-                            fray::log::engineError("Cannot rename archived project database: %s", zip_strerror(archive));
+                            fray::logs::engineError("Cannot rename archived project database: %s", zip_strerror(archive));
                             zip_discard(archive);
                             return false;
                         }
@@ -749,7 +749,7 @@ namespace fray
                     }
                     if (zip_close(archive) != 0)
                     {
-                        fray::log::engineError("Cannot update renamed project archive: %s", zip_strerror(archive));
+                        fray::logs::engineError("Cannot update renamed project archive: %s", zip_strerror(archive));
                         zip_discard(archive);
                         return false;
                     }
@@ -770,13 +770,13 @@ namespace fray
                     zip_t* archive = zip_open(_archive.string().c_str(), ZIP_RDONLY | ZIP_CHECKCONS, &error);
                     if (!archive)
                     {
-                        fray::log::engineError("Cannot open project archive (zip error %d).", error);
+                        fray::logs::engineError("Cannot open project archive (zip error %d).", error);
                         return false;
                     }
                     std::error_code fsError;
                     if (!std::filesystem::create_directory(_workspace, fsError))
                     {
-                        fray::log::engineError("Cannot create project folder: %s", fsError.message().c_str());
+                        fray::logs::engineError("Cannot create project folder: %s", fsError.message().c_str());
                         zip_discard(archive);
                         return false;
                     }
@@ -794,7 +794,7 @@ namespace fray
                         if (!safeRelative(name) || !paths.insert(name).second ||
                             zip_file_get_external_attributes(archive, i, 0, &system, &attributes) != 0)
                         {
-                            fray::log::engineError("Invalid project archive entry: %s", name.c_str());
+                            fray::logs::engineError("Invalid project archive entry: %s", name.c_str());
                             ok = false;
                             break;
                         }
@@ -803,7 +803,7 @@ namespace fray
                         if ((type != 0 && type != 0100000 && type != 0040000) ||
                             (type == 0040000 && !directory) || (type == 0100000 && directory))
                         {
-                            fray::log::engineError("Unsupported project archive entry: %s", name.c_str());
+                            fray::logs::engineError("Unsupported project archive entry: %s", name.c_str());
                             ok = false;
                             break;
                         }
@@ -817,14 +817,14 @@ namespace fray
                         std::filesystem::create_directories(destination.parent_path(), fsError);
                         if (fsError || std::filesystem::exists(destination, fsError) || fsError)
                         {
-                            fray::log::engineError("Cannot extract project entry: %s", name.c_str());
+                            fray::logs::engineError("Cannot extract project entry: %s", name.c_str());
                             ok = false;
                             break;
                         }
                         zip_file_t* entry = zip_fopen_index(archive, i, 0);
                         if (!entry)
                         {
-                            fray::log::engineError("Cannot read project entry: %s", name.c_str());
+                            fray::logs::engineError("Cannot read project entry: %s", name.c_str());
                             ok = false;
                             break;
                         }
@@ -837,18 +837,18 @@ namespace fray
                         const int closed = zip_fclose(entry);
                         if (count < 0 || !output || closed != 0)
                         {
-                            fray::log::engineError("Cannot extract project entry: %s", name.c_str());
+                            fray::logs::engineError("Cannot extract project entry: %s", name.c_str());
                             ok = false;
                         }
                     }
                     if (!ok && fsError)
-                        fray::log::engineError("Cannot extract project: %s", fsError.message().c_str());
+                        fray::logs::engineError("Cannot extract project: %s", fsError.message().c_str());
                     zip_discard(archive);
                     if (!ok)
                     {
                         std::filesystem::remove_all(_workspace, fsError);
                         if (fsError)
-                            fray::log::engineError("Cannot remove incomplete project folder: %s", fsError.message().c_str());
+                            fray::logs::engineError("Cannot remove incomplete project folder: %s", fsError.message().c_str());
                     }
                     return ok;
                 }
@@ -887,7 +887,7 @@ namespace fray
                 ~FileManager()
                 {
                     if (_users != 0)
-                        fray::log::engineError("File manager destroyed while state managers are still using it.");
+                        fray::logs::engineError("File manager destroyed while state managers are still using it.");
                     _lifetime.reset();
                     if (!reset())
                     {
@@ -974,14 +974,14 @@ namespace fray
                         directory.empty() || directory.string().find('\0') != std::string::npos ||
                         !safeRelative(name) || name.find('/') != std::string::npos)
                     {
-                        fray::log::engineError("Cannot open state directory: invalid directory or database name.");
+                        fray::logs::engineError("Cannot open state directory: invalid directory or database name.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     std::error_code error;
                     const auto resolved = std::filesystem::canonical(directory, error);
                     if (error || !std::filesystem::is_directory(resolved, error) || error)
                     {
-                        fray::log::engineError("Cannot open state directory: %s", directory.string().c_str());
+                        fray::logs::engineError("Cannot open state directory: %s", directory.string().c_str());
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     if (!lockProject(resolved / (name + ".sqlite.lock"), _lock))
@@ -1007,21 +1007,21 @@ namespace fray
                         path.empty() || path.string().find('\0') != std::string::npos ||
                         !safeRelative(path.filename().string()))
                     {
-                        fray::log::engineError("Cannot open database file: invalid path or files already open.");
+                        fray::logs::engineError("Cannot open database file: invalid path or files already open.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     std::error_code error;
                     const auto status = std::filesystem::symlink_status(path, error);
                     if (error || !std::filesystem::is_regular_file(status))
                     {
-                        fray::log::engineError("Cannot open database file: not an existing regular file.");
+                        fray::logs::engineError("Cannot open database file: not an existing regular file.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     const auto parent = std::filesystem::canonical(
                         path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path(), error);
                     if (error || !std::filesystem::is_directory(parent, error) || error)
                     {
-                        fray::log::engineError("Cannot open database file: invalid parent directory.");
+                        fray::logs::engineError("Cannot open database file: invalid parent directory.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     const auto filename = path.filename().string();
@@ -1049,7 +1049,7 @@ namespace fray
                 {
                     if (!isOpen() || !safeRelative(name))
                     {
-                        fray::log::engineError("Cannot access project file: project is closed or path is invalid.");
+                        fray::logs::engineError("Cannot access project file: project is closed or path is invalid.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     std::filesystem::path current = _workspace;
@@ -1061,7 +1061,7 @@ namespace fray
                         if ((error && error != std::errc::no_such_file_or_directory) ||
                             std::filesystem::is_symlink(status))
                         {
-                            fray::log::engineError("Cannot access project file: invalid or symbolic-link path.");
+                            fray::logs::engineError("Cannot access project file: invalid or symbolic-link path.");
                             return fray::errors::FAILED_OPEN_PROJECT;
                         }
                     }
@@ -1093,14 +1093,14 @@ namespace fray
                     if (isOpen() || !_lock.path.empty() || !_extraLock.path.empty() ||
                         path.empty() || path.find('\0') != std::string::npos)
                     {
-                        fray::log::engineError("Cannot open project: invalid path or project already open.");
+                        fray::logs::engineError("Cannot open project: invalid path or project already open.");
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     std::error_code error;
                     auto input = std::filesystem::weakly_canonical(path, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot resolve project path: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot resolve project path: %s", error.message().c_str());
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     if (input.filename().empty() && input != input.root_path())
@@ -1109,7 +1109,7 @@ namespace fray
                     _name = inputArchive ? input.stem().string() : input.filename().string();
                     if (_name.empty() || _name == "." || _name == "..")
                     {
-                        fray::log::engineError("Cannot open project: invalid project name.");
+                        fray::logs::engineError("Cannot open project: invalid project name.");
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
@@ -1119,26 +1119,26 @@ namespace fray
                     bool hasArchive = std::filesystem::exists(originalArchive, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot inspect project archive: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot inspect project archive: %s", error.message().c_str());
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     bool hasFolder = std::filesystem::exists(originalFolder, error);
                     if (error || (hasFolder && !std::filesystem::is_directory(originalFolder, error)))
                     {
-                        fray::log::engineError("Cannot inspect project folder: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot inspect project folder: %s", error.message().c_str());
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     if (hasFolder && std::filesystem::is_symlink(std::filesystem::symlink_status(originalFolder, error)))
                     {
-                        fray::log::engineError("Cannot open a symbolic-link project folder.");
+                        fray::logs::engineError("Cannot open a symbolic-link project folder.");
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
                     if (error)
                     {
-                        fray::log::engineError("Cannot inspect project folder: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot inspect project folder: %s", error.message().c_str());
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
@@ -1159,7 +1159,7 @@ namespace fray
                         hasFolder = std::filesystem::exists(originalFolder, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot inspect project after locking: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot inspect project after locking: %s", error.message().c_str());
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
@@ -1212,7 +1212,7 @@ namespace fray
                             !pathExists(extra.string() + ".fry", archiveExists) ||
                             folderExists || archiveExists || !renameExclusive(source, destination))
                         {
-                            fray::log::engineError("Cannot resolve project naming conflict.");
+                            fray::logs::engineError("Cannot resolve project naming conflict.");
                             reset();
                             return fray::errors::FAILED_OPEN_PROJECT;
                         }
@@ -1222,11 +1222,11 @@ namespace fray
                         if (!renamedDatabase)
                         {
                             if (!renameExclusive(destination, source))
-                                fray::log::engineError("Could not restore the original project path after rename failed.");
+                                fray::logs::engineError("Could not restore the original project path after rename failed.");
                             reset();
                             return fray::errors::FAILED_OPEN_PROJECT;
                         }
-                        fray::log::engineInfo("Renamed %s to %s", source.string().c_str(),
+                        fray::logs::engineInfo("Renamed %s to %s", source.string().c_str(),
                                               destination.string().c_str());
                         _conflictSource = source;
                         _conflictDestination = destination;
@@ -1255,7 +1255,7 @@ namespace fray
                     }
                     else if (!hasFolder && !std::filesystem::create_directory(_workspace, error))
                     {
-                        fray::log::engineError("Cannot create project folder: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot create project folder: %s", error.message().c_str());
                         reset();
                         return fray::errors::FAILED_OPEN_PROJECT;
                     }
@@ -1274,7 +1274,7 @@ namespace fray
                 {
                     if (!isOpen() || _archive.empty() || _users != 0)
                     {
-                        fray::log::engineError("Cannot archive project: project is closed or state is still open.");
+                        fray::logs::engineError("Cannot archive project: project is closed or state is still open.");
                         return fray::errors::FAILED_SAVE_PROJECT;
                     }
                     int error = 0;
@@ -1282,7 +1282,7 @@ namespace fray
                         _archiveExists ? ZIP_TRUNCATE : ZIP_CREATE | ZIP_EXCL, &error);
                     if (!archive)
                     {
-                        fray::log::engineError("Cannot create project archive (zip error %d).", error);
+                        fray::logs::engineError("Cannot create project archive (zip error %d).", error);
                         return fray::errors::FAILED_SAVE_PROJECT;
                     }
                     std::error_code fsError;
@@ -1298,14 +1298,14 @@ namespace fray
                         const auto status = it->symlink_status(fsError);
                         if (fsError || (!std::filesystem::is_regular_file(status) && !std::filesystem::is_directory(status)))
                         {
-                            fray::log::engineError("Cannot archive unsupported project file: %s", it->path().string().c_str());
+                            fray::logs::engineError("Cannot archive unsupported project file: %s", it->path().string().c_str());
                             ok = false;
                             break;
                         }
                         const std::string name = it->path().lexically_relative(_workspace).generic_string();
                         if (!safeRelative(name))
                         {
-                            fray::log::engineError("Cannot archive invalid project path: %s", name.c_str());
+                            fray::logs::engineError("Cannot archive invalid project path: %s", name.c_str());
                             ok = false;
                             break;
                         }
@@ -1328,14 +1328,14 @@ namespace fray
                         ok = false;
                     if (!ok)
                     {
-                        fray::log::engineError("Cannot archive project: %s",
+                        fray::logs::engineError("Cannot archive project: %s",
                             fsError ? fsError.message().c_str() : zip_strerror(archive));
                         zip_discard(archive);
                         return fray::errors::FAILED_SAVE_PROJECT;
                     }
                     if (zip_close(archive) != 0)
                     {
-                        fray::log::engineError("Cannot save project archive: %s", zip_strerror(archive));
+                        fray::logs::engineError("Cannot save project archive: %s", zip_strerror(archive));
                         zip_discard(archive);
                         return fray::errors::FAILED_SAVE_PROJECT;
                     }
@@ -1355,7 +1355,7 @@ namespace fray
                 {
                     if (!isOpen() || _users != 0)
                     {
-                        fray::log::engineError("Cannot close project: project is closed or state is still open.");
+                        fray::logs::engineError("Cannot close project: project is closed or state is still open.");
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     return reset() ? fray::errors::NONE : fray::errors::FAILED_CLOSE_PROJECT;
@@ -1374,7 +1374,7 @@ namespace fray
                 {
                     if (!isOpen() || _users != 0)
                     {
-                        fray::log::engineError("Cannot remove project folder: project is closed or state is still open.");
+                        fray::logs::engineError("Cannot remove project folder: project is closed or state is still open.");
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     std::error_code error;
@@ -1391,13 +1391,13 @@ namespace fray
                     const auto cwd = std::filesystem::current_path(error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot check project folder safety: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot check project folder safety: %s", error.message().c_str());
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     const auto current = std::filesystem::weakly_canonical(cwd, error);
                     if (error)
                     {
-                        fray::log::engineError("Cannot check project folder safety: %s", error.message().c_str());
+                        fray::logs::engineError("Cannot check project folder safety: %s", error.message().c_str());
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     bool protectedFolder = _workspace == _workspace.root_path() || contains(_workspace, current);
@@ -1411,21 +1411,21 @@ namespace fray
                         const auto homePath = std::filesystem::weakly_canonical(home, error);
                         if (error)
                         {
-                            fray::log::engineError("Cannot check home directory safety: %s", error.message().c_str());
+                            fray::logs::engineError("Cannot check home directory safety: %s", error.message().c_str());
                             return fray::errors::FAILED_CLOSE_PROJECT;
                         }
                         protectedFolder = protectedFolder || contains(_workspace, homePath);
                     }
                     if (protectedFolder)
                     {
-                        fray::log::engineError("Project was archived, but the protected working folder was not removed: %s",
+                        fray::logs::engineError("Project was archived, but the protected working folder was not removed: %s",
                                                _workspace.string().c_str());
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }
                     std::filesystem::remove_all(_workspace, error);
                     if (error)
                     {
-                        fray::log::engineError("Project was archived, but its working folder could not be removed: %s (%s)",
+                        fray::logs::engineError("Project was archived, but its working folder could not be removed: %s (%s)",
                                                _workspace.string().c_str(), error.message().c_str());
                         return fray::errors::FAILED_CLOSE_PROJECT;
                     }

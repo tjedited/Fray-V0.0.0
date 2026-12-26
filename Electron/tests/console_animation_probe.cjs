@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
             textVariantHub.receive({ ...textVariantHub.loadOperation(), epoch: 1, error: '' });
             for (let i = 1; i <= 5; i++) consoleHub.apply({
                 uid: i.toString(16).padStart(32, '0'), timestampUs: Date.now() * 1000 + i,
-                sender: i === 2 ? 3 : 1, destination: 3, project: '',
+                sender: i === 2 ? 3 : 1, destination: 3, source: { type: 0, id: '' },
                 title: i === 3 ? 'A moderately long entry title to challenge the layout' : `Example command ${i}`,
                 detail: i === 3 ? 'This description wraps over several lines as the panel gets narrower. ' +
                     'It is long enough to exercise the animation while the Console resizes.' : 'A short description.',
@@ -61,11 +61,11 @@ app.whenReady().then(async () => {
             });
             logHub.add({
                 uid: 'f1'.repeat(16), arrivedUs: BigInt(Date.now()) * 1000n, process: 1, level: 'INF',
-                thread: 1, project: '', text: 'info: Set state "project.info.id" = "abcdef0123456789abcdef0123456789"',
+                thread: 1, source: { type: 0, id: '' }, text: 'info: Set state "project.info.id" = "abcdef0123456789abcdef0123456789"',
             });
             logHub.add({
                 uid: 'f2'.repeat(16), arrivedUs: BigInt(Date.now()) * 1000n, process: 1, level: 'INF',
-                thread: 1, project: 'text-probe', text: 'Probe', kind: 'session',
+                thread: 1, source: { type: 1, id: 'text-probe' }, text: 'Probe', kind: 'session',
             });
             document.querySelector('.console-entries').style.width = '850px';
         });
@@ -292,7 +292,7 @@ app.whenReady().then(async () => {
             `An open status label must remeasure after a Text edit: ${JSON.stringify({ initialStatusWidth, ...styledText })}`);
         await page(async () => {
             const { logHub } = await import('/log_hub.ts');
-            logHub.removeProject('text-probe');
+            logHub.removeSource({ type: 1, id: 'text-probe' });
             const input = document.querySelector('[aria-label="Search console"]');
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'no-such-console-entry');
             input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -494,7 +494,7 @@ app.whenReady().then(async () => {
             const time = item.querySelector('time');
             const { consoleHub } = await import('/console_hub.ts');
             consoleHub.apply({ uid: 'ab'.repeat(16), timestampUs: Date.now() * 1000,
-                sender: 4, destination: 3, project: '', title: 'Renderer entry', detail: '',
+                sender: 4, destination: 3, source: { type: 0, id: '' }, title: 'Renderer entry', detail: '',
                 status: 'pending', revision: 1n });
             const values = [];
             const deadline = performance.now() + 750;
@@ -530,7 +530,7 @@ app.whenReady().then(async () => {
             const processes = [2, 1, 3, 4, 5, 99];
             for (const sender of processes) consoleHub.apply({
                 uid: sender.toString(16).padStart(32, 'f'), timestampUs: Date.now() * 1000 + sender,
-                sender, destination: 3, project: '', title: `Process ${sender}`, detail: '',
+                sender, destination: 3, source: { type: 0, id: '' }, title: `Process ${sender}`, detail: '',
                 status: 'pending', revision: 1n,
             });
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -630,7 +630,7 @@ app.whenReady().then(async () => {
         const arrival = await page(async () => {
             const { consoleHub } = await import('/console_hub.ts');
             const uid = 'ad'.repeat(16);
-            consoleHub.apply({ uid, timestampUs: Date.now() * 1000, sender: 1, destination: 3, project: '',
+            consoleHub.apply({ uid, timestampUs: Date.now() * 1000, sender: 1, destination: 3, source: { type: 0, id: '' },
                 title: 'Unhovered arrival', detail: '', status: 'pending', revision: 1n });
             const read = () => getComputedStyle(document.querySelector(`[data-entry-uid="${uid}"]`)).filter;
             await new Promise((resolve) => setTimeout(resolve, 350));
@@ -648,7 +648,7 @@ app.whenReady().then(async () => {
             const { consoleHub } = await import('/console_hub.ts');
             for (let i = 0; i < 300; i++) consoleHub.apply({
                 uid: (i + 256).toString(16).padStart(32, '0'), timestampUs: Date.now() * 1000 + i,
-                sender: i % 2 ? 1 : 4, destination: 3, project: '', title: `Synthetic log entry ${i}`,
+                sender: i % 2 ? 1 : 4, destination: 3, source: { type: 0, id: '' }, title: `Synthetic log entry ${i}`,
                 detail: 'Example details', status: 'pending', revision: 1n,
             });
             await new Promise((resolve) => setTimeout(resolve, 1800));
@@ -685,7 +685,7 @@ app.whenReady().then(async () => {
             await new Promise((resolve) => setTimeout(resolve, 100));
             const { consoleHub } = await import('/console_hub.ts');
             consoleHub.apply({ uid: 'ac'.repeat(16), timestampUs: Date.now() * 1000 + 1000,
-                sender: 1, destination: 3, project: '', title: 'Newest entry', detail: '', status: 'pending', revision: 1n });
+                sender: 1, destination: 3, source: { type: 0, id: '' }, title: 'Newest entry', detail: '', status: 'pending', revision: 1n });
             await new Promise((resolve) => setTimeout(resolve, 400));
             return { gap: list.getBoundingClientRect().bottom - list.lastElementChild.getBoundingClientRect().bottom,
                 remaining: list.scrollHeight - list.clientHeight - list.scrollTop };

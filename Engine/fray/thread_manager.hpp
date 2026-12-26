@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-#include "log_functions.hpp"
+#include "logs/log_api.hpp"
 
 namespace fray
 {
@@ -219,11 +219,11 @@ namespace fray
                         }
                         catch (const std::exception& error)
                         {
-                            fray::log::engineError("Thread task failed: %s", error.what());
+                            fray::logs::engineError("Thread task failed: %s", error.what());
                         }
                         catch (...)
                         {
-                            fray::log::engineError("Thread task failed with an unknown exception.");
+                            fray::logs::engineError("Thread task failed with an unknown exception.");
                         }
                     }
                 }
@@ -311,7 +311,7 @@ namespace fray
                         std::string names;
                         for (const std::string& name : remaining)
                             names += (names.empty() ? "" : ", ") + name;
-                        fray::log::engineWarn("Waiting on %zu thread(s) to finish: %s", remaining.size(), names.c_str());
+                        fray::logs::engineWarn("Waiting on %zu thread(s) to finish: %s", remaining.size(), names.c_str());
                     }
                     stopAll();
                     joinAll();
@@ -346,11 +346,11 @@ namespace fray
                             }
                             catch (const std::exception& error)
                             {
-                                fray::log::engineError("Thread %s failed: %s", name.c_str(), error.what());
+                                fray::logs::engineError("Thread %s failed: %s", name.c_str(), error.what());
                             }
                             catch (...)
                             {
-                                fray::log::engineError("Thread %s failed with an unknown exception.", name.c_str());
+                                fray::logs::engineError("Thread %s failed with an unknown exception.", name.c_str());
                             }
                             finished->store(true);
                         });
@@ -501,5 +501,10 @@ namespace fray
         };
     }
 }
+
+#ifndef FRAY_LOGS_LOG_MANAGER_HPP
+// Complete the inline logging facade after ThreadManager is fully defined.
+#include "logs/log_functions.hpp"
+#endif
 
 #endif

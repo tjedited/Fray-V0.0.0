@@ -1,5 +1,5 @@
 #include "main.hpp"
-#include "fray/log_manager.hpp"
+#include "fray/logs/log_manager.hpp"
 
 #include <boost/asio.hpp>
 #include <array>
@@ -31,9 +31,8 @@ int main(int argc, char* argv[])
     std::atomic<bool> fontReaderStarted{false};
     std::atomic<bool> fontReaderFinished{false};
     const char* logFolder = std::getenv("FRAY_TEST_LOG_DIR");
-    fray::logs::LogManager logManager(logFolder
-        ? fray::logs::LogManager::Capture::enabled
-        : fray::logs::LogManager::Capture::disabled);
+    auto& logManager = fray::logs::LogManager::instance();
+    if (logFolder) logManager.enableCapture();
     fray::threads::ThreadManager threads;
     if (argc > 1 && std::string(argv[1]) == "--local-errors")
     {
@@ -254,13 +253,13 @@ int main(int argc, char* argv[])
         {
             assert(!buildInfoReceived);
             boost::asio::write(socket, boost::asio::buffer(rendererReady));
-            app.recordEngineLog("INF", 0, "", "startup-engine-test", &ipc);
+            app.recordEngineLog("INF", 0, {}, "startup-engine-test", &ipc);
             if (logFolder)
             {
-                fray::log::engineInfo("routing-before-stop");
+                fray::logs::engineInfo("routing-before-stop");
                 app.stopEngineLogForwarding();
-                fray::log::engineInfo("routing-after-stop");
-                app.recordEngineLog("INF", 0, "", "routing-barrier", &ipc);
+                fray::logs::engineInfo("routing-after-stop");
+                app.recordEngineLog("INF", 0, {}, "routing-barrier", &ipc);
             }
             sendLog(fray::PROCESS_KIND_ELECTRON_MAIN, 0, "startup-main-test");
             sendLog(fray::PROCESS_KIND_ELECTRON_RENDERER, 1, "startup-renderer-test");

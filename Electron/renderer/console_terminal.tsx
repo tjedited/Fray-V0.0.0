@@ -27,11 +27,11 @@ import { textVariantHub } from './component_variant_hub';
 
 /**
  * Maps a log level to the severity a notification-style entry shows.
- * @param level Log level label such as INF, WRN, ERR or FTL.
- * @returns error for ERR and FTL, warning for WRN, otherwise info.
+ * @param level Log level label such as INF, WRN or ERR.
+ * @returns error for ERR, warning for WRN, otherwise info.
  */
 function levelSeverity(level: string): 'info' | 'warning' | 'error' {
-  return level === 'ERR' || level === 'FTL' ? 'error' : level === 'WRN' ? 'warning' : 'info';
+  return level === 'ERR' ? 'error' : level === 'WRN' ? 'warning' : 'info';
 }
 
 let measureCanvas: HTMLCanvasElement | undefined;
@@ -624,7 +624,7 @@ export default function ConsoleTerminal(): React.JSX.Element {
             notification={command.notification} selected={selected.has(command.uid)} columnMode={columns.mode} metadataWidth={columns.reserve}
             sourceWidth={columns.sourceWidth} timeWidth={columns.timeWidth} />
         ) : line && line.kind === 'session' ? (
-          <ConsoleSessionDivider key={line.uid} uid={line.uid} name={line.text} project={line.project !== ''}
+          <ConsoleSessionDivider key={line.uid} uid={line.uid} name={line.text} sourceType={line.source.type}
             startedMs={Number(line.arrivedUs / 1000n)} />
         ) : line && (
           <ConsoleCommandEntry key={line.uid} uid={line.uid} name={line.text} description="" time={new Date(at / 1000).toLocaleTimeString()}

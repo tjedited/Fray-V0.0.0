@@ -72,7 +72,7 @@ enum MessageType {
   MESSAGE_TYPE_LOG_ENTRY = 16;
   MESSAGE_TYPE_LOG_PAGE_REQUEST = 17;
   MESSAGE_TYPE_LOG_PAGE = 18;
-  MESSAGE_TYPE_LOG_PROJECT_RESOLVED = 19;
+  MESSAGE_TYPE_LOG_SOURCE_RESOLVED = 19;
   MESSAGE_TYPE_PROJECT_CLOSING_STATUSES = 20;
   MESSAGE_TYPE_CONSOLE_ENTRY = 21;
   MESSAGE_TYPE_RECEIPT = 22;
@@ -142,8 +142,8 @@ enum Command {
   COMMAND_LOG_PAGE_REQUEST = 22;
   // Engine to Renderer: the page that was asked for.
   COMMAND_LOG_PAGE = 23;
-  // Engine to Renderer: lines tagged with a temporary opening tag belong to this project. Nothing waits for it.
-  COMMAND_LOG_PROJECT_RESOLVED = 24;
+  // Engine to Renderer: lines tagged with an opening source belong to this source. Nothing waits for it.
+  COMMAND_LOG_SOURCE_RESOLVED = 24;
   // Renderer requests the current pending-close snapshot; Engine also sends updates when it changes.
   COMMAND_PROJECT_CLOSING_REQUEST = 25;
   // Engine sends the current project-closing snapshot to the Renderer.
@@ -658,6 +658,19 @@ enum LogEntryKind {
   LOG_ENTRY_KIND_SESSION = 4;
 }
 
+// The category of a log source, independent of the process that emitted a line.
+enum LogSourceType {
+  LOG_SOURCE_TYPE_APPLICATION = 0;
+  LOG_SOURCE_TYPE_PROJECT = 1;
+  LOG_SOURCE_TYPE_PLUGIN = 2;
+}
+
+// Identity for a log owner; destination paths remain private to the Engine.
+message LogSourceIdentity {
+  LogSourceType type = 1;
+  string id = 2;
+}
+
 // One persisted log row. The Engine adds the sender and arrival time to entries sent by processes.
 // arrived_us is microseconds since the Unix epoch; uid is a 128-bit identity in lowercase hexadecimal.
 message LogEntry {
@@ -665,8 +678,7 @@ message LogEntry {
   ProcessKind process = 2;
   string level = 3;
   uint32 thread = 4;
-  // The id of the project the line belongs to. Empty means the application.
-  string project = 5;
+  reserved 5;
   string text = 6;
   string uid = 7;
   // The remaining fields are set only for commands and receipts.
@@ -674,26 +686,28 @@ message LogEntry {
   ProcessKind destination = 9;
   uint64 operation = 10;
   string ref_uid = 11;
+  LogSourceIdentity source = 12;
 }
 
 // A page of log lines older than before_us, across every session the Engine can reach. Every filter that is set
-// has to match: a process or level from the lists, a project, or text anywhere in the line.
+// has to match: a process or level from the lists, a source, or text anywhere in the line.
 message LogPageRequest {
   // 0 means the newest lines.
   uint64 before_us = 1;
   uint32 limit = 2;
   repeated ProcessKind processes = 3;
   repeated string levels = 4;
-  optional string project = 5;
+  reserved 5;
   string contains = 6;
   // Echoed in the LogPage that answers this request.
   uint64 request_id = 7;
+  LogSourceIdentity source = 8;
 }
 
-// A project logs lines while it opens, before its id is known, under a temporary tag. This says whose they are.
-message LogProjectResolved {
-  string opening_tag = 1;
-  string project = 2;
+// Resolves buffered entries logged under a temporary source identity.
+message LogSourceResolved {
+  LogSourceIdentity opening_source = 1;
+  LogSourceIdentity source = 2;
 }
 
 // Oldest first. When exhausted is true nothing older matched.
@@ -743,8 +757,7 @@ message ConsoleEntry {
   ConsoleEntryKind kind = 3;
   ProcessKind sender = 4;
   ProcessKind destination = 5;
-  // The id of the project the entry belongs to. Empty means the application.
-  string project = 6;
+  reserved 6;
   string title = 7;
   string detail = 8;
   ConsoleCommandStatus status = 9;
@@ -754,4 +767,5 @@ message ConsoleEntry {
   // Multicast recipient snapshot and the number of distinct receipts observed.
   repeated Recipient recipients = 12;
   uint32 received_count = 13;
+  LogSourceIdentity source = 14;
 }

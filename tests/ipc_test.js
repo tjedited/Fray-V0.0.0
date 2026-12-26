@@ -289,7 +289,7 @@ test('Electron workers receive fragmented and combined frames in order', { timeo
         };
         const first = fromEngine(1, data);
         const unsupported = Buffer.concat([
-            message.encodePrefix({ destinationKind: message.ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
+            message.encodePrefix({ destinationKind: message.ProcessKind.PROCESS_KIND_ENGINE_PLUGIN,
                 destinationId: 7, senderKind: 1, length: 1, headerLength: 1 }),
             Buffer.from([0x80]),
         ]);
@@ -309,7 +309,7 @@ test('Electron workers receive fragmented and combined frames in order', { timeo
         assert.equal(received[0].header.senderName, 'Electron Main');
         assert.equal(received[1].payload.length, 0);
         assert.equal(received[2].payload.toString(), 'end');
-        assert.deepEqual(routingErrors, ['Cannot route message: unsupported destination kind=4 id=7.']);
+        assert.deepEqual(routingErrors, ['Cannot route message: unsupported destination kind=2 id=7.']);
     } finally {
         await client.close();
         assert.deepEqual(threads.runningNames(), []);
@@ -581,7 +581,7 @@ test('Engine help and version print information and exit before startup', { time
         fs.copyFileSync(process.env.FRAY_TEST_ENGINE || path.join(__dirname, '../Engine/build/Darwin/engine'), executable);
         fs.chmodSync(executable, 0o755);
         const header = fs.readFileSync(path.join(__dirname, '../Engine/main.hpp'), 'utf8');
-        const buildName = header.match(/^inline constexpr const char\* BUILD_NAME = "([^"]+)";$/m)[1];
+        const buildName = header.match(/^inline constexpr const char\s*\*\s*BUILD_NAME = "([^"]+)";$/m)[1];
         const version = ['MAJOR', 'MINOR', 'BUG'].map((part) =>
             header.match(new RegExp(`^inline constexpr int APPLICATION_VERSION_${part} = (\\d+);$`, 'm'))[1]).join('.');
         for (const args of [['--help'], ['--version'], ['--version', '--help'], ['--no-ui', '--version']]) {
@@ -832,7 +832,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         layout.encode(layout.fromObject({ revision: 1, layout: '{}' })).finish()));
         await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === layoutUid),
             'project layout Console entry');
-        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === layoutUid).project,
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === layoutUid).source?.id,
             projectId);
 
         client.client.write(message.buildFrame({
@@ -843,7 +843,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         layout.encode(layout.fromObject({ revision: 2, layout: '{}' })).finish()));
         await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === archiveTargetUid),
             'archive-targeted layout Console entry');
-        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === archiveTargetUid).project,
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === archiveTargetUid).source?.id,
             projectId);
 
         client.client.write(message.buildFrame({
@@ -869,7 +869,7 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         notificationType.encode(notificationType.fromObject({ severity: 1, title: 'Project notification' })).finish()));
         await waitUntil(() => entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === notificationUid),
             'project notification Console entry');
-        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === notificationUid).project,
+        assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).find((entry) => entry.uid === notificationUid).source?.id,
             projectId);
 
         client.client.write(message.buildFrame({
@@ -877,13 +877,15 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
             operationId: message.Command.COMMAND_LOG_PAGE_REQUEST,
         }, { messageId: 804, payloadType: message.PayloadType.PAYLOAD_TYPE_PROTOBUF,
             messageType: message.MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST },
-        logPageRequest.encode(logPageRequest.fromObject({ requestId: 804, project: projectId, limit: 1000 })).finish()));
+        logPageRequest.encode(logPageRequest.fromObject({
+            requestId: 804, source: { type: 1, id: projectId }, limit: 1000,
+        })).finish()));
         await waitUntil(() => engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
             logPage.decode(f.payload).requestId.toString() === '804'), 'project log page');
         const projectPage = logPage.decode(engineFrames.find((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PAGE &&
             logPage.decode(f.payload).requestId.toString() === '804').payload);
         for (const uid of [layoutUid, archiveTargetUid, silentLayoutUid, receiptUid, notificationUid])
-            assert.equal(projectPage.entries.find((entry) => entry.uid === uid)?.project, projectId);
+            assert.equal(projectPage.entries.find((entry) => entry.uid === uid)?.source?.id, projectId);
         assert.equal(entriesOf(message.Command.COMMAND_CONSOLE_ADD).some((entry) => entry.uid === silentLayoutUid), false);
         const { DatabaseSync } = require('node:sqlite');
         const logFolder = path.join(projectPath, 'logs');
@@ -891,9 +893,10 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         assert.ok(logFiles.length > 0, 'project log session must exist');
         const database = new DatabaseSync(path.join(logFolder, logFiles[0]), { readOnly: true });
         try {
-            const lookup = database.prepare('SELECT project FROM log WHERE uid = ?');
+            const lookup = database.prepare('SELECT source_kind, source_id FROM log WHERE uid = ?');
             for (const uid of [layoutUid, archiveTargetUid, silentLayoutUid, receiptUid, notificationUid])
-                assert.equal(lookup.get(uid)?.project, projectId, 'entry must be stored in the project log');
+                assert.deepEqual({ ...lookup.get(uid) }, { source_kind: 1, source_id: projectId },
+                    'entry must be stored with its generic project source');
         } finally {
             database.close();
         }
@@ -1025,9 +1028,10 @@ test('Engine exchanges complete frames and accepts framed quit', { timeout: 1500
         const closed = closeResults().find((result) => result.requestId.toString() === '74');
         assert.equal(closed.success, true);
         assert.match(closed.id, /^[0-9a-f-]+$/, 'a successful close must report the project id');
-        const resolvedType = schema.lookupType('fray.LogProjectResolved');
-        assert.ok(engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_PROJECT_RESOLVED &&
-            resolvedType.decode(f.payload).project === closed.id), 'the opening tag must resolve to the project id');
+        const resolvedType = schema.lookupType('fray.LogSourceResolved');
+        assert.ok(engineFrames.some((f) => f.prefix.operationId === message.Command.COMMAND_LOG_SOURCE_RESOLVED &&
+            resolvedType.decode(f.payload).source.id === closed.id),
+        'the opening source must resolve to the stable project source');
 
         const testFrame = frame(message.Command.COMMAND_TEST, Buffer.alloc(65536, 0x7f), 55);
         client.client.write(testFrame.subarray(0, 5));
@@ -1808,6 +1812,7 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
 
 test('Main prompts survive Engine disconnect and remain available afterwards', async () => {
     const app = new EventEmitter();
+    app.setName = () => {};
     app.whenReady = () => Promise.resolve();
     const ipcMain = new EventEmitter();
     ipcMain.handle = () => {};
@@ -1828,6 +1833,7 @@ test('Main prompts survive Engine disconnect and remain available afterwards', a
     Module._load = function (request, ...args) {
         if (request === 'electron') return {
             app, BrowserWindow, ipcMain,
+            nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
             Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
         };
         if (request === './ipc_manager.js' && args[0]?.filename === mainPath)
@@ -1874,6 +1880,7 @@ for (const rendererResponds of [true, false]) test(
     await once(server, 'listening');
     const connection = once(server, 'connection');
     const app = new EventEmitter();
+    app.setName = () => {};
     const ipcMain = new EventEmitter();
     ipcMain.handle = () => {};
     app.whenReady = () => Promise.resolve();
@@ -1898,9 +1905,20 @@ for (const rendererResponds of [true, false]) test(
             this.webContents.send = (...args) => this.sent.push(args);
         }
         isDestroyed() { return this.destroyed === true; }
+        isMaximized() { return false; }
+        isMinimized() { return false; }
+        isFullScreen() { return false; }
         destroy() { this.destroyed = true; this.emit('closed'); }
+        getSize() { return [1280, 720]; }
+        setMaximumSize() {}
+        setMinimumSize() {}
+        setResizable() {}
+        setHasShadow() {}
+        setBackgroundColor() {}
+        setOpacity() {}
+        setVibrancy() {}
         setWindowButtonVisibility() {}
-        loadURL(url) { windowUrl = url; }
+        loadURL(url) { windowUrl = url; return Promise.resolve(); }
         loadFile() { return Promise.resolve(); }
     }
     const originalLoad = Module._load;
@@ -1909,6 +1927,7 @@ for (const rendererResponds of [true, false]) test(
     Module._load = function (request, ...args) {
         if (request === 'electron') return {
             app, BrowserWindow, ipcMain,
+            nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
             Menu: { buildFromTemplate: (menu) => menu, setApplicationMenu() {} },
         };
         return originalLoad.call(this, request, ...args);

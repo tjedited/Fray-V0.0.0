@@ -12,7 +12,7 @@
 
 #include "types.hpp"
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "file_manager.hpp"
 #include "thread_manager.hpp"
 #include "system_fonts.hpp"
@@ -21,7 +21,7 @@
 #include "project_manager.hpp"
 #include "fray_manager.hpp"
 #include "ipc_manager.hpp"
-#include "log_manager.hpp"
+#include "logs/log_manager.hpp"
 #include "process_manager.hpp"
 #include "message.hpp"
 

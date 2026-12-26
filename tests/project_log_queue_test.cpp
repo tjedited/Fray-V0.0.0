@@ -22,6 +22,8 @@
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
+using fray::logs::LogSource;
+using fray::logs::LogSourceKind;
 
 struct Stall
 {
@@ -182,10 +184,12 @@ int main(
         const auto blockedId = app.project("Blocked").id();
         const auto independentId = app.project("Independent").id();
         state.armed = true;
-        app.recordEngineLog("INF", 0, blockedId, "queued before packaging", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, blockedId},
+                            "queued before packaging", nullptr);
         assert(state.entered.get_future().wait_for(5s) == std::future_status::ready);
 
-        app.recordEngineLog("INF", 0, independentId, "independent project log", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, independentId},
+                            "independent project log", nullptr);
         auto& blocked = app.project("Blocked");
         auto& independent = app.project("Independent");
         assert(blocked.close(true) == fray::errors::NONE);
@@ -223,9 +227,11 @@ int main(
         assert(openProjectForTest(app, (root / "BeforeRename").string()) == fray::errors::NONE);
         auto& renamed = app.project("BeforeRename");
         const auto renamedId = renamed.id();
-        app.recordEngineLog("INF", 0, renamedId, "before project rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, renamedId},
+                            "before project rename", nullptr);
         assert(renamed.set("project.info.name", "AfterRename") == fray::errors::NONE);
-        app.recordEngineLog("INF", 0, renamedId, "after project rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, renamedId},
+                            "after project rename", nullptr);
         assert(closeProjectForTest(renamed, true) == fray::errors::NONE);
         assert(projectRenameResultForTest(renamed) == fray::errors::NONE);
         extractLog(root / "AfterRename.fry", root / "renamed-log.sqlite");
@@ -273,7 +279,8 @@ int main(
         renameState.release = releaseRename.get_future().share();
         renameState.armed = true;
         stall = &renameState;
-        app.recordEngineLog("INF", 0, stalledRenameId, "before stalled rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, stalledRenameId},
+                            "before stalled rename", nullptr);
         assert(renameState.entered.get_future().wait_for(5s) == std::future_status::ready);
         std::promise<F_err> queuedRename;
         auto renameDispatch = queuedRename.get_future();
@@ -290,7 +297,8 @@ int main(
         assert(stalledRename.rename("RenameStalled") == fray::errors::FAILED_RENAME_PROJECT);
         assert(stalledRename.set("project.test.duringRename", true) == fray::errors::NONE);
         assert(closeManagedProjectForTest(app, "RenameIndependent") == fray::errors::NONE);
-        app.recordEngineLog("INF", 0, stalledRenameId, "during stalled rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, stalledRenameId},
+                            "during stalled rename", nullptr);
         fs::rename(root / "RenameStalled", root / "RenameMovedExternally");
         assert(stalledRename.close(true) == fray::errors::NONE);
         const auto pendingRenameClose = stalledRename.closeStatus();
@@ -311,7 +319,8 @@ int main(
         watchedState.release = releaseWatchedRename.get_future().share();
         watchedState.armed = true;
         stall = &watchedState;
-        app.recordEngineLog("INF", 0, watchedId, "before watched rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, watchedId},
+                            "before watched rename", nullptr);
         assert(watchedState.entered.get_future().wait_for(5s) == std::future_status::ready);
         fs::rename(root / "WatchedStart", root / "WatchedMiddle");
         assert(watchedRename.refreshFiles() == fray::errors::NONE);
@@ -333,7 +342,8 @@ int main(
         databaseState.release = releaseDatabaseRename.get_future().share();
         databaseState.armed = true;
         stall = &databaseState;
-        app.recordEngineLog("INF", 0, databaseId, "before watched database rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, databaseId},
+                            "before watched database rename", nullptr);
         assert(databaseState.entered.get_future().wait_for(5s) == std::future_status::ready);
         fs::rename(root / "DatabaseStart" / "DatabaseStart.sqlite", root / "DatabaseStart" / "DatabaseMiddle.sqlite");
         assert(watchedDatabase.refreshFiles() == fray::errors::NONE);
@@ -355,7 +365,8 @@ int main(
         bothState.release = releaseBothRename.get_future().share();
         bothState.armed = true;
         stall = &bothState;
-        app.recordEngineLog("INF", 0, bothId, "before watched folder and database rename", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, bothId},
+                            "before watched folder and database rename", nullptr);
         assert(bothState.entered.get_future().wait_for(5s) == std::future_status::ready);
         fs::rename(root / "BothStart" / "BothStart.sqlite", root / "BothStart" / "BothDatabase.sqlite");
         assert(watchedBoth.refreshFiles() == fray::errors::NONE);
@@ -390,7 +401,8 @@ int main(
             const auto pendingOpen = app.openingStatus(logOpeningFolder.string());
             assert(pendingOpen && !pendingOpen->result);
             const auto openingId = app.project("LogOpening").id();
-            app.recordEngineLog("INF", 0, openingId, "during log opening", nullptr);
+            app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, openingId},
+                                "during log opening", nullptr);
             recordLayoutCommand(app, ipc, logOpeningFolder.string(), 103);
             app.requestCloseProject("LogOpening", true, {});
             const auto pendingLogOpeningClose = app.closeStatus("LogOpening");
@@ -488,7 +500,8 @@ int main(
         shutdownLogState.release = releaseShutdownLog.get_future().share();
         shutdownLogState.armed = true;
         stall = &shutdownLogState;
-        app.recordEngineLog("INF", 0, shutdownId, "log before shutdown packaging", nullptr);
+        app.recordEngineLog("INF", 0, LogSource{LogSourceKind::project, shutdownId},
+                            "log before shutdown packaging", nullptr);
         assert(shutdownLogState.entered.get_future().wait_for(5s) == std::future_status::ready);
         app.requestShutdown();
         const auto shutdownDeadline = std::chrono::steady_clock::now() + 5s;

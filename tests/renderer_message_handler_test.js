@@ -463,7 +463,8 @@ test('layout changes are logged without Console entries, including history repla
         const liveLayoutUid = 'a3'.repeat(16);
         const base = {
             arrivedUs: 1, process: ProcessKind.PROCESS_KIND_ELECTRON_RENDERER,
-            destination: ProcessKind.PROCESS_KIND_ENGINE, project: 'project-id', kind: LogEntryKind.LOG_ENTRY_KIND_COMMAND,
+            destination: ProcessKind.PROCESS_KIND_ENGINE,
+            source: { type: 1, id: 'project-id' }, kind: LogEntryKind.LOG_ENTRY_KIND_COMMAND,
         };
         let request;
         logHub.setSender((sent) => { request = sent; });

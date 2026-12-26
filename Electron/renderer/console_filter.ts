@@ -36,7 +36,7 @@ export function matchesConsoleLine(line: LogLine, search: string, processes: Rea
   if (processes.size && !processes.has(line.process)) return false;
   if (levels.size && !levels.has(line.level)) return false;
   const timestamp = new Date(Number(line.arrivedUs / 1000n));
-  const fields = [line.text, line.level, line.project, line.thread, line.process, processName(line.process),
+  const fields = [line.text, line.level, line.source.id, line.source.type, line.thread, line.process, processName(line.process),
     line.arrivedUs, timestamp.toLocaleString()];
   return fields.some((field) => String(field).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 }
@@ -53,7 +53,7 @@ export function matchesConsoleLine(line: LogLine, search: string, processes: Rea
 export function matchesConsoleCommand(entry: ConsoleCommand, search: string, processes: ReadonlySet<number>, levels: ReadonlySet<string>): boolean {
   if (levels.size) return false;
   if (processes.size && !processes.has(entry.sender)) return false;
-  const fields = [entry.title, entry.detail, entry.project, processName(entry.sender), processName(entry.destination),
+  const fields = [entry.title, entry.detail, entry.source.id, entry.source.type, processName(entry.sender), processName(entry.destination),
     Math.floor(entry.timestampUs / 1000), new Date(entry.timestampUs / 1000).toLocaleString()];
   return fields.some((field) => String(field).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 }

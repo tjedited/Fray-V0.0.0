@@ -253,13 +253,20 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): HistoryRequestedMessage;
   }
 
+  interface LogSourceIdentityMessage {
+    type: number;
+    id: string;
+  }
+  interface LogSourceIdentityStatic {
+    fromObject(object: { type?: number; id?: string }): object;
+  }
   interface LogEntryMessage {
     uid: string;
     arrivedUs: number | { toString(): string };
     process: number;
     level: string;
     thread: number;
-    project: string;
+    source?: LogSourceIdentityMessage;
     text: string;
     kind: number;
     destination: number;
@@ -267,14 +274,14 @@ declare module 'virtual:fray-schema' {
     refUid: string;
   }
   interface LogEntryStatic {
-    fromObject(object: { level: string; text: string; thread?: number; project?: string }): object;
+    fromObject(object: { level: string; text: string; thread?: number; source?: LogSourceIdentityMessage }): object;
     encode(message: object): { finish(): Uint8Array };
     decode(bytes: Uint8Array): LogEntryMessage;
   }
   interface LogPageRequestStatic {
     fromObject(object: {
       beforeUs?: number | string; limit?: number; processes?: number[]; levels?: string[];
-      project?: string; contains?: string; requestId: number | string;
+      source?: LogSourceIdentityMessage; contains?: string; requestId: number | string;
     }): object;
     encode(message: object): { finish(): Uint8Array };
   }
@@ -287,12 +294,12 @@ declare module 'virtual:fray-schema' {
     decode(bytes: Uint8Array): LogPageMessage;
   }
 
-  interface LogProjectResolvedMessage {
-    openingTag: string;
-    project: string;
+  interface LogSourceResolvedMessage {
+    openingSource?: LogSourceIdentityMessage;
+    source?: LogSourceIdentityMessage;
   }
-  interface LogProjectResolvedStatic {
-    decode(bytes: Uint8Array): LogProjectResolvedMessage;
+  interface LogSourceResolvedStatic {
+    decode(bytes: Uint8Array): LogSourceResolvedMessage;
   }
 
   interface ConsoleEntryMessage {
@@ -301,7 +308,7 @@ declare module 'virtual:fray-schema' {
     kind: number;
     sender: number;
     destination: number;
-    project: string;
+    source?: LogSourceIdentityMessage;
     title: string;
     detail: string;
     status: number;
@@ -331,7 +338,9 @@ declare module 'virtual:fray-schema' {
     const ConsoleCommandStatus: EnumValues;
     const LogEntry: LogEntryStatic;
     const LogEntryKind: EnumValues;
-    const LogProjectResolved: LogProjectResolvedStatic;
+    const LogSourceIdentity: LogSourceIdentityStatic;
+    const LogSourceType: EnumValues;
+    const LogSourceResolved: LogSourceResolvedStatic;
     const MessageCategory: EnumValues;
     const MessageNotice: EnumValues;
     const LogPageRequest: LogPageRequestStatic;

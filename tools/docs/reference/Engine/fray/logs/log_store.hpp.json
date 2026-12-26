@@ -1,0 +1,538 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::logs::Entry",
+      "kind": "struct",
+      "description": "Represents one persisted or displayed log record with its source identity, arrival ordering, content, and Console metadata. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare)."
+    },
+    {
+      "symbol": "fray::logs::LogStore",
+      "kind": "class",
+      "description": "Persists and queries application and non-application source logs in session SQLite files, combining matching history pages by arrival time. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Project logs use their working folder's logs directory. Pages span the application and currently open projects."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database",
+      "kind": "struct",
+      "description": "Owns and serializes access to one SQLite session connection. A shared connection owner lets in-flight operations keep the session alive. Its mutex protects the handle and explicit close, like guarding access to one journal volume. See [fray::logs::LogStore::openFile](ref:fray::logs::LogStore::openFile) for opening a session."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Folder",
+      "kind": "struct",
+      "description": "Associates a log directory with its current session connection. Keeping both values together lets queries include historical files and the live session. The folder stores a path and optional shared connection, like a journal shelf and its open volume. See [fray::logs::LogStore::selectFolder](ref:fray::logs::LogStore::selectFolder) for reading sessions."
+    },
+    {
+      "symbol": "fray::logs::Page",
+      "kind": "struct",
+      "description": "Returns a batch of matching entries and whether older matches remain. An exhaustion flag tells a caller when to stop requesting more history. The page holds entries oldest first and the flag, like a batch of journal cards and an end marker. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page) for assembling a batch."
+    },
+    {
+      "symbol": "fray::logs::Query",
+      "kind": "struct",
+      "description": "Describes a bounded log-history page using an arrival cursor and optional process, severity, source, text, and Console-visibility filters. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page)."
+    },
+    {
+      "symbol": "fray::logs::Entry::uid",
+      "kind": "variable",
+      "description": "Globally unique lowercase hexadecimal entry identity."
+    },
+    {
+      "symbol": "fray::logs::Entry::arrivedUs",
+      "kind": "variable",
+      "description": "Store-assigned arrival timestamp in microseconds since the Unix epoch."
+    },
+    {
+      "symbol": "fray::logs::Entry::process",
+      "kind": "variable",
+      "description": "Source process identifier."
+    },
+    {
+      "symbol": "fray::logs::Entry::level",
+      "kind": "variable",
+      "description": "Log severity label."
+    },
+    {
+      "symbol": "fray::logs::Entry::thread",
+      "kind": "variable",
+      "description": "Source thread identifier."
+    },
+    {
+      "symbol": "fray::logs::Entry::text",
+      "kind": "variable",
+      "description": "Log message text."
+    },
+    {
+      "symbol": "fray::logs::Entry::kind",
+      "kind": "variable",
+      "description": "What the row records: 0 line, 1 command, 2 receipt, 3 notification, 4 session start (LogEntryKind)."
+    },
+    {
+      "symbol": "fray::logs::Entry::destination",
+      "kind": "variable",
+      "description": "Destination process of a command or receipt; zero for lines."
+    },
+    {
+      "symbol": "fray::logs::Entry::operation",
+      "kind": "variable",
+      "description": "Command id of a command or receipt; zero for lines."
+    },
+    {
+      "symbol": "fray::logs::Entry::refUid",
+      "kind": "variable",
+      "description": "For a receipt, the UID of the command it confirms; empty otherwise."
+    },
+    {
+      "symbol": "fray::logs::Entry::consoleVisible",
+      "kind": "variable",
+      "description": "Whether this entry may be delivered to the Console or loading window."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_mutex",
+      "kind": "variable",
+      "description": "Protects folder registrations, opening buffers, and session references."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_appFolder",
+      "kind": "variable",
+      "description": "Application log session directory."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_opening",
+      "kind": "variable",
+      "description": "Lines buffered before a project opens, keyed by opening tag."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_resolvedOpening",
+      "kind": "variable",
+      "description": "Resolved opening tags; an empty ID sends late entries to the application log."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_app",
+      "kind": "variable",
+      "description": "Shared owner of the current application session connection."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_last",
+      "kind": "variable",
+      "description": "Last allocated arrival timestamp or session stamp."
+    },
+    {
+      "symbol": "fray::logs::LogStore::nowUs",
+      "kind": "function",
+      "description": "Reads the system clock for a log arrival timestamp. A common microsecond representation supports ordering across session files. It converts the current system-clock duration, like reading the clock before indexing a journal entry. See [fray::logs::LogStore::nextStamp](ref:fray::logs::LogStore::nextStamp) for monotonic allocation.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Current clock value in microseconds."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::openFile",
+      "kind": "function",
+      "description": "Opens a SQLite session using the current log schema. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Configures WAL and normal synchronization; SQLite setup failures other than opening or schema creation are ignored."
+        },
+        {
+          "title": "Return value",
+          "body": "Shared database owner on success; null on open or schema failure."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "file",
+          "detail": "Database path to open."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::create",
+      "kind": "function",
+      "description": "Creates a log folder if needed and opens a new session database in it. Per-session files keep historical logs separate from the current session. The helper creates the directory and uses a stamped filename, like opening a dated journal volume. See [fray::logs::LogStore::openFile](ref:fray::logs::LogStore::openFile) for schema initialization.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Shared database owner on success; null if directory creation or database opening fails."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Directory to create if necessary."
+        },
+        {
+          "name": "stamp",
+          "detail": "Timestamp incorporated in the session filename."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::insert",
+      "kind": "function",
+      "description": "Writes a stamped entry to an open session database. Persisting the complete record makes it available to later history queries. The helper locks the connection, binds the entry fields, and executes an insert, like filing an indexed card in a journal. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist) for routing entries to sessions.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "SQLite prepare or write failures are reported directly to stderr to avoid log recursion."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "database",
+          "detail": "Open database receiving the entry."
+        },
+        {
+          "name": "entry",
+          "detail": "Stamped entry to insert."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::escape",
+      "kind": "function",
+      "description": "Escapes special SQLite LIKE characters in a text filter. Treating user text literally prevents percent and underscore from acting as wildcards. The helper prefixes wildcard and escape characters with a backslash, like quoting special symbols on a search slip. See [fray::logs::LogStore::select](ref:fray::logs::LogStore::select) for applying the filter.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Escaped LIKE pattern fragment."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "text",
+          "detail": "Literal substring to escape."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::select",
+      "kind": "function",
+      "description": "Reads the newest matching rows from one session database. Applying the cursor and filters in SQLite bounds each session's contribution to a combined page. The helper binds the selected filters and appends rows in descending arrival order, like collecting the newest matching cards from one journal. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page) for merging.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "SQL preparation or stepping failures are reported directly to stderr."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "db",
+          "detail": "Open SQLite database to query."
+        },
+        {
+          "name": "query",
+          "detail": "Cursor and filters to apply."
+        },
+        {
+          "name": "count",
+          "detail": "Maximum number of rows to append."
+        },
+        {
+          "name": "out",
+          "detail": "Destination vector; existing entries are retained."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::nextStamp",
+      "kind": "function",
+      "description": "Allocates an increasing timestamp without accessing SQLite. Unique, increasing stamps let entries from different sessions be merged and paged. An atomic compare-and-exchange advances the last stamp beyond prior values and at least to the observed time, like issuing the next index number at a journal desk. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare) for entry stamping.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "A timestamp at least observedUs and greater than every previous stamp in this store."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "observedUs",
+          "detail": "Captured arrival time, or zero to use the current time."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::selectFolder",
+      "kind": "function",
+      "description": "Reads matching sessions in a destination folder and recovers unfinished WAL sessions. See [fray::logs::LogStore::page](ref:fray::logs::LogStore::page).",
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Folder and optional live session to scan."
+        },
+        {
+          "name": "query",
+          "detail": "Cursor and filters to apply."
+        },
+        {
+          "name": "count",
+          "detail": "Maximum rows to select from each session."
+        },
+        {
+          "name": "out",
+          "detail": "Destination vector; existing entries are retained."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::setApplicationFolder",
+      "kind": "function",
+      "description": "Sets the application and fallback log directory independently of non-application source destinations. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Locks _mutex and closes the current application session when no other owner remains."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "folder",
+          "detail": "Directory for application session files."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::beginOpening",
+      "kind": "function",
+      "description": "Starts buffering entries under a temporary source identity until the owner resolves its stable identity and destination. See [fray::logs::LogStore::openSource](ref:fray::logs::LogStore::openSource).",
+      "parameters": [
+        {
+          "name": "openingSource",
+          "detail": "Temporary identity used to buffer entries while the source opens."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::discardOpening",
+      "kind": "function",
+      "description": "Resolves a failed opening to the application source and preserves its buffered diagnostic entries. See [fray::logs::LogStore::openSource](ref:fray::logs::LogStore::openSource).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Clears the source context and discards buffered lines even if the application session cannot be opened."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "openingSource",
+          "detail": "Temporary identity used to find and release buffered entries."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::prepare",
+      "kind": "function",
+      "description": "Assigns or validates an entry's UID and allocates its arrival timestamp. Stable identity and ordered timestamps let later persistence and display refer to the same entry. The helper generates a missing UID, validates it, and allocates a stamp without accessing SQLite, like labeling and indexing a journal card before filing it. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist) for the next step.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "UID generation failures and invalid supplied UIDs are reported directly to stderr and the entry is dropped."
+        },
+        {
+          "title": "Return value",
+          "body": "Stamped entry, or nullopt if the UID is invalid or could not be assigned."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Entry to stamp and route; arrivedUs may contain a captured arrival time, and an empty UID is assigned."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::persist",
+      "kind": "function",
+      "description": "Routes a prepared entry to its source session, opening buffer, or application fallback according to its identity and lifecycle state. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Database insert errors are printed directly to stderr."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "original",
+          "detail": "Entry returned by prepare."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::persistApplication",
+      "kind": "function",
+      "description": "Persists a prepared entry specifically to the application session while retaining its original source identity. See [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist).",
+      "parameters": [
+        {
+          "name": "original",
+          "detail": "Prepared entry to persist."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::write",
+      "kind": "function",
+      "description": "Prepares and attempts to persist a log entry in one synchronous call. Combining the steps is convenient when a caller does not need to separate stamping from storage. It prepares the entry and passes it to persistence, like labeling a journal card before filing it. See [fray::logs::LogStore::prepare](ref:fray::logs::LogStore::prepare) and [fray::logs::LogStore::persist](ref:fray::logs::LogStore::persist) for the individual steps.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Prepared entry even if persistence fails, or nullopt if its UID is invalid or unavailable."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "entry",
+          "detail": "Entry with an optional captured arrival time and missing UID to assign."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::page",
+      "kind": "function",
+      "description": "Returns a bounded, arrival-ordered page across matching application and source sessions. See [fray::logs::Query](ref:fray::logs::Query).",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Takes a snapshot of registered folders; inaccessible files and SQLite query errors are skipped."
+        },
+        {
+          "title": "Return value",
+          "body": "Matching entries oldest first and an exhaustion flag; at least one entry is requested."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "query",
+          "detail": "Cursor, limit, and filters for the page."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database::db",
+      "kind": "variable",
+      "description": "Owned SQLite handle, or null before opening."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database::path",
+      "kind": "variable",
+      "description": "Path used when this connection was opened."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database::mutex",
+      "kind": "variable",
+      "description": "Serializes use and explicit closure of this connection."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database::close",
+      "kind": "function",
+      "description": "Closes a session connection after its current locked use completes. Serializing close with database operations avoids closing a handle while it is in use. It locks the connection and asks SQLite to close it, like closing a journal after the current reader leaves. It returns an F_err so callers can propagate SQLite close failures. See [fray::logs::LogStore::closeSource](ref:fray::logs::LogStore::closeSource) for a caller.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "errors::NONE when closed; errors::FAILED_CLOSE_STORE if SQLite refuses to close it."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::LogStore::Database::~Database",
+      "kind": "function",
+      "description": "Releases the owned SQLite connection when the database owner is destroyed. Cleanup prevents a session handle from outliving its owner. The destructor delegates to close, like putting a journal away after its final reader. See [fray::logs::LogStore::Database::close](ref:fray::logs::LogStore::Database::close) for the close operation."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Folder::path",
+      "kind": "variable",
+      "description": "Directory containing session database files."
+    },
+    {
+      "symbol": "fray::logs::LogStore::Folder::session",
+      "kind": "variable",
+      "description": "Shared owner of the current session connection, if available."
+    },
+    {
+      "symbol": "fray::logs::Page::entries",
+      "kind": "variable",
+      "description": "Matching entries ordered oldest first."
+    },
+    {
+      "symbol": "fray::logs::Page::exhausted",
+      "kind": "variable",
+      "description": "True when no additional matching entries were found beyond this page."
+    },
+    {
+      "symbol": "fray::logs::Query::beforeUs",
+      "kind": "variable",
+      "description": "Exclusive arrival cursor; zero selects the newest entries."
+    },
+    {
+      "symbol": "fray::logs::Query::limit",
+      "kind": "variable",
+      "description": "Maximum results requested; page enforces a minimum of one."
+    },
+    {
+      "symbol": "fray::logs::Query::processes",
+      "kind": "variable",
+      "description": "Allowed process identifiers; empty disables this filter."
+    },
+    {
+      "symbol": "fray::logs::Query::levels",
+      "kind": "variable",
+      "description": "Allowed severity labels; empty disables this filter."
+    },
+    {
+      "symbol": "fray::logs::Query::contains",
+      "kind": "variable",
+      "description": "Literal SQLite LIKE substring filter for message text; empty disables it."
+    },
+    {
+      "symbol": "fray::logs::Query::consoleOnly",
+      "kind": "variable",
+      "description": "Exclude entries intended only for the persisted log."
+    },
+    {
+      "symbol": "log_store.hpp",
+      "kind": "file",
+      "description": "Defines the shared entry, query, and page types and the SQLite-backed store for application and source log sessions. The store persists entries and merges filtered history pages, like a catalog that searches several journals. See [fray::logs::LogStore](ref:fray::logs::LogStore) for storage operations."
+    },
+    {
+      "symbol": "fray::logs::Entry::source",
+      "kind": "variable",
+      "description": "Source category and stable ID for the entry; it carries no destination path."
+    },
+    {
+      "symbol": "fray::logs::LogStore::_sources",
+      "kind": "variable",
+      "description": "Maps generic source identities to their destination folders and active session connections."
+    },
+    {
+      "symbol": "fray::logs::LogStore::openSource",
+      "kind": "function",
+      "description": "Opens a source session at the supplied destination and transfers buffered opening entries to its stable identity. See [fray::logs::LogStore::beginOpening](ref:fray::logs::LogStore::beginOpening)."
+    },
+    {
+      "symbol": "fray::logs::LogStore::suspendSource",
+      "kind": "function",
+      "description": "Closes a source session connection before its destination folder is moved. See [fray::logs::LogStore::moveSource](ref:fray::logs::LogStore::moveSource)."
+    },
+    {
+      "symbol": "fray::logs::LogStore::moveSource",
+      "kind": "function",
+      "description": "Reopens the source session under its new destination folder and reports failures with F_err. See [fray::logs::LogStore::suspendSource](ref:fray::logs::LogStore::suspendSource)."
+    },
+    {
+      "symbol": "fray::logs::LogStore::closeSource",
+      "kind": "function",
+      "description": "Removes a source registration and closes its session, restoring the registration if close fails. See [fray::logs::LogStore::openSource](ref:fray::logs::LogStore::openSource)."
+    },
+    {
+      "symbol": "fray::logs::Query::source",
+      "kind": "variable",
+      "description": "Optional exact source identity filter, including both category and ID."
+    }
+  ]
+}

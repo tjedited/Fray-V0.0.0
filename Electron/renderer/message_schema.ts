@@ -85,8 +85,12 @@ export const LogEntry = fray.LogEntry;
 export const LogPageRequest = fray.LogPageRequest;
 /** Generated protobuf binding for LogPage: Persisted log page response and exhaustion indicator. */
 export const LogPage = fray.LogPage;
-/** Generated protobuf binding for LogProjectResolved: Mapping from a temporary project-opening log tag to a stable id. */
-export const LogProjectResolved = fray.LogProjectResolved;
+/** Generated protobuf binding for LogSourceIdentity: Owner identity for application, project, or plug-in logs. */
+export const LogSourceIdentity = fray.LogSourceIdentity;
+/** Generated protobuf binding for LogSourceResolved: Mapping from a temporary source to its stable identity. */
+export const LogSourceResolved = fray.LogSourceResolved;
+/** Generated protobuf binding for source kinds used in log entries. */
+export const LogSourceType = fray.LogSourceType;
 /** Generated protobuf binding for ProcessKind: Protocol enum identifying an application process type. */
 export const ProcessKind = fray.ProcessKind;
 /** Generated protobuf binding for PayloadType: Protocol enum identifying the encoded message payload format. */

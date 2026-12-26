@@ -1,5 +1,5 @@
-#include "../Engine/fray/log_manager.hpp"
-#include "../Engine/fray/log_functions.hpp"
+#include "../Engine/fray/logs/log_manager.hpp"
+#include "../Engine/fray/logs/log_functions.hpp"
 
 #include <cassert>
 #include <filesystem>
@@ -10,19 +10,28 @@
 #include <vector>
 
 using fray::logs::Entry;
+using fray::logs::LogSource;
+using fray::logs::LogSourceKind;
 using fray::logs::LogStore;
 using fray::logs::Query;
+
+static LogSource projectSource(
+    const std::string& id)
+{
+    return {LogSourceKind::project, id};
+}
 
 static Entry entry(
     int process,
     const std::string& level,
-    const std::string& project,
+    const std::string& sourceId,
     const std::string& text)
 {
     Entry value;
     value.process = process;
     value.level = level;
-    value.project = project;
+    if (!sourceId.empty())
+        value.source = projectSource(sourceId);
     value.text = text;
     return value;
 }
@@ -109,7 +118,7 @@ int main()
     {
         LogStore store;
         store.setApplicationFolder(root / "logs");
-        store.openProject("p1", root / "Project");
+        store.openSource(projectSource("p1"), root / "Project" / "logs", projectSource("p1"));
         auto invalid = entry(1, "INF", "", "invalid identity");
         invalid.uid = "not-a-uid";
         assert(!store.write(std::move(invalid)));
@@ -163,8 +172,7 @@ int main()
         filter.processes = {3};
         assert(store.page(filter).entries.size() == 5);
         filter = Query();
-        filter.filterProject = true;
-        filter.project = "p1";
+        filter.source = projectSource("p1");
         assert(store.page(filter).entries.size() == 4);
         filter = Query();
         filter.contains = "line 7 50%";
@@ -181,10 +189,9 @@ int main()
         Query all;
         const auto page = store.page(all);
         assert(page.entries.size() >= 6 && page.entries.back().text == "second session");
-        store.openProject("p1", root / "Project");
+        store.openSource(projectSource("p1"), root / "Project" / "logs", projectSource("p1"));
         Query projectHistory;
-        projectHistory.filterProject = true;
-        projectHistory.project = "p1";
+        projectHistory.source = projectSource("p1");
         const auto previousProject = store.page(projectHistory);
         assert(previousProject.entries.size() == 4 && previousProject.exhausted);
         const auto combined = store.page(all);
@@ -195,15 +202,14 @@ int main()
             if (item.path().extension() == ".sqlite")
                 ++files;
         assert(files == 2);
-        store.openProject("p2", root / "Closed");
+        store.openSource(projectSource("p2"), root / "Closed" / "logs", projectSource("p2"));
         store.write(entry(1, "INF", "p2", "closing"));
         const auto fallback = store.prepare(entry(1, "INF", "p2", "post-barrier"));
         assert(fallback);
         store.persistApplication(*fallback);
-        store.closeProject("p2");
+        assert(store.closeSource(projectSource("p2")) == fray::errors::NONE);
         Query fallbackQuery;
-        fallbackQuery.filterProject = true;
-        fallbackQuery.project = "p2";
+        fallbackQuery.source = projectSource("p2");
         const auto fallbackPage = store.page(fallbackQuery);
         assert(fallbackPage.entries.size() == 1 && fallbackPage.entries[0].uid == fallback->uid);
         for (const auto& item : std::filesystem::directory_iterator(root / "Closed" / "logs"))
@@ -214,16 +220,19 @@ int main()
     {
         LogStore store;
         store.setApplicationFolder(root / "logs");
+        const auto openingSource = projectSource("opening:1");
+        const auto failedOpeningSource = projectSource("opening:2");
+        store.beginOpening(openingSource);
+        store.beginOpening(failedOpeningSource);
         const auto opening = store.write(entry(1, "INF", "opening:1", "opening line"));
         assert(opening);
         store.write(entry(1, "INF", "opening:2", "failed line"));
-        store.openProject("p3", root / "Opened", "opening:1");
-        store.discardOpening("opening:2");
+        store.openSource(projectSource("p3"), root / "Opened" / "logs", openingSource);
+        store.discardOpening(failedOpeningSource);
         store.write(entry(1, "INF", "opening:1", "late opening line"));
         store.write(entry(1, "INF", "opening:2", "late failed line"));
         Query mine;
-        mine.filterProject = true;
-        mine.project = "p3";
+        mine.source = projectSource("p3");
         const auto page = store.page(mine);
         assert(page.entries.size() == 2 && page.entries[0].text == "opening line" && page.entries[0].uid == opening->uid);
         assert(page.entries[1].text == "late opening line");
@@ -234,18 +243,21 @@ int main()
         bool failedKept = false, lateFailedKept = false;
         for (const auto& line : store.page(all).entries)
         {
-            failedKept = failedKept || (line.text == "failed line" && line.project.empty());
-            lateFailedKept = lateFailedKept || (line.text == "late failed line" && line.project.empty());
+            failedKept = failedKept || (line.text == "failed line" &&
+                line.source.kind == LogSourceKind::application);
+            lateFailedKept = lateFailedKept || (line.text == "late failed line" &&
+                line.source.kind == LogSourceKind::application);
         }
         assert(failedKept && lateFailedKept);
 
         // A folder renamed from outside moves the open session file; closing must still remove its -wal and -shm.
         store.write(entry(1, "INF", "p3", "before rename"));
+        assert(store.suspendSource(projectSource("p3")) == fray::errors::NONE);
         std::filesystem::rename(root / "Opened", root / "Renamed");
-        assert(store.moveProject("p3", root / "Renamed"));
+        assert(store.moveSource(projectSource("p3"), root / "Renamed" / "logs") == fray::errors::NONE);
         store.write(entry(1, "INF", "p3", "after rename"));
         assert(store.page(mine).entries.size() == 4);
-        store.closeProject("p3");
+        assert(store.closeSource(projectSource("p3")) == fray::errors::NONE);
         for (const auto& item : std::filesystem::directory_iterator(root / "Renamed" / "logs"))
             assert(item.path().extension() == ".sqlite");
     }
@@ -254,12 +266,12 @@ int main()
     {
         LogStore store;
         store.setApplicationFolder(root / "logs");
-        store.openProject("p5", root / "MoveFailure");
-        assert(!store.moveProject("p5", root / "MissingFolder"));
+        store.openSource(projectSource("p5"), root / "MoveFailure" / "logs", projectSource("p5"));
+        assert(store.moveSource(projectSource("p5"), root / "MissingFolder" / "logs") ==
+               fray::errors::FAILED_OPEN_STORE);
         store.write(entry(1, "INF", "p5", "rename reopen fallback"));
         Query query;
-        query.filterProject = true;
-        query.project = "p5";
+        query.source = projectSource("p5");
         const auto page = store.page(query);
         assert(page.entries.size() == 1 && page.entries[0].text == "rename reopen fallback");
     }
@@ -270,12 +282,12 @@ int main()
         store.setApplicationFolder(root / "logs");
         const auto blocked = root / "not-a-directory";
         std::ofstream(blocked) << "file";
-        store.beginOpening("opening:failure");
+        const auto openingSource = projectSource("opening:failure");
+        store.beginOpening(openingSource);
         store.write(entry(1, "INF", "opening:failure", "project opening fallback"));
-        store.openProject("p4", blocked, "opening:failure");
+        store.openSource(projectSource("p4"), blocked, openingSource);
         Query query;
-        query.filterProject = true;
-        query.project = "p4";
+        query.source = projectSource("p4");
         const auto page = store.page(query);
         assert(page.entries.size() == 1 && page.entries[0].text == "project opening fallback");
     }
@@ -293,10 +305,10 @@ int main()
         assert(sqlite3_open(live.string().c_str(), &db) == SQLITE_OK);
         assert(sqlite3_exec(db, "PRAGMA journal_mode=WAL;"
             "CREATE TABLE log(arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, process INTEGER NOT NULL, level TEXT NOT NULL,"
-            "thread INTEGER NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
+            "thread INTEGER NOT NULL, source_kind INTEGER NOT NULL, source_id TEXT NOT NULL, text TEXT NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
             "destination INTEGER NOT NULL DEFAULT 0, operation INTEGER NOT NULL DEFAULT 0, ref_uid TEXT NOT NULL DEFAULT '',"
             "console_visible INTEGER NOT NULL DEFAULT 1);"
-            "INSERT INTO log VALUES(1,'u',0,'INF',0,'','left in the wal',0,0,0,'',1);", nullptr, nullptr, nullptr) == SQLITE_OK);
+            "INSERT INTO log VALUES(1,'u',0,'INF',0,0,'','left in the wal',0,0,0,'',1);", nullptr, nullptr, nullptr) == SQLITE_OK);
         // Copy while the connection is open, as a killed process would leave it.
         std::filesystem::copy_file(live, folder / "session-1.sqlite");
         std::filesystem::copy_file(live.string() + "-wal", (folder / "session-1.sqlite").string() + "-wal");
@@ -310,34 +322,53 @@ int main()
         assert(store.page(visible).entries.size() == 1);
     }
 
-    // A session without the current visibility column is not interpreted as visible.
+    // Source category is part of identity, so equal IDs route and filter independently.
     {
-        const auto folder = root / "incompatible" / "logs";
-        std::filesystem::create_directories(folder);
-        const auto old = folder / "session-1.sqlite";
-        sqlite3* db = nullptr;
-        assert(sqlite3_open(old.string().c_str(), &db) == SQLITE_OK);
-        assert(sqlite3_exec(db, "CREATE TABLE log(arrived_us INTEGER PRIMARY KEY, uid TEXT NOT NULL,"
-            "process INTEGER NOT NULL, level TEXT NOT NULL, thread INTEGER NOT NULL, project TEXT NOT NULL,"
-            "text TEXT NOT NULL, kind INTEGER NOT NULL, destination INTEGER NOT NULL, operation INTEGER NOT NULL,"
-            "ref_uid TEXT NOT NULL); INSERT INTO log VALUES(1,'u',0,'INF',0,'','old',0,0,0,'');",
-            nullptr, nullptr, nullptr) == SQLITE_OK);
-        sqlite3_close(db);
         LogStore store;
-        store.setApplicationFolder(folder);
-        assert(store.page(Query()).entries.empty());
-        assert(std::filesystem::exists(old));
+        store.setApplicationFolder(root / "same-id" / "application");
+        const LogSource project{LogSourceKind::project, "shared"};
+        const LogSource plugin{LogSourceKind::plugin, "shared"};
+        store.openSource(project, root / "same-id" / "projects" / "logs", project);
+        store.openSource(plugin, root / "same-id" / "plugins" / "logs", plugin);
+        Entry projectEntry;
+        projectEntry.level = "INF";
+        projectEntry.source = project;
+        projectEntry.text = "project source";
+        store.write(std::move(projectEntry));
+        Entry pluginEntry;
+        pluginEntry.level = "INF";
+        pluginEntry.source = plugin;
+        pluginEntry.text = "plugin source";
+        store.write(std::move(pluginEntry));
+
+        Query projectQuery;
+        projectQuery.source = project;
+        Query pluginQuery;
+        pluginQuery.source = plugin;
+        assert(store.page(projectQuery).entries[0].text == "project source");
+        assert(store.page(pluginQuery).entries[0].text == "plugin source");
     }
 
-    // The log sink sees every printed line with the thread's project tag.
+    // The LogManager recorder receives each line with the thread's source identity.
     {
         std::string seen;
-        fray::log::setSink([&seen](const char*, const char* level, F_long, const std::string& project, const char* text, bool)
-        { seen = std::string(level) + "|" + project + "|" + text; });
-        fray::log::threadProject() = "p9";
-        fray::log::engineWarn("hello");
-        fray::log::setSink(nullptr);
-        fray::log::threadProject().clear();
+        auto& logManager = fray::logs::LogManager::instance();
+        logManager.enableCapture();
+        logManager.attach([&seen](
+            const char *,
+            const char *level,
+            F_long,
+            const LogSource& source,
+            const char *text,
+            F_ulonglong,
+            bool)
+        {
+            seen = std::string(level) + "|" + source.id + "|" + text;
+        });
+        fray::logs::currentLogSource() = projectSource("p9");
+        fray::logs::engineWarn("hello");
+        logManager.detach();
+        fray::logs::currentLogSource() = {};
         assert(seen == "WRN|p9|hello");
     }
 

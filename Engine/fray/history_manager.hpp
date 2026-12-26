@@ -21,7 +21,7 @@
 #include <sqlite3.h>
 
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "state_manager.hpp"
 #include "types.hpp"
 #include "uid.hpp"
@@ -144,7 +144,7 @@ namespace fray
                     sqlite3_stmt* raw = nullptr;
                     if (sqlite3_prepare_v2(db, sql, -1, &raw, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Failed to prepare history statement: %s", sqlite3_errmsg(db));
+                        logs::engineError("Failed to prepare history statement: %s", sqlite3_errmsg(db));
                         sqlite3_finalize(raw);
                         return Statement(nullptr, sqlite3_finalize);
                     }
@@ -185,7 +185,7 @@ namespace fray
                 {
                     if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK)
                         return true;
-                    log::engineError("History statement failed: %s", sqlite3_errmsg(db));
+                    logs::engineError("History statement failed: %s", sqlite3_errmsg(db));
                     return false;
                 }
 
@@ -231,13 +231,13 @@ namespace fray
                         return false;
                     if (sqlite3_step(schema.get()) != SQLITE_ROW)
                     {
-                        log::engineError("Cannot inspect history schema: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot inspect history schema: %s", sqlite3_errmsg(db));
                         return false;
                     }
                     if (sqlite3_column_int(schema.get(), 0) &&
                         (!sqlite3_column_int(schema.get(), 1) || !sqlite3_column_int(schema.get(), 2)))
                     {
-                        log::engineError("Cannot open history: existing journal lacks identities or ordering.");
+                        logs::engineError("Cannot open history: existing journal lacks identities or ordering.");
                         return false;
                     }
                     schema.reset();
@@ -262,7 +262,7 @@ namespace fray
                 {
                     if (sqlite3_column_type(statement, 6) != SQLITE_TEXT)
                     {
-                        log::engineError("Cannot read history: node identity is missing.");
+                        logs::engineError("Cannot read history: node identity is missing.");
                         return false;
                     }
                     node.id = sqlite3_column_int64(statement, 0);
@@ -277,7 +277,7 @@ namespace fray
                                     static_cast<std::size_t>(sqlite3_column_bytes(statement, 6)));
                     if (!identity::valid(node.uid))
                     {
-                        log::engineError("Cannot read history: node identity is invalid.");
+                        logs::engineError("Cannot read history: node identity is invalid.");
                         return false;
                     }
                     return true;
@@ -307,13 +307,13 @@ namespace fray
                 {
                     if (!identity::valid(uid))
                     {
-                        log::engineError("Cannot reserve history order: invalid action identity.");
+                        logs::engineError("Cannot reserve history order: invalid action identity.");
                         return false;
                     }
                     auto insert = prepare(db, "INSERT INTO fray_history_order (uid) VALUES (?1)");
                     if (!insert || !bindText(insert.get(), 1, uid) || sqlite3_step(insert.get()) != SQLITE_DONE)
                     {
-                        log::engineError("Cannot reserve history order: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot reserve history order: %s", sqlite3_errmsg(db));
                         return false;
                     }
                     sequence = sqlite3_last_insert_rowid(db);
@@ -356,7 +356,7 @@ namespace fray
                     }
                     else if (step != SQLITE_DONE)
                     {
-                        log::engineError("Failed to read history: %s", sqlite3_errmsg(db));
+                        logs::engineError("Failed to read history: %s", sqlite3_errmsg(db));
                         return errors::FAILED_HISTORY;
                     }
                     return errors::NONE;
@@ -415,7 +415,7 @@ namespace fray
                     sequence.reset();
                     if (!identity::valid(uid))
                     {
-                        log::engineError("Cannot look up history order: invalid action identity.");
+                        logs::engineError("Cannot look up history order: invalid action identity.");
                         return errors::FAILED_HISTORY;
                     }
                     return _state.withDatabase([&](sqlite3* db) -> F_err
@@ -430,7 +430,7 @@ namespace fray
                             sequence = sqlite3_column_int64(query.get(), 0);
                         else if (result != SQLITE_DONE)
                         {
-                            log::engineError("Cannot look up history order: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot look up history order: %s", sqlite3_errmsg(db));
                             return errors::FAILED_HISTORY;
                         }
                         return errors::NONE;
@@ -464,7 +464,7 @@ namespace fray
                     if (domain.empty() || revision > static_cast<std::uint64_t>(INT64_MAX) ||
                         (!actionUid.empty() && !identity::valid(actionUid)))
                     {
-                        log::engineError("Cannot record history: invalid domain or revision.");
+                        logs::engineError("Cannot record history: invalid domain or revision.");
                         return errors::FAILED_HISTORY;
                     }
                     return _state.withDatabase([&](sqlite3* db) -> F_err
@@ -488,7 +488,7 @@ namespace fray
                         if (!clearRedo || !bindText(clearRedo.get(), 1, domain) ||
                             sqlite3_step(clearRedo.get()) != SQLITE_DONE)
                         {
-                            log::engineError("Cannot clear domain redo: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot clear domain redo: %s", sqlite3_errmsg(db));
                             return fail();
                         }
                         std::optional<Node> head;
@@ -511,7 +511,7 @@ namespace fray
                             sqlite3_bind_int64(insert.get(), 4, sequence) != SQLITE_OK ||
                             !bindText(insert.get(), 5, payload) || sqlite3_step(insert.get()) != SQLITE_DONE)
                         {
-                            log::engineError("Failed to record history: %s", sqlite3_errmsg(db));
+                            logs::engineError("Failed to record history: %s", sqlite3_errmsg(db));
                             return fail();
                         }
                         const std::int64_t id = sqlite3_last_insert_rowid(db);
@@ -520,7 +520,7 @@ namespace fray
                             sqlite3_bind_int64(identify.get(), 1, id) != SQLITE_OK ||
                             !bindText(identify.get(), 2, uid) || sqlite3_step(identify.get()) != SQLITE_DONE)
                         {
-                            log::engineError("Failed to identify history node: %s", sqlite3_errmsg(db));
+                            logs::engineError("Failed to identify history node: %s", sqlite3_errmsg(db));
                             return fail();
                         }
                         auto point = prepare(db,
@@ -530,7 +530,7 @@ namespace fray
                             sqlite3_bind_int64(point.get(), 2, id) != SQLITE_OK ||
                             sqlite3_step(point.get()) != SQLITE_DONE)
                         {
-                            log::engineError("Failed to move the history head: %s", sqlite3_errmsg(db));
+                            logs::engineError("Failed to move the history head: %s", sqlite3_errmsg(db));
                             return fail();
                         }
                         if (!run(db, "RELEASE fray_history_record"))
@@ -684,7 +684,7 @@ namespace fray
                         if (!query || !bindText(query.get(), 1, head.domain) ||
                             sqlite3_bind_int64(query.get(), 2, head.id) != SQLITE_OK)
                         {
-                            log::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
                             return errors::FAILED_HISTORY;
                         }
                         const int result = sqlite3_step(query.get());
@@ -692,7 +692,7 @@ namespace fray
                             return errors::NONE;
                         if (result != SQLITE_ROW)
                         {
-                            log::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot select redo: %s", sqlite3_errmsg(db));
                             return errors::FAILED_HISTORY;
                         }
                         const auto id = sqlite3_column_int64(query.get(), 0);
@@ -705,7 +705,7 @@ namespace fray
                                 " FROM fray_history_nodes WHERE node_id = ?2").c_str(),
                                 "", id, action) != errors::NONE || !action)
                         {
-                            log::engineError("Cannot select redo: invalid undo ticket.");
+                            logs::engineError("Cannot select redo: invalid undo ticket.");
                             return errors::FAILED_HISTORY;
                         }
                         selected = Step{head, *action, *action, uid, sequence};
@@ -743,7 +743,7 @@ namespace fray
                         }
                         if (step != SQLITE_DONE)
                         {
-                            log::engineError("Failed to read history heads: %s", sqlite3_errmsg(db));
+                            logs::engineError("Failed to read history heads: %s", sqlite3_errmsg(db));
                             return errors::FAILED_HISTORY;
                         }
                         return errors::NONE;
@@ -870,7 +870,7 @@ namespace fray
                         if (!ensureTables(db) || first.id <= 0 || second.id <= 0 || first.id == second.id ||
                             !first.parentId || !second.parentId || first.domain == second.domain)
                         {
-                            log::engineError("Cannot group history: invalid actions.");
+                            logs::engineError("Cannot group history: invalid actions.");
                             return errors::FAILED_HISTORY;
                         }
                         auto insert = prepare(db, "INSERT INTO fray_history_groups(first_id, second_id) "
@@ -882,7 +882,7 @@ namespace fray
                             sqlite3_bind_int64(insert.get(), 2, std::max(first.id, second.id)) != SQLITE_OK ||
                             sqlite3_step(insert.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
                         {
-                            log::engineError("Cannot group history: actions changed or are already grouped.");
+                            logs::engineError("Cannot group history: actions changed or are already grouped.");
                             return errors::FAILED_HISTORY;
                         }
                         return errors::NONE;
@@ -936,7 +936,7 @@ namespace fray
                             partner(selected.step->action, paired) != errors::NONE || !paired ||
                             peek(paired->domain, redo, other) != errors::NONE || !other || other->action.id != paired->id)
                         {
-                            log::engineError("Cannot restore grouped history: selection or partner changed.");
+                            logs::engineError("Cannot restore grouped history: selection or partner changed.");
                             return errors::FAILED_HISTORY;
                         }
                         if (!run(db, "SAVEPOINT fray_history_group")) return errors::FAILED_HISTORY;
@@ -981,7 +981,7 @@ namespace fray
                         (redo ? target.id != action.id || target.uid != action.uid || current.id != action.parentId
                               : target.id != action.parentId || current.id != action.id || current.uid != action.uid))
                     {
-                        log::engineError("Cannot apply history step: invalid selection.");
+                        logs::engineError("Cannot apply history step: invalid selection.");
                         return errors::FAILED_HISTORY;
                     }
                     return _state.withDatabase([&](sqlite3* db) -> F_err
@@ -990,7 +990,7 @@ namespace fray
                             return errors::FAILED_HISTORY;
                         if (expectedChanges && sqlite3_total_changes64(db) != *expectedChanges)
                         {
-                            log::engineError("Cannot apply history step: database changed after selection.");
+                            logs::engineError("Cannot apply history step: database changed after selection.");
                             return errors::FAILED_HISTORY;
                         }
                         if (!run(db, "SAVEPOINT fray_history_apply"))
@@ -1011,7 +1011,7 @@ namespace fray
                                 sqlite3_bind_int64(remove.get(), 4, selected.undoSequence) != SQLITE_OK ||
                                 sqlite3_step(remove.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
                             {
-                                log::engineError("Cannot apply redo: undo ticket is stale or unavailable.");
+                                logs::engineError("Cannot apply redo: undo ticket is stale or unavailable.");
                                 return fail();
                             }
                         }
@@ -1028,7 +1028,7 @@ namespace fray
                                 sqlite3_bind_int64(insert.get(), 4, action.id) != SQLITE_OK ||
                                 sqlite3_step(insert.get()) != SQLITE_DONE)
                             {
-                                log::engineError("Cannot record undo ticket: %s", sqlite3_errmsg(db));
+                                logs::engineError("Cannot record undo ticket: %s", sqlite3_errmsg(db));
                                 return fail();
                             }
                         }
@@ -1050,12 +1050,12 @@ namespace fray
                             !bindText(update.get(), 7, redo ? current.uid : target.uid) ||
                             sqlite3_step(update.get()) != SQLITE_DONE)
                         {
-                            log::engineError("Cannot apply history step: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot apply history step: %s", sqlite3_errmsg(db));
                             return fail();
                         }
                         if (sqlite3_changes(db) != 1)
                         {
-                            log::engineError("Cannot apply history step: selection is stale or invalid.");
+                            logs::engineError("Cannot apply history step: selection is stale or invalid.");
                             return fail();
                         }
                         return run(db, "RELEASE fray_history_apply") ? errors::NONE : fail();
@@ -1083,7 +1083,7 @@ namespace fray
                     if (partner(selected.action, paired) != errors::NONE) return errors::FAILED_HISTORY;
                     if (paired)
                     {
-                        log::engineError("Cannot restore one half of a linked history action.");
+                        logs::engineError("Cannot restore one half of a linked history action.");
                         return errors::FAILED_HISTORY;
                     }
                     return applySingle(selected, redo, expectedChanges, undoUid);
@@ -1136,7 +1136,7 @@ namespace fray
                 {
                     if (domain.empty())
                     {
-                        log::engineError("Cannot reset history: invalid domain.");
+                        logs::engineError("Cannot reset history: invalid domain.");
                         return errors::FAILED_HISTORY;
                     }
                     return _state.withDatabase([&](sqlite3* db) -> F_err
@@ -1158,7 +1158,7 @@ namespace fray
                             auto remove = prepare(db, sql);
                             if (!remove || !bindText(remove.get(), 1, domain) || sqlite3_step(remove.get()) != SQLITE_DONE)
                             {
-                                log::engineError("Cannot reset history domain: %s", sqlite3_errmsg(db));
+                                logs::engineError("Cannot reset history domain: %s", sqlite3_errmsg(db));
                                 return fail();
                             }
                         }
@@ -1191,7 +1191,7 @@ namespace fray
                             sqlite3_bind_int64(update.get(), 2, nodeId) != SQLITE_OK ||
                             sqlite3_step(update.get()) != SQLITE_DONE || sqlite3_changes(db) == 0)
                         {
-                            log::engineError("Cannot move the history head: no such node in the domain.");
+                            logs::engineError("Cannot move the history head: no such node in the domain.");
                             return errors::FAILED_HISTORY;
                         }
                         return errors::NONE;

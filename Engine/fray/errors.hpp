@@ -44,6 +44,8 @@ namespace fray
  * - NO_MESSAGE_ROUTER, INVALID_MESSAGE, MESSAGE_TOO_LARGE, UNSUPPORTED_MESSAGE_VERSION: messaging failures.
  * - FAILED_START, FAILED_SPAWN_PROCESS, FAILED_OPEN_APPLICATION_STATE,
  *   FAILED_RESTORE_PROJECT_SESSION, FAILED_CREATE_TCP_SERVER: process start-up failures.
+ * - FAILED_STORE_STARTUP_LOGS: startup log entries could not be stored because the log sink was
+ *   never attached.
  */
 #define FRAY_ERROR_LIST          \
     X(NONE, "No error.")         \
@@ -92,7 +94,8 @@ namespace fray
     X(PROJECT_AMBIGUOUS, "Multiple open projects have this name; use the full path.") \
     X(FAILED_OPEN_APPLICATION_STATE, "Cannot open the application database; Engine startup stopped.") \
     X(FAILED_RESTORE_PROJECT_SESSION, "Could not restore the previous project session.") \
-    X(FAILED_CREATE_TCP_SERVER, "Could not create the Engine TCP server.")
+    X(FAILED_CREATE_TCP_SERVER, "Could not create the Engine TCP server.") \
+    X(FAILED_STORE_STARTUP_LOGS, "Could not store startup log entries because the log sink was never attached.")
 
         /**
          * @brief All Engine error codes, generated from FRAY_ERROR_LIST. NONE is 0 and means success.

@@ -175,26 +175,43 @@ def reference_guide(path, docs):
     if not sections: raise ValueError(f'No narrative sections in {path}')
     return sections
 def reference_target(name, docs, origin):
-    targets=[doc['id'] for doc in docs if doc['title']==name]
+    title,separator,signature=name.partition('|')
+    targets=[
+        doc['id'] for doc in docs
+        if doc['title']==title and (not separator or doc.get('signature')==signature)
+    ]
     if len(targets)!=1:
         raise ValueError(f'{origin}: expected one reference for {name}, found {len(targets)}')
     return targets[0]
+def reference_link_matches(value):
+    """Find ref links while allowing signatures with nested parentheses."""
+    opener=re.compile(r'\[([^\]]+)\]\(ref:')
+    cursor=0
+    while match:=opener.search(value,cursor):
+        depth=1; end=match.end()
+        while end<len(value) and depth:
+            if value[end]=='(': depth+=1
+            elif value[end]==')': depth-=1
+            end+=1
+        if depth: raise ValueError('Unclosed reference link')
+        yield match.start(),end,match.group(1),value[match.end():end-1]
+        cursor=end
 def resolve_reference_links(value, docs, origin):
     """Resolve authored [label](ref:title) links to generated reference IDs."""
-    return re.sub(
-        r'\[([^\]]+)\]\(ref:([^)]+)\)',
-        lambda match: f'[{match.group(1)}](#{reference_target(match.group(2),docs,origin)})',
-        value,
-    )
+    result=[]; cursor=0
+    for start,end,label,name in reference_link_matches(value):
+        if start>cursor: result.append(value[cursor:start])
+        result.append(f'[{label}](#{reference_target(name,docs,origin)})')
+        cursor=end
+    return ''.join(result)+value[cursor:]
 def description_reference_parts(value, docs, origin):
     """Convert authored reference links in descriptions into portal link parts."""
     parts=[]; cursor=0
-    pattern=r'\[([^\]]+)\]\(ref:([^)]+)\)'
-    for match in re.finditer(pattern,value):
-        target=reference_target(match.group(2),docs,origin)
-        if match.start()>cursor: parts.append({'text':value[cursor:match.start()]})
-        parts.append({'text':match.group(1),'target':target})
-        cursor=match.end()
+    for start,end,label,name in reference_link_matches(value):
+        target=reference_target(name,docs,origin)
+        if start>cursor: parts.append({'text':value[cursor:start]})
+        parts.append({'text':label,'target':target})
+        cursor=end
     if cursor<len(value): parts.append({'text':value[cursor:]})
     return parts if any(part.get('target') for part in parts) else []
 def cpp_detail_sections(detail, parameter_names):

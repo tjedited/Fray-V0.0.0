@@ -51,7 +51,7 @@ namespace fray::style
             std::string(filename) == ".." || std::filesystem::path(filename).filename() != filename ||
             css.size() > maximumStyleSize || css.find('\0') != std::string::npos)
         {
-            log::engineError("Cannot save application style file: invalid directory, filename, or contents.");
+            logs::engineError("Cannot save application style file: invalid directory, filename, or contents.");
             return errors::FAILED_SAVE_STATE;
         }
         const auto directory = engineDirectory / basicComponentsDirectory;
@@ -59,7 +59,7 @@ namespace fray::style
         std::filesystem::create_directories(directory, error);
         if (error || !std::filesystem::is_directory(directory, error) || error)
         {
-            log::engineError("Cannot create application styles directory: %s", error.message().c_str());
+            logs::engineError("Cannot create application styles directory: %s", error.message().c_str());
             return errors::FAILED_SAVE_STATE;
         }
         const auto status = std::filesystem::symlink_status(directory / filename, error);
@@ -67,7 +67,7 @@ namespace fray::style
             (!error && status.type() != std::filesystem::file_type::not_found &&
              !std::filesystem::is_regular_file(status)))
         {
-            log::engineError("Cannot save application style file: destination is not a regular file.");
+            logs::engineError("Cannot save application style file: destination is not a regular file.");
             return errors::FAILED_SAVE_STATE;
         }
         return state::writeApplicationFile(directory, filename, css);
@@ -96,7 +96,7 @@ namespace fray::style
             std::string(filename) == ".." || std::filesystem::path(filename).filename() != filename ||
             defaults.size() > maximumStyleSize || defaults.find('\0') != std::string::npos)
         {
-            log::engineError("Cannot load application style file: invalid directory, filename, or defaults.");
+            logs::engineError("Cannot load application style file: invalid directory, filename, or defaults.");
             return errors::FAILED_OPEN_STORE;
         }
         const auto file = engineDirectory / basicComponentsDirectory / filename;
@@ -107,7 +107,7 @@ namespace fray::style
         {
             if (!createIfMissing)
             {
-                log::engineError("Cannot load application style file: file is missing.");
+                logs::engineError("Cannot load application style file: file is missing.");
                 return errors::FAILED_OPEN_STORE;
             }
             const auto directory = file.parent_path();
@@ -115,7 +115,7 @@ namespace fray::style
             std::filesystem::create_directories(directory, error);
             if (error || !std::filesystem::is_directory(directory, error) || error)
             {
-                log::engineError("Cannot create application styles directory: %s", error.message().c_str());
+                logs::engineError("Cannot create application styles directory: %s", error.message().c_str());
                 return errors::FAILED_SAVE_STATE;
             }
             const auto result = state::writeApplicationFile(directory, filename, defaults, false);
@@ -124,19 +124,19 @@ namespace fray::style
         }
         if (error || !std::filesystem::is_regular_file(status))
         {
-            log::engineError("Cannot load application style file: destination is not a regular file.");
+            logs::engineError("Cannot load application style file: destination is not a regular file.");
             return errors::FAILED_OPEN_STORE;
         }
         const auto size = std::filesystem::file_size(file, error);
         if (error || size > maximumStyleSize)
         {
-            log::engineError("Cannot load application style file: invalid file size.");
+            logs::engineError("Cannot load application style file: invalid file size.");
             return errors::FAILED_OPEN_STORE;
         }
         std::ifstream input(file, std::ios::binary);
         if (!input)
         {
-            log::engineError("Cannot open application style file.");
+            logs::engineError("Cannot open application style file.");
             return errors::FAILED_OPEN_STORE;
         }
         std::string value(static_cast<std::size_t>(size), '\0');
@@ -144,7 +144,7 @@ namespace fray::style
         if (input.gcount() != static_cast<std::streamsize>(value.size()) ||
             input.peek() != std::char_traits<char>::eof() || input.bad() || value.find('\0') != std::string::npos)
         {
-            log::engineError("Cannot read application style file.");
+            logs::engineError("Cannot read application style file.");
             return errors::FAILED_OPEN_STORE;
         }
         css = std::move(value);

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { consoleHub } from '../Electron/renderer/console_hub.ts';
+import { LOG_SOURCE_TYPE_APPLICATION, LOG_SOURCE_TYPE_PROJECT } from '../Electron/renderer/log_hub.ts';
 
 const entry = (revision, status, timestampUs = 1000) => ({
-  uid: 'a'.repeat(32), timestampUs, sender: 4, destination: 1, project: '', title: 'COMMAND_TEST', detail: '',
+  uid: 'a'.repeat(32), timestampUs, sender: 4, destination: 1,
+  source: { type: LOG_SOURCE_TYPE_APPLICATION, id: '' }, title: 'COMMAND_TEST', detail: '',
   status, revision: BigInt(revision),
 });
 
@@ -43,16 +45,20 @@ test('history rebuilds commands, marks them received by a receipt on any page, a
   assert.equal(consoleHub.snapshot().entries.find((e) => e.uid === 'b'.repeat(32)).status, 'pending');
 });
 
-test('closing a project drops its entries and ignores late ones until it opens again', () => {
+test('closing a source drops its entries and ignores late ones until it opens again', () => {
   consoleHub.reset();
-  const entry = (uid, project) => ({ uid, timestampUs: 1, sender: 1, destination: 2, project, title: 't', detail: '', status: 'pending', revision: 1n });
-  consoleHub.apply(entry('a', 'p1'));
-  consoleHub.apply(entry('b', ''));
-  consoleHub.removeProject('p1');
+  const source = (id) => ({ type: LOG_SOURCE_TYPE_PROJECT, id });
+  const entry = (uid, sourceIdentity) => ({
+    uid, timestampUs: 1, sender: 1, destination: 2, source: sourceIdentity,
+    title: 't', detail: '', status: 'pending', revision: 1n,
+  });
+  consoleHub.apply(entry('a', source('p1')));
+  consoleHub.apply(entry('b', { type: LOG_SOURCE_TYPE_APPLICATION, id: '' }));
+  consoleHub.removeSource(source('p1'));
   assert.deepEqual(consoleHub.snapshot().entries.map((e) => e.uid), ['b']);
-  consoleHub.apply(entry('c', 'p1'));
+  consoleHub.apply(entry('c', source('p1')));
   assert.equal(consoleHub.snapshot().entries.length, 1);
-  consoleHub.reopenProject('opening:2', 'p1');
-  consoleHub.apply(entry('d', 'p1'));
+  consoleHub.resolveSource(source('opening:2'), source('p1'));
+  consoleHub.apply(entry('d', source('p1')));
   assert.equal(consoleHub.snapshot().entries.length, 2);
 });

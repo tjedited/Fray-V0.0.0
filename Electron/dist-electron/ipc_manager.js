@@ -4,7 +4,7 @@ const net = require("node:net");
 const path = require("node:path");
 const node_events = require("node:events");
 const node_worker_threads = require("node:worker_threads");
-const log_manager = require("./log_manager.js");
+const log_functions = require("./log_functions.js");
 const message = require("./message.js");
 const thread_manager = require("./thread_manager.js");
 function _interopNamespaceDefault(e) {
@@ -57,7 +57,7 @@ class TCPClient {
           try {
             prefix = message.decodePrefix(this.prefixBuffer);
           } catch (err) {
-            log_manager.electronError("Invalid message prefix: %s", err.message);
+            log_functions.electronError("Invalid message prefix: %s", err.message);
             this.client.destroy();
             return;
           }
@@ -78,10 +78,10 @@ class TCPClient {
     });
     this.client.on("close", () => {
       if (this.prefixBytes || this.frame)
-        log_manager.electronError("Connection closed with an incomplete message frame.");
+        log_functions.electronError("Connection closed with an incomplete message frame.");
       const wasConnected = this.connected;
       this.connected = false;
-      if (wasConnected || !this.retryTimer) log_manager.electronInfo("Connection closed");
+      if (wasConnected || !this.retryTimer) log_functions.electronInfo("Connection closed");
       if (!this.retryTimer) this.finish();
     });
     this.client.on("error", (err) => {
@@ -92,19 +92,19 @@ class TCPClient {
             if (!this.stopping) this.tryConnect();
           }, this.retryDelayMs);
         } else {
-          log_manager.electronError(`TCP Client Error: Connection refused, timed out after ${this.timeoutMs}ms`);
+          log_functions.electronError(`TCP Client Error: Connection refused, timed out after ${this.timeoutMs}ms`);
           if (this.onError) this.onError(err.message);
           this.client.destroy();
         }
       } else {
-        log_manager.electronError("TCP Client Error: %s", err.message);
+        log_functions.electronError("TCP Client Error: %s", err.message);
         if (this.onError) this.onError(err.message);
         this.client.destroy();
       }
     });
     this.client.on("connect", () => {
       this.connected = true;
-      log_manager.electronInfo(`Connected to TCP server on ${this.port}`);
+      log_functions.electronInfo(`Connected to TCP server on ${this.port}`);
       if (this.onConnect) this.onConnect();
     });
     this.tryConnect();
@@ -156,7 +156,7 @@ class TCPClient {
    * @returns Nothing; socket shutdown completes asynchronously.
    */
   close() {
-    log_manager.electronInfo("Client connection ending.");
+    log_functions.electronInfo("Client connection ending.");
     this.stopping = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
@@ -205,7 +205,7 @@ class IPCManager extends node_events.EventEmitter {
     );
     this.network.on("message", (event) => {
       if (event.type === "error") {
-        log_manager.electronError("Network thread: %s", event.message);
+        log_functions.electronError("Network thread: %s", event.message);
       }
     });
     this.router.on("message", (event) => {
@@ -220,7 +220,7 @@ class IPCManager extends node_events.EventEmitter {
         if (event.destination === "engine") {
           if (!this.closing && this.network.threadId !== -1)
             this.network.postMessage({ type: "send", frame: Buffer.from(event.frame) });
-          else if (!this.closing) log_manager.electronError("Cannot forward frame: network thread is not available.");
+          else if (!this.closing) log_functions.electronError("Cannot forward frame: network thread is not available.");
         } else {
           this.emit("renderer-frame", event.frame, event.broadcast === true, event.id);
         }
@@ -235,11 +235,11 @@ class IPCManager extends node_events.EventEmitter {
         this.connected = false;
         this.emit("disconnected");
       } else if (event.type === "log") {
-        if (event.level === "warn") log_manager.electronWarn("Message thread: %s", event.message);
-        else if (event.logOnly) log_manager.electronLogOnlyInfo("Message thread: %s", event.message);
-        else log_manager.electronInfo("Message thread: %s", event.message);
+        if (event.level === "warn") log_functions.electronWarn("Message thread: %s", event.message);
+        else if (event.logOnly) log_functions.electronLogOnlyInfo("Message thread: %s", event.message);
+        else log_functions.electronInfo("Message thread: %s", event.message);
       } else if (event.type === "error") {
-        log_manager.electronError("Message thread: %s", event.message);
+        log_functions.electronError("Message thread: %s", event.message);
       }
     });
     const workers = [["network", this.network], ["electron-messages", this.router]];
@@ -249,9 +249,9 @@ class IPCManager extends node_events.EventEmitter {
           if (name === "network") {
             this.connected = false;
             this.router.postMessage({ type: "network-ended" });
-            log_manager.electronWarn("Network thread stopped; Main and Renderer routing remains available.");
+            log_functions.electronWarn("Network thread stopped; Main and Renderer routing remains available.");
           } else {
-            log_manager.electronWarn("Thread %s stopped; closing IPC.", name);
+            log_functions.electronWarn("Thread %s stopped; closing IPC.", name);
             void this.close();
           }
         }
@@ -328,7 +328,7 @@ class IPCManager extends node_events.EventEmitter {
     const stopped = await Promise.race([this.threads.wait(names).then(() => true), timeout]);
     clearTimeout(timer);
     if (!stopped) {
-      log_manager.electronWarn(
+      log_functions.electronWarn(
         "Waiting on threads: %s; terminating.",
         this.threads.runningNames().filter((name) => names.includes(name)).join(", ")
       );

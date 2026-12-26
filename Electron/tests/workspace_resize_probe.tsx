@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import Workspace from '../renderer/workspace';
 import { NotificationProvider, useNotifications, type NotificationOptions } from '../renderer/notifications';
 import { consoleHub } from '../renderer/console_hub';
+import { LOG_SOURCE_TYPE_PROJECT } from '../renderer/log_hub';
 import { consoleScroll } from '../renderer/console_scroll';
 import { workspaceHub } from '../renderer/workspace_hub';
 
@@ -104,8 +105,9 @@ export async function testWorkspaceResize(): Promise<void> {
   } finally {
     root.unmount();
     host.remove();
-    consoleHub.removeProject(project);
-    consoleHub.reopenProject(project, project);
+    const source = { type: LOG_SOURCE_TYPE_PROJECT, id: project };
+    consoleHub.removeSource(source);
+    consoleHub.resolveSource(source, source);
     window.ResizeObserver = NativeResizeObserver;
   }
 }

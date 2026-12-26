@@ -1,0 +1,39 @@
+{
+  "symbols": [
+    {
+      "symbol": "main.hpp",
+      "kind": "file",
+      "description": "Supplies the Engine entry point with build identity and startup path constants. Centralizing these values keeps startup configuration consistent. The header includes the Engine umbrella header and defines the build identity and development Electron path, like a label and directions for a release. See [fray::FrayManager](ref:fray::FrayManager) in [fray_manager.hpp](ref:fray_manager.hpp) for the Engine coordinator used by the entry point."
+    },
+    {
+      "symbol": "ELECTRON_DIRECTORY",
+      "kind": "variable",
+      "description": "Electron directory for the current development checkout."
+    },
+    {
+      "symbol": "BUILD_NAME",
+      "kind": "variable",
+      "description": "Public name of the current application build."
+    },
+    {
+      "symbol": "APPLICATION_VERSION_MAJOR",
+      "kind": "variable",
+      "description": "Application major version number, shared by Engine and Electron."
+    },
+    {
+      "symbol": "APPLICATION_VERSION_MINOR",
+      "kind": "variable",
+      "description": "Application minor version number, shared by Engine and Electron."
+    },
+    {
+      "symbol": "APPLICATION_VERSION_BUG",
+      "kind": "variable",
+      "description": "Application bug-fix (patch) version number, shared by Engine and Electron."
+    },
+    {
+      "symbol": "APPLICATION_VERSION",
+      "kind": "variable",
+      "description": "Application version assembled from its major, minor, and patch numbers."
+    }
+  ]
+}

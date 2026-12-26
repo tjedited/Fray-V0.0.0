@@ -31,8 +31,8 @@
 #include "application_style.hpp"
 #include "application_style_history.hpp"
 #include "history_manager.hpp"
-#include "log_functions.hpp"
-#include "log_manager.hpp"
+#include "logs/log_functions.hpp"
+#include "logs/log_manager.hpp"
 #include "project_manager.hpp"
 #include "startup_manager.hpp"
 #include "thread_manager.hpp"
@@ -131,14 +131,6 @@ namespace fray
 
         private:
             /**
-             * @brief Identifies a project logging worker owned by the logging coordinator.
-             * Project lifecycle operations retain a handle while the logging coordinator owns its routing.
-             * This alias names the shared work desk without duplicating its state.
-             * See fray::logs::LogManager for logging ownership.
-             */
-            using ProjectLogWorker = logs::LogManager::ProjectLogWorker;
-
-            /**
              * @brief Associates a project and its queue with its managed worker thread.
              * Queued tasks need the project and its resources to remain alive until they finish.
              * This registry entry holds shared handles and worker IDs, like a personnel and resource record.
@@ -158,8 +150,7 @@ namespace fray
                  * @brief Identifier of the project worker in the thread manager.
                  */
                 threads::ThreadManager::Id thread = 0;
-                /** @brief Separate worker for the project's log writes. */
-                std::shared_ptr<ProjectLogWorker> logWorker;
+                std::optional<logs::LogSource> logSource;
                 /** @brief Most recently registered project path. */
                 std::string path;
                 /** @brief Project identity once known. */
@@ -237,7 +228,7 @@ namespace fray
             /** @brief Whether Engine logs may be sent to the Console. */
             std::atomic<bool> _engineLogForwarding{true};
             /** @brief App-owned recording function attached to the Engine log sink. */
-            log::EngineLogRecorder _engineLogRecorder;
+            logs::LogRecorder _engineLogRecorder;
             /** @brief Borrowed logging coordinator, configured before initialization. */
             logs::LogManager* _logManager = nullptr;
             /**
@@ -290,6 +281,10 @@ namespace fray
              * @brief Project entries keyed by canonical working path; guarded by _mutex.
              */
             Projects _projects;
+            /** @brief Project source identities by object, stable ID/opening tag, and canonical path; guarded by _mutex. */
+            std::unordered_map<ProjectManager*, logs::LogSource> _projectLogSources;
+            std::unordered_map<std::string, logs::LogSource> _projectLogIdentities;
+            std::unordered_map<std::string, logs::LogSource> _projectLogPaths;
             /** @brief Latest queued database-choice action for each canonical project path, guarded by _mutex. */
             std::unordered_map<std::string, OpeningDecisionStatus> _openingDecisions;
             /** @brief Latest project open for each canonical path, guarded by _mutex. */
@@ -338,14 +333,14 @@ namespace fray
                         continue;
                     if (_shutdownEntries.count(entry.second.project.get()))
                         continue;
-                    const auto id = _logManager->_projectIds.find(entry.second.project.get());
-                    if (id == _logManager->_projectIds.end())
+                    const auto source = _projectLogSources.find(entry.second.project.get());
+                    if (source == _projectLogSources.end())
                     {
                         std::fprintf(stderr, "Cannot report closing project: project identity is unavailable.\n");
                         continue;
                     }
                     auto* status = statuses.add_projects();
-                    status->set_id(id->second);
+                    status->set_id(source->second.id);
                     status->set_path(entry.first);
                     status->set_name(std::filesystem::path(entry.first).filename().string());
                 }
@@ -448,12 +443,10 @@ namespace fray
                 if (target.empty())
                     return target;
                 {
-                    std::lock_guard<std::mutex> lock(_logManager->_projectMutex);
-                    if (_logManager->_projectRoutes.count(target))
-                        return target;
-                    const auto path = _logManager->_projectPaths.find(target);
-                    if (path != _logManager->_projectPaths.end())
-                        return path->second->identity;
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    const auto identity = _projectLogIdentities.find(target);
+                    if (identity != _projectLogIdentities.end())
+                        return identity->second.id;
                 }
 
                 const std::filesystem::path input(target);
@@ -470,25 +463,28 @@ namespace fray
                     }
                 }
 
-                std::string identity;
+                std::optional<logs::LogSource> identity;
                 bool ambiguous = false;
                 {
-                    std::lock_guard<std::mutex> lock(_logManager->_projectMutex);
-                    for (const auto& item : _logManager->_projectPaths)
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    const auto path = _projectLogPaths.find(key);
+                    if (!key.empty() && path != _projectLogPaths.end())
+                        return path->second.id;
+                    for (const auto& item : _projectLogPaths)
                     {
                         if ((!key.empty() && item.first != key) ||
                             (key.empty() && std::filesystem::path(item.first).filename() != input))
                             continue;
-                        if (!identity.empty())
+                        if (identity && !(*identity == item.second))
                         {
                             ambiguous = true;
                             break;
                         }
-                        identity = item.second->identity;
+                        identity = item.second;
                     }
                 }
-                if (!identity.empty() && !ambiguous)
-                    return identity;
+                if (identity && !ambiguous)
+                    return identity->id;
                 std::fprintf(stderr, "Cannot resolve project log target %s%s; using the application log.\n",
                              target.c_str(), ambiguous ? " (ambiguous)" : "");
                 return target;
@@ -517,7 +513,7 @@ namespace fray
                     const std::string key = projectKey(target, pathError);
                     if (pathError)
                     {
-                        log::engineError("Cannot resolve project path: %s", pathError.message().c_str());
+                        logs::engineError("Cannot resolve project path: %s", pathError.message().c_str());
                         return _projects.end();
                     }
                     auto found = _projects.find(key);
@@ -538,7 +534,7 @@ namespace fray
                     if (match != _projects.end())
                     {
                         error = errors::PROJECT_AMBIGUOUS;
-                        log::engineError("Multiple projects are named %s; use the full path.", target.c_str());
+                        logs::engineError("Multiple projects are named %s; use the full path.", target.c_str());
                         return _projects.end();
                     }
                     match = it;
@@ -589,21 +585,21 @@ namespace fray
                 if (_shutdown || (_shutdownPhase != ShutdownPhase::running && !shutdownAction &&
                                   _acceptedApplicationTask != this))
                 {
-                    log::engineError("Cannot change a database choice: the Engine is shutting down.");
+                    logs::engineError("Cannot change a database choice: the Engine is shutting down.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 F_err error;
                 const auto found = lookup(name, error);
                 if (found == _projects.end() || !found->second.project->isOpening())
                 {
-                    log::engineError("No project is waiting for a database choice: %s", name.c_str());
+                    logs::engineError("No project is waiting for a database choice: %s", name.c_str());
                     return error == errors::PROJECT_AMBIGUOUS ? error : errors::FAILED_OPEN_PROJECT;
                 }
                 const std::string key = found->first;
                 const auto previous = _openingDecisions.find(key);
                 if (previous != _openingDecisions.end() && !previous->second.result)
                 {
-                    log::engineError("A database-choice action is already queued: %s", name.c_str());
+                    logs::engineError("A database-choice action is already queued: %s", name.c_str());
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 const auto project = found->second.project;
@@ -615,7 +611,7 @@ namespace fray
                     const std::string tag = openingTag(project.get());
                     try
                     {
-                        const log::ProjectScope scope(tag);
+                        const logs::LogScope scope(projectLogSource(tag));
                         if (action == OpeningDecision::resolve)
                         {
                             result = project->resolveDatabase(choice);
@@ -623,7 +619,7 @@ namespace fray
                                 result = registerOpenedProject(project.get());
                             if (result != errors::NONE && !project->isOpen() && project->databaseCandidates().empty())
                             {
-                                _logManager->_store.discardOpening(tag);
+                                _logManager->discardOpening(projectLogSource(tag));
                                 queue->shutdown();
                             }
                         }
@@ -632,12 +628,12 @@ namespace fray
                             result = project->cancelOpen();
                             if (result == errors::NONE)
                             {
-                                _logManager->_store.discardOpening(tag);
+                                _logManager->discardOpening(projectLogSource(tag));
                                 std::lock_guard<std::mutex> lock(_mutex);
                                 const auto found = _projects.find(key);
                                 if (found == _projects.end() || found->second.project != project)
                                 {
-                                    log::engineError("Cannot remove project: it is no longer registered.");
+                                    logs::engineError("Cannot remove project: it is no longer registered.");
                                     result = errors::FAILED_OPEN_PROJECT;
                                 }
                                 else
@@ -651,18 +647,18 @@ namespace fray
                     }
                     catch (const std::exception& exception)
                     {
-                        log::engineError("Database-choice action failed: %s", exception.what());
+                        logs::engineError("Database-choice action failed: %s", exception.what());
                         result = errors::FAILED_OPEN_PROJECT;
                     }
                     if (result != errors::NONE)
-                        log::engineError("Database-choice action failed for %s (error %lld).",
+                        logs::engineError("Database-choice action failed for %s (error %lld).",
                                          key.c_str(), static_cast<long long>(result));
                     std::lock_guard<std::mutex> lock(_mutex);
                     _openingDecisions.at(key).result = result;
                 }))
                 {
                     _openingDecisions.at(key).result = errors::FAILED_OPEN_PROJECT;
-                    log::engineError("Cannot change a database choice: the project queue is stopped.");
+                    logs::engineError("Cannot change a database choice: the project queue is stopped.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 return errors::NONE;
@@ -681,8 +677,8 @@ namespace fray
             {
                 entry.queue->shutdown();
                 _threads->join(entry.thread);
-                if (entry.logWorker)
-                    _logManager->retireProject(entry.logWorker, *_threads);
+                if (entry.logSource)
+                    _logManager->retireSource(*entry.logSource, *_threads);
             }
 
             /**
@@ -697,8 +693,8 @@ namespace fray
                 Entry entry)
             {
                 entry.queue->shutdown();
-                if (entry.logWorker)
-                    entry.logWorker->queue->shutdown();
+             if (entry.logSource)
+                 _logManager->requestSourceStop(*entry.logSource);
                 _retiredProjects.push_back(std::move(entry));
             }
 
@@ -717,7 +713,7 @@ namespace fray
                     for (auto it = _retiredProjects.begin(); it != _retiredProjects.end();)
                     {
                         if (_threads->running(it->thread) ||
-                            (it->logWorker && _threads->running(it->logWorker->thread)))
+                            (it->logSource && _logManager->sourceRunning(*it->logSource, *_threads)))
                         {
                             ++it;
                             continue;
@@ -742,11 +738,24 @@ namespace fray
                 ProjectManager* project)
             {
                 _openOrder.erase(std::remove(_openOrder.begin(), _openOrder.end(), project), _openOrder.end());
-                const auto logged = _logManager->_projectIds.find(project);
-                if (logged != _logManager->_projectIds.end())
+                const auto logged = _projectLogSources.find(project);
+                if (logged != _projectLogSources.end())
                 {
-                    _logManager->_store.closeProject(logged->second);
-                    _logManager->_projectIds.erase(logged);
+                    const auto source = logged->second;
+                    const F_err result = _logManager->closeSource(source);
+                    if (result != errors::NONE)
+                        logs::engineError("%s", errors::description(result));
+                    _projectLogSources.erase(logged);
+                    for (auto it = _projectLogIdentities.begin(); it != _projectLogIdentities.end();)
+                        if (it->second == source)
+                            it = _projectLogIdentities.erase(it);
+                        else
+                            ++it;
+                    for (auto it = _projectLogPaths.begin(); it != _projectLogPaths.end();)
+                        if (it->second == source)
+                            it = _projectLogPaths.erase(it);
+                        else
+                            ++it;
                 }
             }
 
@@ -830,7 +839,7 @@ namespace fray
                     _shutdownSession.set_active_id(found->second.id);
                 }
                 if (saveShutdownSessionLocked() != errors::NONE)
-                    log::engineError("Cannot save the open-project session.");
+                    logs::engineError("Cannot save the open-project session.");
             }
 
             /**
@@ -853,7 +862,7 @@ namespace fray
                     {
                         project.set_path(path);
                         if (saveShutdownSessionLocked() != errors::NONE)
-                            log::engineError("Cannot update the open-project session after a rename.");
+                            logs::engineError("Cannot update the open-project session after a rename.");
                         return;
                     }
             }
@@ -870,6 +879,20 @@ namespace fray
                 const ProjectManager* project)
             {
                 return "opening:" + std::to_string(reinterpret_cast<std::uintptr_t>(project));
+            }
+
+            /**
+             * @brief Creates a project log source identity.
+             * Project IDs identify logs without exposing their destination paths.
+             * It pairs the project category with its stable or temporary ID, like labeling a file without its shelf address.
+             * See fray::logs::LogSource for the shared source identity.
+             * @param id Stable project ID or temporary opening tag.
+             * @return Project log source.
+             */
+            static logs::LogSource projectLogSource(
+                const std::string& id)
+            {
+                return {logs::LogSourceKind::project, id};
             }
 
             /**
@@ -897,7 +920,7 @@ namespace fray
              * The worker resumes the log, flushes buffered entries and releases deferred close work, like moving a filing desk before reopening it.
              * See fray::FrayManager::attachLog for rename coordination.
              * @param id Project log identity.
-             * @param worker Project log worker.
+             * @param source Project log source.
              * @param queue Project task queue.
              * @param project Project retained while the rename finishes.
              * @param folder Final working folder.
@@ -905,20 +928,21 @@ namespace fray
              */
             void finishLogRename(
                 const std::string& id,
-                const std::shared_ptr<ProjectLogWorker>& worker,
+                const logs::LogSource& source,
                 const std::shared_ptr<threads::TaskQueue>& queue,
                 const std::shared_ptr<ProjectManager>& project,
                 const std::filesystem::path& folder,
                 F_err result)
             {
-                if (!_logManager->resumeProject(worker, id, folder))
+                const F_err logResult = _logManager->resumeSource(source, folder / "logs");
+                if (logResult != errors::NONE)
                     result = errors::FAILED_RENAME_PROJECT;
                 project->finishRename(result);
                 if (result != errors::NONE)
                     notifyRenameFailure(id);
                 if (!queue->post([project] { project->replayRenameChanges(); }))
                     std::fprintf(stderr, "Cannot replay rename changes: project queue is stopped.\n");
-                _logManager->releaseDeferredClose(worker);
+                _logManager->releaseDeferredClose(source);
             }
 
             /**
@@ -933,47 +957,47 @@ namespace fray
                 ProjectManager* project)
             {
                 const auto id = project->id();
-                std::shared_ptr<ProjectLogWorker> worker;
+                logs::LogSource source;
                 std::shared_ptr<threads::TaskQueue> queue;
                 std::weak_ptr<ProjectManager> owned;
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
                     const auto found = std::find_if(_projects.begin(), _projects.end(),
                         [project](const auto& entry) { return entry.second.project.get() == project; });
-                    if (found == _projects.end() || !found->second.logWorker)
+                    if (found == _projects.end() || !found->second.logSource)
                     {
                         std::fprintf(stderr, "Cannot attach project log: project worker is unavailable.\n");
                         return;
                     }
-                    worker = found->second.logWorker;
+                    source = *found->second.logSource;
                     queue = found->second.queue;
                     owned = found->second.project;
                 }
                 std::lock_guard<std::recursive_mutex> projectLock(project->_mutex);
-                project->_renameDispatcher = [this, id, worker, queue, owned](ProjectManager::RenameRequest request)
+                project->_renameDispatcher = [this, id, source, queue, owned](ProjectManager::RenameRequest request)
                 {
                     const auto project = owned.lock();
                     if (!project)
                         return false;
-                    return _logManager->queueProjectRename(worker, [this, id, worker, queue, project,
+                    return _logManager->queueSourceOperation(source, [this, id, source, queue, project,
                                                                     request = std::move(request)]
                     {
-                        if (!_logManager->suspendProject(worker, id))
+                        const F_err suspendResult = _logManager->suspendSource(source);
+                        if (suspendResult != errors::NONE)
                         {
                             project->finishRename(errors::FAILED_RENAME_PROJECT);
                             notifyRenameFailure(id);
-                            std::fprintf(stderr, "Cannot suspend project log for rename.\n");
                             if (!queue->post([project] { project->replayRenameChanges(); }))
                                 std::fprintf(stderr, "Cannot replay rename changes: project queue is stopped.\n");
                             return;
                         }
-                        if (!queue->post([this, id, worker, queue, project, request]
+                        if (!queue->post([this, id, source, queue, project, request]
                         {
                             F_err result = errors::FAILED_RENAME_PROJECT;
                             std::filesystem::path folder;
                             {
                                 std::lock_guard<std::recursive_mutex> lock(project->_mutex);
-                                const log::ProjectScope tag(project->_projectId);
+                                const logs::LogScope tag(projectLogSource(project->_projectId));
                                 try
                                 {
                                     const auto current = project->refreshRenameRequest(request);
@@ -982,13 +1006,13 @@ namespace fray
                                 }
                                 catch (const std::exception& error)
                                 {
-                                    log::engineError("Cannot rename project: %s", error.what());
+                                    logs::engineError("Cannot rename project: %s", error.what());
                                 }
                                 folder = project->_files.workingDirectory();
                             }
-                            if (!worker->queue->post([this, id, worker, queue, project, folder, result]
+                            if (!_logManager->postSourceContinuation(source, [this, id, source, queue, project, folder, result]
                             {
-                                finishLogRename(id, worker, queue, project, folder, result);
+                                finishLogRename(id, source, queue, project, folder, result);
                             }))
                             {
                                 project->finishRename(errors::FAILED_RENAME_PROJECT);
@@ -997,7 +1021,7 @@ namespace fray
                             }
                         }))
                         {
-                            finishLogRename(id, worker, queue, project, request.workspace,
+                            finishLogRename(id, source, queue, project, request.workspace,
                                             errors::FAILED_RENAME_PROJECT);
                             std::fprintf(stderr, "Cannot finish project rename: project queue is stopped.\n");
                         }
@@ -1020,7 +1044,7 @@ namespace fray
                 const std::string original = project->id();
                 if (original.empty())
                 {
-                    log::engineError("Cannot register a project with an empty identity.");
+                    logs::engineError("Cannot register a project with an empty identity.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 std::string reserved;
@@ -1032,7 +1056,7 @@ namespace fray
                         [project](const auto& entry) { return entry.second.project.get() == project; });
                     if (found == _projects.end() || !project->isOpen())
                     {
-                        log::engineError("Cannot reserve identity for an unregistered project.");
+                        logs::engineError("Cannot reserve identity for an unregistered project.");
                         return errors::FAILED_OPEN_PROJECT;
                     }
                     const auto used = [this, project](const std::string& id)
@@ -1061,10 +1085,10 @@ namespace fray
                         [project](const auto& entry) { return entry.second.project.get() == project; });
                     if (found != _projects.end() && found->second.id == reserved)
                         found->second.id.clear();
-                    log::engineError("Cannot assign a unique identity to a copied project.");
+                    logs::engineError("Cannot assign a unique identity to a copied project.");
                     return result;
                 }
-                log::engineWarn("A copied project had a duplicate identity; a new identity was assigned.");
+                logs::engineWarn("A copied project had a duplicate identity; a new identity was assigned.");
                 return errors::NONE;
             }
 
@@ -1084,11 +1108,11 @@ namespace fray
                 {
                     project->setLogCloseBarrier(nullptr);
                     if (project->closeNow(false, nullptr, true) != errors::NONE)
-                        log::engineError("Cannot release a project after its identity could not be registered.");
+                        logs::engineError("Cannot release a project after its identity could not be registered.");
                     return result;
                 }
                 recordOpen(project);
-                log::threadProject() = project->id();
+                logs::currentLogSource() = projectLogSource(project->id());
                 attachLog(project);
                 return errors::NONE;
             }
@@ -1109,7 +1133,7 @@ namespace fray
                 const std::string id = project->isOpen() ? project->id() : std::string();
                 const auto folder = project->fileManager().workingDirectory();
                 std::function<void(const std::string&, const std::string&)> resolved;
-                std::shared_ptr<ProjectLogWorker> worker;
+                std::optional<logs::LogSource> source;
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
                     const auto found = std::find_if(_projects.begin(), _projects.end(),
@@ -1134,13 +1158,21 @@ namespace fray
                     found->second.id = id;
                     if (!id.empty())
                     {
-                        worker = found->second.logWorker;
-                        _logManager->registerProject(project, id, worker);
+                        const auto openingSource = projectLogSource(openingTag(project));
+                        source = projectLogSource(id);
+                        _projectLogSources[project] = *source;
+                        _projectLogIdentities[id] = *source;
+                        _projectLogPaths[found->first] = *source;
+                        found->second.logSource = *source;
+                        _logManager->registerSource(*source, openingSource);
                         resolved = _logResolvedNotifier;
                     }
                 }
-                if (worker)
-                    _logManager->openProject(worker, id, folder, openingTag(project));
+                if (source)
+                    _logManager->openSource(
+                        *source,
+                        folder / "logs",
+                        projectLogSource(openingTag(project)));
                 if (resolved)
                     resolved(openingTag(project), id);
             }
@@ -1162,7 +1194,7 @@ namespace fray
                 const std::string key = projectKey(path.string(), error);
                 if (error)
                 {
-                    log::engineError("Cannot update renamed project path: %s", error.message().c_str());
+                    logs::engineError("Cannot update renamed project path: %s", error.message().c_str());
                     return;
                 }
                 {
@@ -1176,18 +1208,17 @@ namespace fray
                     {
                         if (collision->second.project->isOpen() || collision->second.project->isOpening())
                         {
-                            log::engineError("Cannot register renamed project: %s is already open.", key.c_str());
+                            logs::engineError("Cannot register renamed project: %s is already open.", key.c_str());
                             return;
                         }
                         retainRetiredLocked(std::move(collision->second));
                         _projects.erase(collision);
                     }
                     auto node = _projects.extract(found);
-                    {
-                        std::lock_guard<std::mutex> logLock(_logManager->_projectMutex);
-                        _logManager->_projectPaths.erase(node.key());
-                        _logManager->_projectPaths[key] = node.mapped().logWorker;
-                    }
+                    const auto source = _projectLogSources.find(project);
+                    if (source != _projectLogSources.end())
+                        _projectLogPaths[key] = source->second;
+                    _projectLogPaths.erase(node.key());
                     node.key() = key;
                     node.mapped().path = key;
                     _projects.insert(std::move(node));
@@ -1244,7 +1275,7 @@ namespace fray
                 const F_err result = state.get("application.info.stateKind", kind);
                 if (result != errors::NONE || kind != "application")
                 {
-                    log::engineError("Cannot open application state: database is not an application database.");
+                    logs::engineError("Cannot open application state: database is not an application database.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 return errors::NONE;
@@ -1276,7 +1307,7 @@ namespace fray
                 if (result == errors::NONE)
                     result = check("application.preferences.packageOnClose", package);
                 if (result != errors::NONE)
-                    log::engineError("Cannot open application state: a preference has an invalid value.");
+                    logs::engineError("Cannot open application state: a preference has an invalid value.");
                 return result;
             }
 
@@ -1326,10 +1357,11 @@ namespace fray
             {
                 if (_ipcManager.load() || _initialized || _shutdown)
                     throw std::logic_error("FrayManager IPC manager is already configured or unavailable.");
-                _engineLogRecorder = [this](const F_char* level, F_long thread, const std::string& project,
+                _engineLogRecorder = [this](const F_char*, const F_char* level, F_long thread,
+                                        const logs::LogSource& source,
                                             const F_char* text, std::uint64_t arrivedUs, bool consoleVisible)
                 {
-                    recordEngineLog(level, thread, project, text,
+                recordEngineLog(level, thread, source, text,
                                     _engineLogForwarding.load() ? _ipcManager.load() : nullptr,
                                     arrivedUs, consoleVisible);
                 };
@@ -1365,15 +1397,15 @@ namespace fray
             F_err init()
             {
                 if (!_threads || !_logManager || _initialized || _shutdown ||
-                    (_logManager->_sink && !_engineLogRecorder))
+                    (_logManager->captureEnabled() && !_engineLogRecorder))
                 {
-                    log::engineError("FrayManager cannot initialize with missing dependencies or after initialization.");
+                    logs::engineError("FrayManager cannot initialize with missing dependencies or after initialization.");
                     return errors::FAILED_START;
                 }
                 bool expected = false;
                 if (!_active.compare_exchange_strong(expected, true))
                 {
-                    log::engineError("Only one FrayManager may exist in an engine process.");
+                    logs::engineError("Only one FrayManager may exist in an engine process.");
                     return errors::FAILED_START;
                 }
                 _ownsActiveSlot = true;
@@ -1389,7 +1421,7 @@ namespace fray
                     _shutdown = true;
                     _ownsActiveSlot = false;
                     _active = false;
-                    log::engineError("Cannot initialize FrayManager: %s", reason);
+                    logs::engineError("Cannot initialize FrayManager: %s", reason);
                     return errors::FAILED_START;
                 };
                 try
@@ -1747,11 +1779,11 @@ namespace fray
                 const auto prepared = _logManager->prepare(std::move(entry));
                 if (!prepared)
                     return;
-                if (prepared->project.empty())
+                if (prepared->source.kind == logs::LogSourceKind::application)
                     _logManager->persist(*prepared);
                 if (prepared->consoleVisible && ipc && !_consoleStopping.load())
                     queueConsoleEntry(*prepared, ipc, includeLoading);
-                if (!prepared->project.empty())
+                if (prepared->source.kind != logs::LogSourceKind::application)
                     _logManager->persist(*prepared);
             }
 
@@ -1762,7 +1794,7 @@ namespace fray
              * See fray::FrayManager::recordLogEntry for queueing.
              * @param level Log severity.
              * @param thread Originating thread identifier.
-             * @param project Project ID or temporary opening tag.
+             * @param source Log source identity.
              * @param text Log text.
              * @param ipc Optional non-owning IPC manager; null stores without forwarding.
              * @param arrivedUs Captured arrival time in microseconds, or zero to stamp now.
@@ -1771,7 +1803,7 @@ namespace fray
             void recordEngineLog(
                 const char* level,
                 F_long thread,
-                const std::string& project,
+                const logs::LogSource& source,
                 const char* text,
                 ipc::IPCManager* ipc,
                 std::uint64_t arrivedUs = 0,
@@ -1782,7 +1814,7 @@ namespace fray
                 entry.process = static_cast<int>(PROCESS_KIND_ENGINE);
                 entry.level = level;
                 entry.thread = static_cast<std::uint32_t>(thread);
-                entry.project = project;
+                entry.source = source;
                 entry.text = text;
                 entry.consoleVisible = consoleVisible;
                 if (std::string(level) == "SES")
@@ -1874,7 +1906,7 @@ namespace fray
                 if (result != errors::NONE) return result;
                 if (recovery.rebase)
                 {
-                    log::engineError("Cannot recover application styles: database switch is incomplete.");
+                    logs::engineError("Cannot recover application styles: database switch is incomplete.");
                     return errors::FAILED_HISTORY;
                 }
                 if (!recovery.before) return errors::NONE;
@@ -1883,7 +1915,7 @@ namespace fray
                 if (result != errors::NONE) return result;
                 if (current != *recovery.before && current != *recovery.after)
                 {
-                    log::engineError("Cannot recover application styles: the shared file changed externally.");
+                    logs::engineError("Cannot recover application styles: the shared file changed externally.");
                     return errors::FAILED_HISTORY;
                 }
                 if (current != *recovery.after)
@@ -1909,7 +1941,7 @@ namespace fray
                 {
                     if (sqlite3_exec(db, "SAVEPOINT fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot begin style baseline reset: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot begin style baseline reset: %s", sqlite3_errmsg(db));
                         return errors::FAILED_HISTORY;
                     }
                     F_err result = history::HistoryManager(state).resetDomain(applicationStyleDomain);
@@ -1917,10 +1949,10 @@ namespace fray
                     if (result == errors::NONE &&
                         sqlite3_exec(db, "RELEASE fray_style_rebase", nullptr, nullptr, nullptr) == SQLITE_OK)
                         return errors::NONE;
-                    log::engineError("Cannot reset style baseline: %s", sqlite3_errmsg(db));
+                    logs::engineError("Cannot reset style baseline: %s", sqlite3_errmsg(db));
                     if (sqlite3_exec(db, "ROLLBACK TO fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK ||
                         sqlite3_exec(db, "RELEASE fray_style_rebase", nullptr, nullptr, nullptr) != SQLITE_OK)
-                        log::engineError("Cannot roll back style baseline reset: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot roll back style baseline reset: %s", sqlite3_errmsg(db));
                     return errors::FAILED_HISTORY;
                 });
             }
@@ -1956,19 +1988,19 @@ namespace fray
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (!_initialized || _shutdownPhase != ShutdownPhase::running || _files->isOpen())
                 {
-                    log::engineError("Cannot open application state: not initialized, already open, or shutting down.");
+                    logs::engineError("Cannot open application state: not initialized, already open, or shutting down.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 if (_applicationStateFolder.empty())
                 {
-                    log::engineError("Cannot open application state: Engine directory is not configured.");
+                    logs::engineError("Cannot open application state: Engine directory is not configured.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 std::error_code directoryError;
                 const auto resolvedDirectory = std::filesystem::canonical(_applicationStateFolder, directoryError);
                 if (directoryError || !std::filesystem::is_directory(resolvedDirectory, directoryError) || directoryError)
                 {
-                    log::engineError("Cannot open application state: invalid Engine directory.");
+                    logs::engineError("Cannot open application state: invalid Engine directory.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 _applicationDirectory = resolvedDirectory;
@@ -1986,9 +2018,9 @@ namespace fray
                 const bool existing = std::filesystem::exists(database, error);
                 if (error)
                 {
-                    log::engineError("Cannot inspect application database: %s", error.message().c_str());
+                    logs::engineError("Cannot inspect application database: %s", error.message().c_str());
                     if (_files->close() != errors::NONE)
-                        log::engineError("Cannot close application files after inspection failed.");
+                        logs::engineError("Cannot close application files after inspection failed.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 auto manager = std::make_unique<state::StateManager>();
@@ -2004,9 +2036,9 @@ namespace fray
                 if (result != errors::NONE)
                 {
                     if (manager->isOpen() && manager->close() != errors::NONE)
-                        log::engineError("Cannot close application state after initialization failed.");
+                        logs::engineError("Cannot close application state after initialization failed.");
                     if (_files->close() != errors::NONE)
-                        log::engineError("Cannot close application files after state initialization failed.");
+                        logs::engineError("Cannot close application files after state initialization failed.");
                     return result;
                 }
                 _states.emplace("Fray", std::move(manager));
@@ -2033,7 +2065,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot load application styles: state is not open.");
+                    logs::engineError("Cannot load application styles: state is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 const F_err result = recoverNativeStylesLocked(*found->second);
@@ -2072,7 +2104,7 @@ namespace fray
                 if (!valid(sizes.main_width()) || !valid(sizes.main_height()) ||
                     !valid(sizes.loading_width()) || !valid(sizes.loading_height()))
                 {
-                    log::engineError("Cannot save window sizes: invalid dimensions.");
+                    logs::engineError("Cannot save window sizes: invalid dimensions.");
                     return errors::INVALID_MESSAGE;
                 }
                 const std::string value = "{\"main\":{\"width\":" + std::to_string(sizes.main_width()) +
@@ -2101,18 +2133,18 @@ namespace fray
                 if (before.size() > style::maximumStyleSize || contents.size() > style::maximumStyleSize ||
                     before.find('\0') != std::string::npos || contents.find('\0') != std::string::npos)
                 {
-                    log::engineError("Cannot save application styles: invalid contents.");
+                    logs::engineError("Cannot save application styles: invalid contents.");
                     return errors::INVALID_MESSAGE;
                 }
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot save application styles: state is not open.");
+                    logs::engineError("Cannot save application styles: state is not open.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 if (epoch != _applicationHistoryEpoch)
                 {
-                    log::engineError("Cannot save application styles: database changed.");
+                    logs::engineError("Cannot save application styles: database changed.");
                     return errors::FAILED_HISTORY;
                 }
                 auto& state = *found->second;
@@ -2123,7 +2155,7 @@ namespace fray
                 if (result != errors::NONE) return result;
                 if (current != before)
                 {
-                    log::engineError("Cannot save application styles: shared file changed.");
+                    logs::engineError("Cannot save application styles: shared file changed.");
                     return errors::FAILED_HISTORY;
                 }
                 if (before == contents) return errors::NONE;
@@ -2157,14 +2189,14 @@ namespace fray
             {
                 if (_shutdownPhase != ShutdownPhase::running || _applicationDirectory.empty())
                 {
-                    log::engineError("Cannot switch application state: Engine directory is unavailable or shutting down.");
+                    logs::engineError("Cannot switch application state: Engine directory is unavailable or shutting down.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 std::error_code error;
                 const auto status = std::filesystem::symlink_status(path, error);
                 if (error || !std::filesystem::is_regular_file(status))
                 {
-                    log::engineError("Cannot switch application state: file is not an existing regular file.");
+                    logs::engineError("Cannot switch application state: file is not an existing regular file.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 if (_files->isOpen())
@@ -2174,7 +2206,7 @@ namespace fray
                         return persist ? state::writeApplicationLocation(_applicationDirectory, current) : errors::NONE;
                     if (error)
                     {
-                        log::engineError("Cannot compare application database paths: %s", error.message().c_str());
+                        logs::engineError("Cannot compare application database paths: %s", error.message().c_str());
                         return errors::FAILED_OPEN_STORE;
                     }
                 }
@@ -2210,7 +2242,7 @@ namespace fray
                     const auto current = _states.find("Fray");
                     if (!_files->isOpen() || current == _states.end() || !current->second->isOpen())
                     {
-                        log::engineError("Cannot switch application state: current database is unavailable.");
+                        logs::engineError("Cannot switch application state: current database is unavailable.");
                         return errors::FAILED_OPEN_STORE;
                     }
                     result = recoverNativeStylesLocked(*current->second);
@@ -2224,7 +2256,7 @@ namespace fray
                     {
                         if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
                         {
-                            log::engineError("Cannot begin application switch: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot begin application switch: %s", sqlite3_errmsg(db));
                             return errors::FAILED_HISTORY;
                         }
                         F_err status = rebaseNativeStylesLocked(target);
@@ -2238,13 +2270,13 @@ namespace fray
                             return errors::NONE;
                         if (status == errors::NONE)
                         {
-                            log::engineError("Cannot commit application switch: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot commit application switch: %s", sqlite3_errmsg(db));
                             status = errors::FAILED_HISTORY;
                         }
                         if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
-                            log::engineError("Cannot roll back application switch: %s", sqlite3_errmsg(db));
+                            logs::engineError("Cannot roll back application switch: %s", sqlite3_errmsg(db));
                         if (locationWritten && state::writeApplicationLocation(_applicationDirectory, previous) != errors::NONE)
-                            log::engineError("Cannot restore application database location after failed switch.");
+                            logs::engineError("Cannot restore application database location after failed switch.");
                         return status;
                     });
                     if (result != errors::NONE) return result;
@@ -2258,10 +2290,10 @@ namespace fray
                 ++_applicationHistoryEpoch;
                 for (auto& entry : previousStates)
                     if (entry.second->isOpen() && entry.second->close() != errors::NONE)
-                        log::engineError("Cannot close previous application state: %s", entry.first.c_str());
+                        logs::engineError("Cannot close previous application state: %s", entry.first.c_str());
                 previousStates.clear();
                 if (previousFiles->isOpen() && previousFiles->close() != errors::NONE)
-                    log::engineError("Cannot close previous application files after switching.");
+                    logs::engineError("Cannot close previous application files after switching.");
                 return errors::NONE;
             }
 
@@ -2280,7 +2312,7 @@ namespace fray
             {
                 if (!path.is_absolute() || path.string().find('\0') != std::string::npos)
                 {
-                    log::engineError("Cannot switch application state: database path must be absolute.");
+                    logs::engineError("Cannot switch application state: database path must be absolute.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 std::lock_guard<std::mutex> lock(_mutex);
@@ -2383,7 +2415,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot update application history: store is not open.");
+                    logs::engineError("Cannot update application history: store is not open.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 auto& state = *found->second;
@@ -2392,7 +2424,7 @@ namespace fray
                 {
                     if (sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot start application history transaction: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot start application history transaction: %s", sqlite3_errmsg(db));
                         return errors::FAILED_SAVE_STATE;
                     }
                     F_err result = function(state, history);
@@ -2400,11 +2432,11 @@ namespace fray
                     {
                         if (sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
                             return errors::NONE;
-                        log::engineError("Cannot commit application history transaction: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot commit application history transaction: %s", sqlite3_errmsg(db));
                         result = errors::FAILED_SAVE_STATE;
                     }
                     if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK)
-                        log::engineError("Cannot roll back application history transaction: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot roll back application history transaction: %s", sqlite3_errmsg(db));
                     return result;
                 });
             }
@@ -2445,14 +2477,14 @@ namespace fray
                     if (sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS fray_style_workbench_drafts "
                         "(id INTEGER PRIMARY KEY CHECK(id=1), drafts TEXT NOT NULL)", nullptr, nullptr, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot initialize style workbench drafts: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot initialize style workbench drafts: %s", sqlite3_errmsg(db));
                         return errors::FAILED_LOAD_STATE;
                     }
                     sqlite3_stmt* raw = nullptr;
                     if (sqlite3_prepare_v2(db, "SELECT drafts FROM fray_style_workbench_drafts WHERE id=1",
                                            -1, &raw, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot read style workbench drafts: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot read style workbench drafts: %s", sqlite3_errmsg(db));
                         sqlite3_finalize(raw);
                         return errors::FAILED_LOAD_STATE;
                     }
@@ -2461,13 +2493,13 @@ namespace fray
                     if (result == SQLITE_DONE) return errors::NONE;
                     if (result != SQLITE_ROW || sqlite3_column_type(query.get(), 0) != SQLITE_TEXT)
                     {
-                        log::engineError("Cannot read style workbench drafts: invalid data or database error.");
+                        logs::engineError("Cannot read style workbench drafts: invalid data or database error.");
                         return errors::FAILED_LOAD_STATE;
                     }
                     const auto* text = sqlite3_column_text(query.get(), 0);
                     if (!text)
                     {
-                        log::engineError("Cannot read style workbench drafts: invalid text.");
+                        logs::engineError("Cannot read style workbench drafts: invalid text.");
                         return errors::FAILED_LOAD_STATE;
                     }
                     drafts.assign(reinterpret_cast<const char*>(text), sqlite3_column_bytes(query.get(), 0));
@@ -2494,7 +2526,7 @@ namespace fray
                     if (sqlite3_prepare_v2(db, "INSERT INTO fray_style_workbench_drafts(id, drafts) VALUES(1, ?1) "
                         "ON CONFLICT(id) DO UPDATE SET drafts=excluded.drafts", -1, &raw, nullptr) != SQLITE_OK)
                     {
-                        log::engineError("Cannot prepare style workbench drafts: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot prepare style workbench drafts: %s", sqlite3_errmsg(db));
                         sqlite3_finalize(raw);
                         return errors::FAILED_SAVE_STATE;
                     }
@@ -2502,7 +2534,7 @@ namespace fray
                     if (sqlite3_bind_text64(statement.get(), 1, drafts.data(), drafts.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK ||
                         sqlite3_step(statement.get()) != SQLITE_DONE)
                     {
-                        log::engineError("Cannot save style workbench drafts: %s", sqlite3_errmsg(db));
+                        logs::engineError("Cannot save style workbench drafts: %s", sqlite3_errmsg(db));
                         return errors::FAILED_SAVE_STATE;
                     }
                     return errors::NONE;
@@ -2534,7 +2566,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot read style workbench: store is not open.");
+                    logs::engineError("Cannot read style workbench: store is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 auto& state = *found->second;
@@ -2584,14 +2616,14 @@ namespace fray
                     stylesAfter.size() > style::maximumStyleSize || stylesBefore.find('\0') != std::string::npos ||
                     stylesAfter.find('\0') != std::string::npos)
                 {
-                    log::engineError("Cannot record style workbench: invalid document size.");
+                    logs::engineError("Cannot record style workbench: invalid document size.");
                     return errors::INVALID_MESSAGE;
                 }
                 std::lock_guard<std::mutex> lock(_mutex);
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot record style workbench: store is not open.");
+                    logs::engineError("Cannot record style workbench: store is not open.");
                     return errors::FAILED_HISTORY;
                 }
                 if (!stylesBefore.empty())
@@ -2603,7 +2635,7 @@ namespace fray
                     if (status != errors::NONE) return status;
                     if (current != stylesBefore)
                     {
-                        log::engineError("Cannot record style workbench: shared styles changed.");
+                        logs::engineError("Cannot record style workbench: shared styles changed.");
                         return errors::FAILED_HISTORY;
                     }
                 }
@@ -2611,7 +2643,7 @@ namespace fray
                 {
                     if (epoch != _applicationHistoryEpoch)
                     {
-                        log::engineError("Cannot record style workbench: database changed.");
+                        logs::engineError("Cannot record style workbench: database changed.");
                         return errors::FAILED_HISTORY;
                     }
                     std::optional<history::Node> head;
@@ -2625,7 +2657,7 @@ namespace fray
                     if (currentDrafts != draftsBefore || (head && head->payload != before) || (!head && latest) ||
                         (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
                     {
-                        log::engineError("Cannot record style workbench: history or drafts are stale.");
+                        logs::engineError("Cannot record style workbench: history or drafts are stale.");
                         return errors::FAILED_HISTORY;
                     }
                     std::optional<history::Node> styleAction;
@@ -2687,7 +2719,7 @@ namespace fray
                 if (found == _states.end() || !found->second->isOpen() || !selected.step ||
                     epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
                 {
-                    log::engineError("Cannot restore linked styles: selection or database changed.");
+                    logs::engineError("Cannot restore linked styles: selection or database changed.");
                     return errors::FAILED_HISTORY;
                 }
                 auto& state = *found->second;
@@ -2698,7 +2730,7 @@ namespace fray
                 if (status != errors::NONE) return status;
                 if (current != stylesBefore)
                 {
-                    log::engineError("Cannot restore linked styles: displayed registry changed.");
+                    logs::engineError("Cannot restore linked styles: displayed registry changed.");
                     return errors::FAILED_HISTORY;
                 }
                 std::vector<history::Node> result;
@@ -2712,7 +2744,7 @@ namespace fray
                         !styleHead || styleHead->payload != current ||
                         history.applyGroup(selected, redo, result) != errors::NONE)
                     {
-                        log::engineError("Cannot restore linked styles: displayed columns or history changed.");
+                        logs::engineError("Cannot restore linked styles: displayed columns or history changed.");
                         return errors::FAILED_HISTORY;
                     }
                     const auto styles = std::find_if(result.begin(), result.end(), [](const history::Node& node)
@@ -2721,7 +2753,7 @@ namespace fray
                         { return node.domain == applicationStyleWorkbenchDomain; });
                     if (result.size() != 2 || styles == result.end() || workbench == result.end())
                     {
-                        log::engineError("Cannot restore linked styles: invalid linked domains.");
+                        logs::engineError("Cannot restore linked styles: invalid linked domains.");
                         return errors::FAILED_HISTORY;
                     }
                     return style::stageReplacement(store, current, styles->payload);
@@ -2761,14 +2793,14 @@ namespace fray
                     if (!selected.step || selected.step->action.domain != applicationStyleWorkbenchDomain ||
                         epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
                     {
-                        log::engineError("Cannot restore style workbench: selection is stale or invalid.");
+                        logs::engineError("Cannot restore style workbench: selection is stale or invalid.");
                         return errors::FAILED_HISTORY;
                     }
                     std::optional<history::Node> head;
                     if (history.head(applicationStyleWorkbenchDomain, head) != errors::NONE ||
                         !head || head->payload != before)
                     {
-                        log::engineError("Cannot restore style workbench: displayed columns changed.");
+                        logs::engineError("Cannot restore style workbench: displayed columns changed.");
                         return errors::FAILED_HISTORY;
                     }
                     if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
@@ -2800,7 +2832,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot read application workspace: store is not open.");
+                    logs::engineError("Cannot read application workspace: store is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 return history::HistoryManager(*found->second).head(applicationWorkspaceDomain, head);
@@ -2825,14 +2857,14 @@ namespace fray
             {
                 if (before.empty() || after.empty() || before.size() > maxLayoutBytes || after.size() > maxLayoutBytes)
                 {
-                    log::engineError("Cannot record application workspace: invalid document size.");
+                    logs::engineError("Cannot record application workspace: invalid document size.");
                     return errors::INVALID_MESSAGE;
                 }
                 return applicationHistoryTransaction([&](state::StateManager&, history::HistoryManager& history) -> F_err
                 {
                     if (epoch != _applicationHistoryEpoch)
                     {
-                        log::engineError("Cannot record application workspace: database changed.");
+                        logs::engineError("Cannot record application workspace: database changed.");
                         return errors::FAILED_HISTORY;
                     }
                     std::optional<history::Node> head;
@@ -2843,7 +2875,7 @@ namespace fray
                     if ((head && head->payload != before) || (!head && latest) ||
                         (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
                     {
-                        log::engineError("Cannot record application workspace: history is stale or invalid.");
+                        logs::engineError("Cannot record application workspace: history is stale or invalid.");
                         return errors::FAILED_HISTORY;
                     }
                     if (before == after)
@@ -2886,7 +2918,7 @@ namespace fray
                     if (!selected.step || selected.step->action.domain != applicationWorkspaceDomain ||
                         epoch != _applicationHistoryEpoch || !matchesActiveProjectLocked(projectId))
                     {
-                        log::engineError("Cannot restore application workspace: selection is stale or invalid.");
+                        logs::engineError("Cannot restore application workspace: selection is stale or invalid.");
                         return errors::FAILED_HISTORY;
                     }
                     if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
@@ -2927,7 +2959,7 @@ namespace fray
                     selected.step->action.domain != applicationStyleDomain || epoch != _applicationHistoryEpoch ||
                     !matchesActiveProjectLocked(projectId))
                 {
-                    log::engineError("Cannot restore application styles: selection is stale or invalid.");
+                    logs::engineError("Cannot restore application styles: selection is stale or invalid.");
                     return errors::FAILED_HISTORY;
                 }
                 auto& state = *found->second;
@@ -2938,7 +2970,7 @@ namespace fray
                 if (status != errors::NONE) return status;
                 if (current != before)
                 {
-                    log::engineError("Cannot restore application styles: displayed registry changed.");
+                    logs::engineError("Cannot restore application styles: displayed registry changed.");
                     return errors::FAILED_HISTORY;
                 }
                 std::optional<history::Node> result;
@@ -2947,7 +2979,7 @@ namespace fray
                     std::optional<history::Node> head;
                     if (history.head(applicationStyleDomain, head) != errors::NONE || !head || head->payload != current)
                     {
-                        log::engineError("Cannot restore application styles: shared file or history changed.");
+                        logs::engineError("Cannot restore application styles: shared file or history changed.");
                         return errors::FAILED_HISTORY;
                     }
                     if (history.apply(*selected.step, redo, selected.changes) != errors::NONE ||
@@ -2976,7 +3008,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (!_files->isOpen() || found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot read application preferences: store is not open.");
+                    logs::engineError("Cannot read application preferences: store is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 const F_err result = readPreferenceValues(*found->second, output);
@@ -3006,7 +3038,7 @@ namespace fray
                     if ((!folder.empty() && (!path.is_absolute() || folder.find('\0') != std::string::npos ||
                                              !std::filesystem::is_directory(path, error))) || error)
                     {
-                        log::engineError("Cannot set default project location: folder is unavailable.");
+                        logs::engineError("Cannot set default project location: folder is unavailable.");
                         return errors::INVALID_MESSAGE;
                     }
                 }
@@ -3031,13 +3063,13 @@ namespace fray
                         case ApplicationPreferenceChange::kReset:
                             if (!change.reset())
                             {
-                                log::engineError("Cannot reset application preferences: invalid request.");
+                                logs::engineError("Cannot reset application preferences: invalid request.");
                                 return errors::INVALID_MESSAGE;
                             }
                             after.Clear();
                             break;
                         default:
-                            log::engineError("Cannot update application preferences: invalid change.");
+                            logs::engineError("Cannot update application preferences: invalid change.");
                             return errors::INVALID_MESSAGE;
                     }
 
@@ -3047,7 +3079,7 @@ namespace fray
                     const std::string original = before.SerializeAsString();
                     if (head && head->payload != original)
                     {
-                        log::engineError("Cannot update application preferences: history does not match stored values.");
+                        logs::engineError("Cannot update application preferences: history does not match stored values.");
                         return errors::FAILED_HISTORY;
                     }
                     const std::string updated = after.SerializeAsString();
@@ -3059,7 +3091,7 @@ namespace fray
                         return errors::FAILED_HISTORY;
                     if ((!head && latest) || (latest && latest->revision >= static_cast<std::uint64_t>(INT64_MAX)))
                     {
-                        log::engineError("Cannot update application preferences: invalid history head or revision.");
+                        logs::engineError("Cannot update application preferences: invalid history head or revision.");
                         return errors::FAILED_HISTORY;
                     }
                     bool created = false;
@@ -3102,14 +3134,14 @@ namespace fray
                     {
                         if (!matchesActiveProjectLocked(*expectedProjectId))
                         {
-                            log::engineError("Cannot restore application preferences: active project changed.");
+                            logs::engineError("Cannot restore application preferences: active project changed.");
                             return errors::FAILED_HISTORY;
                         }
                     }
                     if (selected && (selectionEpoch != _applicationHistoryEpoch ||
                                      selected->action.domain != applicationPreferencesDomain))
                     {
-                        log::engineError("Cannot restore application preferences: history selection is stale or invalid.");
+                        logs::engineError("Cannot restore application preferences: history selection is stale or invalid.");
                         return errors::FAILED_HISTORY;
                     }
                     ApplicationPreferences current;
@@ -3121,7 +3153,7 @@ namespace fray
                         return errors::FAILED_HISTORY;
                     if (head && head->payload != current.SerializeAsString())
                     {
-                        log::engineError("Cannot restore application preferences: history does not match stored values.");
+                        logs::engineError("Cannot restore application preferences: history does not match stored values.");
                         return errors::FAILED_HISTORY;
                     }
                     std::optional<history::Node> target;
@@ -3131,7 +3163,7 @@ namespace fray
                             return errors::FAILED_HISTORY;
                         if (history.head(applicationPreferencesDomain, target) != errors::NONE || !target)
                         {
-                            log::engineError("Cannot restore application preferences: selected history target is missing.");
+                            logs::engineError("Cannot restore application preferences: selected history target is missing.");
                             return errors::FAILED_HISTORY;
                         }
                     }
@@ -3142,7 +3174,7 @@ namespace fray
                     ApplicationPreferences values;
                     if (!values.ParseFromString(target->payload) || !values.database_path().empty() || !values.error().empty())
                     {
-                        log::engineError("Cannot restore application preferences: invalid history snapshot.");
+                        logs::engineError("Cannot restore application preferences: invalid history snapshot.");
                         return errors::FAILED_HISTORY;
                     }
                     status = writePreferenceValues(state, values);
@@ -3182,7 +3214,7 @@ namespace fray
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (_shutdownPhase != ShutdownPhase::running || !_files->isOpen())
                 {
-                    log::engineError("Cannot open application state: files are closed or shutting down.");
+                    logs::engineError("Cannot open application state: files are closed or shutting down.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 const auto found = _states.find(name);
@@ -3248,7 +3280,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot save application state: store is not open.");
+                    logs::engineError("Cannot save application state: store is not open.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 return found->second->set(key, value);
@@ -3273,7 +3305,7 @@ namespace fray
                 const auto found = _states.find("Fray");
                 if (found == _states.end() || !found->second->isOpen())
                 {
-                    log::engineError("Cannot load application state: store is not open.");
+                    logs::engineError("Cannot load application state: store is not open.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 return found->second->get(key, value);
@@ -3334,7 +3366,7 @@ namespace fray
                     {
                         const bool active = entry.project->isOpen() || entry.project->isOpening() ||
                             _closingProjects.count(entry.project.get()) || _threads->running(entry.thread) ||
-                            (entry.logWorker && _threads->running(entry.logWorker->thread));
+                            (entry.logSource && _logManager->sourceRunning(*entry.logSource, *_threads));
                         if (!active && !_shutdownEntries.count(entry.project.get()))
                             return;
                         auto inserted = _shutdownEntries.try_emplace(entry.project.get(), ShutdownEntry{entry});
@@ -3401,11 +3433,11 @@ namespace fray
                                             notify(projectName, projectId, result, packaged, packaged ? archivePath : workingPath);
                                         guard.finish(result);
                                         if (result != errors::NONE)
-                                            log::engineError("Shutdown close failed for %s (error %lld); retry shutdown after resolving it.",
+                                            logs::engineError("Shutdown close failed for %s (error %lld); retry shutdown after resolving it.",
                                                              path.c_str(), static_cast<long long>(result));
                                     }, project);
                                 if (result != errors::NONE)
-                                    log::engineError("Cannot queue shutdown close for %s (error %lld).",
+                                    logs::engineError("Cannot queue shutdown close for %s (error %lld).",
                                                      entry.path.c_str(), static_cast<long long>(result));
                             }
                         }
@@ -3418,15 +3450,14 @@ namespace fray
                                 tracked.threadsStopRequested = true;
                             }
                             entry.queue->shutdown();
-                            if (!_threads->running(entry.thread) && entry.logWorker && !tracked.logStopping)
+                            if (!_threads->running(entry.thread) && entry.logSource && !tracked.logStopping)
                             {
-                                std::lock_guard<std::mutex> logLock(_logManager->_projectMutex);
-                                entry.logWorker->closing = true;
-                                entry.logWorker->queue->shutdown();
+                                _logManager->requestSourceStop(*entry.logSource);
                                 tracked.logStopping = true;
                             }
                             if (!_threads->running(entry.thread) &&
-                                (!entry.logWorker || !_threads->running(entry.logWorker->thread)))
+                                (!entry.logSource ||
+                                 !_logManager->sourceRunning(*entry.logSource, *_threads)))
                             {
                                 it = _shutdownEntries.erase(it);
                                 changed = true;
@@ -3442,7 +3473,7 @@ namespace fray
                 }
                 for (const auto& path : cancellations)
                     if (queueOpeningDecision(path, OpeningDecision::cancel, DatabaseChoice{}, true) != errors::NONE)
-                        log::engineError("Cannot cancel project opening during shutdown: %s", path.c_str());
+                        logs::engineError("Cannot cancel project opening during shutdown: %s", path.c_str());
                 return shutdownPhase();
             }
 
@@ -3501,7 +3532,7 @@ namespace fray
                     _shutdown = true;
                 }
                 if (close() != errors::NONE)
-                    log::engineError("Some project closes could not be queued during final cleanup.");
+                    logs::engineError("Some project closes could not be queued during final cleanup.");
                 std::vector<Entry> projects;
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
@@ -3515,9 +3546,9 @@ namespace fray
                             if (owned->isOpening())
                             {
                                 if (owned->cancelOpen() != errors::NONE)
-                                    log::engineError("Could not cancel project opening during final cleanup.");
+                                    logs::engineError("Could not cancel project opening during final cleanup.");
                                 else
-                                    _logManager->_store.discardOpening(openingTag(owned.get()));
+                                    _logManager->discardOpening(projectLogSource(openingTag(owned.get())));
                                 queue->shutdown();
                                 return;
                             }
@@ -3536,13 +3567,13 @@ namespace fray
                                 }, {}, owned.get());
                                 if (result == errors::NONE)
                                     return;
-                                log::engineError("Could not queue project close during final cleanup.");
+                                logs::engineError("Could not queue project close during final cleanup.");
                             }
                             queue->shutdown();
                         }))
                         {
                             if (_threads->running(entry.second.thread))
-                                log::engineWarn("Project queue was already stopped during final cleanup.");
+                                logs::engineWarn("Project queue was already stopped during final cleanup.");
                         }
                     }
                     projects.insert(projects.end(), _retiredProjects.begin(), _retiredProjects.end());
@@ -3552,20 +3583,21 @@ namespace fray
                     _threads->join(entry.thread);
                 const auto closed = closeAllStatus();
                 if (closed && closed->result && *closed->result != errors::NONE)
-                    log::engineError("Some projects could not be closed; check their archives and working folders.");
+                    logs::engineError("Some projects could not be closed; check their archives and working folders.");
                 for (auto& entry : projects)
-                    if (entry.logWorker)
-                        entry.logWorker->queue->shutdown();
+                    if (entry.logSource)
+                        _logManager->requestSourceStop(*entry.logSource);
                 for (auto& entry : projects)
-                    if (entry.logWorker)
-                        _threads->join(entry.logWorker->thread);
+                    if (entry.logSource)
+                        _logManager->joinSource(*entry.logSource, *_threads);
                 for (auto& entry : _retiredProjects)
                     retire(entry);
                 _retiredProjects.clear();
+                _logManager->clearSourceRoutes();
                 {
-                    std::lock_guard<std::mutex> lock(_logManager->_projectMutex);
-                    _logManager->_projectRoutes.clear();
-                    _logManager->_projectPaths.clear();
+                    _projectLogSources.clear();
+                    _projectLogIdentities.clear();
+                    _projectLogPaths.clear();
                 }
                 _projects.clear();
                 _shutdownEntries.clear();
@@ -3576,10 +3608,10 @@ namespace fray
                     std::lock_guard<std::mutex> lock(_mutex);
                     for (auto& entry : _states)
                         if (entry.second->isOpen() && entry.second->close() != errors::NONE)
-                            log::engineError("Cannot close application state: %s", entry.first.c_str());
+                            logs::engineError("Cannot close application state: %s", entry.first.c_str());
                     _states.clear();
                     if (_files->isOpen() && _files->close() != errors::NONE)
-                        log::engineError("Cannot close application files.");
+                        logs::engineError("Cannot close application files.");
                 }
                 _logManager->stop(*_threads);
                 _ipcManager.store(nullptr);
@@ -3656,7 +3688,7 @@ namespace fray
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (!_initialized || _shutdownPhase != ShutdownPhase::running)
                 {
-                    log::engineError("Cannot queue application work: not initialized or shutdown is in progress.");
+                    logs::engineError("Cannot queue application work: not initialized or shutdown is in progress.");
                     return false;
                 }
                 return _applicationQueue->post([this, task = std::move(task)]
@@ -3725,7 +3757,7 @@ namespace fray
             {
                 if (!_initialized)
                 {
-                    log::engineError("Cannot open project: FrayManager is not initialized.");
+                    logs::engineError("Cannot open project: FrayManager is not initialized.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 reapRetired();
@@ -3736,19 +3768,19 @@ namespace fray
                 }
                 if (down)
                 {
-                    log::engineError("Cannot open project: FrayManager is shut down.");
+                    logs::engineError("Cannot open project: FrayManager is shut down.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 if (path.empty())
                 {
-                    log::engineError("Cannot open project: path is empty.");
+                    logs::engineError("Cannot open project: path is empty.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 std::error_code error;
                 const std::string key = projectKey(path, error);
                 if (error)
                 {
-                    log::engineError("Cannot resolve project path: %s", error.message().c_str());
+                    logs::engineError("Cannot resolve project path: %s", error.message().c_str());
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 bool alreadyOpen = false;
@@ -3760,7 +3792,7 @@ namespace fray
                     std::lock_guard<std::mutex> lock(_mutex);
                     if (_shutdown || (_shutdownPhase != ShutdownPhase::running && _acceptedApplicationTask != this))
                     {
-                        log::engineError("Cannot open project: FrayManager is shut down.");
+                        logs::engineError("Cannot open project: FrayManager is shut down.");
                         return errors::FAILED_OPEN_PROJECT;
                     }
                     const auto opening = _openingStatuses.find(key);
@@ -3794,14 +3826,14 @@ namespace fray
                             const auto state = _states.find("Fray");
                             if (state == _states.end() || !state->second->isOpen())
                             {
-                                log::engineError("Cannot create project: application state is unavailable.");
+                                logs::engineError("Cannot create project: application state is unavailable.");
                                 return errors::FAILED_LOAD_STATE;
                             }
                             bool value = false;
                             const F_err result = state->second->get("application.preferences.packageOnClose", value);
                             if (result != errors::NONE)
                             {
-                                log::engineError("Cannot create project: application packaging default is invalid.");
+                                logs::engineError("Cannot create project: application packaging default is invalid.");
                                 return result;
                             }
                             newProjectPackageDefault = value;
@@ -3813,17 +3845,24 @@ namespace fray
                         entry.restoreOrder = restoreOrder;
                         entry.project = std::make_shared<ProjectManager>();
                         entry.queue = std::make_shared<threads::TaskQueue>();
-                        entry.logWorker = std::make_shared<ProjectLogWorker>();
                         project = entry.project.get();
                         queue = entry.queue;
-                        project->setLogCloseBarrier(
-                            [worker = entry.logWorker] { return worker->closeReady.load(); });
                         const auto tag = openingTag(project);
-                        _logManager->beginProject(tag, key, entry.logWorker);
+                        const auto source = projectLogSource(tag);
+                        entry.logSource = source;
+                        _logManager->beginSource(source);
+                        project->setLogCloseBarrier(
+                            [manager = _logManager, source]
+                            {
+                                return manager->sourceCloseReady(source);
+                            });
+                        _projectLogSources[project] = source;
+                        _projectLogIdentities[tag] = source;
+                        _projectLogPaths[key] = source;
                         {
                             // First line under the tag, so the Console shows the session divider before any entry for this project.
-                            log::ProjectScope scope(tag);
-                            log::engineSession(std::filesystem::path(key).stem().string());
+                            logs::LogScope scope(source);
+                            logs::engineSession(std::filesystem::path(key).stem().string());
                         }
                         project->setCloseDispatcher([this, project](bool package)
                         {
@@ -3839,8 +3878,10 @@ namespace fray
                                                    });
                         try
                         {
-                            entry.logWorker->thread = _threads->spawn("project-logs:" + key,
-                                [worker = entry.logWorker](threads::StopToken) { worker->queue->run(); });
+                                                       _logManager->startSource(
+                                                           *entry.logSource,
+                                                           *_threads,
+                                                           "project-logs:" + key);
                             entry.thread = _threads->spawn("project:" + key, [queue, project](threads::StopToken)
                             {
                                 queue->run([project] { return project->hasThreads(); });
@@ -3855,33 +3896,33 @@ namespace fray
                                 try
                                 {
                                     {
-                                        const log::ProjectScope tag(openingTag(project));
+                                        const logs::LogScope tag(projectLogSource(openingTag(project)));
                                         result = project->open(path, _applicationId, choice, _threads, queue, mode,
                                                                newProjectPackageDefault);
                                     }
                                     if (result == errors::NONE && !expectedId.empty() && project->id() != expectedId)
                                     {
-                                        log::engineError("Cannot restore project: saved identity does not match %s.", path.c_str());
+                                        logs::engineError("Cannot restore project: saved identity does not match %s.", path.c_str());
                                         project->setLogCloseBarrier(nullptr);
                                         if (project->closeNow(false, nullptr, true) != errors::NONE)
                                         {
-                                            log::engineError("Cannot release a project with an unexpected identity.");
+                                            logs::engineError("Cannot release a project with an unexpected identity.");
                                             if (registerOpenedProject(project) != errors::NONE)
-                                                log::engineError("Cannot register the unreleased project.");
+                                                logs::engineError("Cannot register the unreleased project.");
                                         }
                                         result = errors::FAILED_OPEN_PROJECT;
                                     }
                                     if (result == errors::NONE)
                                         result = registerOpenedProject(project);
                                     if (result != errors::NONE && result != errors::DATABASE_CONFLICT && !project->isOpen())
-                                        _logManager->_store.discardOpening(openingTag(project));
+                                        _logManager->discardOpening(projectLogSource(openingTag(project)));
                                     if (result == errors::DATABASE_CONFLICT && cancelOnDatabaseConflict)
                                     {
                                         if (project->cancelOpen() != errors::NONE)
-                                            log::engineError("Could not cancel the pending database choice.");
+                                            logs::engineError("Could not cancel the pending database choice.");
                                         else
                                         {
-                                            _logManager->_store.discardOpening(openingTag(project));
+                                            _logManager->discardOpening(projectLogSource(openingTag(project)));
                                             queue->shutdown();
                                         }
                                     }
@@ -3890,7 +3931,7 @@ namespace fray
                                 }
                                 catch (const std::exception& exception)
                                 {
-                                    log::engineError("Could not open project: %s", exception.what());
+                                    logs::engineError("Could not open project: %s", exception.what());
                                     result = errors::FAILED_OPEN_PROJECT;
                                     if (!project->isOpen())
                                     {
@@ -3898,7 +3939,7 @@ namespace fray
                                             std::lock_guard<std::recursive_mutex> lock(project->_mutex);
                                             project->abandon(true);
                                         }
-                                        _logManager->_store.discardOpening(openingTag(project));
+                                        _logManager->discardOpening(projectLogSource(openingTag(project)));
                                         queue->shutdown();
                                     }
                                 }
@@ -3918,7 +3959,7 @@ namespace fray
                             if (!posted)
                             {
                                 _openingStatuses.at(key).result = errors::FAILED_OPEN_PROJECT;
-                                _logManager->_store.discardOpening(tag);
+                                _logManager->discardOpening(source);
                                 auto registered = _projects.find(key);
                                 retainRetiredLocked(std::move(registered->second));
                                 _projects.erase(registered);
@@ -3930,28 +3971,25 @@ namespace fray
                             if (registered != _projects.end() && registered->second.project == entry.project)
                                 _projects.erase(registered);
                             _openingStatuses.erase(key);
-                            {
-                                std::lock_guard<std::mutex> logLock(_logManager->_projectMutex);
-                                _logManager->_projectRoutes.erase(tag);
-                                _logManager->_projectPaths.erase(key);
-                            }
-                            _logManager->_store.discardOpening(tag);
+                            _logManager->retireSource(*entry.logSource, *_threads);
+                            _projectLogSources.erase(project);
+                            _projectLogIdentities.erase(tag);
+                            _projectLogPaths.erase(key);
+                            _logManager->discardOpening(source);
                             entry.queue->shutdown();
-                            entry.logWorker->queue->shutdown();
                             _threads->join(entry.thread);
-                            _threads->join(entry.logWorker->thread);
                             throw;
                         }
                     }
                 }
                 if (alreadyOpen)
                 {
-                    log::engineError("Project is already open: %s", key.c_str());
+                    logs::engineError("Project is already open: %s", key.c_str());
                     return errors::PROJECT_ALREADY_OPEN;
                 }
                 if (!posted)
                 {
-                    log::engineError("Cannot open project: project queue is stopped.");
+                    logs::engineError("Cannot open project: project queue is stopped.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 return errors::NONE;
@@ -3972,7 +4010,7 @@ namespace fray
                 const std::string key = projectKey(path, error);
                 if (error)
                 {
-                    log::engineError("Cannot resolve project path: %s", error.message().c_str());
+                    logs::engineError("Cannot resolve project path: %s", error.message().c_str());
                     return std::nullopt;
                 }
                 std::lock_guard<std::mutex> lock(_mutex);
@@ -4009,7 +4047,7 @@ namespace fray
                 F_err error;
                 auto entry = find(name, error);
                 if (!entry && error == errors::PROJECT_NOT_FOUND)
-                    log::engineError("No project is waiting for a database choice: %s", name.c_str());
+                    logs::engineError("No project is waiting for a database choice: %s", name.c_str());
                 return entry ? entry->project->databaseCandidates() : std::vector<std::string>();
             }
 
@@ -4061,7 +4099,7 @@ namespace fray
                 const std::string key = projectKey(path, error);
                 if (error)
                 {
-                    log::engineError("Cannot resolve project path: %s", error.message().c_str());
+                    logs::engineError("Cannot resolve project path: %s", error.message().c_str());
                     return std::nullopt;
                 }
                 std::lock_guard<std::mutex> lock(_mutex);
@@ -4102,23 +4140,22 @@ namespace fray
              * See fray::FrayManager::finishLogRename for releasing deferred work.
              * @param project Project retained until the close task runs.
              * @param queue Project's task queue.
-             * @param worker Project's log worker.
-             * @param id Project log identity.
+             * @param source Project log source.
              * @param task Project close work.
              */
             void queueLogClose(
                 const std::shared_ptr<ProjectManager>& project,
                 const std::shared_ptr<threads::TaskQueue>& queue,
-                const std::shared_ptr<ProjectLogWorker>& worker,
-                const std::string& id,
+                const logs::LogSource& source,
                 std::function<void(ProjectManager&, const std::shared_ptr<threads::TaskQueue>&)> task)
             {
-                worker->closeReady = false;
                 bool posted;
                 {
                     // Finish any rename already in progress before enqueuing the log close.
                     std::lock_guard<std::recursive_mutex> projectLock(project->_mutex);
-                    posted = _logManager->queueProjectClose(worker, id, [project, queue, task]
+                    posted = _logManager->queueSourceClose(
+                        source,
+                        [project, queue, task]
                     {
                         if (!queue->post([project, queue, task] { task(*project, queue); }))
                             std::fprintf(stderr, "Cannot finish project close: project queue is stopped.\n");
@@ -4175,14 +4212,14 @@ namespace fray
             {
                 if (!closing && _shutdownPhase != ShutdownPhase::running && _acceptedApplicationTask != this)
                 {
-                    log::engineError("Cannot dispatch project work: shutdown is in progress.");
+                    logs::engineError("Cannot dispatch project work: shutdown is in progress.");
                     return errors::FAILED_CLOSE_PROJECT;
                 }
                 _openOrder.erase(std::remove_if(_openOrder.begin(), _openOrder.end(),
                     [](ProjectManager* project) { return !project->isOpen(); }), _openOrder.end());
                 std::shared_ptr<ProjectManager> project;
                 std::shared_ptr<threads::TaskQueue> queue;
-                std::shared_ptr<ProjectLogWorker> logWorker;
+                std::optional<logs::LogSource> logSource;
                 F_err lookupError = errors::PROJECT_NOT_FOUND;
                 if (exact)
                 {
@@ -4191,7 +4228,7 @@ namespace fray
                         {
                             project = entry.second.project;
                             queue = entry.second.queue;
-                            logWorker = entry.second.logWorker;
+                            logSource = entry.second.logSource;
                             break;
                         }
                 }
@@ -4203,7 +4240,7 @@ namespace fray
                             {
                                 project = entry.second.project;
                                 queue = entry.second.queue;
-                                logWorker = entry.second.logWorker;
+                                logSource = entry.second.logSource;
                                 break;
                             }
                 }
@@ -4214,14 +4251,14 @@ namespace fray
                     {
                         project = found->second.project;
                         queue = found->second.queue;
-                        logWorker = found->second.logWorker;
+                        logSource = found->second.logSource;
                     }
                     else if (lookupError == errors::NONE)
                         lookupError = errors::PROJECT_NOT_FOUND;
                 }
                 if (!project || !queue)
                 {
-                    log::engineError("Cannot dispatch project task: %s",
+                    logs::engineError("Cannot dispatch project task: %s",
                                      lookupError == errors::PROJECT_AMBIGUOUS
                                          ? "multiple projects have this name; use the full path."
                                          : "no matching project is open.");
@@ -4229,24 +4266,22 @@ namespace fray
                 }
                 if (_closingProjects.count(project.get()))
                 {
-                    log::engineError("Cannot dispatch project task: project is already closing.");
+                    logs::engineError("Cannot dispatch project task: project is already closing.");
                     return errors::FAILED_CLOSE_PROJECT;
                 }
-                std::string logId;
                 if (closing)
                 {
-                    const auto id = _logManager->_projectIds.find(project.get());
-                    if (!logWorker || id == _logManager->_projectIds.end())
+                    const auto source = _projectLogSources.find(project.get());
+                    if (!logSource || source == _projectLogSources.end())
                     {
-                        log::engineError("Cannot close project: project log is not registered.");
+                        logs::engineError("Cannot close project: project log is not registered.");
                         return errors::FAILED_CLOSE_PROJECT;
                     }
-                    logId = id->second;
                     const auto registered = std::find_if(_projects.begin(), _projects.end(),
                         [&project](const auto& entry) { return entry.second.project == project; });
                     if (registered == _projects.end())
                     {
-                        log::engineError("Cannot close project: it is no longer registered.");
+                        logs::engineError("Cannot close project: it is no longer registered.");
                         return errors::FAILED_CLOSE_PROJECT;
                     }
                     _closeStatusKeys[project.get()] = registered->first;
@@ -4259,10 +4294,10 @@ namespace fray
                         project->_closeStatus = ProjectManager::CloseStatus{true, std::nullopt};
                     }
                 }
-                if (!queue->post([this, project, queue, logWorker, logId, closing, task = std::move(task)]
+                if (!queue->post([this, project, queue, logSource, closing, task = std::move(task)]
                 {
                     if (closing)
-                        queueLogClose(project, queue, logWorker, logId, task);
+                        queueLogClose(project, queue, *logSource, task);
                     else
                         task(*project, queue);
                 }))
@@ -4277,7 +4312,7 @@ namespace fray
                         std::lock_guard<std::mutex> closeLock(project->_closeDispatchMutex);
                         project->_closeStatus = ProjectManager::CloseStatus{false, errors::FAILED_CLOSE_PROJECT};
                     }
-                    log::engineError("Cannot dispatch project task: its queue is stopped.");
+                    logs::engineError("Cannot dispatch project task: its queue is stopped.");
                     return errors::FAILED_CLOSE_PROJECT;
                 }
                 if (closing)
@@ -4519,6 +4554,38 @@ namespace fray
                 ipc::IPCManager& ipc);
 
             /**
+             * @brief Converts a protobuf source identity into the Engine log identity.
+             * Persisted and live messages use the same source category and ID.
+             * It maps the wire enum and ID into the internal pair, like translating a label between forms.
+             * See fray::FrayManager::toProtoSource for the reverse conversion.
+             * @param source Protobuf source identity.
+             * @return Internal log source.
+             */
+            static logs::LogSource fromProtoSource(
+                const LogSourceIdentity& source)
+            {
+                return {
+                    static_cast<logs::LogSourceKind>(source.type()),
+                    source.id()};
+            }
+
+            /**
+             * @brief Copies an Engine log identity into a protobuf source message.
+             * Renderer and persistence payloads need the same generic owner identity.
+             * It maps the internal category and ID to the wire representation, like copying a label to a form.
+             * See fray::FrayManager::fromProtoSource for the reverse conversion.
+             * @param source Internal log source.
+             * @param out Protobuf source identity to populate.
+             */
+            static void toProtoSource(
+                const logs::LogSource& source,
+                LogSourceIdentity& out)
+            {
+                out.set_type(static_cast<LogSourceType>(source.kind));
+                out.set_id(source.id);
+            }
+
+            /**
              * @brief Copies a stored log entry into its protobuf representation.
              * Historical log responses need a serializable representation of stored fields.
              * This copies the entry's metadata into the output message, like transcribing a filed report onto a response form.
@@ -4535,7 +4602,7 @@ namespace fray
                 out.set_process(static_cast<ProcessKind>(entry.process));
                 out.set_level(entry.level);
                 out.set_thread(entry.thread);
-                out.set_project(entry.project);
+                toProtoSource(entry.source, *out.mutable_source());
                 out.set_text(entry.text);
                 out.set_kind(static_cast<LogEntryKind>(entry.kind));
                 out.set_destination(static_cast<ProcessKind>(entry.destination));
@@ -4709,13 +4776,13 @@ namespace fray
                         found = lookup(name, error, true);
                     if (found == _projects.end())
                     {
-                        log::engineError("Cannot close project: project is not open: %s", name.c_str());
+                        logs::engineError("Cannot close project: project is not open: %s", name.c_str());
                         return error == errors::PROJECT_AMBIGUOUS ? error : errors::FAILED_CLOSE_PROJECT;
                     }
                     project = found->second.project;
                     if (_closingProjects.count(project.get()) || project->isOpening())
                     {
-                        log::engineError("Cannot close project: project is already closing or opening.");
+                        logs::engineError("Cannot close project: project is already closing or opening.");
                         return errors::FAILED_CLOSE_PROJECT;
                     }
                     if (!project->isOpen())
@@ -4747,7 +4814,7 @@ namespace fray
             {
                 if (name.empty() || name.find('\0') != std::string::npos)
                 {
-                    log::engineError("Cannot read project close status: invalid project name.");
+                    logs::engineError("Cannot read project close status: invalid project name.");
                     return std::nullopt;
                 }
                 std::filesystem::path input(name);
@@ -4758,7 +4825,7 @@ namespace fray
                     const auto key = projectKey(name, error);
                     if (error)
                     {
-                        log::engineError("Cannot resolve project path: %s", error.message().c_str());
+                        logs::engineError("Cannot resolve project path: %s", error.message().c_str());
                         return std::nullopt;
                     }
                     const auto found = _closeStatuses.find(key);
@@ -4774,7 +4841,7 @@ namespace fray
                         continue;
                     if (match)
                     {
-                        log::engineError("Multiple close statuses match %s; use the full path.", name.c_str());
+                        logs::engineError("Multiple close statuses match %s; use the full path.", name.c_str());
                         return std::nullopt;
                     }
                     match = &entry.second;

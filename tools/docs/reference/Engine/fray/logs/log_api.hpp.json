@@ -1,0 +1,323 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::logs",
+      "kind": "namespace",
+      "description": "Provides source identities, thread-local context, formatting helpers, and suppression scopes shared by Fray logging calls and the Engine log manager."
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression",
+      "kind": "class",
+      "description": "Temporarily prevents entries from the calling thread from appearing in the Console while leaving capture and persistence enabled.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Construct and destroy the scope on the same thread."
+        }
+      ]
+    },
+    {
+      "symbol": "log_api.hpp",
+      "kind": "file",
+      "description": "Defines the common logging types and source context used by the free-function API, persistence layer, and Engine log manager."
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression::_previous",
+      "kind": "variable",
+      "description": "Visibility setting restored when the scope ends."
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression",
+      "kind": "class",
+      "description": "Temporarily prevents recursively captured log output while a recorder is handling an entry.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Used to prevent recursive capture during replay and recorder calls. Construct and destroy on the same thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression::_previous",
+      "kind": "variable",
+      "description": "Setting to restore when this scope ends."
+    },
+    {
+      "symbol": "fray::logs::F_dateBuffer",
+      "kind": "typedef",
+      "description": "Date buffer type."
+    },
+    {
+      "symbol": "fray::logs::F_timeBuffer",
+      "kind": "typedef",
+      "description": "Time buffer type."
+    },
+    {
+      "symbol": "fray::logs::LogRecorder",
+      "kind": "typedef",
+      "description": "Receives a completed log entry with its process, severity, thread, source identity, arrival time, and Console visibility. The callback copies any borrowed values it needs after returning."
+    },
+    {
+      "symbol": "fray::logs::ANSI_RESET",
+      "kind": "variable",
+      "description": "ANSI reset code."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BOLD",
+      "kind": "variable",
+      "description": "ANSI bold."
+    },
+    {
+      "symbol": "fray::logs::ANSI_UNDERLINE",
+      "kind": "variable",
+      "description": "ANSI underline."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BLINK",
+      "kind": "variable",
+      "description": "ANSI blink."
+    },
+    {
+      "symbol": "fray::logs::ANSI_INVERSE",
+      "kind": "variable",
+      "description": "ANSI inverse."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_BLACK",
+      "kind": "variable",
+      "description": "ANSI FG black."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_RED",
+      "kind": "variable",
+      "description": "ANSI FG red."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_GREEN",
+      "kind": "variable",
+      "description": "ANSI FG green."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_YELLOW",
+      "kind": "variable",
+      "description": "ANSI FG yellow."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_BLUE",
+      "kind": "variable",
+      "description": "ANSI FG blue."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_MAGENTA",
+      "kind": "variable",
+      "description": "ANSI FG magenta."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_CYAN",
+      "kind": "variable",
+      "description": "ANSI FG cyan."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_WHITE",
+      "kind": "variable",
+      "description": "ANSI FG white."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_ORANGE",
+      "kind": "variable",
+      "description": "ANSI FG orange (256-color)."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_BLACK",
+      "kind": "variable",
+      "description": "ANSI BG black."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_RED",
+      "kind": "variable",
+      "description": "ANSI BG red."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_GREEN",
+      "kind": "variable",
+      "description": "ANSI BG green."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_YELLOW",
+      "kind": "variable",
+      "description": "ANSI BG yellow."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_BLUE",
+      "kind": "variable",
+      "description": "ANSI BG blue."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_MAGENTA",
+      "kind": "variable",
+      "description": "ANSI BG magenta."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_CYAN",
+      "kind": "variable",
+      "description": "ANSI BG cyan."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_WHITE",
+      "kind": "variable",
+      "description": "ANSI BG white."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_ORANGE",
+      "kind": "variable",
+      "description": "ANSI BG orange (256-color)."
+    },
+    {
+      "symbol": "fray::logs::DATE_SIZE",
+      "kind": "variable",
+      "description": "Date buffer size."
+    },
+    {
+      "symbol": "fray::logs::TIME_SIZE",
+      "kind": "variable",
+      "description": "Time buffer size."
+    },
+    {
+      "symbol": "fray::logs::MESSAGE_SIZE",
+      "kind": "variable",
+      "description": "Formatted log message buffer size in bytes, including the terminating null byte."
+    },
+    {
+      "symbol": "fray::logs::getDate",
+      "kind": "function",
+      "description": "Formats the current local date for diagnostic output. A compact date helps label records consistently. It reads the system clock and writes year, month, and day into the buffer, like adding a date to a journal page. See [fray::logs::getTime](ref:fray::logs::getTime) for the time format.",
+      "parameters": [
+        {
+          "name": "date",
+          "detail": "Output buffer (>=32 bytes)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::getTime",
+      "kind": "function",
+      "description": "Formats a local time with milliseconds for a diagnostic line. A precise, consistent time helps correlate nearby log messages. It converts the supplied time point and writes the time fields, like stamping the time on a note. See [fray::logs::printf](ref:fray::logs::printf) for the line formatter that uses it.",
+      "parameters": [
+        {
+          "name": "time",
+          "detail": "Output buffer (>=32 bytes)."
+        },
+        {
+          "name": "now",
+          "detail": "Time point formatted in local time; defaults to the current time."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::getThreadId",
+      "kind": "function",
+      "description": "Supplies a stable logging identifier for the calling thread. Small sequential IDs make thread origins readable without exposing platform thread handles. An atomic counter assigns an ID on the thread's first call and thread-local storage keeps it, like giving each worker a numbered badge. See [fray::logs::printf](ref:fray::logs::printf) for its use in output.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "This thread's stable id for the lifetime of the thread."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::consoleSuppressed",
+      "kind": "function",
+      "description": "Provides the calling thread's Console-suppression flag. Thread-local state lets selected entries remain log-only without changing other threads. The output path negates this flag when supplying Console visibility to the recorder, like a per-worker visibility stamp. See [fray::logs::ConsoleSuppression](ref:fray::logs::ConsoleSuppression) for scoped use.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "Mutable thread-local suppression flag; false means visible."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression::ConsoleSuppression",
+      "kind": "function",
+      "signature": "fray::logs::ConsoleSuppression::ConsoleSuppression ()",
+      "description": "Marks subsequent lines on this thread as not Console-visible for this scope. Saving the old flag supports nested visibility scopes. It stores the previous value and sets the suppression flag, like marking notes for the archive only. See [fray::logs::consoleSuppressed](ref:fray::logs::consoleSuppressed)."
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression::~ConsoleSuppression",
+      "kind": "function",
+      "description": "Restores the calling thread's previous Console visibility on scope exit. Restoration confines the visibility change to the intended operation. The destructor resets the saved suppression flag, like removing an archive-only stamp. See [fray::logs::consoleSuppressed](ref:fray::logs::consoleSuppressed)."
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression::ConsoleSuppression",
+      "kind": "function",
+      "signature": "fray::logs::ConsoleSuppression::ConsoleSuppression (const ConsoleSuppression &)=delete",
+      "description": "Prevents copying a scope responsible for restoring Console visibility. One owner avoids conflicting restoration. The constructor is deleted, like assigning one custodian to a temporary stamp. See [fray::logs::ConsoleSuppression](ref:fray::logs::ConsoleSuppression)."
+    },
+    {
+      "symbol": "fray::logs::ConsoleSuppression::operator=",
+      "kind": "function",
+      "description": "Prevents copy assignment of the Console-visibility scope. One owner preserves the restoration boundary. The operator is deleted, like refusing to duplicate a stamp custodian. See [fray::logs::ConsoleSuppression](ref:fray::logs::ConsoleSuppression)."
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression::CaptureSuppression",
+      "kind": "function",
+      "signature": "fray::logs::CaptureSuppression::CaptureSuppression ()",
+      "description": "Enables capture suppression for the calling thread. Saving the previous flag supports nested scopes. It records the old value and sets suppression, like applying a temporary \"do not forward\" stamp. See [fray::logs::captureSuppressed](ref:fray::logs::captureSuppressed)."
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression::CaptureSuppression",
+      "kind": "function",
+      "signature": "fray::logs::CaptureSuppression::CaptureSuppression (const CaptureSuppression &)=delete",
+      "description": "Prevents copying a scope that restores capture suppression. One owner avoids conflicting flag restoration. The constructor is deleted, like assigning one custodian to a temporary capture guard. See [fray::logs::CaptureSuppression](ref:fray::logs::CaptureSuppression)."
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression::operator=",
+      "kind": "function",
+      "description": "Prevents copy assignment of the capture-suppression scope. One owner preserves the restoration boundary. The operator is deleted, like refusing to duplicate a capture guard. See [fray::logs::CaptureSuppression](ref:fray::logs::CaptureSuppression)."
+    },
+    {
+      "symbol": "fray::logs::CaptureSuppression::~CaptureSuppression",
+      "kind": "function",
+      "description": "Restores the previous capture-suppression flag on scope exit. Restoration keeps temporary suppression from affecting later work. The destructor resets the saved thread-local value, like removing the temporary capture guard. See [fray::logs::captureSuppressed](ref:fray::logs::captureSuppressed)."
+    },
+    {
+      "symbol": "fray::logs::LogSourceKind",
+      "kind": "enum",
+      "description": "Distinguishes application, project, and plug-in sources so equal IDs in different categories remain independent."
+    },
+    {
+      "symbol": "fray::logs::LogSource",
+      "kind": "struct",
+      "description": "Identifies a log source by category and stable ID. It deliberately contains no filesystem path; the owner of each source resolves its destination."
+    },
+    {
+      "symbol": "fray::logs::LogSource::kind",
+      "kind": "variable",
+      "description": "Source category, which is part of the identity."
+    },
+    {
+      "symbol": "fray::logs::LogSource::id",
+      "kind": "variable",
+      "description": "Stable ID within the source category; empty for the application source."
+    },
+    {
+      "symbol": "fray::logs::LogSource::operator==",
+      "kind": "function",
+      "description": "Compares both category and ID so distinct source kinds never collide."
+    },
+    {
+      "symbol": "fray::logs::LogSource::operator<",
+      "kind": "function",
+      "description": "Orders first by category and then by ID for source-keyed maps."
+    },
+    {
+      "symbol": "fray::logs::LogScope",
+      "kind": "class",
+      "description": "Temporarily sets the current thread’s log source and restores the previous source on destruction, keeping nested work from leaking identity."
+    },
+    {
+      "symbol": "fray::logs::currentLogSource",
+      "kind": "function",
+      "description": "Returns the mutable source identity associated with the calling thread for subsequent log entries."
+    }
+  ]
+}

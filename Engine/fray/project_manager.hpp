@@ -391,11 +391,11 @@ namespace fray
                 bool removeExtracted)
             {
                 if (removeExtracted && _files._extracted && _files.removeWorkingDirectory() != errors::NONE)
-                    log::engineError("Could not remove the extracted working folder.");
+                    logs::engineError("Could not remove the extracted working folder.");
                 if (!_files.rollbackConflict())
-                    log::engineError("Could not restore the unselected project after opening failed.");
+                    logs::engineError("Could not restore the unselected project after opening failed.");
                 if (_files.close() != errors::NONE)
-                    log::engineError("Could not release project after opening failed.");
+                    logs::engineError("Could not release project after opening failed.");
                 _applicationId.clear();
                 _candidates.clear();
                 _pendingDatabase = false;
@@ -458,7 +458,7 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (!_open || _states.find("Fray") == _states.end())
                 {
-                    log::engineError("Cannot reassign project identity: project state is unavailable.");
+                    logs::engineError("Cannot reassign project identity: project state is unavailable.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 const F_err result = _states.at("Fray")->set("project.info.id", id);
@@ -569,7 +569,7 @@ namespace fray
             {
                 if (!_watcher.watch(_files.workingDirectory()))
                 {
-                    log::engineError("Cannot watch the project folder.");
+                    logs::engineError("Cannot watch the project folder.");
                     return;
                 }
                 _subscription = _watcher.subscribe(nullptr, [this](const watch::Change& change) { onChange(change); });
@@ -627,12 +627,12 @@ namespace fray
             {
                 if (!validProjectName(request.name))
                 {
-                    log::engineError("Cannot rename project: invalid name.");
+                    logs::engineError("Cannot rename project: invalid name.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (_renamePending)
                 {
-                    log::engineError("Cannot rename project: a rename is already in progress.");
+                    logs::engineError("Cannot rename project: a rename is already in progress.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (!_renameDispatcher)
@@ -641,7 +641,7 @@ namespace fray
                         std::lock_guard<std::mutex> closeLock(_closeDispatchMutex);
                         if (_closeDispatcher)
                         {
-                            log::engineError("Cannot rename project: its log worker is not ready.");
+                            logs::engineError("Cannot rename project: its log worker is not ready.");
                             return errors::FAILED_RENAME_PROJECT;
                         }
                     }
@@ -659,7 +659,7 @@ namespace fray
                 if (_renameDispatcher(std::move(request)))
                     return errors::NONE;
                 finishRename(errors::FAILED_RENAME_PROJECT);
-                log::engineError("Cannot rename project: its log worker is unavailable.");
+                logs::engineError("Cannot rename project: its log worker is unavailable.");
                 return errors::FAILED_RENAME_PROJECT;
             }
 
@@ -760,15 +760,15 @@ namespace fray
                 if (change.root)
                 {
                     if (change.kind == watch::ChangeKind::Removed)
-                        log::engineError("The project folder was removed or moved: %s", change.previousPath.string().c_str());
+                        logs::engineError("The project folder was removed or moved: %s", change.previousPath.string().c_str());
                     else if (change.kind == watch::ChangeKind::Renamed &&
                              change.previousPath == _files.workingDirectory() &&
                              change.path.filename().string() != _files.projectName())
                     {
                         const std::string name = change.path.filename().string();
-                        log::engineInfo("Project folder was renamed to %s.", name.c_str());
+                        logs::engineInfo("Project folder was renamed to %s.", name.c_str());
                         if (startRename({name, change.path, false, ""}) != errors::NONE)
-                            log::engineError("Could not rename the project to match its folder.");
+                            logs::engineError("Could not rename the project to match its folder.");
                     }
                     return;
                 }
@@ -781,9 +781,9 @@ namespace fray
                 if (stem == _files.projectName() ||
                     !watch::fileId(_files.workingDirectory() / change.relative, current) || current != _databaseId)
                     return;
-                log::engineInfo("Project database was renamed to %s.sqlite.", stem.c_str());
+                logs::engineInfo("Project database was renamed to %s.sqlite.", stem.c_str());
                 if (startRename({stem, _files.workingDirectory(), true, stem}) != errors::NONE)
-                    log::engineError("Could not rename the project to match its database.");
+                    logs::engineError("Could not rename the project to match its database.");
             }
 
             /**
@@ -809,7 +809,7 @@ namespace fray
                 const std::string oldName = _files.projectName();
                 if (!validProjectName(newName))
                 {
-                    log::engineError("Cannot rename project: invalid name.");
+                    logs::engineError("Cannot rename project: invalid name.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 _files._workspace = workspace;
@@ -818,20 +818,20 @@ namespace fray
                 bool exists = false;
                 if (renameFolder && (!Files::pathExists(target, exists) || exists))
                 {
-                    log::engineError("Cannot rename project: %s already exists.", target.string().c_str());
+                    logs::engineError("Cannot rename project: %s already exists.", target.string().c_str());
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (databaseStem.empty())
                     databaseStem = locateDatabase(workspace);
                 if (databaseStem.empty())
                 {
-                    log::engineError("Cannot rename project: its database file could not be found.");
+                    logs::engineError("Cannot rename project: its database file could not be found.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (databaseStem != newName &&
                     (!Files::pathExists(workspace / (newName + ".sqlite"), exists) || exists))
                 {
-                    log::engineError("Cannot rename project: %s.sqlite already exists.", newName.c_str());
+                    logs::engineError("Cannot rename project: %s.sqlite already exists.", newName.c_str());
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 Files::ProjectLock newLock;
@@ -882,13 +882,13 @@ namespace fray
                 if (!ok)
                 {
                     if (databaseMoved && !Files::renameFolderDatabase(current, newName, databaseStem))
-                        log::engineError("Could not restore the project database name.");
+                        logs::engineError("Could not restore the project database name.");
                     if (folderMoved && !Files::renameExclusive(target, workspace))
-                        log::engineError("Could not restore the project folder name.");
+                        logs::engineError("Could not restore the project folder name.");
                     if (archiveMoved && !Files::renameExclusive(newArchive, oldArchive))
-                        log::engineError("Could not restore the project archive name.");
+                        logs::engineError("Could not restore the project archive name.");
                     if (databaseStem != oldName && !Files::renameFolderDatabase(workspace, databaseStem, oldName))
-                        log::engineError("Could not restore the project database name.");
+                        logs::engineError("Could not restore the project database name.");
                     Files::unlockProject(newLock);
                     reopen();
                     return errors::FAILED_RENAME_PROJECT;
@@ -900,7 +900,7 @@ namespace fray
                     result = _states.at("Fray")->set("project.info.name", newName);
                 watch::fileId(current / (newName + ".sqlite"), _databaseId);
                 _watcher.watch(current);
-                log::engineInfo("Project renamed from %s to %s.", oldName.c_str(), newName.c_str());
+                logs::engineInfo("Project renamed from %s to %s.", oldName.c_str(), newName.c_str());
                 if (_onRenamed)
                     _onRenamed(current);
                 return result;
@@ -944,7 +944,7 @@ namespace fray
                 if (_standaloneCloseThread.joinable())
                     _standaloneCloseThread.join();
                 if (_open && closeNow() != errors::NONE)
-                    log::engineError("Project could not be closed; check its archive and working folder.");
+                    logs::engineError("Project could not be closed; check its archive and working folder.");
                 else if (_pendingDatabase)
                     cancelOpen();
             }
@@ -976,7 +976,7 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (_open || _files.isOpen() || _pendingDatabase)
                 {
-                    log::engineError("Cannot open project: manager already has a project.");
+                    logs::engineError("Cannot open project: manager already has a project.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 _opening = true;
@@ -1012,7 +1012,7 @@ namespace fray
                             {
                                 if (stem != _files.projectName() && looksLikeFrayDatabase(folder / (stem + ".sqlite")))
                                 {
-                                    log::engineError("Cannot open project: its database path is occupied.");
+                                    logs::engineError("Cannot open project: its database path is occupied.");
                                     abandon(true);
                                     return errors::PROJECT_DATABASE_OCCUPIED;
                                 }
@@ -1030,7 +1030,7 @@ namespace fray
                     }
                     if (!valid)
                     {
-                        log::engineError("Cannot open project: no valid Fray database.");
+                        logs::engineError("Cannot open project: no valid Fray database.");
                         abandon(true);
                         return errors::INVALID_PROJECT_DATABASE;
                     }
@@ -1042,7 +1042,7 @@ namespace fray
                     {
                         if (looksLikeFrayDatabase(folder / (stem + ".sqlite")))
                         {
-                            log::engineError("Cannot create project: the folder now contains a valid Fray database.");
+                            logs::engineError("Cannot create project: the folder now contains a valid Fray database.");
                             abandon(false);
                             return errors::PROJECT_FOLDER_EXISTS;
                         }
@@ -1058,7 +1058,7 @@ namespace fray
                         }
                         if (exists)
                         {
-                            log::engineError("Cannot create project: a database file already exists.");
+                            logs::engineError("Cannot create project: a database file already exists.");
                             abandon(false);
                             return errors::PROJECT_DATABASE_OCCUPIED;
                         }
@@ -1072,7 +1072,7 @@ namespace fray
                     if (created < 0 || ::close(created) != 0)
 #endif
                     {
-                        log::engineError("Cannot create project database without overwriting an existing file.");
+                        logs::engineError("Cannot create project database without overwriting an existing file.");
                         abandon(false);
                         return errors::FAILED_OPEN_PROJECT;
                     }
@@ -1132,14 +1132,14 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (!_pendingDatabase)
                 {
-                    log::engineError("No database choice is pending.");
+                    logs::engineError("No database choice is pending.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 if (!choice.createNew)
                 {
                     if (std::find(_candidates.begin(), _candidates.end(), choice.name) == _candidates.end())
                     {
-                        log::engineError("Not a database candidate: %s", choice.name.c_str());
+                        logs::engineError("Not a database candidate: %s", choice.name.c_str());
                         return errors::FAILED_OPEN_PROJECT;
                     }
                     if (!_files.snapshotDatabase(choice.name) ||
@@ -1164,7 +1164,7 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (!_pendingDatabase)
                 {
-                    log::engineError("No database choice is pending.");
+                    logs::engineError("No database choice is pending.");
                     return errors::FAILED_OPEN_PROJECT;
                 }
                 abandon(true);
@@ -1207,7 +1207,7 @@ namespace fray
                 const auto id = _threads->spawn(_files.projectName() + ":" + name,
                     [project = _projectId, body = std::move(body)](threads::StopToken token)
                     {
-                        log::threadProject() = project;
+                        logs::currentLogSource() = {logs::LogSourceKind::project, project};
                         body(std::move(token));
                     });
                 _registered.push_back(id);
@@ -1388,15 +1388,15 @@ namespace fray
                 const std::string& newName)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
-                const log::ProjectScope tag(_projectId);
+                const logs::LogScope tag({logs::LogSourceKind::project, _projectId});
                 if (!_open || _closing || _closePending)
                 {
-                    log::engineError("Cannot rename project: project is closed or closing.");
+                    logs::engineError("Cannot rename project: project is closed or closing.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (_renamePending)
                 {
-                    log::engineError("Cannot rename project: a rename is already in progress.");
+                    logs::engineError("Cannot rename project: a rename is already in progress.");
                     return errors::FAILED_RENAME_PROJECT;
                 }
                 if (newName == _files.projectName())
@@ -1518,7 +1518,7 @@ namespace fray
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
                 if (!_open || _closing)
                 {
-                    log::engineError("Cannot open state: project is closed or closing.");
+                    logs::engineError("Cannot open state: project is closed or closing.");
                     return errors::FAILED_OPEN_STORE;
                 }
                 auto found = _states.find(name);
@@ -1581,18 +1581,18 @@ namespace fray
                 const T& value)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
-                const log::ProjectScope tag(_projectId);
+                const logs::LogScope tag({logs::LogSourceKind::project, _projectId});
                 if (key == "project.info.name")
                 {
                     // Renaming the project renames its folder and database too.
                     if constexpr (std::is_convertible_v<const T&, std::string>)
                         return rename(std::string(value));
-                    log::engineError("project.info.name must be a string.");
+                    logs::engineError("project.info.name must be a string.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 if (!_open || !_states.at("Fray")->isOpen())
                 {
-                    log::engineError("Cannot save state: project is closed.");
+                    logs::engineError("Cannot save state: project is closed.");
                     return errors::FAILED_SAVE_STATE;
                 }
                 return _states.at("Fray")->set(key, value);
@@ -1614,10 +1614,10 @@ namespace fray
                 T& value)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
-                const log::ProjectScope tag(_projectId);
+                const logs::LogScope tag({logs::LogSourceKind::project, _projectId});
                 if (!_open || !_states.at("Fray")->isOpen())
                 {
-                    log::engineError("Cannot load state: project is closed.");
+                    logs::engineError("Cannot load state: project is closed.");
                     return errors::FAILED_LOAD_STATE;
                 }
                 return _states.at("Fray")->get(key, value);
@@ -1656,7 +1656,7 @@ namespace fray
                     {
                         if (_closeStatus && _closeStatus->closing)
                         {
-                            log::engineError("Cannot close project: a close is already queued.");
+                            logs::engineError("Cannot close project: a close is already queued.");
                             return errors::FAILED_CLOSE_PROJECT;
                         }
                         if (!_standaloneCloseQueue)
@@ -1676,14 +1676,14 @@ namespace fray
                             }
                             catch (const std::exception& error)
                             {
-                                log::engineError("Cannot close project: %s", error.what());
+                                logs::engineError("Cannot close project: %s", error.what());
                             }
                             std::lock_guard<std::mutex> lock(_closeDispatchMutex);
                             _closeStatus = CloseStatus{false, result};
                         }))
                         {
                             _closeStatus = CloseStatus{false, errors::FAILED_CLOSE_PROJECT};
-                            log::engineError("Cannot close project: the close queue is stopped.");
+                            logs::engineError("Cannot close project: the close queue is stopped.");
                             return errors::FAILED_CLOSE_PROJECT;
                         }
                         return errors::NONE;
@@ -1723,10 +1723,10 @@ namespace fray
                 bool leaveWorkingFolder = false)
             {
                 std::lock_guard<std::recursive_mutex> lock(_mutex);
-                const log::ProjectScope tag(_projectId);
+                const logs::LogScope tag({logs::LogSourceKind::project, _projectId});
                 if (!_open)
                 {
-                    log::engineError("Cannot close project: project is not open.");
+                    logs::engineError("Cannot close project: project is not open.");
                     return errors::FAILED_CLOSE_PROJECT;
                 }
                 stopWatching();
@@ -1746,7 +1746,7 @@ namespace fray
                     if (!forcePackage && !leaveWorkingFolder && exists &&
                         state.get("project.preferences.packageOnClose", _packageOnClose) != errors::NONE)
                     {
-                        log::engineError("Cannot close project: packageOnClose must be a boolean.");
+                        logs::engineError("Cannot close project: packageOnClose must be a boolean.");
                         return errors::FAILED_CLOSE_PROJECT;
                     }
                     if (forcePackage)

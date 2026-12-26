@@ -1,0 +1,14 @@
+{
+  "symbols": [
+    {
+      "symbol": "fray::FrayManager::_projectLogIdentities",
+      "kind": "variable",
+      "description": "Maps stable project IDs and temporary opening tags to generic log-source identities. FrayManager resolves this project-owned identity before the generic LogManager routes the entry. See [fray::FrayManager::projectLogSource](ref:fray::FrayManager::projectLogSource)."
+    },
+    {
+      "symbol": "fray::FrayManager::_projectLogPaths",
+      "kind": "variable",
+      "description": "Maps canonical project working-folder paths to generic log-source identities, keeping filesystem resolution in FrayManager rather than LogManager. See [fray::FrayManager::projectLogSource](ref:fray::FrayManager::projectLogSource)."
+    }
+  ]
+}

@@ -45,7 +45,7 @@ namespace fray::style
         if ((head && head->payload != before) ||
             (before != after && latest && latest->revision > max - (head ? 1 : 2)))
         {
-            log::engineError("Cannot save application styles: history is stale or exhausted.");
+            logs::engineError("Cannot save application styles: history is stale or exhausted.");
             return errors::FAILED_HISTORY;
         }
         if (before == after) return errors::NONE;
@@ -90,7 +90,7 @@ namespace fray::style
             "rebase INTEGER NOT NULL DEFAULT 0 CHECK(rebase IN (0, 1)), "
             "CHECK((before IS NULL) = (after IS NULL)))", nullptr, nullptr, nullptr) == SQLITE_OK)
             return true;
-        log::engineError("Cannot initialize style recovery: %s", sqlite3_errmsg(db));
+        logs::engineError("Cannot initialize style recovery: %s", sqlite3_errmsg(db));
         return false;
     }
 
@@ -114,7 +114,7 @@ namespace fray::style
             if (sqlite3_prepare_v2(db, "SELECT before, after, rebase FROM fray_style_recovery WHERE id = 1",
                                    -1, &raw, nullptr) != SQLITE_OK)
             {
-                log::engineError("Cannot read style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot read style recovery: %s", sqlite3_errmsg(db));
                 sqlite3_finalize(raw);
                 return errors::FAILED_HISTORY;
             }
@@ -123,7 +123,7 @@ namespace fray::style
             if (result == SQLITE_DONE) return errors::NONE;
             if (result != SQLITE_ROW)
             {
-                log::engineError("Cannot read style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot read style recovery: %s", sqlite3_errmsg(db));
                 return errors::FAILED_HISTORY;
             }
             const int beforeType = sqlite3_column_type(query.get(), 0);
@@ -134,7 +134,7 @@ namespace fray::style
                 !((beforeType == SQLITE_NULL && afterType == SQLITE_NULL) ||
                   (beforeType == SQLITE_TEXT && afterType == SQLITE_TEXT)))
             {
-                log::engineError("Cannot read style recovery: invalid stored metadata.");
+                logs::engineError("Cannot read style recovery: invalid stored metadata.");
                 return errors::FAILED_HISTORY;
             }
             if (beforeType == SQLITE_TEXT)
@@ -143,7 +143,7 @@ namespace fray::style
                 const auto* after = sqlite3_column_text(query.get(), 1);
                 if (!before || !after)
                 {
-                    log::engineError("Cannot read style recovery: invalid contents.");
+                    logs::engineError("Cannot read style recovery: invalid contents.");
                     return errors::FAILED_HISTORY;
                 }
                 recovery.before = std::string(reinterpret_cast<const char*>(before), sqlite3_column_bytes(query.get(), 0));
@@ -177,7 +177,7 @@ namespace fray::style
                 "ON CONFLICT(id) DO UPDATE SET before=excluded.before, after=excluded.after "
                 "WHERE before IS NULL AND rebase=0", -1, &raw, nullptr) != SQLITE_OK)
             {
-                log::engineError("Cannot prepare style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot prepare style recovery: %s", sqlite3_errmsg(db));
                 sqlite3_finalize(raw);
                 return errors::FAILED_HISTORY;
             }
@@ -186,7 +186,7 @@ namespace fray::style
                 sqlite3_bind_text64(statement.get(), 2, after.data(), after.size(), SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK ||
                 sqlite3_step(statement.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
             {
-                log::engineError("Cannot stage style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot stage style recovery: %s", sqlite3_errmsg(db));
                 return errors::FAILED_HISTORY;
             }
             return errors::NONE;
@@ -218,7 +218,7 @@ namespace fray::style
             sqlite3_stmt* raw = nullptr;
             if (sqlite3_prepare_v2(db, sql, -1, &raw, nullptr) != SQLITE_OK)
             {
-                log::engineError("Cannot update style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot update style recovery: %s", sqlite3_errmsg(db));
                 sqlite3_finalize(raw);
                 return errors::FAILED_HISTORY;
             }
@@ -226,7 +226,7 @@ namespace fray::style
             if (sqlite3_bind_int(statement.get(), 1, rebase ? 1 : 0) != SQLITE_OK ||
                 sqlite3_step(statement.get()) != SQLITE_DONE)
             {
-                log::engineError("Cannot update style recovery: %s", sqlite3_errmsg(db));
+                logs::engineError("Cannot update style recovery: %s", sqlite3_errmsg(db));
                 return errors::FAILED_HISTORY;
             }
             return errors::NONE;

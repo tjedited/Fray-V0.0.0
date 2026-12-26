@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "message.hpp"
 #include "thread_manager.hpp"
 
@@ -237,7 +237,7 @@ namespace fray
             _failed = true;
             _warningTimer.cancel();
             _introTimer.cancel();
-            log::engineError("Application startup failed: %s", error.c_str());
+            logs::engineError("Application startup failed: %s", error.c_str());
             sendProgress("Startup failed: " + error);
         }
 
@@ -256,11 +256,11 @@ namespace fray
                 if (error == boost::asio::error::operation_aborted) return;
                 if (error)
                 {
-                    log::engineError("Startup warning timer failed: %s", error.message().c_str());
+                    logs::engineError("Startup warning timer failed: %s", error.message().c_str());
                     return;
                 }
                 if (generation != _warningGeneration || !_active || _failed || !_running()) return;
-                log::engineWarn("Application startup is taking longer than expected.");
+                logs::engineWarn("Application startup is taking longer than expected.");
                 sendProgress("Startup is taking longer than expected.");
             });
         }
@@ -296,7 +296,7 @@ namespace fray
         {
             if (_started.load() || _stopping.load())
             {
-                log::engineError("Cannot change the font reader after startup has begun or stopped.");
+                logs::engineError("Cannot change the font reader after startup has begun or stopped.");
                 return;
             }
             _fontReader = std::move(reader);
@@ -325,17 +325,17 @@ namespace fray
         {
             if (!send || !running)
             {
-                log::engineError("Cannot start application startup without a sender and running check.");
+                logs::engineError("Cannot start application startup without a sender and running check.");
                 return errors::FAILED_START;
             }
             if (_stopping.load() || _started.exchange(true))
             {
-                log::engineError("Cannot start application startup more than once or after shutdown.");
+                logs::engineError("Cannot start application startup more than once or after shutdown.");
                 return errors::FAILED_START;
             }
             const auto fail = [this](const char* reason)
             {
-                log::engineError("Cannot start application startup: %s", reason);
+                logs::engineError("Cannot start application startup: %s", reason);
                 _mainPending.store(false);
                 stop();
                 return errors::FAILED_START;
@@ -375,7 +375,7 @@ namespace fray
                     {
                         _fonts = std::move(families);
                         _fontsLoaded = true;
-                        log::engineInfo("Read %zu installed font families.", _fonts.size());
+                        logs::engineInfo("Read %zu installed font families.", _fonts.size());
                         const auto state = _rendererState.load();
                         if ((state & 1) && _publishedFontsState != state)
                         {

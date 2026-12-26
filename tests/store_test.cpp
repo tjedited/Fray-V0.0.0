@@ -141,6 +141,7 @@ static void testSetLogging(const char* path)
         assert(manager.open(project, "logging") == fray::errors::NONE);
         assert(mirror.open(project, "logging") == fray::errors::NONE);
         assert(manager.set("text\nkey", std::string("a\0\"\\b", 5)) == fray::errors::NONE);
+        assert(manager.set("percent%key", std::string("100% done")) == fray::errors::NONE);
         assert(manager.set("integer", std::numeric_limits<std::int64_t>::min()) == fray::errors::NONE);
         assert(manager.set("real", 1.2345678901234567) == fray::errors::NONE);
         assert(manager.set("boolean", false) == fray::errors::NONE);
@@ -166,15 +167,18 @@ static void testSetLogging(const char* path)
     assert(std::fclose(capture) == 0);
 
     assert(output.find("Set state \"text\\x0akey\" = \"a\\x00\\\"\\\\b\"") != std::string::npos);
+    assert(output.find("Set state \"percent%key\" = \"100% done\"") != std::string::npos);
     assert(output.find("Set state \"integer\" = -9223372036854775808") != std::string::npos);
     assert(output.find("Set state \"real\" = 1.2345678901234567") != std::string::npos);
     assert(output.find("Set state \"boolean\" = false") != std::string::npos);
     assert(output.find("Set state \"binary\" = 0x0001ff") != std::string::npos);
-    assert(output.find("Set state \"long\" = \"" + std::string(2000, 'x') + "\"") != std::string::npos);
+    const std::string longMessage = "Set state \"long\" = \"" + std::string(2000, 'x') + "\"";
+    assert(output.find(longMessage.substr(0, fray::logs::MESSAGE_SIZE - 1) + "\n") != std::string::npos);
     std::string longBinary;
     for (int i = 0; i < 1200; ++i)
         longBinary += "ab";
-    assert(output.find("Set state \"long-binary\" = 0x" + longBinary) != std::string::npos);
+    const std::string longBinaryMessage = "Set state \"long-binary\" = 0x" + longBinary;
+    assert(output.find(longBinaryMessage.substr(0, fray::logs::MESSAGE_SIZE - 1) + "\n") != std::string::npos);
     assert(output.find("Set state \"blocked\" = 1") != std::string::npos);
     assert(output.find("Set state \"blocked\" = 2") == std::string::npos);
     assert(output.find("Set state \"failed\"") == std::string::npos);

@@ -12,7 +12,7 @@
 
 #include <optional>
 
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "message.hpp"
 
 namespace fray
@@ -57,7 +57,7 @@ namespace fray
                 return Destination::engine;
             if (prefix.destinationKind == PROCESS_KIND_ELECTRON_MAIN || prefix.destinationKind == PROCESS_KIND_ELECTRON_RENDERER)
                 return Destination::relay;
-            log::engineWarn("Cannot route message: unsupported destination kind=%u id=%u.",
+            logs::engineWarn("Cannot route message: unsupported destination kind=%u id=%u.",
                 static_cast<unsigned>(prefix.destinationKind), prefix.destinationId);
             return Destination::unsupported;
         }

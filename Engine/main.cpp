@@ -39,15 +39,17 @@ F_err main(
         return err;
     }
 
-    fray::logs::LogManager logs; // d'Artagnan
-    fray::log::engineSession("Fray");
-    fray::log::engineInfo("Starting Engine.");
+    fray::logs::LogManager& logs = fray::logs::LogManager::instance(); // d'Artagnan
+    logs.enableCapture();
+    fray::logs::engineSession("Fray");
+    fray::logs::engineInfo("Starting Engine.");
 
     fray::threads::ThreadManager threads; // Athos
     fray::FrayManager app;                // Porthos
     fray::ipc::IPCManager ipc;            // Aramis
 
     logs.setApplicationFolder(std::filesystem::path(programPath) / "logs");
+
     app.setApplicationStateFolder(programPath);
     app.setStartupFontReader(fray::fonts::installedFamilies);
     app.setThreadManager(threads);
@@ -59,7 +61,7 @@ F_err main(
 
     const auto onShutdown = [&](F_err = fray::errors::NONE) { // Tous pour un, un pour tous
         app.stopEngineLogForwarding();
-        fray::log::engineInfo("Exiting Engine.");
+        fray::logs::engineInfo("Exiting Engine.");
         ipc.shutdown();
         app.shutdown();
     };

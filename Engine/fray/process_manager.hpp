@@ -24,7 +24,7 @@
 #endif
 
 #include "errors.hpp"
-#include "log_functions.hpp"
+#include "logs/log_functions.hpp"
 #include "types.hpp"
 
 namespace fray
@@ -59,7 +59,7 @@ namespace fray
         {
             if (command.empty())
             {
-                log::engineError("Cannot spawn a process: empty command.");
+                logs::engineError("Cannot spawn a process: empty command.");
                 return errors::FAILED_SPAWN_PROCESS;
             }
 
@@ -78,7 +78,7 @@ namespace fray
             if (!CreateProcessA(nullptr, commandLine.data(), nullptr, nullptr, TRUE, 0, nullptr,
                                 directory.c_str(), &startup, &info))
             {
-                log::engineError("Failed to spawn %s.", command.front().c_str());
+                logs::engineError("Failed to spawn %s.", command.front().c_str());
                 return errors::FAILED_SPAWN_PROCESS;
             }
             CloseHandle(info.hThread);
@@ -89,7 +89,7 @@ namespace fray
             const pid_t child = fork();
             if (child < 0)
             {
-                log::engineError("Failed to spawn %s.", command.front().c_str());
+                logs::engineError("Failed to spawn %s.", command.front().c_str());
                 return errors::FAILED_SPAWN_PROCESS;
             }
             if (child == 0)
@@ -104,7 +104,7 @@ namespace fray
                 _exit(127);
             }
 #endif
-            log::engineInfo("Spawned %s.", command.front().c_str());
+            logs::engineInfo("Spawned %s.", command.front().c_str());
             return errors::NONE;
         }
     } // namespace process

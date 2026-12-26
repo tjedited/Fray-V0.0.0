@@ -3,6 +3,16 @@
  * @module
  */
 /** Renderer-side copy of the Engine-owned Console command entries; it only displays what the Engine reports. */
+/** Source identity carried by the shared log protocol. */
+export interface LogSourceIdentity {
+  type: number;
+  id: string;
+}
+
+/** Produces the renderer cache key for a source. @param source Log source identity. @returns Stable source key. */
+function logSourceKey(source: LogSourceIdentity): string {
+  return `${source.type}:${source.id}`;
+}
 
 /** One command entry as shown by the Console. */
 export interface ConsoleCommand {
@@ -14,8 +24,8 @@ export interface ConsoleCommand {
   sender: number;
   /** ProcessKind of the destination. */
   destination: number;
-  /** Project the command belongs to. Empty means the application. */
-  project: string;
+  /** Owner identity, independent of the process that emitted the command. */
+  source: LogSourceIdentity;
   /** Short text displayed as the entry's title. */
   title: string;
   /** Additional text displayed with the entry. */
@@ -45,11 +55,19 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+/** Applies a known opening-source resolution. @param entry Incoming or cached entry. @returns Entry with its stable source when resolved. */
+function relabel(entry: ConsoleCommand): ConsoleCommand {
+  const source = resolved.get(logSourceKey(entry.source));
+  return source === undefined ? entry : { ...entry, source };
+}
+
 /** Uids whose receipts were read from history, so a command read later on the same or an older page is still shown as received. */
 const receivedFromHistory = new Set<string>();
 
-/** Ids of closed projects; late entries for them are dropped until the project opens again. */
+/** Closed source identities; late entries are dropped until that source opens again. */
 const closed = new Set<string>();
+/** Opening-source to stable-source mappings for current and later-arriving entries. */
+const resolved = new Map<string, LogSourceIdentity>();
 
 /** Shared store of Console command entries. */
 export const consoleHub = {
@@ -59,6 +77,7 @@ export const consoleHub = {
    * @sideEffects Adds the entry and notifies subscribers when the uid is new.
    */
   seed(entry: ConsoleCommand): void {
+    entry = relabel(entry);
     if (entries.some((held) => held.uid === entry.uid)) return;
     this.apply(receivedFromHistory.has(entry.uid) ? { ...entry, status: 'received' } : entry);
   },
@@ -82,7 +101,8 @@ export const consoleHub = {
    * @sideEffects Updates the snapshot and notifies subscribers when something changed.
    */
   apply(entry: ConsoleCommand): void {
-    if (closed.has(entry.project)) return;
+    entry = relabel(entry);
+    if (closed.has(logSourceKey(entry.source))) return;
     const index = entries.findIndex((held) => held.uid === entry.uid);
     if (index >= 0) {
       if (entry.revision <= entries[index].revision) return;
@@ -94,26 +114,30 @@ export const consoleHub = {
     notify();
   },
   /**
-   * Drops a closed project's entries from the list; they stay in the disk log.
-   * @param project Stable project id.
-   * @sideEffects Removes the entries, ignores later ones for the project until it opens again, and notifies subscribers.
+   * Drops a closed source's entries from the list; they stay in the disk log.
+   * @param source Stable source identity.
+   * @sideEffects Removes the entries, ignores later ones until the source opens again, and notifies subscribers.
    */
-  removeProject(project: string): void {
-    closed.add(project);
-    entries = entries.filter((entry) => entry.project !== project);
+  removeSource(source: LogSourceIdentity): void {
+    const key = logSourceKey(source);
+    closed.add(key);
+    entries = entries.filter((entry) => logSourceKey(entry.source) !== key);
     notify();
   },
   /**
-   * Accepts entries for a project again once it opens, and relabels entries made while it was opening.
-   * @param openingTag Temporary tag the project's entries carried while it opened.
-   * @param project Stable project id.
+   * Accepts entries for a source again once it opens and relabels entries made while opening.
+   * @param openingSource Temporary source identity.
+   * @param source Stable source identity.
    * @sideEffects May replace entries and notify subscribers.
    */
-  reopenProject(openingTag: string, project: string): void {
-    closed.delete(project);
-    if (!entries.some((entry) => entry.project === openingTag)) return;
-    entries = entries.map((entry) => (entry.project === openingTag ? { ...entry, project } : entry));
-    notify();
+  resolveSource(openingSource: LogSourceIdentity, source: LogSourceIdentity): void {
+    const openingKey = logSourceKey(openingSource);
+    resolved.set(openingKey, source);
+    closed.delete(logSourceKey(source));
+    if (entries.some((entry) => logSourceKey(entry.source) === openingKey)) {
+      entries = entries.map(relabel);
+      notify();
+    }
   },
   /** Returns the current snapshot. @returns Entries ordered by time. */
   snapshot(): { entries: readonly ConsoleCommand[] } {
@@ -129,6 +153,7 @@ export const consoleHub = {
     entries = [];
     receivedFromHistory.clear();
     closed.clear();
+    resolved.clear();
     listeners.clear();
     state = { entries };
   },

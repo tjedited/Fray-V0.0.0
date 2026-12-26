@@ -2,13 +2,14 @@
  * @file
  * @brief Gives Engine code shared names for primitive types and platform checks.
  * Common aliases keep interfaces consistent across the Engine, while the platform macros let code choose
- * OS-specific implementations. This header maps each alias to a C++ primitive or fixed-width integer and defines
- * one platform macro at compile time. Think of it as a common set of labels for parts used throughout the Engine.
+ * OS-specific implementations. The aliases provide shared names for C++ primitives, the platform's size type,
+ * and fixed-width integers; a platform macro selects OS-specific code. Think of it as common labels for Engine types.
  * See F_err in errors.hpp for an error type built on these aliases.
  */
 #ifndef _FRAY_TYPES_HPP_
 #define _FRAY_TYPES_HPP_
 
+#include <cstddef>
 #include <cstdint>
 
 /**
@@ -32,6 +33,8 @@ typedef bool            F_bool;
 typedef char            F_char;
 /** @brief Alias for unsigned char (a byte). */
 typedef unsigned char   F_uchar;
+/** @brief Alias for the platform's unsigned object-size type. */
+typedef std::size_t     F_size;
 /** @brief Signed 16-bit integer. */
 typedef int16_t         F_short;
 /** @brief Unsigned 16-bit integer (used for ports). */

@@ -6,7 +6,7 @@
 import { buildFrame, Command, MessageType, parseFrame, PayloadType, processName, processInstanceName, ProcessKind } from './message';
 import { ActiveProjectChanged, ProjectRenamed, HistoryStep, HistoryRestored, HistoryRequested, HistoryDirection, LayoutChanged, ProjectCreateRequest, ProjectCreateResult,
   ProjectCloseRequest, ProjectCloseResult, ProjectClosingStatuses, PromptRequest, PromptResponse, ProjectCreateChoice,
-  ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogProjectResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
+  ProjectCreateStatus, ConsoleEntry, ConsoleCommandStatus, LogEntry, LogPage, LogPageRequest, LogSourceResolved, MessageCategory, MessageNotice, LogEntryKind, ConsoleEntryKind, NotificationSeverity, Notification,
   ApplicationPreferences, ApplicationPreferenceChange, ApplicationWorkspace, StyleWorkbench, ComponentVariants, WindowSettings as WindowSettingsMessage, SystemFonts, ProjectPreferencesRequest, ProjectPreferenceChange, ProjectPreferences } from './message_schema';
 import { layoutHub } from './layout_hub';
 import { styleWorkbenchHub, type StyleWorkbenchEdit } from './style_workbench_hub';
@@ -15,7 +15,9 @@ import { buttonVariantHub, type ComponentVariantOperation } from './component_va
 import type { WindowSettingsSet, WindowSizeVersions } from '../shared/window_settings';
 import { applicationPreferencesHub, type ApplicationPreferenceChange as PreferenceChange } from './application_preferences_hub';
 import { projectPreferencesHub, type ProjectPreferenceChange as ProjectChange } from './project_preferences_hub';
-import { logHub, type LogPageRequest as PageRequest } from './log_hub';
+import {
+  logHub, LOG_SOURCE_TYPE_PROJECT, type LogPageRequest as PageRequest, type LogSourceIdentity,
+} from './log_hub';
 import { projectClosingHub } from './project_closing_hub';
 import { consoleHub } from './console_hub';
 import * as log from './log_functions';
@@ -674,11 +676,11 @@ export function createMessageHandler(
         payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_NOTIFICATION,
       }));
     },
-    /** Requests an older page of Engine-persisted log entries. @param requestId Correlation id. @param beforeUs Exclusive arrival-time cursor in microseconds. @param limit Maximum entries requested. @param project Optional project filter. @sideEffects Sends asynchronously; page response arrives through onMessage. */
-    sendLogPage({ requestId, beforeUs, limit, project }) {
+    /** Requests an older page of Engine-persisted log entries. @param requestId Correlation id. @param beforeUs Exclusive arrival-time cursor in microseconds. @param limit Maximum entries requested. @param source Optional source filter. @sideEffects Sends asynchronously; page response arrives through onMessage. */
+    sendLogPage({ requestId, beforeUs, limit, source }) {
       send(frames.build({
         destination: ProcessKind.PROCESS_KIND_ENGINE, operation: Command.COMMAND_LOG_PAGE_REQUEST,
-        payload: LogPageRequest.encode(LogPageRequest.fromObject({ requestId, beforeUs: beforeUs.toString(), limit, project })).finish(),
+        payload: LogPageRequest.encode(LogPageRequest.fromObject({ requestId, beforeUs: beforeUs.toString(), limit, source })).finish(),
         payloadType: PayloadType.PAYLOAD_TYPE_PROTOBUF, messageType: MessageType.MESSAGE_TYPE_LOG_PAGE_REQUEST,
       }));
     },
@@ -718,7 +720,7 @@ export function createMessageHandler(
             throw new Error('Invalid multicast receipt count.');
           consoleHub.apply({
             uid: entry.uid, timestampUs: Number(entry.timestampUs.toString()), sender: entry.sender,
-            destination: entry.destination, project: entry.project, title: entry.title, detail: entry.detail,
+            destination: entry.destination, source: entry.source ?? { type: 0, id: '' }, title: entry.title, detail: entry.detail,
             status: entry.status === ConsoleCommandStatus.CONSOLE_COMMAND_STATUS_RECEIVED ? 'received' : 'pending',
             revision: BigInt(entry.revision.toString()),
             ...(entry.destination === ProcessKind.PROCESS_KIND_MULTICAST && entry.recipients.length
@@ -730,11 +732,15 @@ export function createMessageHandler(
         }
         return;
       }
-      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE && prefix.operationId === Command.COMMAND_LOG_PROJECT_RESOLVED) {
+      if (prefix.senderKind === ProcessKind.PROCESS_KIND_ENGINE && prefix.operationId === Command.COMMAND_LOG_SOURCE_RESOLVED) {
         try {
-          const found = LogProjectResolved.decode(payload);
-          logHub.resolveProject(found.openingTag, found.project);
-          consoleHub.reopenProject(found.openingTag, found.project);
+          const found = LogSourceResolved.decode(payload);
+          if (!found.openingSource || !found.source)
+            throw new Error('Log source resolution is incomplete.');
+          const openingSource: LogSourceIdentity = { type: found.openingSource.type, id: found.openingSource.id };
+          const source: LogSourceIdentity = { type: found.source.type, id: found.source.id };
+          logHub.resolveSource(openingSource, source);
+          consoleHub.resolveSource(openingSource, source);
         } catch (error) {
           log.electronError(`Invalid log message: ${(error as Error).message}`);
         }
@@ -751,7 +757,9 @@ export function createMessageHandler(
               throw new Error('Invalid log entry UID.');
             return {
               uid: entry.uid, arrivedUs: BigInt(entry.arrivedUs.toString()), process: entry.process, level: entry.level,
-              thread: entry.thread, project: entry.project, text: entry.text,
+              thread: entry.thread,
+              source: entry.source ? { type: entry.source.type, id: entry.source.id } : { type: 0, id: '' },
+              text: entry.text,
               kind: entry.kind === LogEntryKind.LOG_ENTRY_KIND_COMMAND ? 'command' as const
                 : entry.kind === LogEntryKind.LOG_ENTRY_KIND_RECEIPT ? 'receipt' as const
                   : entry.kind === LogEntryKind.LOG_ENTRY_KIND_NOTIFICATION ? 'notification' as const
@@ -768,7 +776,7 @@ export function createMessageHandler(
                 const [title, ...rest] = line.text.split('\n');
                 consoleHub.seed({
                   uid: line.uid, timestampUs: Number(line.arrivedUs), sender: line.process,
-                  destination: line.destination, project: line.project, title, detail: rest.join('\n'),
+                  destination: line.destination, source: line.source, title, detail: rest.join('\n'),
                   status: 'received', revision: 0n, notification: severityName(line.operation),
                 });
               } else if (line.kind === 'command') {
@@ -776,7 +784,7 @@ export function createMessageHandler(
                 const name = Object.keys(Command).find((key) => Command[key] === line.operation && Number.isNaN(Number(key)));
                 consoleHub.seed({
                   uid: line.uid, timestampUs: Number(line.arrivedUs), sender: line.process,
-                  destination: line.destination, project: line.project, title: name ?? `COMMAND_${line.operation}`,
+                  destination: line.destination, source: line.source, title: name ?? `COMMAND_${line.operation}`,
                   detail: `From ${processName(line.process)} to ${processName(line.destination)}.`,
                   // The Engine writes no receipt for commands sent to itself; live, they are added as already received.
                   status: line.destination === ProcessKind.PROCESS_KIND_ENGINE ? 'received' : 'pending', revision: 0n,
@@ -900,8 +908,9 @@ export function createMessageHandler(
           projectCloseModes.delete(id);
           if (!onProjectCloseResult) throw new Error('Project close result handler is unavailable.');
           if (result.success && result.id) {
-            logHub.removeProject(result.id);
-            consoleHub.removeProject(result.id);
+            const source = { type: LOG_SOURCE_TYPE_PROJECT, id: result.id };
+            logHub.removeSource(source);
+            consoleHub.removeSource(source);
           }
           onProjectCloseResult({ name: result.name, success: result.success, packaged: result.packaged,
             error: result.error, path: result.path, packageRequested,

@@ -22,6 +22,24 @@ class ReferenceGuideTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     generator.reference_guide(guide, docs)
 
+class ExternalReferenceLinkTest(unittest.TestCase):
+    def test_resolves_overload_links_with_signature_parentheses(self):
+        docs = [
+            {'id': 'int-overload', 'title': 'overloaded', 'signature': 'void overloaded (int)'},
+            {'id': 'string-overload', 'title': 'overloaded', 'signature': 'void overloaded (const std::string &)'},
+        ]
+        value = 'Use [the string overload](ref:overloaded|void overloaded (const std::string &)).'
+
+        self.assertEqual(generator.description_reference_parts(value, docs, 'fixture'), [
+            {'text': 'Use '},
+            {'text': 'the string overload', 'target': 'string-overload'},
+            {'text': '.'},
+        ])
+        self.assertEqual(
+            generator.resolve_reference_links(value, docs, 'fixture'),
+            'Use [the string overload](#string-overload).',
+        )
+
 class CppExternalDocsTest(unittest.TestCase):
     def test_overlays_external_description_sections_and_parameter_details(self):
         with tempfile.TemporaryDirectory() as directory:

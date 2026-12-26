@@ -4,6 +4,22 @@
  */
 /** Renderer-side live and historical log cache; page requests are asynchronous and never block the UI. */
 
+/** Source type values from the shared protocol. */
+export const LOG_SOURCE_TYPE_APPLICATION = 0;
+export const LOG_SOURCE_TYPE_PROJECT = 1;
+export const LOG_SOURCE_TYPE_PLUGIN = 2;
+
+/** Identity of the application, a project, or a plug-in that owns a log. */
+export interface LogSourceIdentity {
+  type: number;
+  id: string;
+}
+
+/** Returns a stable key for a source identity. @param source Log source. @returns Source key for renderer caches. */
+export function logSourceKey(source: LogSourceIdentity): string {
+  return `${source.type}:${source.id}`;
+}
+
 /** One Engine-stamped log entry shown by the renderer console. */
 export interface LogLine {
   /** Stable 128-bit entry identity in lowercase hexadecimal. */
@@ -16,8 +32,8 @@ export interface LogLine {
   level: string;
   /** Engine thread identifier that emitted the line. */
   thread: number;
-  /** The project's id. Empty means the application. */
-  project: string;
+  /** Owner identity, independent of the process that emitted the line. */
+  source: LogSourceIdentity;
   text: string;
   /** What the row records. Missing means an ordinary line; commands and receipts are shown as Console entries instead. */
   kind?: 'line' | 'command' | 'receipt' | 'notification' | 'session';
@@ -37,8 +53,8 @@ export interface LogPageRequest {
   beforeUs: bigint;
   /** Maximum number of entries requested. */
   limit: number;
-  /** Restrict the request to a project, or omit to include all available logs. */
-  project?: string;
+  /** Restrict the request to one source, or omit to include all available logs. */
+  source?: LogSourceIdentity;
 }
 
 /** Callback notified after the cached log snapshot changes. */
@@ -65,9 +81,11 @@ let nextRequest = 1;
 let pending: { id: number; sentAt: number } | null = null;
 /** Exclusive cursor of the oldest global history page, independent of project backfills and live entries. */
 let olderBefore = 0n;
-/** Project history requests being paged back to the previously loaded global history. */
-const backfills = new Map<string, { id: number; sentAt: number; beforeUs: bigint; boundary: bigint; loaded: number }>();
-/** Ids of closed projects; late lines for them are dropped until the project opens again. */
+/** Source history requests being paged back to the previously loaded global history. */
+const backfills = new Map<string, {
+  source: LogSourceIdentity; id: number; sentAt: number; beforeUs: bigint; boundary: bigint; loaded: number
+}>();
+/** Closed source identities; late lines are dropped until the source opens again. */
 const closed = new Set<string>();
 /** Installed asynchronous sender for Engine log-page requests. */
 let sender: PageSender | null = null;
@@ -82,20 +100,20 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-/** Opening-tag to stable project-id mappings, retained to relabel current and later-arriving lines. */
-const resolved = new Map<string, string>();
+/** Opening-source to stable-source mappings, retained to relabel current and later-arriving lines. */
+const resolved = new Map<string, LogSourceIdentity>();
 
-/** Replaces an opening tag with its resolved project id when known. @param line Cached or incoming log line. @returns Original line if unresolved, otherwise a copied line with stable project id. */
+/** Replaces an opening identity with its resolved source when known. @param line Cached or incoming log line. @returns Original line if unresolved, otherwise a line with its stable source. */
 function relabel(line: LogLine): LogLine {
-  const project = resolved.get(line.project);
-  return project === undefined ? line : { ...line, project };
+  const source = resolved.get(logSourceKey(line.source));
+  return source === undefined ? line : { ...line, source };
 }
 
 /** Deduplicates by entry UID, sorts chronologically, and trims oldest cached entries. @param incoming Lines to merge. @sideEffects Updates the renderer cache; does not notify subscribers itself. */
 function merge(incoming: LogLine[]): void {
   const known = new Set(lines.map((line) => line.uid));
   const fresh = incoming.map(relabel).filter((line) => {
-    if (closed.has(line.project)) return false;
+    if (closed.has(logSourceKey(line.source))) return false;
     if (known.has(line.uid)) return false;
     known.add(line.uid);
     return true;
@@ -105,16 +123,16 @@ function merge(incoming: LogLine[]): void {
   if (lines.length > MAX_LINES) lines = lines.slice(lines.length - MAX_LINES);
 }
 
-/** Sends the next asynchronous page for a project backfill. @param project Project whose history is being loaded. @sideEffects Updates request correlation and sends if a sender is available. */
-function sendBackfill(project: string): void {
-  const backfill = backfills.get(project);
+/** Sends the next asynchronous page for a source backfill. @param key Backfill source key. @sideEffects Updates request correlation and sends if a sender is available. */
+function sendBackfill(key: string): void {
+  const backfill = backfills.get(key);
   if (!sender || !backfill) return;
   backfill.id = nextRequest++;
   backfill.sentAt = Date.now();
-  sender({ requestId: backfill.id, beforeUs: backfill.beforeUs, limit: LOG_CHUNK, project });
+  sender({ requestId: backfill.id, beforeUs: backfill.beforeUs, limit: LOG_CHUNK, source: backfill.source });
 }
 
-/** Shared renderer log cache, subscription, project-label, and history-request interface. */
+/** Shared renderer log cache, source-label, and history-request interface. */
 export const logHub = {
 /** Installs or clears the Engine page-request sender; an installed sender immediately requests older lines. @param next Sender function, or null when IPC is unavailable. @sideEffects May send one asynchronous request; never waits for a reply. */
   setSender(next: PageSender | null): void {
@@ -124,11 +142,12 @@ export const logHub = {
       this.requestOlder();
     }
   },
-  /** Drops a closed project's lines, including its session dividers, from the cache; they stay on disk. @param project Stable project id. @sideEffects Removes cached lines, ignores later lines for the project until it opens again, cancels its history backfill, and notifies listeners. */
-  removeProject(project: string): void {
-    closed.add(project);
-    backfills.delete(project);
-    lines = lines.filter((line) => line.project !== project);
+  /** Drops a closed source's lines, including session dividers; they stay on disk. @param source Stable source identity. @sideEffects Removes cached lines, ignores later lines until reopening, cancels its backfill, and notifies listeners. */
+  removeSource(source: LogSourceIdentity): void {
+    const key = logSourceKey(source);
+    closed.add(key);
+    backfills.delete(key);
+    lines = lines.filter((line) => logSourceKey(line.source) !== key);
     notify();
   },
   /** Adds one live Engine line and notifies subscribers. @param line Newly received log entry. @sideEffects Updates cache and synchronously notifies renderer listeners. */
@@ -136,32 +155,34 @@ export const logHub = {
     merge([line]);
     notify();
   },
-  /** Associates opening lines with their project and loads its history into the existing timeline. @param openingTag Temporary tag supplied during project opening. @param project Stable project id returned by the Engine. @sideEffects Relabels lines, resets global exhaustion and requests project history asynchronously. */
-  resolveProject(openingTag: string, project: string): void {
-    resolved.set(openingTag, project);
-    closed.delete(project);
-    if (lines.some((line) => line.project === openingTag)) lines = lines.map(relabel);
+  /** Resolves opening lines to their stable source and loads its history into the timeline. @param openingSource Temporary source identity. @param source Stable source identity. @sideEffects Relabels lines, resets global exhaustion and requests source history asynchronously. */
+  resolveSource(openingSource: LogSourceIdentity, source: LogSourceIdentity): void {
+    const openingKey = logSourceKey(openingSource);
+    const key = logSourceKey(source);
+    resolved.set(openingKey, source);
+    closed.delete(key);
+    if (lines.some((line) => logSourceKey(line.source) === openingKey)) lines = lines.map(relabel);
     const hadPending = pending !== null;
     pending = null;
     exhausted = false;
-    backfills.set(project, { id: 0, sentAt: 0, beforeUs: 0n, boundary: olderBefore, loaded: 0 });
-    sendBackfill(project);
+    backfills.set(key, { source, id: 0, sentAt: 0, beforeUs: 0n, boundary: olderBefore, loaded: 0 });
+    sendBackfill(key);
     notify();
     if (hadPending) this.requestOlder();
   },
   /** Accepts a matching global or project history-page response and merges its entries. @param requestId Id of the outstanding page request. @param page Entries returned by the Engine. @param isExhausted Whether no still-older entries exist. @sideEffects Advances the appropriate cursor, requests additional project pages if needed, and notifies listeners; stale responses are ignored. */
   addPage(requestId: number, page: LogLine[], isExhausted: boolean): void {
-    const project = [...backfills.entries()].find(([, request]) => request.id === requestId)?.[0];
-    if (project !== undefined) {
-      const backfill = backfills.get(project)!;
+    const key = [...backfills.entries()].find(([, request]) => request.id === requestId)?.[0];
+    if (key !== undefined) {
+      const backfill = backfills.get(key)!;
       const first = page[0]?.arrivedUs;
       backfill.loaded += page.length;
       if (!isExhausted && first !== undefined && backfill.boundary !== 0n && first > backfill.boundary &&
           backfill.loaded < MAX_LINES) {
         backfill.beforeUs = first;
-        sendBackfill(project);
+        sendBackfill(key);
       } else {
-        backfills.delete(project);
+        backfills.delete(key);
       }
     } else {
       if (!pending || pending.id !== requestId) return;
@@ -175,8 +196,8 @@ export const logHub = {
   /** Requests the next global history page and retries expired project backfills. @sideEffects Sends asynchronous Engine requests without waiting for responses. */
   requestOlder(): void {
     if (!sender) return;
-    for (const [project, backfill] of backfills) {
-      if (Date.now() - backfill.sentAt >= REQUEST_EXPIRY_MS) sendBackfill(project);
+    for (const [key, backfill] of backfills) {
+      if (Date.now() - backfill.sentAt >= REQUEST_EXPIRY_MS) sendBackfill(key);
     }
     if (exhausted) return;
     if (pending && Date.now() - pending.sentAt < REQUEST_EXPIRY_MS) return;

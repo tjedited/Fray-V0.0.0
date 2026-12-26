@@ -1,4 +1,4 @@
-#include "../Engine/fray/log_functions.hpp"
+#include "../Engine/fray/logs/log_functions.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -10,6 +10,25 @@
 
 int main()
 {
+    const F_long mainThreadId = fray::logs::getThreadId();
+    assert(fray::logs::getThreadId() == mainThreadId);
+    F_long firstThreadId = -1;
+    F_long secondThreadId = -1;
+    std::thread firstThread([&]
+    {
+        firstThreadId = fray::logs::getThreadId();
+        assert(fray::logs::getThreadId() == firstThreadId);
+    });
+    std::thread secondThread([&]
+    {
+        secondThreadId = fray::logs::getThreadId();
+        assert(fray::logs::getThreadId() == secondThreadId);
+    });
+    firstThread.join();
+    secondThread.join();
+    assert(mainThreadId != firstThreadId && mainThreadId != secondThreadId);
+    assert(firstThreadId != secondThreadId);
+
     using namespace std::chrono;
     for (int millisecondsPart : {7, 456, 999})
     {
@@ -22,26 +41,38 @@ int main()
         localtime_r(&secondsPart, &local);
 #endif
         char expectedTime[32];
-        char expectedTimestamp[32];
         std::snprintf(expectedTime, sizeof(expectedTime), "%02d:%02d:%02d.%03d",
             local.tm_hour, local.tm_min, local.tm_sec, millisecondsPart);
-        std::snprintf(expectedTimestamp, sizeof(expectedTimestamp), "[%02d:%02d:%02d:%03d] [%02d.%02d.%02d]",
-            local.tm_hour, local.tm_min, local.tm_sec, millisecondsPart,
-            local.tm_year % 100, local.tm_mon + 1, local.tm_mday);
-        fray::log::timeBuffer actualTime;
-        fray::log::TimestampBuffer actualTimestamp;
-        fray::log::getTime(actualTime, now);
-        fray::log::generateTimestamp(actualTimestamp, now);
+        fray::logs::F_timeBuffer actualTime;
+        fray::logs::getTime(actualTime, now);
         assert(std::strcmp(actualTime, expectedTime) == 0);
-        assert(std::strcmp(actualTimestamp, expectedTimestamp) == 0);
     }
 
     std::vector<std::string> messages;
-    fray::log::setSink([&messages](const F_char *, const F_char *level, F_long, const std::string &, const F_char *message, bool)
+    std::vector<std::string> events;
+    auto& logManager = fray::logs::LogManager::instance();
+    logManager.enableCapture();
+    logManager.attach([&messages, &events](
+        const F_char *,
+        const F_char *level,
+        F_long,
+        const std::string &,
+        const F_char *message,
+        F_ulonglong,
+        F_bool)
     {
-        assert(std::strcmp(level, "ERR") == 0);
         messages.emplace_back(message);
+        events.emplace_back(level);
     });
+    const std::string exactMessage(fray::logs::MESSAGE_SIZE - 1, 'a');
+    const std::string oversizedMessage(fray::logs::MESSAGE_SIZE + 10, 'b');
+    fray::logs::engineInfo("%s", exactMessage.c_str());
+    fray::logs::engineInfo("%s", oversizedMessage.c_str());
+    assert(messages.size() == 2);
+    assert(messages[0] == exactMessage);
+    assert(messages[1] == oversizedMessage.substr(0, fray::logs::MESSAGE_SIZE - 1));
+    messages.clear();
+    events.clear();
 
     int calls = 0;
     int contexts = 0;
@@ -82,17 +113,11 @@ int main()
     const std::string contextDescription = fray::errors::description(fray::errors::FAILED_OPEN_APPLICATION_STATE);
     const std::string causeDescription = fray::errors::description(fray::errors::FAILED_LOAD_STATE);
     assert(messages[1] == contextDescription + " Cause: " + causeDescription);
-    fray::log::setSink({});
-
     messages.clear();
+    events.clear();
     calls = 0;
     contexts = 0;
     continued = 0;
-    fray::log::setSink([&messages](const F_char *, const F_char *level, F_long, const std::string &, const F_char *message, bool)
-    {
-        assert(std::strcmp(level, "WRN") == 0);
-        messages.emplace_back(message);
-    });
     auto warning = [&](F_err result)
     {
         WRN(operation(result));
@@ -116,13 +141,8 @@ int main()
     assert(calls == 4 && contexts == 1 && continued == 4 && messages.size() == 2 &&
            lastError == fray::errors::FAILED_LOAD_STATE);
     assert(messages[1] == contextDescription + " Cause: " + causeDescription);
-    fray::log::setSink({});
-
-    std::vector<std::string> events;
-    fray::log::setSink([&events](const F_char *, const F_char *level, F_long, const std::string &, const F_char *, bool)
-    {
-        events.emplace_back(level);
-    });
+    messages.clear();
+    events.clear();
     calls = 0;
     contexts = 0;
     continued = 0;
@@ -175,7 +195,7 @@ int main()
     assert(calls == 8 && contexts == 2 && handlerExpressions == 4 && handlersCalled == 4 && continued == 6);
     assert((events == std::vector<std::string>{"ERR", "handler", "ERR", "handler",
                                                "WRN", "handler", "WRN", "handler"}));
-    fray::log::setSink({});
+    logManager.detach();
 
     const char *description = fray::errors::description(fray::errors::FAILED_OPEN_STORE);
     const std::string expectedDescription = description;

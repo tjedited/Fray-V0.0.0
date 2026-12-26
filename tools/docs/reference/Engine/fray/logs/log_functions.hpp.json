@@ -1,0 +1,233 @@
+{
+  "symbols": [
+    {
+      "symbol": "log_functions.hpp",
+      "kind": "file",
+      "description": "Formats Engine and Electron diagnostics and routes output through the process-lifetime LogManager. Shared formatting keeps process labels, severity, and thread context consistent; the manager owns capture, output synchronization, and recording. Like a mailroom labeling notes before filing them, these helpers keep output readable and preserve the free-function call-site API. See [fray::logs::LogManager](ref:fray::logs::LogManager) for logging state."
+    },
+    {
+      "symbol": "fray::logs::printf",
+      "kind": "function",
+      "description": "Prints a diagnostic line and routes eligible entries through LogManager. Shared formatting prevents concurrent terminal output from interleaving and preserves log context. It builds and flushes the labeled line under the manager's output mutex, then lets the manager capture it, like labeling a note before forwarding it. See [fray::logs::LogManager::write](ref:fray::logs::LogManager::write) for output and capture.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "Capture may invoke the recorder concurrently on multiple logging threads; recorder callbacks must not log recursively."
+        }
+      ],
+      "parameters": [
+        {
+          "name": "PID",
+          "detail": "PID label (e.g., \"ENG\", \"ELC\")."
+        },
+        {
+          "name": "PIDColor",
+          "detail": "ANSI color for PID."
+        },
+        {
+          "name": "level",
+          "detail": "Level label (e.g., \"INF\")."
+        },
+        {
+          "name": "levelColor",
+          "detail": "ANSI color for level."
+        },
+        {
+          "name": "message",
+          "detail": "Preformatted message text."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::vprintf_helper",
+      "kind": "function",
+      "description": "Formats a variadic diagnostic message for the shared output path. A bounded buffer keeps the formatting operation within fixed storage. It uses vsnprintf and delegates the resulting text to printf, like preparing a note before labeling it. Messages exceeding MESSAGE_SIZE minus one bytes are truncated. See [fray::logs::printf](ref:fray::logs::printf) for printing and LogManager capture.",
+      "parameters": [
+        {
+          "name": "PID",
+          "detail": "PID label."
+        },
+        {
+          "name": "PIDColor",
+          "detail": "ANSI color for PID."
+        },
+        {
+          "name": "level",
+          "detail": "Level label."
+        },
+        {
+          "name": "levelColor",
+          "detail": "ANSI color for level."
+        },
+        {
+          "name": "fmt",
+          "detail": "Format string."
+        },
+        {
+          "name": "args",
+          "detail": "va_list of arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::electronInfo",
+      "kind": "function",
+      "description": "Emits an Electron-labeled informational diagnostic. A dedicated severity helper gives informational lines consistent process and level labels. It formats the arguments through the shared output path, like stamping an ordinary Electron note. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::electronWarn",
+      "kind": "function",
+      "description": "Emits an Electron-labeled warning diagnostic. A warning label distinguishes potentially actionable conditions from informational lines. It formats the arguments through the shared output path, like stamping an Electron note as a warning. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::electronError",
+      "kind": "function",
+      "description": "Emits an Electron-labeled error diagnostic. An error label makes failures distinguishable in output and the recorded entries. It formats the arguments through the shared output path, like stamping an Electron note as an error. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineInfo",
+      "kind": "function",
+      "signature": "F_void fray::logs::engineInfo (const F_char *fmt,...)",
+      "description": "Emits a formatted Engine informational diagnostic. A dedicated helper supplies consistent Engine and informational labels. It formats the arguments through the shared output path, like stamping an ordinary Engine note. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineSession",
+      "kind": "function",
+      "description": "Emits an Engine session-start line under the calling thread's source context. A session label lets the recording path distinguish a session boundary from ordinary diagnostics. It sends the supplied name through the shared output path with the session level, like placing a divider at the start of a journal. See [fray::logs::printf](ref:fray::logs::printf) for printing and LogManager capture.",
+      "parameters": [
+        {
+          "name": "name",
+          "detail": "\"Fray\" for the application, or the project's name."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineWarn",
+      "kind": "function",
+      "description": "Emits an Engine warning diagnostic. A warning label distinguishes potentially actionable conditions from informational lines. It formats the arguments through the shared output path, like stamping an Engine note as a warning. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineWarnWithContext",
+      "kind": "function",
+      "description": "Logs a warning together with the operation that failed. Context explains a recoverable failure without hiding its original cause. It copies the context before formatting the cause, like attaching a cover note to a warning. See [fray::errors::description](ref:fray::errors::description|const F_char * fray::errors::description (code err)) for the shared error catalog.",
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Original error returned by the operation."
+        },
+        {
+          "name": "context",
+          "detail": "Error code describing the operation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineError",
+      "kind": "function",
+      "description": "Emits an Engine error diagnostic. An error label makes failures distinguishable in output and the recorded entries. It formats the arguments through the shared output path, like stamping an Engine note as an error. See [fray::logs::vprintf_helper](ref:fray::logs::vprintf_helper) for the shared formatter.",
+      "parameters": [
+        {
+          "name": "fmt",
+          "detail": "Format string used to interpret the remaining arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineErrorWithContext",
+      "kind": "function",
+      "description": "Logs an error together with the operation that failed. A separate context explains the operation without hiding its original cause. It copies the context before formatting the cause, like attaching a cover note to an error report. See [fray::errors::description](ref:fray::errors::description|const F_char * fray::errors::description (code err)) for the shared error catalog.",
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Original error returned by the operation."
+        },
+        {
+          "name": "context",
+          "detail": "Error code describing the operation."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineErrorWithDetail",
+      "kind": "function",
+      "description": "Logs an error and either adds context or runs a failure handler. Accepting either detail keeps context and failure actions optional at call sites. It selects the behavior from the argument type, like choosing between a note and a follow-up action. See [fray::logs::engineErrorWithContext](ref:fray::logs::engineErrorWithContext) and ERR for the calling convention.",
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Original error returned by the operation."
+        },
+        {
+          "name": "detail",
+          "detail": "Context error code or callable accepting the original error."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::engineWarnWithDetail",
+      "kind": "function",
+      "description": "Logs a warning and either adds context or runs a failure handler. Accepting either detail keeps context and failure actions optional at call sites. It selects the behavior from the argument type, like choosing between a note and a follow-up action. See [fray::logs::engineWarnWithContext](ref:fray::logs::engineWarnWithContext) and WRN for the calling convention.",
+      "parameters": [
+        {
+          "name": "err",
+          "detail": "Original error returned by the operation."
+        },
+        {
+          "name": "detail",
+          "detail": "Context error code or callable accepting the original error."
+        }
+      ]
+    },
+    {
+      "symbol": "ERR",
+      "kind": "define",
+      "description": "Evaluate an expression and return its error, with optional context and failure handler.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "func Expression yielding F_err. context Optional error code describing the failed operation, evaluated only on failure. handler Optional callable accepting the original error, run synchronously after logging on failure."
+        }
+      ]
+    },
+    {
+      "symbol": "WRN",
+      "kind": "define",
+      "description": "Evaluate an expression and log failures as warnings, with optional context and failure handler.",
+      "sections": [
+        {
+          "title": "Details",
+          "body": "func Expression yielding F_err. context Optional error code describing the failed operation, evaluated only on failure. handler Optional callable accepting the original error, run synchronously after logging on failure."
+        }
+      ]
+    }
+  ]
+}
