@@ -389,9 +389,9 @@ test('page navigation uses the sidebar titles for reference roots', async () => 
   }
 });
 
-test('documentation headings use Omnium without changing the logo artwork', () => {
+test('documentation headings use Dita Bold without changing the logo artwork', () => {
   const css = readFileSync(new URL('./src/theme.css', import.meta.url), 'utf8');
-  assert.match(css, /h1,h2,h3,h4,h5,h6\{font-family:omnium,var\(--sans\);font-weight:700\}/);
+  assert.match(css, /h1,h2,h3,h4,h5,h6\{font-family:dita,sans-serif;font-weight:700\}/);
   assert.match(css, /\.actual-logo\{position:relative;background:none;mask:none;-webkit-mask:none\}/);
   assert.doesNotMatch(css, /\.actual-logo[^{]*\{[^}]*font-family/);
 });
