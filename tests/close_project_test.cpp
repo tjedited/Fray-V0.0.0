@@ -21,7 +21,7 @@ int main(int argc, char** argv)
     fray::threads::ThreadManager appThreads;
     fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(appThreads);
-    app.setLogManager(logManager);
+    app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     std::mutex statusMutex;
     std::vector<fray::ProjectClosingStatuses> snapshots;

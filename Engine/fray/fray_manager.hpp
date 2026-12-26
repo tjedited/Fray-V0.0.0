@@ -32,7 +32,6 @@
 #include "application_style_history.hpp"
 #include "history_manager.hpp"
 #include "logs/log_functions.hpp"
-#include "logs/log_manager.hpp"
 #include "project_manager.hpp"
 #include "startup_manager.hpp"
 #include "thread_manager.hpp"
@@ -229,8 +228,9 @@ namespace fray
             std::atomic<bool> _engineLogForwarding{true};
             /** @brief App-owned recording function attached to the Engine log sink. */
             logs::LogRecorder _engineLogRecorder;
-            /** @brief Borrowed logging coordinator, configured before initialization. */
-            logs::LogManager* _logManager = nullptr;
+            logs::LogFunctions* _logFunctions = &logs::LogFunctions::instance();
+            /** @brief Adapter used by test fixtures that provide an isolated manager. */
+            std::optional<logs::LogFunctions> _testLogFunctions;
             /**
              * @brief Whether shutdown has progressed past application queue termination; guarded by _mutex.
              */
@@ -433,7 +433,7 @@ namespace fray
              * @brief Resolves a message's project target to its log identity without changing dispatch.
              * Logs need a stable project identity even when a message names a path or a temporary opening.
              * It checks known routes and uniquely matching paths, like matching an address to a file label.
-             * Ambiguous or unresolved targets are logged and left unchanged. See fray::logs::LogManager::persist for routing.
+             * Ambiguous or unresolved targets are logged and left unchanged. See fray::logs::LogFunctions::persist for routing.
              * @param target Project path, unique name, stable ID, or opening tag.
              * @return Stable ID or opening tag when registered; otherwise the original target.
              */
@@ -619,7 +619,7 @@ namespace fray
                                 result = registerOpenedProject(project.get());
                             if (result != errors::NONE && !project->isOpen() && project->databaseCandidates().empty())
                             {
-                                _logManager->discardOpening(projectLogSource(tag));
+                                _logFunctions->discardOpening(projectLogSource(tag));
                                 queue->shutdown();
                             }
                         }
@@ -628,7 +628,7 @@ namespace fray
                             result = project->cancelOpen();
                             if (result == errors::NONE)
                             {
-                                _logManager->discardOpening(projectLogSource(tag));
+                                _logFunctions->discardOpening(projectLogSource(tag));
                                 std::lock_guard<std::mutex> lock(_mutex);
                                 const auto found = _projects.find(key);
                                 if (found == _projects.end() || found->second.project != project)
@@ -678,7 +678,7 @@ namespace fray
                 entry.queue->shutdown();
                 _threads->join(entry.thread);
                 if (entry.logSource)
-                    _logManager->retireSource(*entry.logSource, *_threads);
+                    _logFunctions->retireSource(*entry.logSource, *_threads);
             }
 
             /**
@@ -694,7 +694,7 @@ namespace fray
             {
                 entry.queue->shutdown();
              if (entry.logSource)
-                 _logManager->requestSourceStop(*entry.logSource);
+                 _logFunctions->requestSourceStop(*entry.logSource);
                 _retiredProjects.push_back(std::move(entry));
             }
 
@@ -713,7 +713,7 @@ namespace fray
                     for (auto it = _retiredProjects.begin(); it != _retiredProjects.end();)
                     {
                         if (_threads->running(it->thread) ||
-                            (it->logSource && _logManager->sourceRunning(*it->logSource, *_threads)))
+                            (it->logSource && _logFunctions->sourceRunning(*it->logSource, *_threads)))
                         {
                             ++it;
                             continue;
@@ -742,7 +742,7 @@ namespace fray
                 if (logged != _projectLogSources.end())
                 {
                     const auto source = logged->second;
-                    const F_err result = _logManager->closeSource(source);
+                    const F_err result = _logFunctions->closeSource(source);
                     if (result != errors::NONE)
                         logs::engineError("%s", errors::description(result));
                     _projectLogSources.erase(logged);
@@ -934,7 +934,7 @@ namespace fray
                 const std::filesystem::path& folder,
                 F_err result)
             {
-                const F_err logResult = _logManager->resumeSource(source, folder / "logs");
+                const F_err logResult = _logFunctions->resumeSource(source, folder / "logs");
                 if (logResult != errors::NONE)
                     result = errors::FAILED_RENAME_PROJECT;
                 project->finishRename(result);
@@ -942,7 +942,7 @@ namespace fray
                     notifyRenameFailure(id);
                 if (!queue->post([project] { project->replayRenameChanges(); }))
                     std::fprintf(stderr, "Cannot replay rename changes: project queue is stopped.\n");
-                _logManager->releaseDeferredClose(source);
+                _logFunctions->releaseDeferredClose(source);
             }
 
             /**
@@ -979,10 +979,10 @@ namespace fray
                     const auto project = owned.lock();
                     if (!project)
                         return false;
-                    return _logManager->queueSourceOperation(source, [this, id, source, queue, project,
+                    return _logFunctions->queueSourceOperation(source, [this, id, source, queue, project,
                                                                     request = std::move(request)]
                     {
-                        const F_err suspendResult = _logManager->suspendSource(source);
+                        const F_err suspendResult = _logFunctions->suspendSource(source);
                         if (suspendResult != errors::NONE)
                         {
                             project->finishRename(errors::FAILED_RENAME_PROJECT);
@@ -1010,7 +1010,7 @@ namespace fray
                                 }
                                 folder = project->_files.workingDirectory();
                             }
-                            if (!_logManager->postSourceContinuation(source, [this, id, source, queue, project, folder, result]
+                            if (!_logFunctions->postSourceContinuation(source, [this, id, source, queue, project, folder, result]
                             {
                                 finishLogRename(id, source, queue, project, folder, result);
                             }))
@@ -1164,12 +1164,12 @@ namespace fray
                         _projectLogIdentities[id] = *source;
                         _projectLogPaths[found->first] = *source;
                         found->second.logSource = *source;
-                        _logManager->registerSource(*source, openingSource);
+                        _logFunctions->registerSource(*source, openingSource);
                         resolved = _logResolvedNotifier;
                     }
                 }
                 if (source)
-                    _logManager->openSource(
+                    _logFunctions->openSource(
                         *source,
                         folder / "logs",
                         projectLogSource(openingTag(project)));
@@ -1369,19 +1369,20 @@ namespace fray
             }
 
             /**
-             * @brief Assigns the logging coordinator before initialization.
-             * Log storage and capture need an owner that outlives the application's workers.
-             * The application borrows the manager, like assigning an office a records department.
+             * @brief Binds an isolated logging manager for a test fixture.
+             * Independent fixtures need separate manager state while exercising the same façade.
+             * The adapter retains the manager by reference, like wiring a test office to its own records desk.
              * See fray::FrayManager::init for startup and fray::FrayManager::shutdown for detachment.
-             * @param manager Logging manager that must outlive this application.
+             * @param manager Test manager that must outlive this application.
              * @throws std::logic_error If already configured, initialized, or shut down.
              */
-            void setLogManager(
+            void setTestLogManager(
                 logs::LogManager& manager)
             {
-                if (_logManager || _initialized || _shutdown)
+                if (_testLogFunctions || _initialized || _shutdown)
                     throw std::logic_error("Log manager is already configured or unavailable.");
-                _logManager = &manager;
+                _testLogFunctions.emplace(manager);
+                _logFunctions = &*_testLogFunctions;
             }
 
             /**
@@ -1389,15 +1390,15 @@ namespace fray
              * Explicit setup allows dependencies to be configured before workers begin.
              * It starts local workers and replays buffered logs, like opening an office after assigning its staff.
              * See fray::FrayManager::shutdown for cleanup.
-             * Call once on the controlling thread after setting the thread and log managers.
+             * Call once on the controlling thread after setting the thread manager.
              * IPC is optional for standalone work but must be configured before initialization for operations that use it.
              * If a log sink is configured, IPC must be initialized first so replay can queue Console messages.
              * @return NONE on success, or FAILED_START if dependencies, worker startup, or sink attachment fail.
              */
             F_err init()
             {
-                if (!_threads || !_logManager || _initialized || _shutdown ||
-                    (_logManager->captureEnabled() && !_engineLogRecorder))
+                if (!_threads || _initialized || _shutdown ||
+                    (_logFunctions->captureEnabled() && !_engineLogRecorder))
                 {
                     logs::engineError("FrayManager cannot initialize with missing dependencies or after initialization.");
                     return errors::FAILED_START;
@@ -1415,7 +1416,7 @@ namespace fray
                     _consoleQueue->shutdown();
                     _threads->join(_applicationThread);
                     _threads->join(_consoleThread);
-                    _logManager->stop(*_threads);
+                    _logFunctions->stop(*_threads);
                     _startup.reset();
                     _initialized = false;
                     _shutdown = true;
@@ -1437,9 +1438,9 @@ namespace fray
                                                          { queue->run(); });
                     _consoleThread = _threads->spawn("console", [queue = _consoleQueue](threads::StopToken)
                                                     { queue->run(); });
-                    _logManager->start(*_threads);
+                    _logFunctions->start(*_threads);
                     _initialized = true;
-                    _logManager->attach(_engineLogRecorder);
+                    _logFunctions->attach(_engineLogRecorder);
                 }
                 catch (const std::logic_error& error)
                 {
@@ -1760,7 +1761,7 @@ namespace fray
              * @brief Identifies a log entry and submits it independently to Console and persistence.
              * A live Console entry and durable log record share prepared content but do not wait on one another.
              * The manager prepares the entry and posts each selected output to its own queue, like filing and displaying copies of a report.
-             * See fray::logs::LogManager::persist for storage routing.
+             * See fray::logs::LogFunctions::persist for storage routing.
              * Application writes are submitted before Console delivery so a subsequent history request sees them.
              * @param entry Unstamped log entry.
              * @param ipc Optional IPC manager used for Console delivery.
@@ -1776,15 +1777,15 @@ namespace fray
                     std::fprintf(stderr, "Cannot record a log entry before FrayManager initialization.\n");
                     return;
                 }
-                const auto prepared = _logManager->prepare(std::move(entry));
+                const auto prepared = _logFunctions->prepare(std::move(entry));
                 if (!prepared)
                     return;
                 if (prepared->source.kind == logs::LogSourceKind::application)
-                    _logManager->persist(*prepared);
+                    _logFunctions->persist(*prepared);
                 if (prepared->consoleVisible && ipc && !_consoleStopping.load())
                     queueConsoleEntry(*prepared, ipc, includeLoading);
                 if (prepared->source.kind != logs::LogSourceKind::application)
-                    _logManager->persist(*prepared);
+                    _logFunctions->persist(*prepared);
             }
 
             /**
@@ -3366,7 +3367,7 @@ namespace fray
                     {
                         const bool active = entry.project->isOpen() || entry.project->isOpening() ||
                             _closingProjects.count(entry.project.get()) || _threads->running(entry.thread) ||
-                            (entry.logSource && _logManager->sourceRunning(*entry.logSource, *_threads));
+                            (entry.logSource && _logFunctions->sourceRunning(*entry.logSource, *_threads));
                         if (!active && !_shutdownEntries.count(entry.project.get()))
                             return;
                         auto inserted = _shutdownEntries.try_emplace(entry.project.get(), ShutdownEntry{entry});
@@ -3452,12 +3453,12 @@ namespace fray
                             entry.queue->shutdown();
                             if (!_threads->running(entry.thread) && entry.logSource && !tracked.logStopping)
                             {
-                                _logManager->requestSourceStop(*entry.logSource);
+                                _logFunctions->requestSourceStop(*entry.logSource);
                                 tracked.logStopping = true;
                             }
                             if (!_threads->running(entry.thread) &&
                                 (!entry.logSource ||
-                                 !_logManager->sourceRunning(*entry.logSource, *_threads)))
+                                 !_logFunctions->sourceRunning(*entry.logSource, *_threads)))
                             {
                                 it = _shutdownEntries.erase(it);
                                 changed = true;
@@ -3548,7 +3549,7 @@ namespace fray
                                 if (owned->cancelOpen() != errors::NONE)
                                     logs::engineError("Could not cancel project opening during final cleanup.");
                                 else
-                                    _logManager->discardOpening(projectLogSource(openingTag(owned.get())));
+                                    _logFunctions->discardOpening(projectLogSource(openingTag(owned.get())));
                                 queue->shutdown();
                                 return;
                             }
@@ -3586,14 +3587,14 @@ namespace fray
                     logs::engineError("Some projects could not be closed; check their archives and working folders.");
                 for (auto& entry : projects)
                     if (entry.logSource)
-                        _logManager->requestSourceStop(*entry.logSource);
+                        _logFunctions->requestSourceStop(*entry.logSource);
                 for (auto& entry : projects)
                     if (entry.logSource)
-                        _logManager->joinSource(*entry.logSource, *_threads);
+                        _logFunctions->joinSource(*entry.logSource, *_threads);
                 for (auto& entry : _retiredProjects)
                     retire(entry);
                 _retiredProjects.clear();
-                _logManager->clearSourceRoutes();
+                _logFunctions->clearSourceRoutes();
                 {
                     _projectLogSources.clear();
                     _projectLogIdentities.clear();
@@ -3613,7 +3614,7 @@ namespace fray
                     if (_files->isOpen() && _files->close() != errors::NONE)
                         logs::engineError("Cannot close application files.");
                 }
-                _logManager->stop(*_threads);
+                _logFunctions->stop(*_threads);
                 _ipcManager.store(nullptr);
             }
 
@@ -3850,9 +3851,9 @@ namespace fray
                         const auto tag = openingTag(project);
                         const auto source = projectLogSource(tag);
                         entry.logSource = source;
-                        _logManager->beginSource(source);
+                        _logFunctions->beginSource(source);
                         project->setLogCloseBarrier(
-                            [manager = _logManager, source]
+                            [manager = _logFunctions, source]
                             {
                                 return manager->sourceCloseReady(source);
                             });
@@ -3878,7 +3879,7 @@ namespace fray
                                                    });
                         try
                         {
-                                                       _logManager->startSource(
+                                                       _logFunctions->startSource(
                                                            *entry.logSource,
                                                            *_threads,
                                                            "project-logs:" + key);
@@ -3915,14 +3916,14 @@ namespace fray
                                     if (result == errors::NONE)
                                         result = registerOpenedProject(project);
                                     if (result != errors::NONE && result != errors::DATABASE_CONFLICT && !project->isOpen())
-                                        _logManager->discardOpening(projectLogSource(openingTag(project)));
+                                        _logFunctions->discardOpening(projectLogSource(openingTag(project)));
                                     if (result == errors::DATABASE_CONFLICT && cancelOnDatabaseConflict)
                                     {
                                         if (project->cancelOpen() != errors::NONE)
                                             logs::engineError("Could not cancel the pending database choice.");
                                         else
                                         {
-                                            _logManager->discardOpening(projectLogSource(openingTag(project)));
+                                            _logFunctions->discardOpening(projectLogSource(openingTag(project)));
                                             queue->shutdown();
                                         }
                                     }
@@ -3939,7 +3940,7 @@ namespace fray
                                             std::lock_guard<std::recursive_mutex> lock(project->_mutex);
                                             project->abandon(true);
                                         }
-                                        _logManager->discardOpening(projectLogSource(openingTag(project)));
+                                        _logFunctions->discardOpening(projectLogSource(openingTag(project)));
                                         queue->shutdown();
                                     }
                                 }
@@ -3959,7 +3960,7 @@ namespace fray
                             if (!posted)
                             {
                                 _openingStatuses.at(key).result = errors::FAILED_OPEN_PROJECT;
-                                _logManager->discardOpening(source);
+                                _logFunctions->discardOpening(source);
                                 auto registered = _projects.find(key);
                                 retainRetiredLocked(std::move(registered->second));
                                 _projects.erase(registered);
@@ -3971,11 +3972,11 @@ namespace fray
                             if (registered != _projects.end() && registered->second.project == entry.project)
                                 _projects.erase(registered);
                             _openingStatuses.erase(key);
-                            _logManager->retireSource(*entry.logSource, *_threads);
+                            _logFunctions->retireSource(*entry.logSource, *_threads);
                             _projectLogSources.erase(project);
                             _projectLogIdentities.erase(tag);
                             _projectLogPaths.erase(key);
-                            _logManager->discardOpening(source);
+                            _logFunctions->discardOpening(source);
                             entry.queue->shutdown();
                             _threads->join(entry.thread);
                             throw;
@@ -4153,7 +4154,7 @@ namespace fray
                 {
                     // Finish any rename already in progress before enqueuing the log close.
                     std::lock_guard<std::recursive_mutex> projectLock(project->_mutex);
-                    posted = _logManager->queueSourceClose(
+                    posted = _logFunctions->queueSourceClose(
                         source,
                         [project, queue, task]
                     {

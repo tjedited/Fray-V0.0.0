@@ -21,7 +21,7 @@
 #include "project_manager.hpp"
 #include "fray_manager.hpp"
 #include "ipc_manager.hpp"
-#include "logs/log_manager.hpp"
+
 #include "process_manager.hpp"
 #include "message.hpp"
 

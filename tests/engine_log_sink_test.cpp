@@ -1,4 +1,5 @@
 #include "fray/logs/log_manager.hpp"
+#include "fray/logs/log_functions.hpp"
 #include "fray/ipc_manager.hpp"
 
 #include <cassert>
@@ -20,15 +21,13 @@ int main(
         const std::string scenario = argv[1];
         const auto failureRoot = fs::absolute(argv[2]);
         assert(fs::create_directory(failureRoot));
-        auto& logManager = fray::logs::LogManager::instance();
-        logManager.enableCapture();
-        logManager.setApplicationFolder(failureRoot / "logs");
+        fray::logs::enableCapture();
+        fray::logs::setApplicationFolder(failureRoot / "logs");
 
         if (scenario == "--state-failure")
         {
             fray::threads::ThreadManager threads;
             fray::FrayManager app(threads);
-            app.setLogManager(logManager);
             fray::ipc::IPCManager ipc(threads, app);
             app.setApplicationStateFolder(failureRoot / "missing");
             app.setIPCManager(ipc);
@@ -82,7 +81,6 @@ int main(
                 io, {boost::asio::ip::tcp::v4(), 0});
             fray::threads::ThreadManager threads;
             fray::FrayManager app(threads);
-            app.setLogManager(logManager);
             fray::ipc::IPCManager ipc(threads, app);
             app.setApplicationStateFolder(failureRoot);
             app.setIPCManager(ipc);
@@ -140,7 +138,6 @@ int main(
         {
             fray::threads::ThreadManager threads;
             fray::FrayManager app(threads);
-            app.setLogManager(logManager);
             {
                 fray::ipc::IPCManager ipc(threads, app);
                 app.setApplicationStateFolder(failureRoot);
@@ -175,7 +172,11 @@ int main(
         assert(threads.runningNames().empty());
         assert(ipc.init() == fray::errors::FAILED_START);
         app.setThreadManager(threads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
+        bool rejectedLogManagerReconfiguration = false;
+        try { app.setTestLogManager(logManager); }
+        catch (const std::logic_error&) { rejectedLogManagerReconfiguration = true; }
+        assert(rejectedLogManagerReconfiguration);
         app.setIPCManager(ipc);
         ipc.setThreadManager(threads);
         ipc.setFrayManager(app);
@@ -200,13 +201,13 @@ int main(
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         {
             fray::FrayManager app(threads);
-            app.setLogManager(logManager);
+            app.setTestLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             app.shutdown();
         }
         {
             fray::FrayManager app(threads);
-            app.setLogManager(logManager);
+            app.setTestLogManager(logManager);
             assert(app.init() == fray::errors::FAILED_START);
             assert(threads.runningNames().empty());
         }
@@ -215,7 +216,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         {
             fray::ipc::IPCManager ipc(threads, app);
             app.setIPCManager(ipc);
@@ -228,7 +229,7 @@ int main(
         fray::logs::LogManager logManager;
         fray::FrayManager app(threads);
         fray::ipc::IPCManager ipc(threads, app);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::FAILED_START);
         assert(threads.runningNames().empty());
         app.setIPCManager(ipc);
@@ -239,6 +240,7 @@ int main(
     }
     {
         fray::logs::LogManager logManager;
+        fray::logs::LogFunctions logs(logManager);
         const F_long expectedThreadId = fray::logs::getThreadId();
         const fray::logs::LogSource expectedSource{fray::logs::LogSourceKind::project, "project-id"};
         {
@@ -249,14 +251,14 @@ int main(
                 assert(fray::logs::currentLogSource().kind == fray::logs::LogSourceKind::plugin);
             }
             assert(fray::logs::currentLogSource() == expectedSource);
-            logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "WRN", fray::logs::ANSI_BG_ORANGE,
-                             "First buffered entry.");
+            logs.write("ENG", fray::logs::ANSI_FG_BLUE, "WRN", fray::logs::ANSI_BG_ORANGE,
+                       "First buffered entry.");
         }
         assert(fray::logs::currentLogSource().kind == fray::logs::LogSourceKind::application);
         {
             fray::logs::ConsoleSuppression suppressConsole;
-            logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                             "Second buffered entry.");
+            logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                       "Second buffered entry.");
         }
         bool rejectedEmpty = false;
         try
@@ -283,8 +285,8 @@ int main(
                 messages.emplace_back(text);
                 visibility.push_back(consoleVisible);
                 if (messages.size() == 1 || messages.back() == "Attached entry.")
-                    logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                                     "Recursive recorder diagnostic.");
+                    logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                               "Recursive recorder diagnostic.");
             };
         logManager.attach(recorder);
         bool rejectedDuplicate = false;
@@ -297,10 +299,10 @@ int main(
             rejectedDuplicate = true;
         }
         assert(rejectedDuplicate);
-        logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                         "Attached entry.");
-        logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                         "Shutdown entry.");
+        logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                   "Attached entry.");
+        logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                   "Shutdown entry.");
         assert((messages == std::vector<std::string>{"First buffered entry.", "Second buffered entry.",
                                                      "Attached entry.", "Shutdown entry."}));
         assert((visibility == std::vector<bool>{true, false, true, true}));
@@ -308,6 +310,7 @@ int main(
     }
     {
         fray::logs::LogManager logManager;
+        fray::logs::LogFunctions logs(logManager);
         std::vector<std::string> messages;
         logManager.attach(
             [&](const F_char*, const F_char*, F_long, const fray::logs::LogSource&, const F_char* text,
@@ -317,18 +320,17 @@ int main(
             });
         std::thread producer([&]
         {
-            logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                             "Before detachment.");
+            logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                       "Before detachment.");
         });
         producer.join();
         logManager.detach();
-        logManager.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
-                         "After detachment.");
+        logs.write("ENG", fray::logs::ANSI_FG_BLUE, "INF", fray::logs::ANSI_BG_WHITE,
+                   "After detachment.");
         assert((messages == std::vector<std::string>{"Before detachment."}));
     }
     const auto folder = fs::absolute(argv[1]) / "logs";
-    auto& logManager = fray::logs::LogManager::instance();
-    logManager.enableCapture();
+    fray::logs::enableCapture();
     fray::logs::engineInfo("Startup buffer marker.");
     {
         fray::logs::ConsoleSuppression suppressConsole;
@@ -341,14 +343,9 @@ int main(
     {
         fray::threads::ThreadManager threads;
         fray::FrayManager app(threads);
-        app.setLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
-        logManager.setApplicationFolder(folder);
+        fray::logs::setApplicationFolder(folder);
         app.setIPCManager(ipc);
-        bool rejectedLogManagerReconfiguration = false;
-        try { app.setLogManager(logManager); }
-        catch (const std::logic_error&) { rejectedLogManagerReconfiguration = true; }
-        assert(rejectedLogManagerReconfiguration);
         assert(ipc.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::NONE);
         assert(app.init() == fray::errors::FAILED_START);

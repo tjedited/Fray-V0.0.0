@@ -1249,7 +1249,7 @@ namespace fray
         }
         if (prefix.operationId == COMMAND_LOG_PAGE_REQUEST)
         {
-            _logManager->queueHistory([this, incoming, &ipc] { handleLogMessage(incoming, ipc); });
+            _logFunctions->queueHistory([this, incoming, &ipc] { handleLogMessage(incoming, ipc); });
             return;
         }
         if (prefix.operationId == COMMAND_PROMPT_RESPONSE)
@@ -1501,11 +1501,11 @@ namespace fray
                           message::processName(incoming.prefix.destinationKind) + ": message_id=" +
                           std::to_string(incoming.header.message_id()) + " payload_bytes=" +
                           std::to_string(incoming.payloadSize()) + ".";
-            if (auto prepared = _logManager->prepare(std::move(stored)))
+            if (auto prepared = _logFunctions->prepare(std::move(stored)))
             {
                 // The entry shares its log row's arrival time, so it sorts exactly where the row was written.
                 entry.set_timestamp_us(prepared->arrivedUs);
-                _logManager->persist(*prepared);
+                _logFunctions->persist(*prepared);
             }
         }
         if (_consoleStopping.load())
@@ -1587,10 +1587,10 @@ namespace fray
             stored.kind = LOG_ENTRY_KIND_NOTIFICATION;
             stored.operation = static_cast<std::uint64_t>(severity);
             stored.text = title + (description.empty() ? "" : "\n" + description);
-            if (auto prepared = _logManager->prepare(std::move(stored)))
+            if (auto prepared = _logFunctions->prepare(std::move(stored)))
             {
                 entry.set_timestamp_us(prepared->arrivedUs);
-                _logManager->persist(*prepared);
+                _logFunctions->persist(*prepared);
             }
         }
         if (!message::wantsConsole(flags) || _consoleStopping.load())
@@ -1633,8 +1633,8 @@ namespace fray
             stored.refUid = receipt.uid();
             stored.text = std::string(message::processName(incoming.prefix.senderKind)) + " received message " +
                           receipt.uid() + ".";
-            if (auto prepared = _logManager->prepare(std::move(stored)))
-                _logManager->persist(*prepared);
+            if (auto prepared = _logFunctions->prepare(std::move(stored)))
+                _logFunctions->persist(*prepared);
         }
         if (_consoleStopping.load())
             return;
@@ -1735,7 +1735,7 @@ namespace fray
             query.source = fromProtoSource(request.source());
         query.contains = request.contains();
         query.consoleOnly = true;
-        const logs::Page page = _logManager->page(query);
+        const logs::Page page = _logFunctions->page(query);
         LogPage reply;
         reply.set_request_id(request.request_id());
         reply.set_exhausted(page.exhausted);

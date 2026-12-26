@@ -1,5 +1,6 @@
 #include "main.hpp"
 #include "fray/logs/log_manager.hpp"
+#include "fray/logs/log_functions.hpp"
 
 #include <boost/asio.hpp>
 #include <array>
@@ -37,7 +38,7 @@ int main(int argc, char* argv[])
     if (argc > 1 && std::string(argv[1]) == "--local-errors")
     {
         fray::FrayManager app(threads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.startLoading(BUILD_NAME, "test", "{}", "{}") == fray::errors::FAILED_START);
         fray::StartupManager startup(threads);
         const auto send = [](const fray::message::FrameOptions&) {};
@@ -87,7 +88,7 @@ int main(int argc, char* argv[])
         return 0;
     }
     fray::FrayManager app(threads);
-    app.setLogManager(logManager);
+    app.setTestLogManager(logManager);
     app.setStartupFontReader([&]
     {
         fontReaderStarted.store(true);

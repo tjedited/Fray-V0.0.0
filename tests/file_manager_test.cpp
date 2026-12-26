@@ -98,7 +98,7 @@ static void testApplicationSelection(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "SelectionApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -115,7 +115,7 @@ static void testApplicationSelection(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "SelectionApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -128,7 +128,7 @@ static void testApplicationSelection(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "SelectionApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() != fray::errors::NONE);
@@ -153,7 +153,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::FAILED_OPEN_STORE);
         bool rejectedLateFolder = false;
@@ -166,17 +166,17 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "ExampleApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         {
             fray::FrayManager duplicate(appThreads);
-            duplicate.setLogManager(logManager);
+            duplicate.setTestLogManager(logManager);
             assert(duplicate.init() == fray::errors::FAILED_START);
         }
         {
             fray::FrayManager duplicate(appThreads);
-            duplicate.setLogManager(logManager);
+            duplicate.setTestLogManager(logManager);
             assert(duplicate.init() == fray::errors::FAILED_START);
         }
 
@@ -319,7 +319,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "ExampleApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(root);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -532,7 +532,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
         auto& project = app.project("Unpackaged");
@@ -570,7 +570,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         const fs::path path = root / "InvalidPreference.fry";
         assert(openProjectForTest(app, path.string()) == fray::errors::NONE);
@@ -665,7 +665,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, missing.string()) == fray::errors::NONE);
         auto& project = app.project("Missing");
@@ -683,7 +683,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "escape.txt") && !fs::exists(root / "Unsafe"));
@@ -697,7 +697,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, unsafe.string()) == fray::errors::FAILED_OPEN_PROJECT);
         assert(!fs::exists(root / "Symlink"));
@@ -709,7 +709,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, broken.string()) == fray::errors::FAILED_OPEN_STORE);
         assert(readFile(broken / "Broken.sqlite") == "not a database");
@@ -721,7 +721,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, race.string()) == fray::errors::NONE);
         auto& project = app.project("Race");
@@ -745,7 +745,7 @@ int main(int argc, char** argv)
             fray::threads::ThreadManager appThreads;
             fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads);
-            app.setLogManager(logManager);
+            app.setTestLogManager(logManager);
             assert(app.init() == fray::errors::NONE);
             assert(openProjectForTest(app, protectedFolder.string()) == fray::errors::NONE);
             assert(app.project("Protected").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -761,7 +761,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, repository.string()) == fray::errors::NONE);
         assert(app.project("Repository").set("project.preferences.packageOnClose", true) == fray::errors::NONE);
@@ -776,7 +776,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, linkProject.string()) == fray::errors::NONE);
         auto& project = app.project("LinkProject");
@@ -798,7 +798,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, cleanup.string()) == fray::errors::NONE);
         auto& project = app.project("Cleanup");
@@ -823,7 +823,7 @@ int main(int argc, char** argv)
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         const fs::path automatic = root / "Automatic.fry";
         assert(openProjectForTest(app, automatic.string()) == fray::errors::NONE);

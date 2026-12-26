@@ -85,7 +85,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "FailureApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(failureRoot);
@@ -185,7 +185,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(root);
@@ -215,7 +215,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(root);
@@ -238,7 +238,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(root);
@@ -272,7 +272,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(root);
@@ -300,7 +300,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "RestoreApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(root);
@@ -340,7 +340,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(duplicateRoot);
         assert(app.init() == fray::errors::NONE);
         logManager.setApplicationFolder(duplicateRoot / "logs");
@@ -367,7 +367,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(duplicateRoot);
         assert(app.init() == fray::errors::NONE);
         logManager.setApplicationFolder(duplicateRoot / "logs");
@@ -405,7 +405,7 @@ int main(
         fray::threads::ThreadManager threads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(threads, "DuplicateApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         fray::ipc::IPCManager ipc(threads, app);
         app.setIPCManager(ipc);
         app.setApplicationStateFolder(duplicateRoot);

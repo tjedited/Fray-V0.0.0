@@ -80,7 +80,7 @@ int main()
     fray::threads::ThreadManager appThreads;
     fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(appThreads);
-    app.setLogManager(logManager);
+    app.setTestLogManager(logManager);
     assert(app.init() == fray::errors::NONE);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(app);
     assert(ipc->init() == fray::errors::NONE);

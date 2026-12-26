@@ -167,7 +167,7 @@ int main(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         fray::ipc::IPCManager ipc(app);
         assert(ipc.init() == fray::errors::NONE);
@@ -530,7 +530,7 @@ int main(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         logManager.setApplicationFolder(root / "shutdown-opening-logs");
         assert(openProjectForTest(app, (root / "ShutdownIndependent").string()) == fray::errors::NONE);

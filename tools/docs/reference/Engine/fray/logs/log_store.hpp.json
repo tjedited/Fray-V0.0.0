@@ -497,7 +497,7 @@
     {
       "symbol": "log_store.hpp",
       "kind": "file",
-      "description": "Defines the shared entry, query, and page types and the SQLite-backed store for application and source log sessions. The store persists entries and merges filtered history pages, like a catalog that searches several journals. See [fray::logs::LogStore](ref:fray::logs::LogStore) for storage operations."
+      "description": "Defines source identities, shared entry/query/page types, and the SQLite-backed store for application and source sessions. One LogStore manages the application database and the active project databases, then merges filtered history pages like a catalog that searches several journals. See [fray::logs::LogStore](ref:fray::logs::LogStore)."
     },
     {
       "symbol": "fray::logs::Entry::source",
@@ -533,6 +533,36 @@
       "symbol": "fray::logs::Query::source",
       "kind": "variable",
       "description": "Optional exact source identity filter, including both category and ID."
+    },
+    {
+      "symbol": "fray::logs::LogSourceKind",
+      "kind": "enum",
+      "description": "Distinguishes application, project, and plug-in sources so equal IDs in different categories remain independent."
+    },
+    {
+      "symbol": "fray::logs::LogSource",
+      "kind": "struct",
+      "description": "Identifies a log source by category and stable ID. It deliberately contains no filesystem path; the owner of each source resolves its destination. See [fray::logs::LogSourceKind](ref:fray::logs::LogSourceKind) for the category."
+    },
+    {
+      "symbol": "fray::logs::LogSource::kind",
+      "kind": "variable",
+      "description": "Source category, which is part of the identity."
+    },
+    {
+      "symbol": "fray::logs::LogSource::id",
+      "kind": "variable",
+      "description": "Stable ID within the source category; empty for the application source."
+    },
+    {
+      "symbol": "fray::logs::LogSource::operator==",
+      "kind": "function",
+      "description": "Compares both category and ID so distinct source kinds never collide. See [fray::logs::LogSource](ref:fray::logs::LogSource) for the identity fields."
+    },
+    {
+      "symbol": "fray::logs::LogSource::operator<",
+      "kind": "function",
+      "description": "Orders first by category and then by ID for source-keyed maps. See [fray::logs::LogSource](ref:fray::logs::LogSource) for the identity fields."
     }
   ]
 }

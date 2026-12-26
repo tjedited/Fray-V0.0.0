@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -15,13 +16,13 @@ int main()
     };
 
     std::vector<Entry> entries;
-    auto& logManager = fray::logs::LogManager::instance();
-    logManager.enableCapture();
-    logManager.attach([&entries](
+    auto& logFunctions = fray::logs::LogFunctions::instance();
+    logFunctions.enableCapture();
+    logFunctions.attach([&entries](
         const F_char *process,
         const F_char *level,
         F_long,
-        const std::string &,
+        const fray::logs::LogSource&,
         const F_char *message,
         F_ulonglong,
         bool)
@@ -71,7 +72,26 @@ int main()
     std::puts("engineErrorWithDetail (handler):");
     fray::logs::engineErrorWithDetail(error, handler);
 
-    logManager.detach();
+    std::puts("\nExpected stdout-only diagnostics:");
+    std::puts("ThreadManager (worker exception):");
+    fray::threads::ThreadManager threads;
+    const auto worker = threads.spawn("preview", [](fray::threads::StopToken)
+    {
+        throw std::runtime_error("Example worker failure");
+    });
+    threads.join(worker);
+
+    std::puts("LogStore (invalid entry):");
+    fray::logs::Entry invalidEntry;
+    invalidEntry.uid = "invalid";
+    const auto prepared = logFunctions.prepare(invalidEntry);
+    assert(!prepared);
+
+    std::puts("LogManager (history request after shutdown):");
+    logFunctions.start(threads);
+    logFunctions.stop(threads);
+    logFunctions.queueHistory([] { assert(false && "Stopped worker ran a history request"); });
+
     const std::vector<Entry> expected = {
         {"DEMO", "INF", "Literal 100% message"},
         {"ELC", "INF", "Example 42"},

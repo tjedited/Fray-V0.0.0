@@ -6,7 +6,6 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -22,13 +21,37 @@
 
 #include "../errors.hpp"
 #include "../uid.hpp"
-#include "log_api.hpp"
+#include "log.hpp"
 
 namespace fray
 {
 
     namespace logs
     {
+        enum class LogSourceKind : F_uchar
+        {
+            application,
+            project,
+            plugin
+        };
+
+        struct LogSource
+        {
+            LogSourceKind kind = LogSourceKind::application;
+            std::string id;
+
+            F_bool operator==(
+                const LogSource& other) const
+            {
+                return kind == other.kind && id == other.id;
+            }
+
+            F_bool operator<(
+                const LogSource& other) const
+            {
+                return kind < other.kind || (kind == other.kind && id < other.id);
+            }
+        };
 
         struct Entry
         {
@@ -105,7 +128,7 @@ namespace fray
                         const int result = sqlite3_close(db);
                         if (result != SQLITE_OK)
                         {
-                            std::fprintf(stderr, "Cannot close log database: %s\n", sqlite3_errmsg(db));
+                            stdoutError("Cannot close log database: %s", sqlite3_errmsg(db));
                             return errors::FAILED_CLOSE_STORE;
                         }
                         db = nullptr;
@@ -185,7 +208,7 @@ namespace fray
                                            "SELECT console_visible,source_kind,source_id FROM log LIMIT 0;",
                                            -1, &check, nullptr) != SQLITE_OK)
                     {
-                        std::fprintf(stderr, "Cannot open log session: %s\n", sqlite3_errmsg(database->db));
+                        stdoutError("Cannot open log session: %s", sqlite3_errmsg(database->db));
                         sqlite3_finalize(check);
                         return nullptr;
                     }
@@ -211,7 +234,7 @@ namespace fray
                     std::lock_guard<std::mutex> lock(database.mutex);
                     if (!database.db)
                     {
-                        std::fprintf(stderr, "Cannot write log entry: session is closed.\n");
+                        stdoutError("Cannot write log entry: session is closed.");
                         return;
                     }
                     sqlite3_stmt* statement = nullptr;
@@ -220,7 +243,7 @@ namespace fray
                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?);",
                             -1, &statement, nullptr) != SQLITE_OK)
                     {
-                        std::fprintf(stderr, "Cannot prepare log entry: %s\n", sqlite3_errmsg(database.db));
+                        stdoutError("Cannot prepare log entry: %s", sqlite3_errmsg(database.db));
                         return;
                     }
                     sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(entry.arrivedUs));
@@ -237,7 +260,7 @@ namespace fray
                     sqlite3_bind_text(statement, 12, entry.refUid.c_str(), -1, SQLITE_TRANSIENT);
                     sqlite3_bind_int(statement, 13, entry.consoleVisible ? 1 : 0);
                     if (sqlite3_step(statement) != SQLITE_DONE)
-                        std::fprintf(stderr, "Cannot write log entry: %s\n", sqlite3_errmsg(database.db));
+                        stdoutError("Cannot write log entry: %s", sqlite3_errmsg(database.db));
                     sqlite3_finalize(statement);
                 }
 
@@ -289,7 +312,7 @@ namespace fray
                     sqlite3_stmt* statement = nullptr;
                     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
                     {
-                        std::fprintf(stderr, "Cannot read log entries: %s\n", sqlite3_errmsg(db));
+                        stdoutError("Cannot read log entries: %s", sqlite3_errmsg(db));
                         return;
                     }
                     int index = 1;
@@ -330,7 +353,7 @@ namespace fray
                         out.push_back(std::move(entry));
                     }
                     if (result != SQLITE_DONE)
-                        std::fprintf(stderr, "Cannot read log entries: %s\n", sqlite3_errmsg(db));
+                        stdoutError("Cannot read log entries: %s", sqlite3_errmsg(db));
                     sqlite3_finalize(statement);
                 }
 
@@ -418,8 +441,8 @@ namespace fray
                     folder.path = folderPath;
                     folder.session = create(folder.path, nextStamp());
                     if (!folder.session)
-                        std::fprintf(stderr, "Cannot open source log session in %s; using application log.\n",
-                                     folder.path.string().c_str());
+                        stdoutWarn("Cannot open source log session in %s; using application log.",
+                                    folder.path.string().c_str());
                     std::vector<Entry> buffered;
                     {
                         std::lock_guard<std::mutex> lock(_mutex);
@@ -498,7 +521,7 @@ namespace fray
                     openFile(file).reset();
                     auto reopened = openFile(file);
                     if (!reopened)
-                        std::fprintf(stderr, "Cannot reopen source log session in %s.\n", folderPath.string().c_str());
+                        stdoutError("Cannot reopen source log session in %s.", folderPath.string().c_str());
                     const F_err result = reopened ? errors::NONE : errors::FAILED_OPEN_STORE;
                     std::lock_guard<std::mutex> lock(_mutex);
                     const auto found = _sources.find(source);
@@ -542,18 +565,18 @@ namespace fray
                         }
                         catch (const std::runtime_error& error)
                         {
-                            std::fprintf(stderr, "Cannot identify log entry: %s\n", error.what());
+                            stdoutError("Cannot identify log entry: %s", error.what());
                             return std::nullopt;
                         }
                         catch (const std::bad_alloc& error)
                         {
-                            std::fprintf(stderr, "Cannot identify log entry: %s\n", error.what());
+                            stdoutError("Cannot identify log entry: %s", error.what());
                             return std::nullopt;
                         }
                     }
                     if (!identity::valid(entry.uid))
                     {
-                        std::fprintf(stderr, "Cannot identify log entry: invalid UID.\n");
+                        stdoutError("Cannot identify log entry: invalid UID.");
                         return std::nullopt;
                     }
                     entry.arrivedUs = nextStamp(entry.arrivedUs);
@@ -586,8 +609,8 @@ namespace fray
                                 _app = create(_appFolder, entry.arrivedUs);
                             database = _app;
                             if (!database)
-                                std::fprintf(stderr, "Cannot open application log session in %s.\n",
-                                             _appFolder.string().c_str());
+                                stdoutError("Cannot open application log session in %s.",
+                                            _appFolder.string().c_str());
                         }
                     }
                     if (database)
@@ -610,7 +633,7 @@ namespace fray
                             _app = create(_appFolder, entry.arrivedUs);
                         database = _app;
                         if (!database)
-                            std::fprintf(stderr, "Cannot open application log session in %s.\n", _appFolder.string().c_str());
+                            stdoutError("Cannot open application log session in %s.", _appFolder.string().c_str());
                     }
                     if (database)
                         insert(*database, entry);

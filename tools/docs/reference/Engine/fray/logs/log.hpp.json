@@ -1,0 +1,211 @@
+{
+  "symbols": [
+    {
+      "symbol": "log.hpp",
+      "kind": "file",
+      "description": "Provides a synchronized, synchronous formatted stdout path for diagnostics inside threading and logging infrastructure. It avoids depending on the application logger that these systems help provide, like an emergency bell outside the records office. See [fray::logs::logToStdout](ref:fray::logs::logToStdout)."
+    },
+    {
+      "symbol": "fray::logs::logToStdout",
+      "kind": "function",
+      "description": "Gives application and infrastructure output the same millisecond timestamp, thread ID, colored process tag and severity. One lock keeps each line together, like a printer handling one ticket at a time. It returns the thread ID for capture but never queues or stores the message. See [fray::logs::getThreadId](ref:fray::logs::getThreadId).",
+      "parameters": [
+        { "name": "PID", "detail": "Process label, such as ENG." },
+        { "name": "PIDColor", "detail": "ANSI foreground color for the process label." },
+        { "name": "level", "detail": "Severity label." },
+        { "name": "levelColor", "detail": "ANSI background color for the severity." },
+        {
+          "name": "format",
+          "detail": "Printf-style message without a trailing newline, followed by its arguments."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::stdoutError",
+      "kind": "function",
+      "description": "Reports infrastructure failures without calling back into the logging queue. It supplies the blue ENG and red ERR tags to the shared formatter, like marking an urgent notice for direct delivery. See [fray::logs::logToStdout](ref:fray::logs::logToStdout)."
+    },
+    {
+      "symbol": "fray::logs::stdoutWarn",
+      "kind": "function",
+      "description": "Reports recoverable infrastructure issues without relying on capture or storage. It supplies the blue ENG and orange WRN tags to the shared formatter, like a caution sign beside a detour. See [fray::logs::logToStdout](ref:fray::logs::logToStdout)."
+    },
+    {
+      "symbol": "fray::logs::F_dateBuffer",
+      "kind": "typedef",
+      "description": "Date buffer type."
+    },
+    {
+      "symbol": "fray::logs::F_timeBuffer",
+      "kind": "typedef",
+      "description": "Time buffer type."
+    },
+    {
+      "symbol": "fray::logs::ANSI_RESET",
+      "kind": "variable",
+      "description": "ANSI reset code."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BOLD",
+      "kind": "variable",
+      "description": "ANSI bold."
+    },
+    {
+      "symbol": "fray::logs::ANSI_UNDERLINE",
+      "kind": "variable",
+      "description": "ANSI underline."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BLINK",
+      "kind": "variable",
+      "description": "ANSI blink."
+    },
+    {
+      "symbol": "fray::logs::ANSI_INVERSE",
+      "kind": "variable",
+      "description": "ANSI inverse."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_BLACK",
+      "kind": "variable",
+      "description": "ANSI FG black."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_RED",
+      "kind": "variable",
+      "description": "ANSI FG red."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_GREEN",
+      "kind": "variable",
+      "description": "ANSI FG green."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_YELLOW",
+      "kind": "variable",
+      "description": "ANSI FG yellow."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_BLUE",
+      "kind": "variable",
+      "description": "ANSI FG blue."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_MAGENTA",
+      "kind": "variable",
+      "description": "ANSI FG magenta."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_CYAN",
+      "kind": "variable",
+      "description": "ANSI FG cyan."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_WHITE",
+      "kind": "variable",
+      "description": "ANSI FG white."
+    },
+    {
+      "symbol": "fray::logs::ANSI_FG_ORANGE",
+      "kind": "variable",
+      "description": "ANSI FG orange (256-color)."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_BLACK",
+      "kind": "variable",
+      "description": "ANSI BG black."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_RED",
+      "kind": "variable",
+      "description": "ANSI BG red."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_GREEN",
+      "kind": "variable",
+      "description": "ANSI BG green."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_YELLOW",
+      "kind": "variable",
+      "description": "ANSI BG yellow."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_BLUE",
+      "kind": "variable",
+      "description": "ANSI BG blue."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_MAGENTA",
+      "kind": "variable",
+      "description": "ANSI BG magenta."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_CYAN",
+      "kind": "variable",
+      "description": "ANSI BG cyan."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_WHITE",
+      "kind": "variable",
+      "description": "ANSI BG white."
+    },
+    {
+      "symbol": "fray::logs::ANSI_BG_ORANGE",
+      "kind": "variable",
+      "description": "ANSI BG orange (256-color)."
+    },
+    {
+      "symbol": "fray::logs::DATE_SIZE",
+      "kind": "variable",
+      "description": "Date buffer size."
+    },
+    {
+      "symbol": "fray::logs::TIME_SIZE",
+      "kind": "variable",
+      "description": "Time buffer size."
+    },
+    {
+      "symbol": "fray::logs::MESSAGE_SIZE",
+      "kind": "variable",
+      "description": "Formatted log message buffer size in bytes, including the terminating null byte."
+    },
+    {
+      "symbol": "fray::logs::getDate",
+      "kind": "function",
+      "description": "Formats the current local date for diagnostic output. A compact date helps label records consistently. It reads the system clock and writes year, month, and day into the buffer, like adding a date to a journal page. See [fray::logs::getTime](ref:fray::logs::getTime) for the time format.",
+      "parameters": [
+        {
+          "name": "date",
+          "detail": "Output buffer (>=32 bytes)."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::getTime",
+      "kind": "function",
+      "description": "Formats a local time with milliseconds for a diagnostic line. A precise, consistent time helps correlate nearby log messages. It converts the supplied time point and writes the time fields, like stamping the time on a note. See [fray::logs::printf](ref:fray::logs::printf) for the line formatter that uses it.",
+      "parameters": [
+        {
+          "name": "time",
+          "detail": "Output buffer (>=32 bytes)."
+        },
+        {
+          "name": "now",
+          "detail": "Time point formatted in local time; defaults to the current time."
+        }
+      ]
+    },
+    {
+      "symbol": "fray::logs::getThreadId",
+      "kind": "function",
+      "description": "Supplies a stable logging identifier for the calling thread. Small sequential IDs make thread origins readable without exposing platform thread handles. An atomic counter assigns an ID on the thread's first call and thread-local storage keeps it, like giving each worker a numbered badge. See [fray::logs::printf](ref:fray::logs::printf) for its use in output.",
+      "sections": [
+        {
+          "title": "Return value",
+          "body": "This thread's stable id for the lifetime of the thread."
+        }
+      ]
+    }
+  ]
+}

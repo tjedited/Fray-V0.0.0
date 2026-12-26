@@ -24,7 +24,7 @@ static void testHistoryDomainReset(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "HistoryDomainReset");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -65,7 +65,7 @@ static void testHistoryDomainReset(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "HistoryDomainReset");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -108,7 +108,7 @@ static void testStyleHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "StyleHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -193,7 +193,7 @@ static void testStyleHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "StyleHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -253,7 +253,7 @@ static void testStyleHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "StyleHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -271,7 +271,7 @@ static void testStyleHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "StyleHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -298,7 +298,7 @@ static void testRedoOrdering(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "RedoOrder");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -316,7 +316,7 @@ static void testRedoOrdering(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "RedoOrder");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -379,7 +379,7 @@ static void testApplicationHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "HistoryApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -454,7 +454,7 @@ static void testApplicationHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "HistoryApplication");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -488,7 +488,7 @@ static void testPreferenceHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "PreferenceHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -570,7 +570,7 @@ static void testPreferenceHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "PreferenceHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -611,7 +611,7 @@ static void testApplicationWorkspaceHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "WorkspaceHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -678,7 +678,7 @@ static void testApplicationWorkspaceHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "WorkspaceHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -727,7 +727,7 @@ static void testApplicationStyleWorkbenchHistory(
             fray::threads::ThreadManager appThreads;
             fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads, "LinkedStyleWorkbench");
-            app.setLogManager(logManager);
+            app.setTestLogManager(logManager);
             app.setApplicationStateFolder(directory);
             assert(app.init() == fray::errors::NONE);
             assert(app.openApplicationState() == fray::errors::NONE);
@@ -828,7 +828,7 @@ static void testApplicationStyleWorkbenchHistory(
             fray::threads::ThreadManager appThreads;
             fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
             fray::FrayManager app(appThreads, "LinkedStyleWorkbench");
-            app.setLogManager(logManager);
+            app.setTestLogManager(logManager);
             app.setApplicationStateFolder(directory);
             assert(app.init() == fray::errors::NONE);
             assert(app.openApplicationState() == fray::errors::NONE);
@@ -845,7 +845,7 @@ static void testApplicationStyleWorkbenchHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "WorkbenchHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -908,7 +908,7 @@ static void testApplicationStyleWorkbenchHistory(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads, "WorkbenchHistory");
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         app.setApplicationStateFolder(directory);
         assert(app.init() == fray::errors::NONE);
         assert(app.openApplicationState() == fray::errors::NONE);
@@ -935,7 +935,7 @@ static void testApplicationSnapshotKeepsProject(
     fray::threads::ThreadManager appThreads;
     fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(appThreads, "SnapshotApplication");
-    app.setLogManager(logManager);
+    app.setTestLogManager(logManager);
     app.setApplicationStateFolder(directory);
     assert(app.init() == fray::errors::NONE);
     assert(app.openApplicationState() == fray::errors::NONE);
@@ -1143,7 +1143,7 @@ int main(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
@@ -1186,7 +1186,7 @@ int main(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "History").string()) == fray::errors::NONE);
         auto history = app.project("History").history();
@@ -1208,7 +1208,7 @@ int main(
         fray::threads::ThreadManager appThreads;
         fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
         fray::FrayManager app(appThreads);
-        app.setLogManager(logManager);
+        app.setTestLogManager(logManager);
         assert(app.init() == fray::errors::NONE);
         assert(openProjectForTest(app, (root / "Renamed").string()) == fray::errors::NONE);
         assert(app.project("Renamed").id().size() == 32);

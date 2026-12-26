@@ -39,22 +39,19 @@ F_err main(
         return err;
     }
 
-    fray::logs::LogManager& logs = fray::logs::LogManager::instance(); // d'Artagnan
-    logs.enableCapture();
-    fray::logs::engineSession("Fray");
+    fray::logs::enableCapture();
+    fray::logs::setApplicationFolder(std::filesystem::path(programPath) / "logs");
+    fray::logs::engineSession("Yeet");
     fray::logs::engineInfo("Starting Engine.");
 
     fray::threads::ThreadManager threads; // Athos
     fray::FrayManager app;                // Porthos
     fray::ipc::IPCManager ipc;            // Aramis
 
-    logs.setApplicationFolder(std::filesystem::path(programPath) / "logs");
-
     app.setApplicationStateFolder(programPath);
     app.setStartupFontReader(fray::fonts::installedFamilies);
     app.setThreadManager(threads);
     app.setIPCManager(ipc);
-    app.setLogManager(logs);
 
     ipc.setThreadManager(threads);
     ipc.setFrayManager(app);

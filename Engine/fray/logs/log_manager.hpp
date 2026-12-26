@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -20,13 +19,113 @@
 #include <vector>
 
 #include "../thread_manager.hpp"
-#include "log_api.hpp"
+#include "log.hpp"
 #include "log_store.hpp"
 
 namespace fray
 {
     namespace logs
     {
+        using LogRecorder = std::function<F_void(
+            const F_char *process,
+            const F_char *level,
+            F_long thread,
+            const LogSource& source,
+            const F_char *text,
+            F_ulonglong arrivedUs,
+            F_bool consoleVisible)>;
+
+        inline LogSource& currentLogSource()
+        {
+            thread_local LogSource source;
+            return source;
+        }
+
+        class LogScope
+        {
+            private:
+                LogSource _previous;
+
+            public:
+                explicit LogScope(
+                    LogSource source)
+                    : _previous(currentLogSource())
+                {
+                    currentLogSource() = std::move(source);
+                }
+
+                LogScope(
+                    const LogScope &) = delete;
+
+                LogScope& operator=(
+                    const LogScope &) = delete;
+
+                ~LogScope()
+                {
+                    currentLogSource() = std::move(_previous);
+                }
+        };
+
+        inline F_bool &captureSuppressed()
+        {
+            thread_local F_bool suppressed = false;
+            return suppressed;
+        }
+
+        class CaptureSuppression
+        {
+            private:
+                F_bool _previous;
+
+            public:
+                CaptureSuppression()
+                    : _previous(captureSuppressed())
+                {
+                    captureSuppressed() = true;
+                }
+
+                CaptureSuppression(
+                    const CaptureSuppression &) = delete;
+
+                CaptureSuppression &operator=(
+                    const CaptureSuppression &) = delete;
+
+                ~CaptureSuppression()
+                {
+                    captureSuppressed() = _previous;
+                }
+        };
+
+        inline F_bool &consoleSuppressed()
+        {
+            thread_local F_bool suppressed = false;
+            return suppressed;
+        }
+
+        class ConsoleSuppression
+        {
+            private:
+                F_bool _previous;
+
+            public:
+                ConsoleSuppression()
+                    : _previous(consoleSuppressed())
+                {
+                    consoleSuppressed() = true;
+                }
+
+                ConsoleSuppression(
+                    const ConsoleSuppression &) = delete;
+
+                ConsoleSuppression &operator=(
+                    const ConsoleSuppression &) = delete;
+
+                ~ConsoleSuppression()
+                {
+                    consoleSuppressed() = _previous;
+                }
+        };
+
         class LogManager
         {
             struct CapturedLog
@@ -55,7 +154,6 @@ namespace fray
                 std::function<F_void()> deferredClose;
             };
 
-            std::mutex _outputMutex;
             std::mutex _captureMutex;
             std::vector<CapturedLog> _pendingStartupLogs;
             LogRecorder _recorder;
@@ -169,43 +267,6 @@ namespace fray
                 _sourceRoutes.clear();
             }
 
-            F_void write(
-                const F_char *PID,
-                const F_char *PIDColor,
-                const F_char *level,
-                const F_char *levelColor,
-                const F_char *message)
-            {
-                F_timeBuffer time;
-                getTime(time);
-                const F_long thread = getThreadId();
-
-                std::string line = "[";
-                line += time;
-                line += "] [T";
-                line += std::to_string(thread);
-                line += "] [";
-                line += PIDColor;
-                line += PID;
-                line += ANSI_RESET;
-                line += "] [";
-                line += levelColor;
-                line += level;
-                line += ANSI_RESET;
-                line += "] ";
-                line += message;
-                line += '\n';
-
-                {
-                    std::lock_guard<std::mutex> lock(_outputMutex);
-                    std::fwrite(line.data(), 1, line.size(), stdout);
-                    std::fflush(stdout);
-                }
-
-                if (!captureSuppressed())
-                    captureLog(PID, level, thread, currentLogSource(), message, !consoleSuppressed());
-            }
-
             F_void attach(
                 LogRecorder recorder)
             {
@@ -244,31 +305,33 @@ namespace fray
                     _recorder = nullptr;
                 }
                 if (pendingStartupLogCount > 0)
-                    engineError(
+                {
+                    stdoutError(
                         "%s Pending startup logs: %zu.",
                         fray::errors::description(fray::errors::FAILED_STORE_STARTUP_LOGS),
                         pendingStartupLogCount);
+                }
             }
 
-        private:
             F_void captureLog(
                 const F_char *process,
                 const F_char *level,
                 F_long thread,
-                const LogSource& source,
-                const F_char *message,
-                F_bool consoleVisible)
+                const F_char *message)
             {
+                if (captureSuppressed())
+                    return;
+
                 const auto now = std::chrono::system_clock::now().time_since_epoch();
                 CapturedLog entry{
                     process,
                     level,
                     thread,
-                    source,
+                    currentLogSource(),
                     message,
                     static_cast<F_ulonglong>(
                         std::chrono::duration_cast<std::chrono::microseconds>(now).count()),
-                    consoleVisible};
+                    !consoleSuppressed()};
                 LogRecorder recorder;
                 {
                     std::lock_guard<std::mutex> lock(_captureMutex);
@@ -292,7 +355,6 @@ namespace fray
                     entry.consoleVisible);
             }
 
-        public:
             F_void start(
                 threads::ThreadManager& threads)
             {
@@ -334,10 +396,9 @@ namespace fray
                 const auto completed = [queue = _queue, task = std::move(task), remaining]
                 {
                     if (remaining->fetch_sub(1) == 1 && !queue->post(task))
-                        std::fprintf(
-                            stderr,
+                        stdoutError(
                             "Cannot queue log page request: "
-                            "application log worker is shutting down.\n");
+                            "application log worker is shutting down.");
                 };
                 {
                     std::lock_guard<std::mutex> lock(_sourceMutex);
@@ -349,10 +410,9 @@ namespace fray
                         ++*remaining;
                         if (!route.second->queue->post(completed))
                         {
-                            std::fprintf(
-                                stderr,
+                            stdoutError(
                                 "Cannot queue source log history barrier: "
-                                "worker is shutting down.\n");
+                                "worker is shutting down.");
                             completed();
                         }
                     }
@@ -394,7 +454,7 @@ namespace fray
                         }
                         catch (const std::exception& error)
                         {
-                            std::fprintf(stderr, "Cannot discard opening logs: %s\n", error.what());
+                            stdoutError("Cannot discard opening logs: %s", error.what());
                         }
                         for (const auto& entry : state->duringOpening)
                         {
@@ -407,19 +467,17 @@ namespace fray
                             }
                             catch (const std::exception& error)
                             {
-                                std::fprintf(
-                                    stderr,
-                                    "Cannot store buffered source log: %s\n",
+                                stdoutError(
+                                    "Cannot store buffered source log: %s",
                                     error.what());
                             }
                         }
                         state->duringOpening.clear();
                         state->opening = false;
                     }))
-                        std::fprintf(
-                            stderr,
+                        stdoutError(
                             "Cannot release buffered source logs: "
-                            "source log worker is shutting down.\n");
+                            "source log worker is shutting down.");
                     throw;
                 }
                 if (!state->queue->post([this, state]
@@ -432,19 +490,17 @@ namespace fray
                         }
                         catch (const std::exception& error)
                         {
-                            std::fprintf(
-                                stderr,
-                                "Cannot store buffered source log: %s\n",
+                            stdoutError(
+                                "Cannot store buffered source log: %s",
                                 error.what());
                         }
                     }
                     state->duringOpening.clear();
                     state->opening = false;
                 }))
-                    std::fprintf(
-                        stderr,
+                    stdoutError(
                         "Cannot release buffered source logs: "
-                        "source log worker is shutting down.\n");
+                        "source log worker is shutting down.");
             }
 
             F_void retireSource(
@@ -516,7 +572,7 @@ namespace fray
                     }
                     catch (const std::exception& error)
                     {
-                        std::fprintf(stderr, "Cannot close source log: %s\n", error.what());
+                        stdoutError("Cannot close source log: %s", error.what());
                         closeResult = errors::FAILED_CLOSE_STORE;
                     }
                     if (closeResult != errors::NONE)
@@ -567,7 +623,7 @@ namespace fray
                 }
                 catch (const std::exception& error)
                 {
-                    std::fprintf(stderr, "Cannot suspend source log: %s\n", error.what());
+                    stdoutError("Cannot suspend source log: %s", error.what());
                     result = errors::FAILED_CLOSE_STORE;
                 }
                 if (result != errors::NONE)
@@ -587,9 +643,8 @@ namespace fray
                 }
                 catch (const std::exception& error)
                 {
-                    std::fprintf(
-                        stderr,
-                        "Cannot resume source log after relocation: %s\n",
+                    stdoutError(
+                        "Cannot resume source log after relocation: %s",
                         error.what());
                     result = errors::FAILED_OPEN_STORE;
                 }
@@ -604,9 +659,8 @@ namespace fray
                     }
                     catch (const std::exception& error)
                     {
-                        std::fprintf(
-                            stderr,
-                            "Cannot store log entry after relocation: %s\n",
+                        stdoutError(
+                            "Cannot store log entry after relocation: %s",
                             error.what());
                         result = errors::GENERAL;
                     }
@@ -644,22 +698,18 @@ namespace fray
                             else
                                 _store.persist(entry);
                         }))
-                            std::fprintf(
-                                stderr,
+                            stdoutError(
                                 "Cannot queue source log entry: "
-                                "source log worker is shutting down.\n");
+                                "source log worker is shutting down.");
                         return;
                     }
                 }
                 if (!_queue->post([this, entry] { _store.persistApplication(entry); }))
-                    std::fprintf(
-                        stderr,
-                        "Cannot queue log entry: application log worker is shutting down.\n");
+                    stdoutError(
+                        "Cannot queue log entry: application log worker is shutting down.");
             }
         };
     }
 }
-
-#include "log_functions.hpp"
 
 #endif

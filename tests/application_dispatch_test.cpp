@@ -37,7 +37,7 @@ int main(
     fray::threads::ThreadManager threads;
     fray::logs::LogManager logManager(fray::logs::LogManager::Capture::disabled);
     fray::FrayManager app(threads);
-    app.setLogManager(logManager);
+    app.setTestLogManager(logManager);
     auto ipc = std::make_unique<fray::ipc::IPCManager>(threads, app);
     app.setIPCManager(*ipc);
     app.setApplicationStateFolder(fs::current_path());

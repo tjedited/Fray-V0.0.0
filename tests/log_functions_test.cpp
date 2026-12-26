@@ -50,13 +50,13 @@ int main()
 
     std::vector<std::string> messages;
     std::vector<std::string> events;
-    auto& logManager = fray::logs::LogManager::instance();
-    logManager.enableCapture();
-    logManager.attach([&messages, &events](
+    auto& logFunctions = fray::logs::LogFunctions::instance();
+    logFunctions.enableCapture();
+    logFunctions.attach([&messages, &events](
         const F_char *,
         const F_char *level,
         F_long,
-        const std::string &,
+        const fray::logs::LogSource&,
         const F_char *message,
         F_ulonglong,
         F_bool)
@@ -195,7 +195,7 @@ int main()
     assert(calls == 8 && contexts == 2 && handlerExpressions == 4 && handlersCalled == 4 && continued == 6);
     assert((events == std::vector<std::string>{"ERR", "handler", "ERR", "handler",
                                                "WRN", "handler", "WRN", "handler"}));
-    logManager.detach();
+    logFunctions.detach();
 
     const char *description = fray::errors::description(fray::errors::FAILED_OPEN_STORE);
     const std::string expectedDescription = description;
