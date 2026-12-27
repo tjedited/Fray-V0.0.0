@@ -6,7 +6,7 @@
   background: transparent;
   border: 1px solid #555;
   border-radius: 8px;
-  padding: 4px 6px;
+  padding: 4px 8px;
   font: inherit;
   cursor: pointer;
 }
@@ -50,6 +50,11 @@
   border-bottom: 1px solid currentColor;
   transform: translateY(-2px) rotate(45deg);
   pointer-events: none;
+}
+
+/* Reserve space for the corners extending beyond the rotated 7px indicator. */
+.fray-native-dropdown > .fray-native-menu-indicator {
+  margin-inline: 1.45px;
 }
 
 .fray-native-dropdown[aria-expanded="true"] .fray-native-menu-indicator,

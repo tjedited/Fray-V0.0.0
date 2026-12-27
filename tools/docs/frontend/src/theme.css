@@ -10,7 +10,7 @@
 .reference-filter select:disabled{color:var(--quiet);cursor:not-allowed}
 .reference-filter-control svg{position:absolute;right:11px;color:var(--quiet);pointer-events:none;transform:rotate(90deg)}
 
-h1,h2,h3,h4,h5,h6{font-family:dita,sans-serif;font-weight:700}
+h1,h2,h3,h4,h5,h6{font-family:nunito,sans-serif;font-weight:700}
 h1{text-transform:uppercase}
 .reference-title{font-size:clamp(25px,2.4vw,32px);line-height:1.15}
 .doc-section>h2,.section-heading>h2{font-size:15px;font-weight:700;text-transform:capitalize;letter-spacing:0}

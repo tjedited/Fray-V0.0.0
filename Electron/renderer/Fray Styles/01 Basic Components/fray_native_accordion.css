@@ -3,14 +3,18 @@
   background: transparent;
   margin: 0 0 8px;
   --fray-accordion-title-min-height: calc(12px * 1.35 + 18px);
-  --fray-accordion-title-padding: 8px 1px;
+  --fray-accordion-title-padding: 8px 8px;
   --fray-accordion-title-radius: 8px;
   --fray-accordion-title-weight: 600;
   --fray-accordion-title-color: inherit;
   --fray-accordion-title-background: transparent;
   --fray-accordion-icon-color: rgb(255 255 255 / 55%);
   --fray-accordion-icon-size: 16px;
-  --fray-accordion-content-padding: 0 0 0 calc(5px + var(--fray-accordion-icon-size, 16px));
+  --fray-accordion-content-padding: 0 0 0 calc(12px + var(--fray-accordion-icon-size, 16px));
+}
+
+.fray-native-accordion:where(:not([data-fray-custom]))[data-fray-variant="fray-accordion-default"]:has(> .fray-native-accordion-heading > button:hover:not(:disabled)) {
+  --fray-accordion-title-background: rgb(255 255 255 / 8%);
 }
 
 .fray-native-accordion-title {
@@ -20,7 +24,7 @@
   gap: 4px;
   width: 100%;
   min-height: var(--fray-accordion-title-min-height, calc(12px * 1.35 + 18px));
-  padding: var(--fray-accordion-title-padding, 8px 1px);
+  padding: var(--fray-accordion-title-padding, 8px 8px);
   border: 0;
   border-radius: var(--fray-accordion-title-radius, 8px);
   color: var(--fray-accordion-title-color, inherit);

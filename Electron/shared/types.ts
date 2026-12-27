@@ -200,15 +200,19 @@ export interface FrayBridge {
     colorMenu?: { id: string; format: 'rgb' | 'hsl' }): void;
   /** Subscribes to independent property menu actions. @param handler Menu action listener. @returns Unsubscribe function. */
   onStylePropertyMenuAction(handler: (id: string, action: 'paste' | 'select-all' | 'toggle-css' | 'reset', text: string) => void): () => void;
-  /** Opens a native list menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether the target is empty. @param canCreateSlot Whether slots can be inserted. */
-  showDragDropListMenu(id: string, canDelete: boolean, canCreateItem: boolean, canCreateSlot: boolean): void;
+  /** Opens a native list menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether the target is empty. @param canCreateSlot Whether slots can be inserted. @param insertKind Item kind for insertion actions, or null when unavailable. */
+  showDragDropListMenu(id: string, canDelete: boolean, canCreateItem: boolean, canCreateSlot: boolean,
+    insertKind: 'item' | 'layer' | null): void;
   /** Receives independently addressed list actions. @param handler Action listener. @returns Listener cleanup. */
-  onDragDropListMenuAction(handler: (id: string, action: 'delete' | 'select-all' | 'create-item' | 'create-slot') => void): () => void;
+  onDragDropListMenuAction(handler: (id: string, action: DragDropListMenuAction) => void): () => void;
   /** Opens a native color format menu. @param id Color field identity. @param format Current format. */
   showColorFieldFormatMenu(id: string, format: 'rgb' | 'hsl'): void;
   /** Receives independent color format selections. @param handler Selection listener. @returns Listener cleanup. */
   onColorFieldFormat(handler: (id: string, format: 'rgb' | 'hsl') => void): () => void;
 }
+/** Native list actions routed independently to the requesting renderer. */
+export type DragDropListMenuAction =
+  'delete' | 'select-all' | 'create-item' | 'create-slot' | 'insert-before' | 'insert-after';
 /** Prompt input value, dismissal, or error reported by the renderer. */
 export type PromptResult = {
   /** Selected value, or null on dismissal or error. */

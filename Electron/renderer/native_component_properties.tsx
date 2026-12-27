@@ -47,6 +47,20 @@ interface PropertyTarget {
 }
 
 /**
+ * Groups compatible property controls so selected edits cannot cross numeric and color values.
+ * Numeric rules identify scrollable numbers; color and background properties share picker edits.
+ * This keeps unlike controls on separate tracks; see {@link NativeComparisonProperties}.
+ * @param property Property represented by the control.
+ * @returns Its editing kind.
+ */
+function propertyEditKind(property: Property): 'number' | 'color' | 'other' {
+  if (property.rules) return 'number';
+  if (property.name === 'color' || property.name.endsWith('-color') ||
+      property.name === 'background' || property.name === 'background-image') return 'color';
+  return 'other';
+}
+
+/**
  * Identifies a property in one comparison column and interaction state.
  * The key distinguishes duplicate variants and preserves their independent selection.
  * Drawer prefixes distinguish layer properties without inventing new preview identities.
@@ -422,9 +436,9 @@ const spacingGroups = (['padding', 'margin'] as const).map((base) => ({
 }));
 const spacing: readonly Property[] = spacingGroups.flatMap((group) => group.properties);
 const background: readonly Property[] = [
-  'background', 'background-color', 'background-image', 'background-position', 'background-position-x',
+  'background', 'background-image', 'background-position', 'background-position-x',
   'background-position-y', 'background-size', 'background-repeat', 'background-attachment', 'background-origin',
-  'background-clip', 'background-blend-mode',
+  'background-clip', 'background-blend-mode', 'background-color',
 ].map((name) => ({ name, label: name, rules: numericProperties[name] }));
 const borderGroups = [
   { title: 'Physical borders', properties: [
@@ -526,6 +540,7 @@ const keywordOptions = new Map<string, readonly DropdownOption[]>();
  * Presents the components of a shorthand without replacing its authored declaration.
  * Each control writes its own longhand, allowing unknown variables and other components to survive edits.
  * Each component is its own selectable value container, wrapping when space is limited.
+ * Native Text surfaces share editable typography while specialized field styles remain independent.
  * See {@link shorthandParts} for the supported component list.
  * @param props.label Accessible shorthand label.
  * @param props.property Shorthand property name.
@@ -692,7 +707,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
           }
         }}
         onPointerUpCapture={finish} onPointerCancelCapture={finish} onLostPointerCapture={finish}>
-        <div className="style-editor-property-input">
+        <NativeText as="div" className="style-editor-property-input">
         {!cssMode && colorField && draft === undefined ? <NativeColorField label={componentLabel}
           value={value} modes={name === 'background-image' ? ['linear', 'radial', 'conic'] : ['solid']} disabled={disabled}
           keywords={choices} showKeywords={false} implicit={!currentState.declared}
@@ -719,7 +734,7 @@ function ShorthandControls({ label, property, parts, variant, state, disabled, a
             value={draft ?? value} placeholder={unresolved ? 'Unresolved' : 'Not available'} disabled={disabled}
             aria-invalid={draft !== undefined && !!draft && !CSS.supports(name, draft)}
             onChange={(event) => updateDraft(event.target.value)} onBlur={blurDraft} />}
-        </div>
+        </NativeText>
       </NativeContainer>;
     })}
   </div>;
@@ -784,6 +799,9 @@ export interface ComponentPropertyScope {
   id: string;
   names: readonly string[];
   selectedColumns: ReadonlySet<string>;
+  rowSelected: boolean;
+  /** Releases the parent selection and reports whether it changed. */
+  onPropertySelection: () => boolean;
   apply: (updates: readonly ComponentPropertyUpdate[], gesture?: symbol, source?: ComponentPropertyUpdate) => void;
 }
 
@@ -935,6 +953,7 @@ export function NativeComponentProperties({ variants, hub, builtins, component, 
  * Comparison columns need the same rows while reading and editing their own registries and states.
  * It keeps drafts keyed by column and selection, like separate notes alongside a common property list.
  * Editing an input selects its value while preserving any selection that already includes it.
+ * Value editors inherit native Text typography so changing the Text card also updates the editing surface.
  * See {@link NativeComponentProperties} for the single-component adapter.
  * @param props.columns Independent component and variation selections.
  * @param props.hasAnyDraft Whether raw CSS contains an unfinished draft.
@@ -980,11 +999,20 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const [nameError, setNameError] = useState('');
   const [modes, setModes] = useState<ReadonlyMap<string, 'css' | 'graphical'>>(new Map());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const scopeSelection = propertyScope ? JSON.stringify([propertyScope.id, [...propertyScope.selectedColumns].sort(),
-    columns.map((column) => [column.id, column.component, column.variant.id, column.state])]) : '';
+  const explicitRows = useRef<ReadonlySet<string>>(new Set());
+  const preservePropertySelection = useRef(false);
+  const scopeSelection = propertyScope ? JSON.stringify([propertyScope.id, propertyScope.rowSelected, [...propertyScope.selectedColumns].sort(),
+    columns.map((column) => [column.id, column.component, column.variant.id, column.state, column.empty])]) : '';
   useLayoutEffect(() => {
-    if (propertyScope) setSelected(new Set(columns.flatMap((column) => !column.empty && propertyScope.selectedColumns.has(column.id)
-      ? propertyScope.names.map((name) => propertyKey(column, name)) : [])));
+    if (propertyScope) {
+      if (preservePropertySelection.current) {
+        preservePropertySelection.current = false;
+        return;
+      }
+      explicitRows.current = new Set(propertyScope.rowSelected ? propertyScope.names : []);
+      setSelected(new Set(columns.flatMap((column) => !column.empty && propertyScope.selectedColumns.has(column.id)
+        ? propertyScope.names.map((name) => propertyKey(column, name)) : [])));
+    }
   }, [scopeSelection]);
   const [selectedRows, setSelectedRows] = useState<ReadonlySet<string>>(new Set());
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set());
@@ -1022,7 +1050,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   const selectionAnchor = useRef<string | undefined>(undefined);
   const selectionDrag = useRef<
     { kind: 'cell'; pointerId: number; anchor: string; target: string } |
-    { kind: 'row'; pointerId: number; anchor: string; target: string; baseline: ReadonlySet<string> } | null>(null);
+    { kind: 'row'; pointerId: number; anchor: string; target: string; baseline: ReadonlySet<string>;
+      baselineRows: ReadonlySet<string> } | null>(null);
   const suppressRowClick = useRef(false);
   const propertyPointerEvents = useRef(new WeakSet<PointerEvent>());
   const propertiesRef = useRef<HTMLElement>(null);
@@ -1053,6 +1082,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
      */
     function clearSelection(): void {
       setSelected((previous) => previous.size ? new Set() : previous);
+      explicitRows.current = new Set();
       selectionAnchor.current = undefined;
       selectionDrag.current = null;
     }
@@ -1063,6 +1093,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       if (event.target instanceof Element && propertiesRef.current?.contains(event.target)) {
         if (event.target.closest('.style-editor-property-row')?.closest('.style-editor-native-properties') === propertiesRef.current) return;
       }
+      if (propertyScope && event.target instanceof Element &&
+          event.target.closest('.fray-drag-list-row > .fray-drag-list-line')?.closest('.style-editor-background-list') ===
+            propertiesRef.current?.closest('.style-editor-background-list')) return;
       pendingOutside = window.setTimeout(() => {
         pendingOutside = undefined;
         if (propertyPointerEvents.current.has(event)) return;
@@ -1107,7 +1140,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }, [component, resetSignal, setDrafts]);
   /**
    * Derives whole-property selections from the currently displayed cells.
-   * A full row needs the same presentation regardless of how its cells were selected.
+   * Empty layer slots prevent automatic promotion unless the user selected the row itself.
    * This counts visible squares after layout; see {@link displayedKeys}.
    */
   function reconcileRows(): void {
@@ -1116,7 +1149,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     for (const row of rows) {
       const cells = Array.from(row.querySelectorAll<HTMLElement>('[data-property-key]'))
         .filter((cell) => cell.getClientRects().length > 0 && !cell.closest('[inert]'));
-      if (cells.length && cells.every((cell) => cell.dataset.selected === 'true') && row.dataset.propertyName)
+      const empty = Array.from(row.querySelectorAll<HTMLElement>('[aria-label="Empty background slot"]'))
+        .some((slot) => slot.getClientRects().length > 0 && !slot.closest('[inert]'));
+      if (cells.length && cells.every((cell) => cell.dataset.selected === 'true') && row.dataset.propertyName &&
+          (!empty || explicitRows.current.has(row.dataset.propertyName)))
         complete.add(row.dataset.propertyName);
     }
     setSelectedRows((previous) => previous.size === complete.size && [...previous].every((name) => complete.has(name))
@@ -1246,6 +1282,21 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
+   * Lists property names covered by a whole-row gesture.
+   * This retains explicit row intent when some comparison slots are empty; see {@link propertyRowRange}.
+   * @param from Starting property name.
+   * @param to Ending property name.
+   * @returns Property names in the inclusive range.
+   */
+  function propertyRowsBetween(from: string, to: string): Set<string> {
+    const start = properties.findIndex((property) => property.name === from);
+    const end = properties.findIndex((property) => property.name === to);
+    if (start < 0 || end < 0) return new Set();
+    return new Set(properties.slice(Math.min(start, end), Math.max(start, end) + 1)
+      .map((property) => property.name));
+  }
+
+  /**
    * Reads the selected state's latest authored value or the property's context-independent CSS default.
    * Other states do not supply editing values, even when they affect the preview through the cascade.
    * Current registry snapshots avoid stale edits during successive linked changes.
@@ -1261,6 +1312,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
   }
 
   /**
+   * Releases the parent layer selection when a child property is selected directly.
+   * The new child selection must survive the resulting parent update; see {@link selectCell}.
+   */
+  function beginPropertySelection(): void {
+    if (propertyScope?.onPropertySelection()) preservePropertySelection.current = true;
+  }
+
+  /**
    * Selects a cell using the same single, toggle, and range gestures as the Console.
    * Editing an unselected input selects its cell; an already selected input preserves its peers.
    * This moves a selection marker on the grid; see {@link clickSelection}.
@@ -1269,6 +1328,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
    * @returns Whether the target cell remains selected.
    */
   function selectCell(key: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): boolean {
+    beginPropertySelection();
+    if (event.metaKey || event.ctrlKey) {
+      const target = targets.find((item) => item.key === key);
+      const next = new Set(explicitRows.current);
+      if (target) next.delete(target.parent?.name ?? target.property.name);
+      explicitRows.current = next;
+    } else explicitRows.current = new Set();
     if (event.shiftKey && selectionAnchor.current !== undefined) {
       const range = propertyRange(selectionAnchor.current, key);
       setSelected(range);
@@ -1294,14 +1360,19 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const allKeys = targets.filter((target) => (target.parent?.name ?? target.property.name) === property).map((target) => target.key);
     const keys = allKeys.filter((key) => visible.has(key));
     if (!keys.length) return false;
+    beginPropertySelection();
     const anchorTarget = targets.find((target) => target.key === selectionAnchor.current);
     const anchor = properties.find((candidate) => candidate.name === (anchorTarget?.parent?.name ?? anchorTarget?.property.name));
     if (event.shiftKey && anchor) {
+      explicitRows.current = propertyRowsBetween(anchor.name, property);
       setSelected(propertyRowRange(anchor.name, property));
       return true;
     }
     const toggle = event.metaKey || event.ctrlKey;
     const remove = toggle && allKeys.some((key) => selected.has(key));
+    const nextRows = toggle ? new Set(explicitRows.current) : new Set<string>();
+    if (remove) nextRows.delete(property); else nextRows.add(property);
+    explicitRows.current = nextRows;
     setSelected((previous) => {
       const next = toggle ? new Set(previous) : new Set<string>();
       if (remove) for (const key of allKeys) next.delete(key);
@@ -1354,7 +1425,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
 
   /**
    * Applies an edit to its cell and any displayed linked or selected peers.
-   * Numeric peers keep their proportions; other compatible values match the edit.
+   * Numeric drags add the same delta from the gesture baseline; typed numbers keep proportions.
+   * Selected peers must use the same editing kind, so numeric and color controls stay independent.
    * Like linked dials, changing one moves the rest; see {@link applyBatch}.
    * @param column Edited column.
    * @param property Edited property.
@@ -1367,21 +1439,31 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     if (!source) return apply(column, property, value);
     const displayed = displayedKeys();
     const peers = targets.filter((target) => target.key !== key && displayed.has(target.key) &&
-      ((selected.has(key) && selected.has(target.key)) ||
+      ((selected.has(key) && selected.has(target.key) &&
+        propertyEditKind(source.property) === propertyEditKind(target.property)) ||
         (linked.has(property) && !target.parent && target.property.name === property)));
     const gesture = scrubStart.current?.key === key ? scrubStart.current.token : undefined;
     if (!peers.length && !gesture) return apply(column, property, value);
     try {
       const baseline = scrubStart.current?.key === key ? scrubStart.current.values : undefined;
       const before = baseline?.get(key) ?? targetValue(source);
-      const beforeParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(before, source.property.rules) : before);
       const afterParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(value, source.property.rules) : value);
+      const beforeParts = splitScrubbingText(source.property.rules ? normalizeScrubbingText(before, source.property.rules) : before) ??
+        (gesture && source.property.rules && afterParts ? { number: 0, unit: afterParts.unit } : null);
       const assignments = [{ target: source, value }];
       for (const target of peers) {
         const targetBefore = baseline?.get(target.key) ?? targetValue(target);
         const parts = splitScrubbingText(target.property.rules ? normalizeScrubbingText(targetBefore, target.property.rules) : targetBefore);
         let next = value;
-        if (beforeParts && afterParts && parts && beforeParts.number !== 0 && beforeParts.unit === afterParts.unit) {
+        if (gesture && source.property.rules) {
+          if (!beforeParts || !afterParts || beforeParts.unit !== afterParts.unit || !target.property.rules) continue;
+          const start = parts ?? (propertyKeywordOptions(target.property.name).some((option) => option.value === targetBefore) ||
+            targetBefore === stylePropertyDefault(target.property.name)
+            ? { number: 0, unit: target.property.rules.units[0] ?? '' } : null);
+          if (!start) continue;
+          const number = constrainScrubbingNumber(start.number + afterParts.number - beforeParts.number, target.property.rules);
+          next = formatScrubbingParts({ number, unit: start.unit });
+        } else if (beforeParts && afterParts && parts && beforeParts.number !== 0 && beforeParts.unit === afterParts.unit) {
           const number = parts.number * afterParts.number / beforeParts.number;
           next = formatScrubbingParts({ number: target.property.rules ? constrainScrubbingNumber(number, target.property.rules) : number, unit: parts.unit });
         }
@@ -1634,7 +1716,11 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
     const menu = propertyMenu.current;
     if (!menu || menu.id !== id) return;
     propertyMenu.current = null;
-    if (action === 'select-all') setSelected(displayedKeys());
+    if (action === 'select-all') {
+      beginPropertySelection();
+      explicitRows.current = new Set(properties.map((property) => property.name));
+      setSelected(displayedKeys());
+    }
     else if (action === 'paste') pasteProperties(text, menu.keys);
     else if (action === 'reset') {
       if (menu.canReset) resetProperties(menu.resetTargets);
@@ -1701,6 +1787,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
           setSelected((previous) => previous.size ? new Set() : previous);
+          explicitRows.current = new Set();
           selectionAnchor.current = undefined;
         }
       }}
@@ -1714,12 +1801,14 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           const property = row && event.currentTarget.contains(row) ? row.dataset.propertyName : undefined;
           if (!property || property === drag.target) return;
           drag.target = property;
+          explicitRows.current = new Set([...drag.baselineRows, ...propertyRowsBetween(drag.anchor, property)]);
           setSelected(new Set([...drag.baseline, ...propertyRowRange(drag.anchor, property)]));
         } else {
           const cell = hit?.closest<HTMLElement>('[data-property-key]');
           const key = cell && event.currentTarget.contains(cell) ? cell.dataset.propertyKey : undefined;
           if (!key || key === drag.target || !visibleTargets.includes(key)) return;
           drag.target = key;
+          explicitRows.current = new Set();
           setSelected(propertyRange(drag.anchor, key));
         }
       }}
@@ -1727,6 +1816,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         if (event.key === 'Escape' && !event.defaultPrevented &&
             !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
           setSelected(new Set());
+          explicitRows.current = new Set();
           selectionAnchor.current = undefined;
           selectionDrag.current = null;
           event.currentTarget.focus({ preventScroll: true });
@@ -1762,6 +1852,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           if (!window.frayBridge) throw new Error('Native property menu is unavailable: renderer bridge is missing.');
           const preserve = cell ? selected.has(key) : rowKeys.every((rowKey) => selected.has(rowKey));
           const chosen = preserve ? selected : new Set(cell ? [key] : rowKeys);
+          if (!preserve) beginPropertySelection();
+          if (!preserve) explicitRows.current = new Set(!cell && property ? [property] : []);
           setSelected(chosen);
           if (!preserve) {
             selectionAnchor.current = key;
@@ -1864,6 +1956,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
         </form>
       )}
       {error && <p className="style-editor-error" role="alert">{error}</p>}
+      {category === 'Background' && backgroundEditor}
       {(category === 'Dimensions' ? dimensionGroups :
         category === 'Padding and margin' || category === 'Borders'
         ? (category === 'Borders' ? borderGroups : spacingGroups).map((group) => ({ ...group,
@@ -1887,12 +1980,13 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             event.preventDefault();
             suppressRowClick.current = !!button;
             const additive = event.shiftKey || event.metaKey || event.ctrlKey;
-            const preserve = additive || targets.some((target) =>
-              (target.parent?.name ?? target.property.name) === property.name && selected.has(target.key));
+            const preserve = additive || (!propertyScope?.selectedColumns.size && targets.some((target) =>
+              (target.parent?.name ?? target.property.name) === property.name && selected.has(target.key)));
             const baseline = preserve ? new Set(selected) : new Set<string>();
+            const baselineRows = preserve ? new Set(explicitRows.current) : new Set<string>();
             const remainsSelected = selectRow(property.name, event);
             selectionDrag.current = event.shiftKey || event.metaKey || event.ctrlKey ? null :
-              { kind: 'row', pointerId: event.pointerId, anchor: property.name, target: property.name, baseline };
+              { kind: 'row', pointerId: event.pointerId, anchor: property.name, target: property.name, baseline, baselineRows };
             (remainsSelected ? event.currentTarget.querySelector<HTMLElement>('.style-editor-property-name') :
               propertiesRef.current)?.focus({ preventScroll: true });
           }}
@@ -1922,8 +2016,9 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
           <div className="style-editor-property-values"
             style={{ gridTemplateColumns: `repeat(${Math.max(1, columns.filter((column) => column.visible !== false).length)}, minmax(0, 1fr))` }}>
             {columns.map((column) => {
-              if (column.empty) return <div key={column.id} className="style-editor-short-wide-row"
-                data-comparison-visible={column.visible} data-column-id={column.id} aria-label="Empty background slot" />;
+              if (column.empty) return <div key={column.id} className="style-editor-short-wide-row style-editor-empty-background-slot"
+                data-active={column.active} data-comparison-visible={column.visible} data-column-id={column.id}
+                aria-label="Empty background slot" />;
               const { variant, state, hub } = column;
               const key = propertyKey(column, property.name);
               const explicitValue = variantDeclarationValue(variant.styles[state], property.name);
@@ -1989,6 +2084,10 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
               const canVisualize = !drafts.has(key) && !!(numeric || scrollableParts || colorField ||
                 (property.rules && (keyword || implicit || unresolved)) || emptyNumeric);
               const label = `${variant.name} ${property.name}`;
+              const installedFonts = property.name === 'font-family' ? fonts : [];
+              const fontDraft = drafts.get(key);
+              const invalidFont = fontDraft !== undefined && !installedFonts.some((font) =>
+                font.toLocaleLowerCase() === fontDraft.trim().toLocaleLowerCase());
               /**
                * Applies CSS text or a chosen keyword while preserving a custom color.
                * Linked cells share the existing edit path like neighboring cards; see {@link editText}.
@@ -2003,7 +2102,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                 <NativeContainer className={`style-editor-property-value${implicit ? ' is-inherited' : ''}`} key={column.id}
                   data-active={column.active} data-comparison-visible={column.visible} onMouseEnter={column.onPreview}
                   data-color-fill={graphical && canVisualize && colorField ? '' : undefined}
-                  data-autocomplete-fill={!graphical || unresolved ? '' : undefined}
+                  data-autocomplete-fill={!graphical || unresolved || property.name === 'font-family' ? '' : undefined}
                   data-segmented-fill={segmentedControl ? '' : undefined}
                   data-unresolved={unresolved || undefined}
                   data-selected={selected.has(key)} data-property-key={key} data-property-mode={graphical ? 'graphical' : 'css'}
@@ -2039,7 +2138,8 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                     try {
                       const displayed = displayedKeys();
                       const peers = targets.filter((target) => displayed.has(target.key) && (target.key === key ||
-                        (selected.has(key) && selected.has(target.key)) ||
+                        (selected.has(key) && selected.has(target.key) &&
+                          propertyEditKind(property) === propertyEditKind(target.property)) ||
                         (linked.has(property.name) && !target.parent && target.property.name === property.name)));
                       scrubStart.current = { key, values: new Map(peers.map((target) => [target.key, targetValue(target)])),
                         token: Symbol(), pointerId: event.pointerId };
@@ -2074,7 +2174,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                       selectCell(key, event);
                     }
                   }}>
-                    <div className="style-editor-property-input">
+                    <NativeText as="div" className="style-editor-property-input">
                       {segmentedControl ? (
                         <NativeSegmentedControl label={label} value={value} widthMode="fill" disabled={disabled}
                           options={[{ value: 'border-box', label: 'border-box' }, { value: 'content-box', label: 'content-box' }]}
@@ -2143,29 +2243,29 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                             }}
                             onValueChange={(next) => { applyLinked(column, property.name, `blur(${next})`); }} />
                       ) : graphical && property.name === 'font-family' ? (
-                        <span className="style-editor-keyword-control"><NativeAutocomplete label={label} widthMode="fill"
+                        <NativeAutocomplete label={label} widthMode="fill"
                           value={drafts.has(key) ? value : fontDisplay}
-                          options={fonts.filter((font) => !choices.some((option) => option.value.toLowerCase() === font.toLowerCase()))} disabled={disabled}
+                          options={installedFonts} disabled={disabled} preserveInputWhileFocused
                           className="style-editor-property-font-input"
-                          invalid={invalid} placeholder={unresolved ? 'Unresolved' : 'No value shown'}
+                          invalid={invalidFont} placeholder={unresolved ? 'Unresolved' : 'No value shown'}
                           onChange={(next) => {
-                            if (!drafts.has(key) && value !== fontDisplay && next && !/^\s*['"]/.test(next) &&
-                                (!next.includes(',') || fontDisplay.includes(',')) &&
-                                !choices.some((option) => option.value === next.trim())) {
-                              if (applyLinked(column, property.name, cssFontFamily(next)))
-                                setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
-                            } else editText(key, column, property.name, next, false);
+                            const match = installedFonts.find((font) =>
+                              font.toLocaleLowerCase() === next.trim().toLocaleLowerCase());
+                            if (match && applyLinked(column, property.name, cssFontFamily(match)))
+                              setDrafts((previous) => { const updated = new Map(previous); updated.delete(key); return updated; });
+                            else setDrafts((previous) => new Map(previous).set(key, next));
                           }}
                           onSelect={(family) => {
                             if (applyLinked(column, property.name, cssFontFamily(family)))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }}
                           onBlur={() => {
-                            if (drafts.get(key) === '' && apply(column, property.name, ''))
+                            if (fontDraft === undefined) return;
+                            const match = installedFonts.find((font) =>
+                              font.toLocaleLowerCase() === fontDraft.trim().toLocaleLowerCase());
+                            if (!match || applyLinked(column, property.name, cssFontFamily(match)))
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                            else if (invalid)
-                              setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
-                          }} /></span>
+                          }} />
                       ) : graphical && canVisualize && property.rules ? (
                         <FraySlider key={controlResets.get(key) ?? 0}
                           variant="value" aria-label={label} value={numericValue} rules={property.rules}
@@ -2204,7 +2304,7 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
                               setDrafts((previous) => { const next = new Map(previous); next.delete(key); return next; });
                           }} />
                       )}
-                    </div>
+                    </NativeText>
                 </NativeContainer>
               );
               return <div className="style-editor-short-wide-row" key={column.id} data-comparison-visible={column.visible}
@@ -2230,7 +2330,6 @@ export function NativeComparisonProperties({ columns, hasAnyDraft, drafts, setDr
             return next;
           })}>{rows}</NativeAccordion> : rows;
       })}
-      {category === 'Background' && backgroundEditor}
     </section>
   );
 }

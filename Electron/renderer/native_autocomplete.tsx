@@ -9,6 +9,7 @@ import { NativeContainer } from './native_container';
 import { NativeTextField, type NativeTextFieldVariant } from './native_text_field';
 import { copyNativeMenuTypography, nativeMenuHost, positionNativeMenu } from './native_menu_placement';
 import { useNativeMenuMotion } from './native_menu_motion';
+import { useNativeMenuEdit } from './native_menu_edit';
 import * as log from './log_functions';
 
 /** Controlled text and suggestions for an Autocomplete. */
@@ -62,7 +63,7 @@ const overscan = 6;
  * Displays free-form text alongside a filtered, windowed suggestion list.
  * A portal avoids clipped panels and windowing keeps large font lists responsive.
  * Clicking toggles suggestions while native text selection and typing remain available.
- * Choosing a suggestion is separate so callers can serialize it.
+ * Arrows preview suggestions through the caller's serializer; closing saves the final menu edit.
  * The input and shared list Containers have independently editable appearances.
  * See {@link autocompleteVariantHub} and {@link containerVariantHub}.
  * @param props Text, suggestions, callbacks, and variant.
@@ -94,6 +95,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
   const displayedValue = preserveInputWhileFocused && focused ? typedValue : value;
   const [view, setView] = React.useState({ top: 0, height: 240, rowHeight: 28, paddingTop: 0 });
   const visible = open && !disabled;
+  const preview = useNativeMenuEdit(visible);
   const shown = useNativeMenuMotion(input, list, visible, widthMode, options, displayedValue || placeholder || '', 240, true);
   const matches = React.useMemo(() => {
     const needle = query.trim().replace(/^["']/, '').toLocaleLowerCase();
@@ -168,7 +170,7 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
         delete field.dataset.menuRowRight;
       }
     };
-  }, [shown, matches.length, snapshot, containers, previewState]);
+  }, [shown, matches.length, snapshot, containers, previewState, invalid]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -181,25 +183,49 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     return () => document.removeEventListener('pointerdown', outside);
   }, [visible]);
 
-  /** Opens all suggestions without replacing the existing text. */
+  React.useLayoutEffect(() => {
+    const menu = list.current;
+    if (!visible || !menu || active < 0 || active >= matches.length) return;
+    /** Reveals the active virtual row as the list unfolds, keeping the panel's scroll position intact. */
+    function reveal(): void {
+      if (!menu || !menu.clientHeight) return;
+      const top = view.paddingTop + active * view.rowHeight;
+      if (top < menu.scrollTop) menu.scrollTop = top;
+      else if (top + view.rowHeight > menu.scrollTop + menu.clientHeight)
+        menu.scrollTop = top + view.rowHeight - menu.clientHeight;
+      setView((old) => old.top === menu.scrollTop ? old : { ...old, top: menu.scrollTop });
+    }
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [visible, shown, active, matches.length, view.paddingTop, view.rowHeight]);
+
+  /** Opens all suggestions at the current value without replacing the editable text. */
   function show(): void {
     setQuery('');
-    setActive(-1);
+    setActive(options.findIndex((option) =>
+      option.toLocaleLowerCase() === displayedValue.trim().toLocaleLowerCase()));
     setOpen(true);
   }
 
-  /** Selects a suggestion while retaining input focus. @param option Chosen suggestion. */
-  function choose(option: string): void {
+  /**
+   * Previews a suggestion while retaining input focus, optionally closing its menu.
+   * Persistence owners save the final ticket on close; see {@link useNativeMenuEdit}.
+   * @param option Chosen suggestion.
+   * @param close Whether this choice confirms and closes the list.
+   */
+  function choose(option: string, close = true): void {
     if (preserveInputWhileFocused) {
       setTypedValue(option);
       pendingTypedChange.current = true;
     }
-    onSelect(option);
+    preview(() => onSelect(option));
     input.current?.focus();
-    setOpen(false);
+    if (close) setOpen(false);
   }
 
-  /** Navigates or selects suggestions while leaving ordinary text editing intact. @param event Input key event. */
+  /** Previews arrow-key choices while leaving ordinary text editing intact. @param event Input key event. */
   function keyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && visible) { event.preventDefault(); setOpen(false); return; }
@@ -214,15 +240,9 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
     if (!visible) { show(); return; }
     if (!matches.length) return;
     const next = event.key === 'ArrowDown' ? Math.min(matches.length - 1, active + 1) :
-      active < 0 ? matches.length - 1 : Math.max(0, active - 1);
+      active < 0 ? matches.length - 1 : Math.min(matches.length - 1, Math.max(0, active - 1));
     setActive(next);
-    const menu = list.current;
-    if (menu) {
-      const top = view.paddingTop + next * view.rowHeight;
-      if (top < menu.scrollTop) menu.scrollTop = top;
-      else if (top + view.rowHeight > menu.scrollTop + menu.clientHeight) menu.scrollTop = top + view.rowHeight - menu.clientHeight;
-      setView((old) => ({ ...old, top: menu.scrollTop }));
-    }
+    choose(matches[next], false);
   }
 
   const Input = textFieldVariant ? NativeTextField : 'input';
@@ -250,7 +270,8 @@ export function NativeAutocomplete({ label, value, options, onChange, onSelect, 
           setTypedValue(next);
           pendingTypedChange.current = true;
         }
-        onChange(next);
+        if (visible || document.activeElement === event.currentTarget) preview(() => onChange(next));
+        else onChange(next);
         setQuery(next);
         setActive(-1);
         if (list.current) list.current.scrollTop = 0;

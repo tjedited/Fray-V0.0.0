@@ -5,8 +5,8 @@
  * @module
  */
 import React from 'react';
+import { gsap } from 'gsap';
 import { NativeDragDropList, type DragDropListDrop, type DragDropListSelection } from './native_drag_drop_list';
-import { NativeAccordion } from './native_accordion';
 import { NativeComparisonProperties, type ComponentPropertyColumn } from './native_component_properties';
 import { backgroundLayerStackKey, parseBackgroundLayerSlots, reconcileBackgroundLayerSlots,
   type BackgroundLayerSlots } from './background_layer_slots';
@@ -43,6 +43,42 @@ interface StackSource {
   declarations: string;
   base: string;
   error: string;
+}
+
+/**
+ * Animates one layer's property drawer without adding a second accordion heading.
+ * Its visible layer row remains the expansion control, like one card unfolding in place.
+ * @param props Expanded state, accessible panel identity, and layer properties.
+ * @returns An expandable property panel controlled by the layer row.
+ */
+function BackgroundLayerDetails({ expanded, id, children }: {
+  expanded: boolean;
+  id: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const panel = React.useRef<HTMLDivElement>(null);
+  const content = React.useRef<HTMLDivElement>(null);
+  const initialExpanded = React.useRef(expanded);
+  const firstRender = React.useRef(true);
+  React.useLayoutEffect(() => {
+    const element = panel.current;
+    const inner = content.current;
+    if (!element || !inner) return;
+    if (firstRender.current) { firstRender.current = false; return; }
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : .2;
+    gsap.set(element, { overflow: 'hidden' });
+    gsap.to(element, {
+      height: expanded ? inner.offsetHeight : 0,
+      duration, ease: 'power2.out', overwrite: true,
+      onComplete: () => { if (expanded) gsap.set(element, { height: 'auto', overflow: 'visible' }); },
+    });
+    return () => gsap.killTweensOf(element);
+  }, [expanded]);
+  return <div ref={panel} id={id} className="style-editor-background-details"
+    aria-hidden={!expanded} inert={!expanded}
+    style={{ height: initialExpanded.current ? 'auto' : 0, overflow: initialExpanded.current ? 'visible' : 'hidden' }}>
+    <div ref={content} className="style-editor-background-details-content">{children}</div>
+  </div>;
 }
 
 /**
@@ -187,6 +223,52 @@ export function reorderBackgroundLayerBoard(board: BackgroundLayerBoard, cells: 
 }
 
 /**
+ * Inserts a fresh image above or below one preview slot and shifts only that stack.
+ * Other previews retain their shared rows, so the new card fills only the target column.
+ * @param board Current resolved board.
+ * @param cells Visible list coordinates.
+ * @param targetId Slot next to which the layer is inserted.
+ * @param placement Whether to insert before or after the target.
+ * @returns Updated board with a concrete new image layer.
+ */
+export function insertBackgroundLayerBoard(board: BackgroundLayerBoard, cells: readonly BackgroundLayerCell[],
+  targetId: string, placement: 'before' | 'after'): BackgroundLayerBoard {
+  const target = cells.find((cell) => cell.id === targetId);
+  const stacks = boardCells(board);
+  if (!target || !stacks.has(target.key))
+    throw new Error('The background insertion target is no longer available.');
+  const rows = [...board.layout.rows];
+  const index = rows.indexOf(target.rowId);
+  if (index < 0 || !stacks.get(target.key)!.has(target.rowId))
+    throw new Error('The background insertion row is no longer available.');
+  const start = index + (placement === 'after' ? 1 : 0);
+  shiftStack(stacks.get(target.key)!, rows, start, 1, () => crypto.randomUUID());
+  stacks.get(target.key)!.set(rows[start],
+    readBackgroundLayers('background-image:linear-gradient(90deg, #fff, #000)').layers![0]);
+  return finishBoard(board, rows, stacks);
+}
+
+/**
+ * Appends a fresh image to one stack after the final saved row.
+ * Wholly empty rows remain layout metadata and do not create visible placeholder cards.
+ * @param board Current resolved board.
+ * @param key Shared stack identity.
+ * @param createId Stable row identity factory.
+ * @returns Updated board with one new final image.
+ */
+export function appendBackgroundLayerBoard(board: BackgroundLayerBoard, key: string,
+  createId: () => string = () => crypto.randomUUID()): BackgroundLayerBoard {
+  const stacks = boardCells(board);
+  const stack = stacks.get(key);
+  if (!stack) throw new Error('The background append target is no longer available.');
+  const id = createId();
+  if (!id || board.layout.rows.includes(id))
+    throw new Error('Background slot identity is missing or duplicated.');
+  stack.set(id, readBackgroundLayers('background-image:linear-gradient(90deg, #fff, #000)').layers![0]);
+  return finishBoard(board, [...board.layout.rows, id], stacks);
+}
+
+/**
  * Deletes only selected cards, removing a complete shared row when it has no unselected occupant.
  * Hidden or duplicate views cannot cause an unrelated stack's layer to disappear.
  * Empty individual cells remain available; select their entire row to remove a slot.
@@ -267,11 +349,17 @@ export function NativeBackgroundLayers({ columns, drafts, setDrafts, shortWide =
     return { board: { layout, layers }, sources };
   }, [workbench.columns, registry]);
   const visible = columns.filter((column) => column.visible !== false);
+  const visibleKeys = new Set(visible.map((column) =>
+    backgroundLayerStackKey(column.component, column.variant.id, column.state)));
+  const occupiedRows = new Set(model.board.layout.stacks.filter((stack) => visibleKeys.has(stack.key))
+    .flatMap((stack) => [...stack.slots]));
+  const displayedRows = model.board.layout.rows.filter((rowId) => occupiedRows.has(rowId));
   const cells = model.board.layout.rows.flatMap((rowId) => columns.map((column): BackgroundLayerCell => ({
     id: backgroundLayerCellId(rowId, column.id), rowId, columnId: column.id,
     key: backgroundLayerStackKey(column.component, column.variant.id, column.state),
   })));
-  const visibleCells = cells.filter((cell) => visible.some((column) => column.id === cell.columnId));
+  const displayedCells = cells.filter((cell) => displayedRows.includes(cell.rowId));
+  const visibleCells = displayedCells.filter((cell) => visible.some((column) => column.id === cell.columnId));
   const enabled = !!workbench.epoch && !workbench.error && !workbench.recovery;
 
   /** Checks raw and property drafts before changing a stack. @param key Shared stack identity. */
@@ -386,14 +474,23 @@ export function NativeBackgroundLayers({ columns, drafts, setDrafts, shortWide =
     {[...model.sources].filter(([, source]) => source.error).map(([key, source]) =>
       <p key={key} role="status">{source.column.variant.name}: {source.error}</p>)}
     <NativeDragDropList label="Background layers" className="style-editor-background-list"
-      rows={model.board.layout.rows.map((id, index) => ({ id, label: `Layer ${index + 1}` }))}
-      columns={columns.map((column) => ({ id: column.id, label: column.variant.name, visible: column.visible }))}
-      items={cells.map((cell) => ({ ...cell,
+      rows={displayedRows.map((id, index) => ({ id, label: `Layer ${index + 1}` }))}
+      columns={columns.map((column) => ({ id: column.id, label: column.variant.name, visible: column.visible,
+        disabled: !!model.sources.get(backgroundLayerStackKey(column.component, column.variant.id, column.state))?.error ||
+          !column.ready || column.hasDraft(column.variant.id, column.state) }))}
+      items={displayedCells.map((cell) => ({ ...cell,
         empty: !model.board.layout.stacks.find((stack) => stack.key === cell.key)?.slots.includes(cell.rowId),
         disabled: !!model.sources.get(cell.key)?.error || !columns.find((column) => column.id === cell.columnId)?.ready ||
           !!columns.find((column) => column.id === cell.columnId)?.hasDraft(model.sources.get(cell.key)!.column.variant.id, model.sources.get(cell.key)!.column.state),
       }))}
       disabled={!enabled} selection={selection} onSelectionChange={setSelection}
+      itemClassName="style-editor-property-value"
+      expandableRows={new Set(model.board.layout.stacks.flatMap((stack) => stack.slots))}
+      expandedRows={expanded} onRowExpandedChange={(row, open) => setExpanded((previous) => {
+        const next = new Set(previous);
+        if (open) next.add(row); else next.delete(row);
+        return next;
+      })}
       onDelete={(ids) => {
         for (const cell of visibleCells.filter((cell) => ids.includes(cell.id))) guard(cell.key);
         commit(deleteBackgroundLayerCells(model.board, visibleCells, ids));
@@ -403,35 +500,54 @@ export function NativeBackgroundLayers({ columns, drafts, setDrafts, shortWide =
         catch { return false; }
       }}
       onDrop={(drop) => commit(reorderBackgroundLayerBoard(model.board, visibleCells, visible.map((column) => column.id), drop))}
-      onCreateSlot={(columnId, beforeId) => {
-        const rows = [...model.board.layout.rows];
-        const stacks = boardCells(model.board);
-        if (beforeId) {
-          const target = cells.find((cell) => cell.id === beforeId && cell.columnId === columnId);
-          if (!target || !stacks.has(target.key)) throw new Error('The background insertion target is unavailable.');
-          guard(target.key);
-          shiftStack(stacks.get(target.key)!, rows, rows.indexOf(target.rowId), 1, () => crypto.randomUUID());
-        } else extendRows(rows, rows.length + 1, () => crypto.randomUUID());
-        commit(finishBoard(model.board, rows, stacks));
+      insertItemKind="layer"
+      onInsertItem={(targetId, placement) => {
+        const target = displayedCells.find((item) => item.id === targetId);
+        if (!target) throw new Error('The background insertion target is no longer available.');
+        guard(target.key);
+        const board = insertBackgroundLayerBoard(model.board, displayedCells, targetId, placement);
+        commit(board);
+      }}
+      onInsertRow={(targetIds, placement) => {
+        const targets = targetIds.map((id) => visibleCells.find((cell) => cell.id === id));
+        if (!targets.length)
+          throw new Error('The background insertion row is no longer available.');
+        const unique = new Map<string, BackgroundLayerCell>();
+        for (const target of targets) {
+          if (!target) throw new Error('The background insertion row is no longer available.');
+          unique.set(target.key, target);
+        }
+        for (const key of unique.keys()) guard(key);
+        let board: BackgroundLayerBoard = model.board;
+        for (const target of unique.values())
+          board = insertBackgroundLayerBoard(board, displayedCells, target.id, placement);
+        commit(board);
+      }}
+      onAppendItem={(columnId) => {
+        const column = columns.find((item) => item.id === columnId);
+        if (!column) throw new Error('The background append column is no longer available.');
+        const key = backgroundLayerStackKey(column.component, column.variant.id, column.state);
+        guard(key);
+        const board = appendBackgroundLayerBoard(model.board, key);
+        commit(board);
       }}
       onCreateItem={(id) => {
-        const cell = cells.find((item) => item.id === id);
+        const cell = displayedCells.find((item) => item.id === id);
         if (!cell) throw new Error('The background slot is no longer available.');
         guard(cell.key);
         const stacks = boardCells(model.board);
         if (stacks.get(cell.key)!.has(cell.rowId)) throw new Error('The background slot already contains a layer.');
         stacks.get(cell.key)!.set(cell.rowId, readBackgroundLayers('background-image:linear-gradient(90deg, #fff, #000)').layers![0]);
         commit(finishBoard(model.board, model.board.layout.rows, stacks));
-        setExpanded((previous) => new Set(previous).add(cell.rowId));
       }}
       renderItem={(item) => {
         const cell = cells.find((candidate) => candidate.id === item.id)!;
         const index = model.board.layout.stacks.find((stack) => stack.key === cell.key)?.slots.indexOf(cell.rowId) ?? -1;
         const layer = model.board.layers.get(cell.key)?.[index];
         return layer ? <span className="style-editor-background-card" title={layer['background-image']}>
-          {layer['background-image'] === 'none' ? 'None' : layer['background-image']}</span> : null;
+          {layer['background-image'] === 'none' ? '' : layer['background-image']}</span> : null;
       }}
-      renderDetails={(row, selected) => {
+      renderDetails={(row, selected, rowSelected, open, detailsId) => {
         const occupied = columns.filter((column) => model.board.layout.stacks.find((stack) =>
           stack.key === backgroundLayerStackKey(column.component, column.variant.id, column.state))?.slots.includes(row.id));
         if (!occupied.length) return null;
@@ -443,17 +559,23 @@ export function NativeBackgroundLayers({ columns, drafts, setDrafts, shortWide =
             variant: { ...column.variant, styles: { ...column.variant.styles, [column.state]: layer ?
               backgroundLayerProperties.map((name) => `${name}:${layer[name]};`).join('') : '' } } };
         });
-        return <NativeAccordion title={`${row.label} properties`} className="style-editor-background-details"
-          expanded={expanded.has(row.id)} onExpandedChange={(open) => setExpanded((previous) => {
-            const next = new Set(previous); if (open) next.add(row.id); else next.delete(row.id); return next;
-          })}>
+        return <BackgroundLayerDetails id={detailsId} expanded={open}>
           <NativeComparisonProperties columns={drawerColumns} component={columns[0].component} hub={columns[0].hub}
             builtins={columns[0].builtins} ready={enabled} hasAnyDraft={false} drafts={drafts} setDrafts={setDrafts}
             resetSignal={null} comparison shortWide={shortWide} propertyScope={{ id: row.id, names: backgroundLayerProperties,
+              rowSelected,
               selectedColumns: new Set(columns.filter((column) => selected.ids.has(backgroundLayerCellId(row.id, column.id))).map((column) => column.id)),
+              onPropertySelection: () => {
+                const ids = columns.map((column) => backgroundLayerCellId(row.id, column.id));
+                if (!ids.some((id) => selected.ids.has(id))) return false;
+                const remaining = new Set(selection.ids);
+                for (const id of ids) remaining.delete(id);
+                setSelection({ ids: remaining, mode: selection.mode });
+                return true;
+              },
               apply: (updates, gesture, origin) => editProperties(row.id, updates, gesture, origin) }}
             rememberedColors={rememberedColors} onRememberColor={onRememberColor} />
-        </NativeAccordion>;
+        </BackgroundLayerDetails>;
       }} />
   </div>;
 }

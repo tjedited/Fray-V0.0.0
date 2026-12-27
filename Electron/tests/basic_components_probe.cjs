@@ -33,6 +33,66 @@ app.whenReady().then(async () => {
                 row.appendChild(button);
             }
             host.appendChild(row);
+            const layerList = document.createElement('div');
+            layerList.className = 'style-editor-background-list';
+            const layerRow = document.createElement('div');
+            layerRow.className = 'fray-drag-list-line';
+            const layerCell = document.createElement('div');
+            layerCell.className = 'fray-native-container fray-drag-list-item';
+            layerCell.dataset.frayVariant = 'fray-container-default';
+            layerCell.dataset.selected = 'false';
+            layerRow.appendChild(layerCell);
+            const emptyLayerCell = document.createElement('div');
+            emptyLayerCell.className = 'fray-native-container fray-drag-list-item style-editor-property-value';
+            emptyLayerCell.dataset.frayVariant = 'fray-container-default';
+            emptyLayerCell.dataset.selected = 'false';
+            emptyLayerCell.dataset.empty = 'true';
+            const emptyAdd = document.createElement('button');
+            emptyAdd.className = 'fray-drag-list-add';
+            emptyAdd.textContent = '+';
+            emptyLayerCell.appendChild(emptyAdd);
+            layerRow.appendChild(emptyLayerCell);
+            layerList.appendChild(layerRow);
+            const emptyListRow = document.createElement('div');
+            emptyListRow.className = 'fray-drag-list-line fray-drag-list-empty';
+            const emptyListCell = document.createElement('div');
+            emptyListCell.setAttribute('role', 'gridcell');
+            const emptyListAdd = document.createElement('button');
+            emptyListAdd.className = 'fray-drag-list-empty-add';
+            emptyListAdd.textContent = '+';
+            emptyListCell.appendChild(emptyListAdd);
+            emptyListRow.appendChild(emptyListCell);
+            layerList.appendChild(emptyListRow);
+            host.appendChild(layerList);
+            const layerProperties = document.createElement('div');
+            layerProperties.className = 'style-editor-layer-properties';
+            const layerPropertyRow = document.createElement('div');
+            layerPropertyRow.className = 'style-editor-property-line';
+            layerPropertyRow.dataset.rowSelected = 'true';
+            layerProperties.appendChild(layerPropertyRow);
+            host.appendChild(layerProperties);
+            for (const disabled of [false, true]) {
+                const accordion = document.createElement('div');
+                accordion.className = 'fray-native-accordion style-editor-property-group';
+                accordion.dataset.frayVariant = 'fray-accordion-default';
+                const heading = document.createElement('div');
+                heading.className = 'fray-native-accordion-heading';
+                const button = document.createElement('button');
+                button.className = 'fray-native-accordion-title';
+                button.disabled = disabled;
+                heading.appendChild(button);
+                accordion.appendChild(heading);
+                host.appendChild(accordion);
+            }
+            const segments = document.createElement('div');
+            segments.className = 'fray-native-segmented-control';
+            segments.dataset.frayVariant = 'fray-segmented-control-default';
+            for (const checked of [true, false]) {
+                const button = document.createElement('button');
+                button.setAttribute('aria-checked', String(checked));
+                segments.appendChild(button);
+            }
+            host.appendChild(segments);
             document.body.appendChild(host);
         })()`);
         window.webContents.debugger.attach('1.3');
@@ -40,6 +100,150 @@ app.whenReady().then(async () => {
             await window.webContents.debugger.sendCommand('DOM.enable');
             await window.webContents.debugger.sendCommand('CSS.enable');
             const { root } = await window.webContents.debugger.sendCommand('DOM.getDocument');
+            const rowColors = [];
+            for (const selector of ['#axis-link-appearance-probe .style-editor-property-line',
+                '#axis-link-appearance-probe .fray-drag-list-line']) {
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                    nodeId: root.nodeId, selector,
+                });
+                if (!nodeId) throw new Error(`Missing row hover probe: ${selector}`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: ['hover'],
+                });
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                rowColors.push(await window.webContents.executeJavaScript(
+                    `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`,
+                ));
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: [],
+                });
+            }
+            if (rowColors[0] !== rowColors[1] || rowColors[0] === 'rgba(0, 0, 0, 0)')
+                throw new Error(`Layer row hover does not match property row: ${rowColors.join(', ')}`);
+            const emptySelector = '#axis-link-appearance-probe .fray-drag-list-item[data-empty="true"]';
+            const { nodeId: emptyNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: root.nodeId, selector: emptySelector,
+            });
+            if (!emptyNode) throw new Error('Missing empty layer hover probe');
+            const emptyIdle = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector(${JSON.stringify(emptySelector)});
+                return { border: getComputedStyle(cell).borderTopColor,
+                    addOpacity: getComputedStyle(cell.querySelector('.fray-drag-list-add')).opacity };
+            })()`);
+            if (emptyIdle.border !== 'rgba(0, 0, 0, 0)' || emptyIdle.addOpacity !== '0')
+                throw new Error(`Empty layer must remain invisible without hover: ${JSON.stringify(emptyIdle)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: emptyNode, forcedPseudoClasses: ['hover'],
+            });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const emptyHover = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector(${JSON.stringify(emptySelector)});
+                const style = getComputedStyle(cell);
+                return { border: style.borderTopColor, background: style.backgroundColor, shadow: style.boxShadow,
+                    addOpacity: getComputedStyle(cell.querySelector('.fray-drag-list-add')).opacity };
+            })()`);
+            if (emptyHover.border !== 'rgba(255, 255, 255, 0.22)' || emptyHover.background !== 'rgba(0, 0, 0, 0)' ||
+                emptyHover.shadow !== 'none' || emptyHover.addOpacity !== '0.7')
+                throw new Error(`Empty layer hover must show an outline and add button: ${JSON.stringify(emptyHover)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: emptyNode, forcedPseudoClasses: [],
+            });
+            const emptyListSelector = '#axis-link-appearance-probe .fray-drag-list-empty-add';
+            const { nodeId: emptyListNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: root.nodeId, selector: emptyListSelector,
+            });
+            if (!emptyListNode) throw new Error('Missing empty list add probe');
+            for (const pseudo of ['hover', 'focus-visible']) {
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId: emptyListNode, forcedPseudoClasses: [pseudo],
+                });
+                const emptyListAppearance = await window.webContents.executeJavaScript(`(() => {
+                    const button = document.querySelector(${JSON.stringify(emptyListSelector)});
+                    const cell = getComputedStyle(button.parentElement);
+                    return { outline: cell.outlineColor, width: cell.outlineWidth,
+                        addOpacity: getComputedStyle(button).opacity };
+                })()`);
+                if (emptyListAppearance.outline !== 'rgba(255, 255, 255, 0.22)' ||
+                    emptyListAppearance.width !== '1px' || emptyListAppearance.addOpacity !== '0.7')
+                    throw new Error(`Empty list ${pseudo} must show an outline and add button: ${JSON.stringify(emptyListAppearance)}`);
+            }
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: emptyListNode, forcedPseudoClasses: [],
+            });
+            const emptyListIdle = await window.webContents.executeJavaScript(`(() => {
+                const button = document.querySelector(${JSON.stringify(emptyListSelector)});
+                return { outline: getComputedStyle(button.parentElement).outlineStyle,
+                    addOpacity: getComputedStyle(button).opacity };
+            })()`);
+            if (emptyListIdle.outline !== 'none' || emptyListIdle.addOpacity !== '0')
+                throw new Error(`Empty list must remain invisible without hover: ${JSON.stringify(emptyListIdle)}`);
+            for (const disabled of [false, true]) {
+                const selector = `#axis-link-appearance-probe .fray-native-accordion-title:${disabled ? 'disabled' : 'enabled'}`;
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                    nodeId: root.nodeId, selector,
+                });
+                if (!nodeId) throw new Error(`Missing ${disabled ? 'disabled' : 'enabled'} accordion hover probe`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: ['hover'],
+                });
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                const color = await window.webContents.executeJavaScript(
+                    `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`,
+                );
+                const expected = disabled ? 'rgba(0, 0, 0, 0)' : rowColors[0];
+                if (color !== expected) throw new Error(`Accordion hover color ${color}, expected ${expected}`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                    nodeId, forcedPseudoClasses: [],
+                });
+            }
+            const layerPropertySelector = '#axis-link-appearance-probe .style-editor-layer-properties .style-editor-property-line';
+            const { nodeId: layerPropertyNode } = await window.webContents.debugger.sendCommand('DOM.querySelector', {
+                nodeId: root.nodeId, selector: layerPropertySelector,
+            });
+            if (!layerPropertyNode) throw new Error('Missing layer property hover probe');
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: layerPropertyNode, forcedPseudoClasses: ['hover'],
+            });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const layerPropertyHover = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector(${JSON.stringify(layerPropertySelector)});
+                const inset = getComputedStyle(row, '::before');
+                return { background: getComputedStyle(row).backgroundColor, insetBackground: inset.backgroundColor,
+                    left: inset.left, right: inset.right, shadow: inset.boxShadow, pointerEvents: inset.pointerEvents };
+            })()`);
+            if (layerPropertyHover.background !== 'rgba(0, 0, 0, 0)' ||
+                layerPropertyHover.insetBackground !== rowColors[0] || layerPropertyHover.left !== '20px' ||
+                layerPropertyHover.right !== '0px' || layerPropertyHover.shadow === 'none' ||
+                layerPropertyHover.pointerEvents !== 'none')
+                throw new Error(`Layer property hover does not follow its inset outline: ${JSON.stringify(layerPropertyHover)}`);
+            await window.webContents.debugger.sendCommand('CSS.forcePseudoState', {
+                nodeId: layerPropertyNode, forcedPseudoClasses: [],
+            });
+            await window.webContents.executeJavaScript(`(() => {
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-line').dataset.rowSelected = 'true';
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const selectedLayerHighlight = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-line')).backgroundColor`);
+            if (selectedLayerHighlight !== rowColors[0])
+                throw new Error(`Selected layer row lost its hover highlight: ${selectedLayerHighlight}`);
+            await window.webContents.executeJavaScript(`(() => {
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-line').dataset.rowSelected = 'false';
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const fadingLayerHighlight = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-line')).backgroundColor`);
+            const layerAlpha = Number(fadingLayerHighlight.match(/,\s*([\d.]+)\)$/)?.[1]);
+            if (!(layerAlpha > 0 && layerAlpha < 0.08))
+                throw new Error(`Deselected layer row did not fade: ${fadingLayerHighlight}`);
+            await window.webContents.executeJavaScript(`(() => {
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-item').dataset.selected = 'true';
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const selectedLayerCell = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('#axis-link-appearance-probe .fray-drag-list-item')).boxShadow`);
+            if (!selectedLayerCell.includes('rgba(255, 255, 255, 0.08)'))
+                throw new Error(`Selected layer value lost its hover highlight: ${selectedLayerCell}`);
             const propertyLinkStyle = await window.webContents.executeJavaScript(`(() => {
                 const style = getComputedStyle(document.querySelector('#axis-link-appearance-probe .style-editor-property-link'));
                 return { color: style.color, opacity: Number(style.opacity) };
@@ -76,6 +280,18 @@ app.whenReady().then(async () => {
                 const hovered = await opacity();
                 if (state === 'disabled' ? hovered !== idle : hovered <= idle || hovered !== propertyHoverOpacity)
                     throw new Error(`${state} axis link has incorrect hover opacity`);
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+            }
+            for (const checked of [true, false]) {
+                const selector = `#axis-link-appearance-probe .fray-native-segmented-control [aria-checked="${checked}"]`;
+                const { nodeId } = await window.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector });
+                if (!nodeId) throw new Error('Missing segment appearance probe');
+                await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+                const color = await window.webContents.executeJavaScript(
+                    `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).color`,
+                );
+                const expected = checked ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)';
+                if (color !== expected) throw new Error(`Hovered segment has color ${color}, expected ${expected}`);
                 await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
             }
         } finally {
@@ -244,6 +460,70 @@ app.whenReady().then(async () => {
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testAutocompleteVariants())`,
         );
         await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testPropertyValueTextStyles())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.testMenuSelectionPreviews())`,
+        );
+        await window.webContents.executeJavaScript(
+            `import(${JSON.stringify(editorPath)}).then((probe) => probe.mountFontTypingProbe())`,
+        );
+        window.webContents.debugger.attach('1.3');
+        try {
+            await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+            for (const character of 'Open Sans') {
+                const code = character === ' ' ? 'Space' : `Key${character.toUpperCase()}`;
+                const windowsVirtualKeyCode = character === ' ' ? 32 : character.toUpperCase().charCodeAt(0);
+                for (const type of ['rawKeyDown', 'char', 'keyUp']) {
+                    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                        type, key: character, code, windowsVirtualKeyCode,
+                        ...(type === 'char' ? { text: character } : {}),
+                    });
+                }
+                if (character === ' ') {
+                    const partial = await window.webContents.executeJavaScript(
+                        `import(${JSON.stringify(editorPath)}).then((probe) => probe.readFontTypingProbe())`,
+                    );
+                    if (partial.value !== 'Open ' || partial.invalid !== 'true' || partial.saved !== 'Arial' || partial.saves !== 0)
+                        throw new Error(`Font space or unsaved draft failed: ${JSON.stringify(partial)}`);
+                }
+            }
+            const complete = await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.readFontTypingProbe())`,
+            );
+            if (complete.value !== 'Open Sans' || complete.invalid !== 'false' || complete.saved !== '"Open Sans"' || complete.saves !== 0)
+                throw new Error(`Matching font did not preview without saving: ${JSON.stringify(complete)}`);
+            for (const type of ['rawKeyDown', 'keyUp'])
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape' });
+            const committed = await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.readFontTypingProbe())`,
+            );
+            if (committed.value !== 'Open Sans' || committed.saves !== 1)
+                throw new Error(`Closing the font menu did not save once: ${JSON.stringify(committed)}`);
+            await window.webContents.executeJavaScript(
+                `document.querySelector('#font-typing-probe [aria-label="Fray Button Medium font-family"]').click()`,
+            );
+            for (const type of ['rawKeyDown', 'keyUp'])
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'ArrowUp', code: 'ArrowUp' });
+            const navigated = await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.readFontTypingProbe())`,
+            );
+            if (navigated.value !== 'Arial' || navigated.saves !== 1)
+                throw new Error(`Font arrow key did not preview without saving: ${JSON.stringify(navigated)}`);
+            for (const type of ['rawKeyDown', 'keyUp'])
+                await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape' });
+            const final = await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.readFontTypingProbe())`,
+            );
+            if (final.value !== 'Arial' || final.saves !== 2)
+                throw new Error(`Font navigation did not commit once on close: ${JSON.stringify(final)}`);
+        } finally {
+            window.webContents.debugger.detach();
+            await window.webContents.executeJavaScript(
+                `import(${JSON.stringify(editorPath)}).then((probe) => probe.unmountFontTypingProbe())`,
+            );
+        }
+        await window.webContents.executeJavaScript(
             `import(${JSON.stringify(editorPath)}).then((probe) => probe.testNativeMenuGeometry())`,
         );
         await window.webContents.executeJavaScript(
@@ -267,6 +547,41 @@ app.whenReady().then(async () => {
                     document.querySelector(${JSON.stringify(`[aria-label^="${label}"]`)}).click();
                 })()`);
                 await new Promise((resolve) => setTimeout(resolve, 300));
+                if (label === 'Wheel dropdown') {
+                    await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+                    await window.webContents.executeJavaScript(
+                        `document.querySelector('[aria-label="Wheel dropdown"][role="combobox"]').focus()`,
+                    );
+                    for (const key of ['ArrowDown', 'ArrowUp']) {
+                        for (const type of ['rawKeyDown', 'keyUp'])
+                            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key, code: key });
+                    }
+                    const outline = await window.webContents.executeJavaScript(`(() => {
+                        const trigger = document.querySelector('[aria-label="Wheel dropdown"][role="combobox"]');
+                        return { style: getComputedStyle(trigger).outlineStyle,
+                            focused: trigger.matches(':focus-visible'), open: trigger.getAttribute('aria-expanded'),
+                            active: document.getElementById(trigger.getAttribute('aria-activedescendant'))?.textContent };
+                    })()`);
+                    if (!outline.focused || outline.open !== 'true' || outline.active !== 'One' || outline.style !== 'none')
+                        throw new Error(`Arrow navigation must not add an outline to the open dropdown: ${JSON.stringify(outline)}`);
+                    for (const type of ['rawKeyDown', 'keyUp'])
+                        await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter' });
+                    await new Promise((resolve) => setTimeout(resolve, 400));
+                    const closed = await window.webContents.executeJavaScript(`(() => {
+                        const trigger = document.querySelector('[aria-label="Wheel dropdown"][role="combobox"]');
+                        return { style: getComputedStyle(trigger).outlineStyle, open: trigger.getAttribute('aria-expanded'),
+                            focused: trigger.matches(':focus-visible'), active: document.activeElement?.getAttribute('aria-label'),
+                            width: trigger.style.width };
+                    })()`);
+                    if (closed.open !== 'false' || !closed.focused || closed.style !== 'none')
+                        throw new Error(`Closed dropdown must not add a global focus outline: ${JSON.stringify(closed)}`);
+                    if (closed.width)
+                        throw new Error(`Closing dropdown must release its animated width: ${JSON.stringify(closed)}`);
+                    await window.webContents.executeJavaScript(
+                        `document.querySelector('[aria-label="Wheel dropdown"][role="combobox"]').click()`,
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 300));
+                }
                 await window.webContents.executeJavaScript(`(() => {
                     const trigger = document.querySelector(${JSON.stringify(`[aria-label^="${label}"]`)});
                     const anchor = ${fieldSelector ? `trigger.closest(${JSON.stringify(fieldSelector)})` : 'trigger'};
@@ -400,7 +715,7 @@ app.whenReady().then(async () => {
                     throw new Error('Dropdown did not flip above the viewport edge');
                 const target = Array.from(list.querySelectorAll('[role="option"]')).find((item) => item.textContent === 'Two');
                 const rect = target.getBoundingClientRect();
-                if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== target)
+                if (!target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)))
                     throw new Error('Dropdown option is clipped or obscured');
                 return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
             })()`);
@@ -1612,6 +1927,49 @@ app.whenReady().then(async () => {
                     type, ...position, button: buttons || type === 'mouseReleased' ? 'left' : 'none',
                     buttons, modifiers, clickCount: 1,
                 });
+            const indicator = () => window.webContents.executeJavaScript(`(() => {
+                const svg = document.querySelector('[data-drag-list-item="0:0"] .fray-drag-list-handle svg');
+                return { width: svg.getBoundingClientRect().width, height: svg.getBoundingClientRect().height,
+                    dots: Array.from(svg.querySelectorAll('mask circle'), (dot) =>
+                        [Number(dot.getAttribute('cx')), Number(dot.getAttribute('cy')), Number(dot.getAttribute('r'))]) };
+            })()`);
+            const idleIndicator = await indicator();
+            if (idleIndicator.width !== 19 || idleIndicator.height !== 19 || idleIndicator.dots.length !== 6 ||
+                idleIndicator.dots.some(([x, y, radius]) => x !== 12 || y !== 12 || radius !== 6))
+                throw new Error(`List status must match the panel's circle geometry: ${JSON.stringify(idleIndicator)}`);
+            await mouse('mouseMoved', await point('0:0', true));
+            await new Promise((resolve) => setTimeout(resolve, 75));
+            const openingIndicator = await indicator();
+            if (!openingIndicator.dots.some(([, , radius]) => radius > 2 && radius < 6))
+                throw new Error(`List status must animate into the grip: ${JSON.stringify(openingIndicator)}`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const openIndicator = await indicator();
+            if (openIndicator.dots.some(([x, y, radius], index) =>
+                x !== [9, 15][index % 2] || y !== [6, 12, 18][Math.floor(index / 2)] || radius !== 2))
+                throw new Error(`List grip must match the panel's dot geometry: ${JSON.stringify(openIndicator)}`);
+            await mouse('mouseMoved', { x: 2, y: 2 });
+            await new Promise((resolve) => setTimeout(resolve, 75));
+            const closingIndicator = await indicator();
+            if (!closingIndicator.dots.some(([, , radius]) => radius > 2 && radius < 6))
+                throw new Error(`List grip must animate back into the status: ${JSON.stringify(closingIndicator)}`);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const closedIndicator = await indicator();
+            if (closedIndicator.dots.some(([x, y, radius]) => x !== 12 || y !== 12 || radius !== 6))
+                throw new Error(`List grip did not return to its status circle: ${JSON.stringify(closedIndicator)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+                { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+            const keyboardFocus = await window.webContents.executeJavaScript(`(() => {
+                const handle = document.querySelector('[data-drag-list-item="0:0"] .fray-drag-list-handle');
+                handle.focus();
+                return handle.matches(':focus-visible');
+            })()`);
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            const focusedIndicator = await indicator();
+            if (!keyboardFocus || focusedIndicator.dots.some(([, , radius]) => radius !== 2))
+                throw new Error(`Keyboard focus must reveal the drag grip: ${JSON.stringify(focusedIndicator)}`);
+            await window.webContents.executeJavaScript(`document.activeElement.blur()`);
             const read = () => window.webContents.executeJavaScript(
                 `import(${JSON.stringify(editorPath)}).then((probe) => probe.readNativeDragDropListProbe())`,
             );
@@ -1720,6 +2078,17 @@ app.whenReady().then(async () => {
             })()`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+            const immediateOutline = await window.webContents.executeJavaScript(`(() => {
+                const cell = document.querySelector('#property-selection-probe .style-editor-property-value');
+                const style = getComputedStyle(cell);
+                return { selected: cell.dataset.selected, border: style.borderTopColor,
+                    transitions: cell.getAnimations().filter((animation) =>
+                        animation instanceof CSSTransition && animation.transitionProperty.startsWith('border-'))
+                        .map((animation) => animation.transitionProperty) };
+            })()`);
+            if (immediateOutline.selected !== 'true' || immediateOutline.border !== 'rgb(255, 255, 255)' ||
+                immediateOutline.transitions.length)
+                throw new Error(`Property selection outline must appear immediately: ${JSON.stringify(immediateOutline)}`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
             await new Promise((resolve) => setTimeout(resolve, 350));
             const result = await window.webContents.executeJavaScript(`(() => {
@@ -1828,6 +2197,20 @@ app.whenReady().then(async () => {
             let gridSelection = await propertySelection();
             if (JSON.stringify(gridSelection) !== JSON.stringify([['true', 'false'], ['true', 'false'], ['true', 'false']]))
                 throw new Error(`Vertical Shift-click selected other columns: ${JSON.stringify(gridSelection)}`);
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            const columnHighlights = await window.webContents.executeJavaScript(`(() =>
+                [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3)
+                    .map((row) => getComputedStyle(row.querySelector('.style-editor-property-value')).boxShadow))()`);
+            if (columnHighlights.some((shadow) => !shadow.includes('rgba(255, 255, 255, 0.08)')))
+                throw new Error(`Selected column values lost their hover highlight: ${JSON.stringify(columnHighlights)}`);
+            await escapeSelection();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const fadingCell = await window.webContents.executeJavaScript(`getComputedStyle(
+                document.querySelector('#property-selection-probe .style-editor-property-value')).boxShadow`);
+            const cellAlpha = Number(fadingCell.match(/,\s*([\d.]+)\)/)?.[1]);
+            if (!(cellAlpha > 0 && cellAlpha < 0.08))
+                throw new Error(`Deselected property value did not fade: ${fadingCell}`);
             await clickGrid(gridPoints[0][0]);
             const scrubPoint = await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelectorAll('#property-selection-probe .style-editor-property-row')[2];
@@ -1911,10 +2294,11 @@ app.whenReady().then(async () => {
                     }));
             })()`);
             await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            await new Promise((resolve) => setTimeout(resolve, 200));
             const selectedRowBackground = await window.webContents.executeJavaScript(`getComputedStyle(
                 document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')})).backgroundColor`);
-            if (selectedRowBackground !== 'rgba(0, 0, 0, 0)')
-                throw new Error(`Selected rows must not add a background fill: ${selectedRowBackground}`);
+            if (selectedRowBackground !== 'rgba(255, 255, 255, 0.08)')
+                throw new Error(`Selected rows must retain the hover highlight: ${selectedRowBackground}`);
             const rowPoints = await window.webContents.executeJavaScript(`(() => {
                 const row = document.querySelector(${JSON.stringify(firstRow)});
                 const title = row.querySelector('.style-editor-property-title').getBoundingClientRect();
@@ -1940,6 +2324,19 @@ app.whenReady().then(async () => {
                     type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
                 });
             }
+            await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+            await escapeSelection();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const fadingRow = await window.webContents.executeJavaScript(`(() => {
+                const row = document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-line')});
+                const style = getComputedStyle(row);
+                return { selected: row.dataset.rowSelected, color: style.backgroundColor,
+                    duration: style.transitionDuration };
+            })()`);
+            const fadingAlpha = Number(fadingRow.color.match(/,\s*([\d.]+)\)$/)?.[1]);
+            if (fadingRow.selected !== 'false' || fadingRow.duration !== '3s' ||
+                !(fadingAlpha > 0 && fadingAlpha < 0.08))
+                throw new Error(`Deselected row did not fade like a console entry: ${JSON.stringify(fadingRow)}`);
             const rowDragPoints = await window.webContents.executeJavaScript(`(() =>
                 [...document.querySelectorAll('#property-selection-probe .style-editor-property-row')].slice(0, 3).map((row) => {
                     const name = row.querySelector('.style-editor-property-name').getBoundingClientRect();
@@ -2135,8 +2532,8 @@ app.whenReady().then(async () => {
                 const style = getComputedStyle(document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}));
                 return { style: style.outlineStyle, color: style.outlineColor };
             })()`);
-            if (resumedFocus.style !== 'solid' || resumedFocus.color !== 'rgb(255, 255, 255)')
-                throw new Error(`Keyboard navigation did not restore monochrome focus: ${JSON.stringify(resumedFocus)}`);
+            if (resumedFocus.style !== 'none')
+                throw new Error(`Keyboard navigation added a global property-name outline: ${JSON.stringify(resumedFocus)}`);
             await window.webContents.debugger.sendCommand('CSS.forcePseudoState', { nodeId: nameNode, forcedPseudoClasses: [] });
             await window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(firstRow + ' .style-editor-property-name')}).focus()`);
             await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {

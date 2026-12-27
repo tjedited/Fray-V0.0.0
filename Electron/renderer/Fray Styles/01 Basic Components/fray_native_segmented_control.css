@@ -1,16 +1,16 @@
 .fray-native-segmented-control:where(:not([data-fray-custom]))[data-fray-variant="fray-segmented-control-default"] {
-  padding: 0;
+  padding: 4px;
   gap: 0;
   border: 1px solid #666;
   border-radius: 8px;
   background: transparent;
   color: #8a8a8a;
   font: inherit;
-  --fray-segment-selected-background: #666;
-  --fray-segment-selected-color: #fff;
+  --fray-segment-selected-background: #fff;
+  --fray-segment-selected-color: #000;
   --fray-segment-hover-color: #fff;
-  --fray-segment-padding: 4px 8px;
-  --fray-segment-radius: 7px;
+  --fray-segment-padding: 0 8px;
+  --fray-segment-radius: 5px;
 }
 
 .fray-native-segmented-control:where(:not([data-fray-custom]))[data-fray-variant="fray-segmented-control-default"][aria-disabled="true"] {
@@ -51,7 +51,7 @@
   color: var(--fray-segment-selected-color, #fff);
 }
 
-.fray-native-segmented-control > button:hover:not(:disabled) {
+.fray-native-segmented-control > button:hover:not(:disabled, [aria-checked="true"]) {
   color: var(--fray-segment-hover-color, #fff);
 }
 

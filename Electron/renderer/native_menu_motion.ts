@@ -10,7 +10,9 @@ import { nativeMenuFont, positionNativeMenu } from './native_menu_placement';
  * Keeps a closing menu mounted while its field and list reverse their opening motion.
  * A single reversible timeline prevents interrupted transitions from jumping. It acts like a
  * folding hinge: the field starts expanding, then snaps open as the list unfolds from its joined edge.
- * Closing retains the last visible side until the reverse animation finishes.
+ * Closing retains the last visible side until the reverse animation finishes. Trigger widths use
+ * CSS pixels so canvas zoom cannot enlarge or truncate the selected label during closing.
+ * Label measurements use the rendered text's typography, including live Native Text edits.
  * See {@link positionNativeMenu} for viewport placement.
  * @param control Trigger or editable input.
  * @param menu Portaled list.
@@ -56,24 +58,33 @@ export function useNativeMenuMotion(
       list.dataset.menuClosingSide = list.dataset.menuSide;
     }
 
+    /** Releases animation-owned geometry before later layout or observer refreshes can run. */
+    const finish = (): void => {
+      refresh.current = null;
+      timeline.current?.kill();
+      timeline.current = null;
+      field.style.width = originalWidth.current;
+      setRetained(false);
+    };
+
     /**
      * Applies the current timeline position to current dimensions and viewport placement.
      * Remeasuring keeps animated geometry correct when labels, content, or available space change.
      */
     function render(): void {
-      if (!field || !list) return;
+      if (!field || !list || !timeline.current) return;
       const current = latest.current;
       if (current.widthMode === 'options') {
-        const applied = field.style.width;
         field.style.width = originalWidth.current;
-        const natural = field.getBoundingClientRect().width;
         const style = getComputedStyle(field);
+        const natural = Number.parseFloat(style.width);
         const context = canvas.current ?? document.createElement('canvas').getContext('2d');
         if (!context) throw new Error('Unable to measure native menu labels.');
         canvas.current = context;
-        const font = nativeMenuFont(style);
+        const textStyle = getComputedStyle(field.querySelector('.fray-native-dropdown-value') ?? field);
+        const font = nativeMenuFont(textStyle);
         context.font = font;
-        const spacing = Number.parseFloat(style.letterSpacing) || 0;
+        const spacing = Number.parseFloat(textStyle.letterSpacing) || 0;
         const textWidth = (text: string): number => context.measureText(text).width + Math.max(0, text.length - 1) * spacing;
         const selectedWidth = textWidth(current.displayed);
         if (!measurement.current || measurement.current.labels !== current.labels ||
@@ -82,11 +93,7 @@ export function useNativeMenuMotion(
             widest: current.labels.reduce((width, label) => Math.max(width, textWidth(label)), 0) };
         }
         const widest = Math.max(measurement.current.widest, selectedWidth);
-        field.style.width = applied;
-        const chrome = style.boxSizing === 'border-box' ? 0 :
-          Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight) +
-          Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.borderRightWidth);
-        field.style.width = `${Math.max(0, natural + Math.max(0, widest - selectedWidth) * motion.current.width - chrome)}px`;
+        field.style.width = `${Math.max(0, natural + Math.max(0, widest - selectedWidth) * motion.current.width)}px`;
       }
       list.style.height = '';
       positionNativeMenu(field, list, list.scrollHeight, current.heightLimit, current.matchWidth, current.minimumWidthLimit);
@@ -110,12 +117,7 @@ export function useNativeMenuMotion(
         paused: true,
         data: list,
         onUpdate: render,
-        onReverseComplete: () => {
-          field.style.width = originalWidth.current;
-          setRetained(false);
-          timeline.current?.kill();
-          timeline.current = null;
-        },
+        onReverseComplete: finish,
       });
       if (widthMode === 'options') {
         animation.to(state, { width: 0.2, duration, ease: 'power2.in' })
@@ -132,17 +134,11 @@ export function useNativeMenuMotion(
       if (open) animation.progress(1).pause();
       else {
         animation.progress(0).pause();
-        animation.kill();
-        field.style.width = originalWidth.current;
-        setRetained(false);
-        timeline.current = null;
+        finish();
       }
     } else if (open) animation.play();
     else if (animation.time() === 0) {
-      animation.kill();
-      field.style.width = originalWidth.current;
-      setRetained(false);
-      timeline.current = null;
+      finish();
     } else animation.reverse();
   }, [open, shown, widthMode, control, menu]);
 

@@ -16,7 +16,7 @@ import { ThreadManager } from './thread_manager';
 import * as message from './message';
 import { createMessageHandler } from './message_handler';
 import { createFrameBuilder } from '../shared/frame_builder';
-import type { Prefix, RendererState, WindowSizeReport } from '../shared/types';
+import type { DragDropListMenuAction, Prefix, RendererState, WindowSizeReport } from '../shared/types';
 import { LOADING_WINDOW_ID, MAIN_WINDOW_ID } from '../shared/window_ids';
 import { MESSAGE_FLAG_NO_LOG, MESSAGE_FLAG_NO_CONSOLE } from '../shared/receipt';
 import { defaultWindowSettingsSet, defaultWindowSizes, parseSavedWindowSizes, windowSettingsFromRegistry,
@@ -683,19 +683,27 @@ ipcMain.on('fray:style-property-menu', (event, id: unknown, text: unknown, canPa
  * @param canDelete Whether selected slots can be deleted.
  * @param canCreateItem Whether the target slot can be filled.
  * @param canCreateSlot Whether a slot can be inserted.
+ * @param insertKind Item kind for insertion actions, or null.
  */
-ipcMain.on('fray:drag-drop-list-menu', (event, id: unknown, canDelete: unknown, canCreateItem: unknown, canCreateSlot: unknown) => {
+ipcMain.on('fray:drag-drop-list-menu', (event, id: unknown, canDelete: unknown, canCreateItem: unknown,
+  canCreateSlot: unknown, insertKind: unknown) => {
   const owner = window;
   if (!owner || event.sender !== owner.webContents || typeof id !== 'string' || !id || id.length > 256 ||
-      typeof canDelete !== 'boolean' || typeof canCreateItem !== 'boolean' || typeof canCreateSlot !== 'boolean') {
+      typeof canDelete !== 'boolean' || typeof canCreateItem !== 'boolean' || typeof canCreateSlot !== 'boolean' ||
+      (insertKind !== null && insertKind !== 'item' && insertKind !== 'layer')) {
     log.electronError('Rejected invalid drag-and-drop list menu request.');
     return;
   }
   /** Delivers an independently addressed action while its renderer exists. @param action Chosen list operation. */
-  const send = (action: 'delete' | 'select-all' | 'create-item' | 'create-slot'): void => {
+  const send = (action: DragDropListMenuAction): void => {
     if (!owner.isDestroyed()) owner.webContents.send('fray:drag-drop-list-menu-action', id, action);
   };
   Menu.buildFromTemplate([
+    ...(insertKind ? [
+      { label: `Add ${insertKind} above`, click: () => send('insert-before') },
+      { label: `Add ${insertKind} below`, click: () => send('insert-after') },
+      { type: 'separator' as const },
+    ] : []),
     { label: 'Add item', enabled: canCreateItem, click: () => send('create-item') },
     { label: 'Insert slot', enabled: canCreateSlot, click: () => send('create-slot') },
     { type: 'separator' },

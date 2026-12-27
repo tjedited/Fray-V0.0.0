@@ -513,9 +513,9 @@ electron.ipcMain.on("fray:style-property-menu", (event, id, text, canPaste, edit
     ...validColorFormatMenu(colorMenu) ? [{ type: "separator" }, colorFormatMenu(owner, colorMenu)] : []
   ]).popup({ window: owner });
 });
-electron.ipcMain.on("fray:drag-drop-list-menu", (event, id, canDelete, canCreateItem, canCreateSlot) => {
+electron.ipcMain.on("fray:drag-drop-list-menu", (event, id, canDelete, canCreateItem, canCreateSlot, insertKind) => {
   const owner = window;
-  if (!owner || event.sender !== owner.webContents || typeof id !== "string" || !id || id.length > 256 || typeof canDelete !== "boolean" || typeof canCreateItem !== "boolean" || typeof canCreateSlot !== "boolean") {
+  if (!owner || event.sender !== owner.webContents || typeof id !== "string" || !id || id.length > 256 || typeof canDelete !== "boolean" || typeof canCreateItem !== "boolean" || typeof canCreateSlot !== "boolean" || insertKind !== null && insertKind !== "item" && insertKind !== "layer") {
     log_functions.electronError("Rejected invalid drag-and-drop list menu request.");
     return;
   }
@@ -523,6 +523,11 @@ electron.ipcMain.on("fray:drag-drop-list-menu", (event, id, canDelete, canCreate
     if (!owner.isDestroyed()) owner.webContents.send("fray:drag-drop-list-menu-action", id, action);
   };
   electron.Menu.buildFromTemplate([
+    ...insertKind ? [
+      { label: `Add ${insertKind} above`, click: () => send2("insert-before") },
+      { label: `Add ${insertKind} below`, click: () => send2("insert-after") },
+      { type: "separator" }
+    ] : [],
     { label: "Add item", enabled: canCreateItem, click: () => send2("create-item") },
     { label: "Insert slot", enabled: canCreateSlot, click: () => send2("create-slot") },
     { type: "separator" },

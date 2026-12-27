@@ -5,6 +5,8 @@
 import { beginStyleWorkbenchRecovery, completeStyleWorkbenchRecovery, newStyleWorkbenchState, recordStyleWorkbench,
   reconcileStyleWorkbench, restoreStyleWorkbench, styleWorkbenchDelayedError,
   type StyleWorkbenchState } from './style_workbench_state';
+import { nativeMenuPreviewToken, registerNativeMenuCommit } from './native_menu_edit';
+import * as log from './log_functions';
 
 /** Authoritative workbench documents or an independently delivered operation result. */
 export interface StyleWorkbenchSnapshot {
@@ -56,6 +58,7 @@ let local: StyleWorkbenchState | undefined;
 let view: Readonly<StyleWorkbenchState> | undefined;
 const stateListeners = new Set<() => void>();
 const operationTimeoutMs = 5000;
+const menuEdits = new Map<symbol, StyleWorkbenchEdit>();
 
 /**
  * Publishes an immutable local synchronization snapshot to renderer subscribers.
@@ -145,7 +148,8 @@ export const styleWorkbenchHub = {
   /**
    * Sends a guarded optimistic workbench update without awaiting its result.
    * Lost transport or Engine failures must leave unfinished edits available and visible.
-   * This sends a numbered work order while retaining its local notes; see {@link styleWorkbenchHub.announce}.
+   * Menu previews coalesce under their original guard and dispatch only when the menu closes.
+   * This retains one draft work order; see {@link styleWorkbenchHub.announce} and {@link nativeMenuPreviewToken}.
    * @param columns Updated serialized column document.
    * @param drafts Updated serialized scratchpad.
    * @param styles Optional registry revision saved in the same operation.
@@ -155,6 +159,45 @@ export const styleWorkbenchHub = {
     if (styles && styles.epoch !== local.epoch) throw new Error('Styles and workbench belong to different database generations.');
     const edit = recordStyleWorkbench(local, columns, drafts, styles);
     if (!edit) return;
+    const ticket = nativeMenuPreviewToken();
+    if (ticket) {
+      const previous = menuEdits.get(ticket);
+      if (previous) {
+        if (previous.epoch !== edit.epoch)
+          throw new Error('The application database changed during the menu edit.');
+        local.pending = local.pending.filter((pending) => pending !== previous);
+        edit.before = previous.before;
+        edit.draftsBefore = previous.draftsBefore;
+        if (previous.stylesBefore) edit.stylesBefore = previous.stylesBefore;
+        if (previous.styles && !edit.styles) {
+          edit.styles = previous.styles;
+          edit.styleEdit = previous.styleEdit;
+        }
+      }
+      menuEdits.set(ticket, edit);
+      registerNativeMenuCommit(ticket, menuEdits, () => {
+        const final = menuEdits.get(ticket);
+        menuEdits.delete(ticket);
+        if (!final || !local) return;
+        if (local.epoch !== final.epoch || !local.pending.includes(final)) {
+          local.error = 'The application database changed during the menu edit. Your changes have not been discarded.';
+          publishState();
+          log.electronError(local.error);
+          return;
+        }
+        if (final.columns === final.before && final.drafts === final.draftsBefore && !final.styles) {
+          local.pending = local.pending.filter((pending) => pending !== final);
+          publishState();
+        } else {
+          try { dispatchEdit(final); }
+          catch (problem) {
+            log.electronError(`Could not save the menu edit: ${problem instanceof Error ? problem.message : String(problem)}`);
+          }
+        }
+      });
+      publishState();
+      return;
+    }
     publishState();
     dispatchEdit(edit);
   },

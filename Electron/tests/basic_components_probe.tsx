@@ -1,6 +1,7 @@
 import React, { createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import { gsap } from 'gsap';
 import ProjectPreferencesPanel from '../renderer/project_preferences_panel';
 import { projectPreferencesHub, type ProjectPreferenceChange } from '../renderer/project_preferences_hub';
 import { NotificationProvider } from '../renderer/notifications';
@@ -9,6 +10,7 @@ import { NativeIconButton } from '../renderer/native_icon_button';
 import { NativeCheckbox } from '../renderer/native_checkbox';
 import { NativeLabeledTextField } from '../renderer/native_text_field';
 import { NativeText } from '../renderer/native_text';
+import { NativeDropdown } from '../renderer/native_dropdown';
 import { NativeAutocomplete } from '../renderer/native_autocomplete';
 import { NativeAccordion } from '../renderer/native_accordion';
 import { NativeSegmentedControl } from '../renderer/native_segmented_control';
@@ -48,7 +50,7 @@ export function mountNativePresetStateProbe(): void {
         return <div key={id} data-preset={id}>
           <NativeButton variant={id}>Button</NativeButton>
           <button type="button" className="fray-native-button" data-fray-custom=""
-            data-fray-variant={`custom-copy-${id}`}>Button</button>
+            data-fray-variant={`custom-copy-${id}`}><NativeText>Button</NativeText></button>
         </div>;
       }))}
   </>));
@@ -276,10 +278,22 @@ export function testNativeTextVariants(): void {
     flushSync(() => root.render(<>
       <NativeText>Default text</NativeText>
       <NativeText as="div" variant="fray-text-panel-title">Panel title</NativeText>
+      <NativeButton>Shared button text</NativeButton>
+      <NativeButton><span data-probe-icon="">+</span><NativeText>Explicit text</NativeText></NativeButton>
+      <NativeDropdown label="Shared dropdown text" value="short" onChange={() => {}}
+        options={[{ value: 'short', label: 'Short' }, { value: 'long', label: 'A much longer option' }]} />
     </>));
     const [normal, title] = Array.from(host.children);
     const normalStyle = getComputedStyle(normal);
     const titleStyle = getComputedStyle(title);
+    const button = host.querySelector<HTMLButtonElement>('button.fray-native-button');
+    const buttonText = button?.querySelector<HTMLElement>('.fray-native-text');
+    const explicitButton = host.querySelector<HTMLElement>('[data-probe-icon]')?.parentElement;
+    const dropdown = host.querySelector<HTMLButtonElement>('[aria-label="Shared dropdown text"]');
+    const dropdownText = dropdown?.querySelector<HTMLElement>('.fray-native-dropdown-value');
+    check(button && buttonText && dropdown && dropdownText && explicitButton &&
+      explicitButton.children.length === 2 && explicitButton.querySelectorAll('.fray-native-text').length === 1,
+    'Buttons and dropdowns must use Native Text without wrapping icons or nesting explicit Text');
     check(normal.tagName === 'SPAN' && normalStyle.fontSize === '12px' && normalStyle.lineHeight === '16px' &&
       normalStyle.fontWeight === '400' && normalStyle.color === 'rgb(238, 238, 238)',
     'Default Text typography does not match the requested Console style');
@@ -303,6 +317,48 @@ export function testNativeTextVariants(): void {
     check(getComputedStyle(normal).fontSize === '15px' &&
       textVariantHub.current().variants.find((variant) => variant.id === textId)?.styles.default.includes('12px'),
     'Editing built-in Text must apply live without changing independent copies');
+    check(getComputedStyle(buttonText).fontSize === '15px' &&
+      getComputedStyle(dropdownText).fontSize === '15px' &&
+      getComputedStyle(buttonText).color === getComputedStyle(button).color,
+    'Native Text edits must reach button and dropdown labels while preserving button colors');
+    flushSync(() => dropdown.click());
+    const menu = document.getElementById(dropdown.getAttribute('aria-controls') ?? '');
+    const animation = gsap.globalTimeline.getChildren(false, false, true).find((item) => item.data === menu);
+    const optionText = menu?.querySelector<HTMLElement>('[data-value="long"] > .fray-native-text');
+    check(animation && optionText, 'Dropdown options must render Native Text');
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'default',
+      'font-size: 17px; font-weight: 700; font-family: monospace'));
+    animation.pause().progress(1);
+    for (const text of [buttonText, dropdownText, optionText]) {
+      const style = getComputedStyle(text);
+      check(style.fontSize === '17px' && style.fontWeight === '700' && style.fontFamily === 'monospace',
+        'Live Native Text typography must reach both closed controls and open dropdown options');
+    }
+    const dropdownStyle = getComputedStyle(dropdown);
+    const indicator = dropdown.querySelector<HTMLElement>('.fray-native-menu-indicator');
+    check(indicator, 'Shared dropdown indicator is missing');
+    const indicatorStyle = getComputedStyle(indicator);
+    const dropdownContent = dropdown.querySelector<HTMLElement>('.fray-native-dropdown-content');
+    check(dropdownContent, 'Shared dropdown text content is missing');
+    const expectedWidth = optionText.getBoundingClientRect().width + 7 +
+      parseFloat(indicatorStyle.marginLeft) + parseFloat(indicatorStyle.marginRight) +
+      parseFloat(getComputedStyle(dropdownContent).marginRight) +
+      parseFloat(dropdownStyle.columnGap) + parseFloat(dropdownStyle.paddingLeft) +
+      parseFloat(dropdownStyle.paddingRight) + parseFloat(dropdownStyle.borderLeftWidth) +
+      parseFloat(dropdownStyle.borderRightWidth);
+    check(Math.abs(dropdown.getBoundingClientRect().width - expectedWidth) < 2,
+      `Open dropdown must measure its Native Text font: ${dropdown.getBoundingClientRect().width}, ${expectedWidth}`);
+    flushSync(() => dropdown.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+    flushSync(() => { animation.time(0); });
+    flushSync(() => textVariantHub.updateBuiltInState('fray-text-default', 'default', 'font-size: 15px'));
+    const textContext = document.createElement('canvas').getContext('2d');
+    check(textContext, 'Dropdown text measurement is unavailable');
+    textContext.font = getComputedStyle(dropdownText).font;
+    const ink = textContext.measureText(dropdownText.textContent ?? '');
+    const rightInset = dropdown.getBoundingClientRect().right - parseFloat(dropdownStyle.borderRightWidth) -
+      (dropdownText.getBoundingClientRect().left + ink.actualBoundingBoxRight);
+    check(Math.abs(rightInset - parseFloat(dropdownStyle.paddingRight)) < 0.3,
+      `Live Text font edits must preserve the dropdown's visible right inset: ${rightInset}`);
     check(getComputedStyle(normal).color === 'rgb(10, 20, 30)', 'Enabled Text state did not apply');
     normal.setAttribute('aria-disabled', 'true');
     check(getComputedStyle(normal).color === 'rgb(40, 50, 60)', 'Disabled Text state did not apply');
@@ -368,7 +424,7 @@ export function testNativeButtonPresetDefaults(): void {
             return <div key={`${id}-${disabled}`} data-preset={`${id}-${disabled}`}>
               <NativeButton variant={id} disabled={disabled}>Button</NativeButton>
               <button type="button" className="fray-native-button" data-fray-custom=""
-                data-fray-variant={`custom-copy-${id}`} disabled={disabled}>Button</button>
+                data-fray-variant={`custom-copy-${id}`} disabled={disabled}><NativeText>Button</NativeText></button>
             </div>;
           })))}
     </>));
@@ -463,10 +519,23 @@ function testSegmentedControl(): void {
       buttons.every((button) => button.getBoundingClientRect().right <= group.getBoundingClientRect().right) &&
       getComputedStyle(buttons[3]).textOverflow === 'ellipsis',
     'Segmented choices must stay within narrow containers and clip long labels');
-    check(getComputedStyle(buttons[0]).backgroundColor === 'rgb(102, 102, 102)' &&
-      getComputedStyle(buttons[0]).color === 'rgb(255, 255, 255)' &&
+    check(getComputedStyle(buttons[0]).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(buttons[0]).color === 'rgb(0, 0, 0)' &&
       getComputedStyle(buttons[2]).backgroundColor === 'rgba(0, 0, 0, 0)',
     'Only the checked segment must have the filled reference appearance');
+    const groupRect = group.getBoundingClientRect();
+    const selectedRect = buttons[0].getBoundingClientRect();
+    const groupStyle = getComputedStyle(group);
+    const labelRange = document.createRange();
+    labelRange.selectNodeContents(buttons[0]);
+    const labelRect = labelRange.getBoundingClientRect();
+    check(Math.abs(selectedRect.left - groupRect.left - parseFloat(groupStyle.borderLeftWidth) - 4) < 0.1 &&
+      Math.abs(selectedRect.top - groupRect.top - parseFloat(groupStyle.borderTopWidth) - 4) < 0.1 &&
+      Math.abs(groupRect.bottom - selectedRect.bottom - parseFloat(groupStyle.borderBottomWidth) - 4) < 0.1 &&
+      labelRect.top >= selectedRect.top && labelRect.bottom <= selectedRect.bottom,
+    `Selected segments must be inset 4px without clipping their labels: ${
+      JSON.stringify({ groupRect, selectedRect, labelRect })
+    }`);
     flushSync(() => root.render(<Probe disabled />));
     flushSync(() => buttons[2].click());
     check(changes === beforeDisabled && buttons.every((button) => button.disabled && button.tabIndex === -1),

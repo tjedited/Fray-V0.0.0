@@ -315,7 +315,8 @@ export const builtInAccordionVariants: readonly ButtonVariant[] = Object.freeze(
   id: 'fray-accordion-default', name: 'Fray Accordion Group Default',
   styles: Object.freeze({
     default: builtInDeclarations('.fray-native-accordion:where(:not([data-fray-custom]))[data-fray-variant="fray-accordion-default"]', accordionCss),
-    enabled: '', hover: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
+    hover: builtInDeclarations('.fray-native-accordion:where(:not([data-fray-custom]))[data-fray-variant="fray-accordion-default"]:has(> .fray-native-accordion-heading > button:hover:not(:disabled))', accordionCss),
+    enabled: '', pressed: '', focused: '', keyboardFocus: '', disabled: '',
   }),
 })]);
 

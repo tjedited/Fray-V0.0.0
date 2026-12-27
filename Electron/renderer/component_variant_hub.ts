@@ -10,6 +10,7 @@ import {
 import * as log from './log_functions';
 import { builtInSegmentedControlVariants, segmentedControlVariantCss } from './component_variants';
 import { styleWorkbenchHub } from './style_workbench_hub';
+import { nativeMenuPreviewToken, registerNativeMenuCommit } from './native_menu_edit';
 import { defaultWindowSettingsSet, defaultWindowSizes, parseWindowSettings, parseWindowSettingsSet, windowSettingsFromRegistry,
   type WindowSettings, type WindowSettingsSet, type WindowVariant } from '../shared/window_settings';
 
@@ -389,6 +390,7 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
  * Combining them prevents edits to one component from overwriting the other.
  * Structural edits can include their slot-layout document in the same guarded operation.
  * One revision labels the shared cabinet; see {@link parseCatalogs}.
+ * Menu preview tickets reuse the property-gesture path; see {@link nativeMenuPreviewToken}.
  * @param kind Component being changed.
  * @param catalog Proposed custom variants and overrides.
  * @param additional Other component catalogs changed in the same revision.
@@ -398,6 +400,10 @@ function parseCatalogs(value: string): Record<ComponentKind, Catalog> {
  */
 function save(kind: ComponentKind, catalog: Catalog, additional: Partial<Record<ComponentKind, Catalog>> = {}, gesture?: symbol,
   nextWindowSettings: Readonly<WindowSettingsSet> = windowSettings, workbench?: { columns: string; drafts: string }): void {
+  const menuTicket = nativeMenuPreviewToken();
+  gesture ??= menuTicket;
+  if (menuTicket && gesture === menuTicket)
+    registerNativeMenuCommit(menuTicket, listeners, () => finishComponentPropertyGesture(menuTicket));
   if (workbench && (!epoch || styleWorkbenchHub.current().epoch !== epoch || styleWorkbenchHub.current().error))
     throw new Error('Styles and workbench must be synchronized before a coordinated edit.');
   if (propertyGesture && propertyGesture.token !== gesture) finishComponentPropertyGesture(propertyGesture.token);

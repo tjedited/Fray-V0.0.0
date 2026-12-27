@@ -193,13 +193,13 @@ export function NativeComponentPreviews({ component, selected, state, previewId 
                 data-preview-pressed={state === 'pressed' ? '' : undefined}
                 data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                 data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}
-                disabled={state === 'disabled'}><CloseIcon /></button> : component === 'button' ? <button type="button" className="fray-native-button-preview" data-fray-variant={variant.id}
+                disabled={state === 'disabled'}><CloseIcon /></button> : component === 'button' ? <NativeButton className="fray-native-button-preview" variant={variant.id}
                 aria-label={`${variant.name}, ${stateLabels[state]} preview`}
                 data-preview-hover={state === 'hover' ? '' : undefined}
                 data-preview-pressed={state === 'pressed' ? '' : undefined}
                 data-preview-focused={state === 'focused' || state === 'keyboardFocus' ? '' : undefined}
                 data-preview-keyboard-focus={state === 'keyboardFocus' ? '' : undefined}
-                disabled={state === 'disabled'}>Button</button> : component === 'text' ?
+                disabled={state === 'disabled'}>Button</NativeButton> : component === 'text' ?
                 <span className="fray-native-text-preview" data-fray-variant={variant.id}
                   aria-label={`${variant.name}, ${stateLabels[state]} preview`} tabIndex={state === 'disabled' ? -1 : 0}
                   aria-disabled={state === 'disabled'}

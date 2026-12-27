@@ -2,8 +2,9 @@
  * Renders a workspace panel, its header controls, and front and back content.
  * @module
  */
-import React, { createContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { NativeIconButton as IconButton } from './native_icon_button';
+import { NativeDragHandleIcon } from './native_drag_handle_icon';
 import { NativeText } from './native_text';
 import { panelVariantHub } from './component_variant_hub';
 import * as log from './log_functions';
@@ -13,12 +14,6 @@ import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import CodeIcon from '@mui/icons-material/Code';
 import WysiwygIcon from '@mui/icons-material/Wysiwyg';
 import { gsap } from 'gsap';
-
-const dotPositions = [
-  { x: 9, y: 6 }, { x: 15, y: 6 },
-  { x: 9, y: 12 }, { x: 15, y: 12 },
-  { x: 9, y: 18 }, { x: 15, y: 18 },
-];
 
 /** Slots and visibility state for content contributed to the active panel header. */
 export const PanelHeaderContext = createContext<{
@@ -118,7 +113,6 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
   const pressedPointer = useRef<number | null>(null);
   const circleRef = useRef<SVGSVGElement>(null);
   const flashRef = useRef<SVGRectElement>(null);
-  const dotRefs = useRef<Array<SVGCircleElement | null>>([]);
   const codeRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const fullscreenRef = useRef<HTMLButtonElement>(null);
@@ -126,13 +120,7 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
   const lastPointer = useRef<{ x: number; y: number } | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const animation = useRef<gsap.core.Timeline | null>(null);
-  const dotsAnimation = useRef<gsap.core.Timeline | null>(null);
   const expanded = hovered || focused || headerOpen;
-  const dotsOpen = useRef(false);
-  dotsOpen.current = expanded && !fullscreen;
-  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const maskId = `panel-dots-${id}`;
-  const gradientId = `panel-sheen-${id}`;
 
   useLayoutEffect(() => {
     const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 0.25;
@@ -143,16 +131,6 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
       ? [codeRef.current, ...extraControls, canFullscreen ? fullscreenRef.current : null, menuRef.current]
       : [canFullscreen ? fullscreenRef.current : null, codeRef.current, ...extraControls]).filter(Boolean);
     if (icons.length) gsap.set(icons, { autoAlpha: 0 });
-    // The indicator only becomes the drag icon when dragging is possible, which it is not in fullscreen.
-    const dots = gsap.timeline({ paused: true, defaults: { duration, ease: 'power2.out' } });
-    // The tweens record their start values on first render, so the dots must be at rest when they are built.
-    gsap.set(dotRefs.current.filter(Boolean), { attr: { cx: 12, cy: 12, r: 6 } });
-    dotPositions.forEach(({ x, y }, index) => {
-      dots.to(dotRefs.current[index], { attr: { cx: x, cy: y, r: 2 } }, 0);
-    });
-    // A rebuilt timeline must start from the current state.
-    if (dotsOpen.current) dots.progress(1);
-    dotsAnimation.current = dots;
     // The icons sit in order next to the handle, so hiding the flip icon closes its gap.
     icons.forEach((icon, index) => {
       timeline.to(icon, { x: -28 * (index + 1), autoAlpha: 1 }, 0);
@@ -164,9 +142,7 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
     animation.current = timeline;
     return () => {
       animation.current = null;
-      dotsAnimation.current = null;
       timeline.kill();
-      dots.kill();
     };
   }, [canFlip, canFullscreen, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
 
@@ -183,11 +159,6 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
     if (expanded) animation.current?.play();
     else animation.current?.reverse();
   }, [expanded, canFlip, canFullscreen, controlsSlot, headerControlCount, headerSlot, showIcons, showMenu]);
-
-  useEffect(() => {
-    if (expanded && !fullscreen) dotsAnimation.current?.play();
-    else dotsAnimation.current?.reverse();
-  }, [expanded, fullscreen]);
 
   useEffect(() => {
     const tween = gsap.to(circleRef.current, {
@@ -457,26 +428,8 @@ export default function Panel({ title, variant = 'fray-panel-default', showTitle
           onPointerCancel={(event) => { onHandlePointerCancel(event); syncHover(event); }}
           onLostPointerCapture={(event) => { onHandleLostPointerCapture(event); syncHover(event); }}
         >
-          <svg ref={circleRef} className="panel-handle-icon panel-circle" viewBox="0 0 24 24" aria-hidden="true">
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="currentColor" />
-                <stop offset="0.6" stopColor="currentColor" stopOpacity="0.7" />
-                <stop offset="1" stopColor="currentColor" stopOpacity="0.45" />
-              </linearGradient>
-              {/* One masked fill prevents the overlapping dots from accumulating opacity. */}
-              <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-                {dotPositions.map((_, index) => (
-                  <circle key={index} ref={(element) => { dotRefs.current[index] = element; }}
-                    cx="12" cy="12" r="6" fill="white" />
-                ))}
-              </mask>
-            </defs>
-            <g mask={`url(#${maskId})`}>
-              <rect width="24" height="24" fill={`url(#${gradientId})`} />
-              <rect ref={flashRef} className="panel-circle-flash" width="24" height="24" />
-            </g>
-          </svg>
+          <NativeDragHandleIcon ref={circleRef} flashRef={flashRef} expanded={expanded && !fullscreen}
+            className="panel-handle-icon panel-circle" />
         </IconButton>
       </div>
     </section>

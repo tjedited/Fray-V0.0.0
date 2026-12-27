@@ -7,7 +7,7 @@
  * @module
  */
 import { contextBridge, ipcRenderer } from 'electron';
-import type { FrayBridge, RendererState } from '../shared/types';
+import type { DragDropListMenuAction, FrayBridge, RendererState } from '../shared/types';
 
 /** Window identity supplied through BrowserWindow's additionalArguments. */
 const windowArgument = process.argv.find((argument) => argument.startsWith('--fray-window-id='));
@@ -210,13 +210,13 @@ const frayBridge: FrayBridge = {
     ipcRenderer.on('fray:style-property-menu-action', listener);
     return () => ipcRenderer.removeListener('fray:style-property-menu-action', listener);
   },
-  /** Opens a reusable list's native menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether an empty slot can be filled. @param canCreateSlot Whether slots can be inserted. */
-  showDragDropListMenu: (id, canDelete, canCreateItem, canCreateSlot) =>
-    ipcRenderer.send('fray:drag-drop-list-menu', id, canDelete, canCreateItem, canCreateSlot),
+  /** Opens a reusable list's native menu. @param id Menu identity. @param canDelete Whether selected slots can be deleted. @param canCreateItem Whether an empty slot can be filled. @param canCreateSlot Whether slots can be inserted. @param insertKind Item kind for insertion actions, or null. */
+  showDragDropListMenu: (id, canDelete, canCreateItem, canCreateSlot, insertKind) =>
+    ipcRenderer.send('fray:drag-drop-list-menu', id, canDelete, canCreateItem, canCreateSlot, insertKind),
   /** Receives independently addressed list actions. @param handler Action listener. @returns Listener cleanup. */
   onDragDropListMenuAction: (handler) => {
     /** Routes a menu action to its originating list. @param event IPC event. @param id Menu identity. @param action Chosen action. */
-    const listener = (_event: unknown, id: string, action: 'delete' | 'select-all' | 'create-item' | 'create-slot') => handler(id, action);
+    const listener = (_event: unknown, id: string, action: DragDropListMenuAction) => handler(id, action);
     ipcRenderer.on('fray:drag-drop-list-menu-action', listener);
     return () => ipcRenderer.removeListener('fray:drag-drop-list-menu-action', listener);
   },

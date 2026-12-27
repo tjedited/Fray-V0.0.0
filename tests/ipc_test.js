@@ -1782,6 +1782,15 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
         assert.equal(nativeMenu[0].label, 'Color format');
         nativeMenu[0].submenu[0].click();
         assert.deepEqual(sent.at(-1), ['fray:color-field-format', 'window-color', 'rgb']);
+        ipcMain.emit('fray:drag-drop-list-menu', event, 'layer-menu', true, false, false, 'layer');
+        assert.deepEqual(nativeMenu.slice(0, 3).map((item) => item.label),
+            ['Add layer above', 'Add layer below', undefined]);
+        nativeMenu[0].click();
+        assert.deepEqual(sent.at(-1), ['fray:drag-drop-list-menu-action', 'layer-menu', 'insert-before']);
+        nativeMenu[1].click();
+        assert.deepEqual(sent.at(-1), ['fray:drag-drop-list-menu-action', 'layer-menu', 'insert-after']);
+        ipcMain.emit('fray:drag-drop-list-menu', event, 'empty-slot', true, true, false, null);
+        assert.ok(!nativeMenu.some((item) => item.label === 'Add layer above' || item.label === 'Add layer below'));
         const previousMenu = nativeMenu;
         const previousLog = log.electronError;
         const errors = [];
@@ -1797,8 +1806,9 @@ test('Style Editor native menu routes clipboard and CSS mode actions to its grid
             ipcMain.emit('fray:color-field-format-menu', { sender: {} }, 'color-field', 'hex');
             ipcMain.emit('fray:color-field-format-menu', event, 'color-field', 'hex');
             ipcMain.emit('fray:color-field-format-menu', event, 'color-field', 'invalid');
+            ipcMain.emit('fray:drag-drop-list-menu', event, 'bad', true, false, false, 'invalid');
             assert.equal(nativeMenu, previousMenu);
-            assert.equal(errors.length, 9);
+            assert.equal(errors.length, 10);
         } finally { log.electronError = previousLog; }
     } finally {
         delete require.cache[mainPath];

@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { NativeContainer, type NativeContainerProps } from './native_container';
+import { NativeDragHandleIcon } from './native_drag_handle_icon';
 import { clickSelection } from './console_selection';
 import './Fray Styles/01 Basic Components/fray_native_drag_drop_list.css';
 
@@ -20,6 +21,7 @@ export interface DragDropListColumn {
   id: string;
   label: string;
   visible?: boolean;
+  disabled?: boolean;
 }
 
 /** A slot, whether occupied or empty, at one row/column coordinate. */
@@ -60,10 +62,26 @@ export interface NativeDragDropListProps {
   onCreateItem?: (id: string) => void;
   /** Adds a slot before a given item, or after the column's last slot. */
   onCreateSlot?: (columnId: string, beforeId?: string) => void;
+  /** Inserts a new item immediately above or below the target. */
+  onInsertItem?: (targetId: string, placement: 'before' | 'after') => void;
+  /** Inserts alongside every occupied target in a row. */
+  onInsertRow?: (targetIds: readonly string[], placement: 'before' | 'after') => void;
+  /** Names inserted items in the native menu. */
+  insertItemKind?: 'item' | 'layer';
+  /** Adds the first item to an otherwise empty list. */
+  onAppendItem?: (columnId: string) => void;
   renderItem: (item: DragDropListItem, selected: boolean) => React.ReactNode;
   /** Selected layers can expose all their child properties as selected through this render slot. */
-  renderDetails?: (row: DragDropListRow, selection: DragDropListSelection, rowSelected: boolean) => React.ReactNode;
+  renderDetails?: (row: DragDropListRow, selection: DragDropListSelection, rowSelected: boolean,
+    expanded: boolean, detailsId: string) => React.ReactNode;
+  /** Rows whose caller-rendered details can unfold beneath the row header. */
+  expandableRows?: ReadonlySet<string>;
+  /** Controlled row expansion state for accordion-style rows. */
+  expandedRows?: ReadonlySet<string>;
+  /** Receives a requested expansion change for one row. */
+  onRowExpandedChange?: (rowId: string, expanded: boolean) => void;
   itemVariant?: NativeContainerProps['variant'];
+  itemClassName?: string;
   disabled?: boolean;
   className?: string;
 }
@@ -77,6 +95,23 @@ interface SelectionBox {
 }
 
 /**
+ * Shows a list handle's reversible panel-style grip while it is hovered or keyboard-focused.
+ * Keeping interaction state with the handle prevents removed handles from retaining hover state.
+ * The handle is a movable card's grip; see {@link NativeDragHandleIcon}.
+ * @param props Button behavior and accessible label supplied by the list.
+ * @returns A draggable button with an animated indicator.
+ */
+function DragListHandle(props: React.ComponentPropsWithoutRef<'button'>): React.JSX.Element {
+  const [hovered, setHovered] = React.useState(false);
+  const [focused, setFocused] = React.useState(false);
+  return <button {...props} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
+    onFocus={(event) => setFocused(event.currentTarget.matches(':focus-visible'))}
+    onBlur={() => setFocused(false)}>
+    <NativeDragHandleIcon expanded={hovered || focused} />
+  </button>;
+}
+
+/**
  * Renders a reusable native drag-and-drop list without interpreting the caller's data.
  * Individual handles move their own item; a box handle moves the whole box, and complete rows are promoted.
  * Empty slots offer creation, Delete affects only selected slots, and Alt changes a move into a copy.
@@ -86,7 +121,8 @@ interface SelectionBox {
  * @returns An accessible selectable list grid.
  */
 export function NativeDragDropList({ label, rows, columns, items, selection: controlled, onSelectionChange,
-  onDelete, onDrop, canDrop, onCreateItem, onCreateSlot, renderItem, renderDetails, itemVariant,
+  onDelete, onDrop, canDrop, onCreateItem, onCreateSlot, renderItem, renderDetails, expandableRows,
+  expandedRows, onRowExpandedChange, onInsertItem, onInsertRow, insertItemKind = 'item', onAppendItem, itemVariant, itemClassName,
   disabled = false, className }: NativeDragDropListProps): React.JSX.Element {
   const [local, setLocal] = React.useState<DragDropListSelection>({ ids: new Set(), mode: 'individual' });
   const [error, setError] = React.useState('');
@@ -98,7 +134,8 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
   const anchor = React.useRef<string | undefined>(undefined);
   const selecting = React.useRef<{ id: string; pointerId: number; moved: boolean } | null>(null);
   const dragging = React.useRef<{ ids: readonly string[]; keyboard: boolean } | null>(null);
-  const menu = React.useRef<{ id: string; ids: readonly string[]; target: string | null } | null>(null);
+  const menu = React.useRef<{ id: string; ids: readonly string[]; target: string | null;
+    row?: string; rowTargets?: readonly string[] } | null>(null);
   const identity = React.useId();
   const visibleColumns = columns.filter((column) => column.visible !== false);
   const visible = rows.flatMap((row) => visibleColumns.flatMap((column) =>
@@ -107,8 +144,10 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
   const selection = controlled ?? local;
   const chosen = selectable.filter((item) => selection.ids.has(item.id));
   const selected = new Set(chosen.map((item) => item.id));
-  const current = React.useRef({ selectable, selected, selection, items, disabled, onDelete, onCreateItem, onCreateSlot });
-  current.current = { selectable, selected, selection, items, disabled, onDelete, onCreateItem, onCreateSlot };
+  const current = React.useRef({ visible, selectable, selected, selection, items, disabled, onDelete, onCreateItem,
+    onCreateSlot, onInsertItem, onInsertRow });
+  current.current = { visible, selectable, selected, selection, items, disabled, onDelete, onCreateItem,
+    onCreateSlot, onInsertItem, onInsertRow };
   const rowSelected = new Set(rows.filter((row) => {
     const cells = selectable.filter((item) => item.rowId === row.id);
     return cells.length > 0 && cells.every((item) => selected.has(item.id));
@@ -162,21 +201,43 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
 
   /**
    * Applies plain, toggle, or rectangular range selection to a slot.
-   * A plain press on an already selected slot retains its peers, like Style Editor property values.
+   * A plain press retains selected peers unless an expanded-list row is selected.
    * @param id Slot identity.
    * @param event Held selection modifiers.
+   * @param collapseRow Whether a pointer press should narrow a selected expandable row.
    */
-  function selectItem(id: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }): void {
-    if (!selectable.some((item) => item.id === id)) return;
+  function selectItem(id: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean },
+    collapseRow = false): void {
+    const item = selectable.find((candidate) => candidate.id === id);
+    if (!item) return;
     if (event.shiftKey && anchor.current && selectable.some((item) => item.id === anchor.current))
       select({ ids: range(anchor.current, id), mode: 'box' });
     else {
-      if (selected.has(id) && !event.metaKey && !event.ctrlKey) return;
+      if (selected.has(id) && !event.metaKey && !event.ctrlKey &&
+          !(collapseRow && expandableRows?.has(item.rowId) && rowSelected.has(item.rowId))) return;
       const next = clickSelection(selectable.map((item) => item.id), selected, anchor.current, id,
         { shift: false, toggle: event.metaKey || event.ctrlKey });
       anchor.current = next.anchor;
       select({ ids: next.selected, mode: 'individual' });
     }
+  }
+
+  /**
+   * Selects a row's visible slots without changing expansion.
+   * Command or Control toggles the row while preserving other selections, as with its label.
+   * @param rowId Row whose slots are being selected.
+   * @param event Held selection modifiers.
+   */
+  function selectRow(rowId: string, event: { metaKey: boolean; ctrlKey: boolean }): void {
+    const ids = selectable.filter((item) => item.rowId === rowId).map((item) => item.id);
+    if (!ids.length) return;
+    const toggle = event.metaKey || event.ctrlKey;
+    const next = toggle ? new Set(selected) : new Set<string>();
+    for (const id of ids) {
+      if (toggle && rowSelected.has(rowId)) next.delete(id); else next.add(id);
+    }
+    anchor.current = ids[0];
+    select({ ids: next, mode: 'box' });
   }
 
   /**
@@ -204,15 +265,29 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
       actions.current.perform(() => {
         if (action === 'delete') actions.current.remove(request.ids);
         else if (action === 'select-all') actions.current.select({ ids: new Set(current.current.selectable.map((item) => item.id)), mode: 'box' });
+        else if ((action === 'insert-before' || action === 'insert-after') && request.rowTargets) {
+          const state = current.current;
+          const captured = request.rowTargets;
+          const targets = state.visible.filter((item) => item.rowId === request.row && !item.empty);
+          if (!state.onInsertRow || state.disabled || targets.length !== captured.length ||
+              targets.some((item) => item.disabled || !captured.includes(item.id)))
+            throw new Error('The list row is no longer available for insertion.');
+          state.onInsertRow(captured, action === 'insert-before' ? 'before' : 'after');
+        }
         else {
           const target = current.current.selectable.find((item) => item.id === request.target);
           if (!target) throw new Error('The list slot is no longer available.');
           if (action === 'create-item') {
             if (!target.empty || !current.current.onCreateItem) throw new Error('The slot cannot accept a new item.');
             current.current.onCreateItem(target.id);
-          } else {
+          } else if (action === 'create-slot') {
             if (!current.current.onCreateSlot) throw new Error('Slot creation is unavailable.');
             current.current.onCreateSlot(target.columnId, target.id);
+          } else if (action === 'insert-before' || action === 'insert-after') {
+            if (target.empty || !current.current.onInsertItem) throw new Error('Item insertion is unavailable.');
+            current.current.onInsertItem(target.id, action === 'insert-before' ? 'before' : 'after');
+          } else {
+            throw new Error('The list menu action is unavailable.');
           }
         }
       });
@@ -394,19 +469,49 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
         }
       }
     }}>
-    {rows.map((row) => <div key={row.id} className="fray-drag-list-row">
-      <div className="fray-drag-list-line" role="row" data-row-selected={rowSelected.has(row.id)}>
+    {rows.map((row, rowIndex) => <div key={row.id} className="fray-drag-list-row">
+      <div className="fray-drag-list-line" role="row" data-row-selected={rowSelected.has(row.id)}
+        onContextMenu={(event) => {
+          if (!onInsertRow || event.defaultPrevented || !(event.target instanceof Element) ||
+              (event.target !== event.currentTarget && !event.target.closest('.fray-drag-list-label'))) return;
+          event.preventDefault(); event.stopPropagation();
+          perform(() => {
+            if (disabled) throw new Error('The list is disabled.');
+            const rowIds = selectable.filter((item) => item.rowId === row.id).map((item) => item.id);
+            const ids = rowSelected.has(row.id) ? [...selected] : rowIds;
+            if (!rowSelected.has(row.id)) select({ ids: new Set(ids), mode: 'box' });
+            const bridge = window.frayBridge;
+            if (!bridge?.showDragDropListMenu) throw new Error('The native list menu is unavailable.');
+            const id = `${identity}:${crypto.randomUUID()}`;
+            const rowTargets = visible.filter((item) => item.rowId === row.id && !item.empty).map((item) => item.id);
+            menu.current = { id, ids, target: null, row: row.id, rowTargets };
+            bridge.showDragDropListMenu(id, ids.length > 0, false, false,
+              rowTargets.length ? insertItemKind : null);
+          });
+        }}
+        onPointerDown={(event) => {
+          if (disabled || !expandableRows?.has(row.id) || event.button !== 0 ||
+              event.target !== event.currentTarget) return;
+          event.preventDefault();
+          event.stopPropagation();
+          host.current?.focus({ preventScroll: true });
+          perform(() => selectRow(row.id, event));
+        }}>
         <button type="button" className="fray-drag-list-label" role="rowheader" disabled={disabled}
+          aria-expanded={expandableRows?.has(row.id) ? !!expandedRows?.has(row.id) : undefined}
+          aria-controls={expandableRows?.has(row.id) ? `${identity}-details-${row.id}` : undefined}
           onClick={(event) => {
-            const ids = selectable.filter((item) => item.rowId === row.id).map((item) => item.id);
-            const toggle = event.metaKey || event.ctrlKey;
-            const next = toggle ? new Set(selected) : new Set<string>();
-            for (const id of ids) {
-              if (toggle && rowSelected.has(row.id)) next.delete(id); else next.add(id);
+            if (expandableRows?.has(row.id)) {
+              onRowExpandedChange?.(row.id, !expandedRows?.has(row.id));
+              return;
             }
-            anchor.current = ids[0];
-            perform(() => select({ ids: next, mode: 'box' }));
-          }}>{row.label}</button>
+            perform(() => selectRow(row.id, event));
+          }}>
+          {expandableRows?.has(row.id) && <svg className="fray-drag-list-label-icon" aria-hidden="true" viewBox="0 0 16 16">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>}
+          {row.label}
+        </button>
         {visibleColumns.map((column) => {
           const item = items.find((candidate) => candidate.rowId === row.id && candidate.columnId === column.id)!;
           const locked = disabled || item.disabled;
@@ -414,7 +519,8 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
           const handleShown = rectangle ? item.id === boxHandle : rowSelected.has(row.id) ? item.id === rowLast : true;
           const dragIds = sources(item);
           return <NativeContainer key={item.id} variant={itemVariant} role="gridcell" tabIndex={locked ? -1 : 0}
-            className="fray-drag-list-item" data-drag-list-item={item.id} data-selected={selected.has(item.id)}
+            className={`fray-drag-list-item${itemClassName ? ` ${itemClassName}` : ''}`}
+            data-drag-list-item={item.id} data-selected={selected.has(item.id)}
             data-empty={!!item.empty} aria-selected={selected.has(item.id)} aria-disabled={locked || undefined}
             aria-label={`${row.label}, ${column.label}${item.empty ? ', empty' : ''}`}
             data-drop={dropTarget?.targetId === item.id ? dropTarget.placement : undefined}
@@ -422,7 +528,7 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
               if (event.button !== 0 || locked || (event.target instanceof Element &&
                   event.target.closest('button, input, textarea, select, [contenteditable="true"]'))) return;
               event.preventDefault(); event.stopPropagation(); event.currentTarget.focus();
-              perform(() => selectItem(item.id, event));
+              perform(() => selectItem(item.id, event, true));
               if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
                 anchor.current = item.id;
                 selecting.current = { id: item.id, pointerId: event.pointerId, moved: false };
@@ -439,7 +545,8 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
                 if (!bridge?.showDragDropListMenu) throw new Error('The native list menu is unavailable.');
                 const id = `${identity}:${crypto.randomUUID()}`;
                 menu.current = { id, ids, target: item.id };
-                bridge.showDragDropListMenu(id, ids.length > 0, !!item.empty && !!onCreateItem, !!onCreateSlot);
+                bridge.showDragDropListMenu(id, ids.length > 0, !!item.empty && !!onCreateItem, !!onCreateSlot,
+                  !item.empty && onInsertItem ? insertItemKind : null);
               });
             }}
             onDragOver={(event) => {
@@ -462,7 +569,7 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
             {item.empty && onCreateItem && <button type="button" className="fray-drag-list-add" disabled={locked}
               aria-label={`Add item to ${row.label}, ${column.label}`}
               onClick={() => perform(() => onCreateItem(item.id))}>+</button>}
-            {handleShown && dragIds.length > 0 && <button type="button" className="fray-drag-list-handle"
+            {handleShown && dragIds.length > 0 && <DragListHandle type="button" className="fray-drag-list-handle"
               aria-label={`Drag ${rectangle || rowSelected.has(row.id) ? 'selected group' : `${row.label}, ${column.label}`}`}
               aria-keyshortcuts="Space" disabled={locked} draggable={!locked}
               data-group-handle={rectangle || rowSelected.has(row.id)}
@@ -483,20 +590,25 @@ export function NativeDragDropList({ label, rows, columns, items, selection: con
                 if (!selected.has(item.id)) perform(() => select({ ids: new Set([item.id]), mode: 'individual' }));
                 dragging.current = { ids: dragIds, keyboard: true };
                 setStatus('Item picked up. Use arrow keys to choose a slot, Enter to drop, Alt to copy, or Escape to cancel.');
-              }}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle className="fray-drag-list-dot" cx="12" cy="12" r="4" />
-                <g className="fray-drag-list-grip">{[6, 12, 18].flatMap((y) => [9, 15].map((x) =>
-                  <circle key={`${x}:${y}`} cx={x} cy={y} r="2" />))}</g></svg>
-            </button>}
-            {onCreateSlot && <button type="button" className="fray-drag-list-insert" disabled={locked}
+              }} />}
+            {rowIndex > 0 && onCreateSlot && <button type="button" className="fray-drag-list-insert" disabled={locked}
               aria-label={`Insert slot before ${row.label}, ${column.label}`}
               onClick={() => perform(() => onCreateSlot(column.id, item.id))}>+</button>}
           </NativeContainer>;
         })}
       </div>
-      {renderDetails?.(row, { ids: selected, mode: selection.mode }, rowSelected.has(row.id))}
+      {renderDetails?.(row, { ids: selected, mode: selection.mode }, rowSelected.has(row.id),
+        !!expandedRows?.has(row.id), `${identity}-details-${row.id}`)}
     </div>)}
-    {onCreateSlot && <div className="fray-drag-list-line" role="row"><span />
+    {rows.length === 0 && onAppendItem && <div className="fray-drag-list-line fray-drag-list-empty" role="row">
+      <span aria-hidden="true" />
+      {visibleColumns.map((column) => <div key={column.id} role="gridcell">
+        <button type="button" disabled={disabled || column.disabled}
+          className="fray-drag-list-empty-add" aria-label={`Add ${insertItemKind} to ${column.label}`}
+          onClick={() => perform(() => onAppendItem(column.id))}>+</button>
+      </div>)}
+    </div>}
+    {rows.length > 0 && onCreateSlot && <div className="fray-drag-list-line fray-drag-list-final-gap" role="row"><span />
       {visibleColumns.map((column) => <button key={column.id} type="button" disabled={disabled}
         className="fray-drag-list-append" aria-label={`Add slot to ${column.label}`}
         onClick={() => perform(() => onCreateSlot(column.id))}>+</button>)}</div>}
